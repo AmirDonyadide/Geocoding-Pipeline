@@ -7,6 +7,7 @@ import os
 import sqlite3
 from pathlib import Path
 from collections.abc import Callable
+from contextlib import nullcontext
 
 from . import s11_semantic_contract as s11
 from . import s11_semantic_io as s11io
@@ -105,6 +106,7 @@ class Catalog:
         families: Callable,
         authority,
         sources: Callable | None = None,
+        profiling=None,
     ):
         """Factories reopen hash-validated accepted relations, never a row sample.
 
@@ -131,6 +133,8 @@ class Catalog:
             )
         b.require(not path.exists(), "B2_CATALOG_EXISTS")
         self = cls(path, binding)
+        if profiling is not None:
+            self.db = profiling.sqlite(self.db)
         db = self.db
         db.executescript("""
         create table source_lineage(source blob primary key, body blob not null) without rowid;
@@ -147,6 +151,11 @@ class Catalog:
         create table stratum(q blob primary key references semantic(q), body blob not null, ordering blob not null) without rowid;
         create table occurrence_tuple(q blob not null, body blob not null, primary key(q,body)) without rowid;
         """)
+        if profiling is not None:
+            profiling.boundary("SOURCE_INSERT_BEGIN")
+            if sources is not None:
+                sources = profiling.wrap_rows("CATALOG_SOURCE", sources)
+            semantics = profiling.wrap_rows("CATALOG_SEMANTIC", semantics)
         if sources is not None:
             for row in sources():
                 b.require(
@@ -171,6 +180,9 @@ class Catalog:
                     "insert into source_lineage values(?,?)",
                     (bytes.fromhex(row["stable_source_row_id_v1"]), b.canonical(row)),
                 )
+        if profiling is not None:
+            profiling.boundary("SOURCE_INSERT_END")
+            profiling.boundary("SEMANTIC_INSERT_BEGIN")
         count = 0
 
         def semantic_rows():
@@ -202,6 +214,8 @@ class Catalog:
             and count == binding["semantic_count"],
             "B2_CATALOG_HASH",
         )
+        if profiling is not None:
+            profiling.boundary("SEMANTIC_INSERT_END")
         for row in contexts():
             # This projection is controlled evidence, not a fifth scientific relation.
             required = {
@@ -215,23 +229,32 @@ class Catalog:
                 "channels",
                 "origin_sha256",
             }
-            b.require(
-                set(row) == required
-                and type(row["completeness"]) is list
-                and len(row["completeness"]) == 4
-                and all(type(x) is bool for x in row["completeness"]),
-                "B2_CONTEXT_INVALID",
-            )
-            channels = row["channels"]
-            row = {**row, "channels": []}
-            b.require(
-                len(b.canonical(row)) <= b.MAX_METADATA
-                and row["representation"] in ("STANDARD", "NATIVE"),
-                "B2_CONTEXT_INVALID",
-            )
-            for k in ("query_context_id", "stable_source_row_id_v1", "origin_sha256"):
-                b.validate_type(row[k], "D")
-            authority.require("lineage_context", row["origin_sha256"], row)
+            with (
+                profiling.span("CONTEXT_VALIDATE")
+                if profiling is not None
+                else nullcontext()
+            ):
+                b.require(
+                    set(row) == required
+                    and type(row["completeness"]) is list
+                    and len(row["completeness"]) == 4
+                    and all(type(x) is bool for x in row["completeness"]),
+                    "B2_CONTEXT_INVALID",
+                )
+                channels = row["channels"]
+                row = {**row, "channels": []}
+                b.require(
+                    len(b.canonical(row)) <= b.MAX_METADATA
+                    and row["representation"] in ("STANDARD", "NATIVE"),
+                    "B2_CONTEXT_INVALID",
+                )
+                for k in (
+                    "query_context_id",
+                    "stable_source_row_id_v1",
+                    "origin_sha256",
+                ):
+                    b.validate_type(row[k], "D")
+                authority.require("lineage_context", row["origin_sha256"], row)
             if sources is None:
                 db.execute(
                     "insert or ignore into source_lineage values(?,?)",
@@ -756,6 +779,7 @@ def build_accepted(
     authority,
     scratch,
     memory_bytes,
+    profiling=None,
 ):
     """Accepted Stage11 and Stage10 readers plus the reviewed lineage projection.
 
@@ -808,6 +832,7 @@ def build_accepted(
                 db, "select * from d order by query_context_id,family"
             ),
             authority=authority,
+            **({"profiling": profiling} if profiling is not None else {}),
         )
         result.validate_relations(
             {

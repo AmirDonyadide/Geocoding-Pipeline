@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 
 from ...execution_policy import require_goethe_nhr_slurm
 from . import s11_semantic_input as accepted10
@@ -496,19 +497,22 @@ class Authority:
         projection.rows = rows
 
 
-def _tree_bytes(root):
+def _tree_bytes(root, *, profiling=None):
     total = 0
-    for directory, dirs, files in os.walk(root, followlinks=False):
-        for name in [*dirs, *files]:
-            path = Path(directory) / name
-            b.require(not path.is_symlink(), "S12A_GENERATION_IDENTITY")
-            mode = path.stat().st_mode & 0o777
-            b.require(
-                mode == (0o700 if path.is_dir() else 0o600),
-                "S12A_GENERATION_PERMISSIONS",
-            )
-            if path.is_file():
-                total += path.stat().st_size
+    with profiling.span("TREE_SCAN") if profiling is not None else nullcontext():
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            for name in [*dirs, *files]:
+                if profiling is not None:
+                    profiling.tree_entry()
+                path = Path(directory) / name
+                b.require(not path.is_symlink(), "S12A_GENERATION_IDENTITY")
+                mode = path.stat().st_mode & 0o777
+                b.require(
+                    mode == (0o700 if path.is_dir() else 0o600),
+                    "S12A_GENERATION_PERMISSIONS",
+                )
+                if path.is_file():
+                    total += path.stat().st_size
     return total
 
 
@@ -721,7 +725,7 @@ def reopen_artifact(
     return {"catalog_sha256": seal["catalog_sha256"], "counts": counts}
 
 
-def run(config, *, repository):
+def run(config, *, repository, profiling=None):
     """One native invocation; preserves failed attempts and never resumes them."""
     global _STAGE
     entry_started = time.monotonic()
@@ -756,27 +760,43 @@ def run(config, *, repository):
         now = check_duration(started, bounds["max_duration_seconds"])
         if force or now - last_disk_check[0] >= 10:
             last_disk_check[0] = now
-            for path, expected in parent_identities.items():
-                info = path.lstat()
-                b.require(
-                    path.resolve(strict=True) == path
-                    and (info.st_dev, info.st_ino, info.st_uid, info.st_mode)
-                    == expected,
-                    "S12A_CONTROLLED_LOCATION",
+            with (
+                profiling.span("RESOURCE_SCAN")
+                if profiling is not None
+                else nullcontext()
+            ):
+                if profiling is not None:
+                    profiling.scan_begin()
+                for path, expected in parent_identities.items():
+                    info = path.lstat()
+                    b.require(
+                        path.resolve(strict=True) == path
+                        and (info.st_dev, info.st_ino, info.st_uid, info.st_mode)
+                        == expected,
+                        "S12A_CONTROLLED_LOCATION",
+                    )
+                generated = sum(
+                    _tree_bytes(
+                        path,
+                        **({"profiling": profiling} if profiling is not None else {}),
+                    )
+                    for path in (out, scratch)
+                    if path.exists()
                 )
-            generated = sum(
-                _tree_bytes(path) for path in (out, scratch) if path.exists()
-            )
-            b.require(
-                generated <= bounds["max_generated_disk_bytes"], "S12A_DISK_LIMIT"
-            )
-            for path in (out.parent, scratch.parent):
                 b.require(
-                    shutil.disk_usage(path).free >= bounds["minimum_free_bytes"],
-                    "S12A_FREE_SPACE",
+                    generated <= bounds["max_generated_disk_bytes"], "S12A_DISK_LIMIT"
                 )
+                for path in (out.parent, scratch.parent):
+                    b.require(
+                        shutil.disk_usage(path).free >= bounds["minimum_free_bytes"],
+                        "S12A_FREE_SPACE",
+                    )
+                if profiling is not None:
+                    profiling.scan_end()
         guard.assert_active()
 
+    if profiling is not None:
+        check = profiling.wrap_call("GUARD", check)
     check = remember_guard_failure(check, first_guard_failure)
 
     try:
@@ -846,6 +866,14 @@ def run(config, *, repository):
         check(True)
         if policy is not None:
             progress = Progress(out / "progress.jsonl", started=started, check=check)
+        project_progress = progress
+        if profiling is not None:
+
+            def project_progress(label):
+                profiling.boundary(label)
+                if progress is not None:
+                    progress(label)
+
         authority = Authority(config, guard, check)
         roots = {k: Path(v) for k, v in config["accepted_roots"].items()}
         with io.cooperative_io(check):
@@ -859,9 +887,15 @@ def run(config, *, repository):
                 authority=authority,
                 interpretation=INTERPRETATION,
                 interpretation_sha256=b.digest(INTERPRETATION),
-                **({"progress": progress} if progress is not None else {}),
+                **(
+                    {"progress": project_progress}
+                    if project_progress is not None
+                    else {}
+                ),
             )
             authority.bind_projection(projection)
+            if profiling is not None:
+                profiling.bind_projection(projection)
             _STAGE = "CATALOG_BUILD"
             pending = out / "building"
             io.reserve(pending)
@@ -876,6 +910,7 @@ def run(config, *, repository):
                 authority=authority,
                 scratch=scratch / "stage10",
                 memory_bytes=bounds["duckdb_memory_bytes"],
+                **({"profiling": profiling} if profiling is not None else {}),
             )
             if progress is not None:
                 progress("CATALOG_BUILD_END")
