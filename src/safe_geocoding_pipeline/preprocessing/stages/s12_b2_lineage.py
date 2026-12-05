@@ -5,6 +5,10 @@ never opens HOLDOUT, reruns reference questions, invents aliases or maps an
 arbitrary source region to admin1. Unknown interpretation stays unevaluable.
 """
 
+import os
+from pathlib import Path
+import stat
+
 from . import s12_b2_contract as b
 from . import s12_b2_allocation_limits as limits
 from . import s12_storage as io
@@ -31,6 +35,80 @@ def shape_bytes(row):
 
 _PRODUCTION_CONSTRUCTION = object()
 _TEST_CONSTRUCTION = object()
+
+
+class _PointReferenceAccess(contexts.ReferenceAccess):
+    """12A read-only owner: prepared scalar misses, unchanged bounded caches."""
+
+    _keys = {
+        "registry": "reference_version_id",
+        "capabilities": "capability_id",
+        "objects": "reference_object_id",
+    }
+
+    def __init__(self, db):
+        super().__init__(db)
+        self.point = None
+        self.prepared_points = set()
+
+    def close(self):
+        point, self.point = self.point, None
+        self.prepared_points.clear()
+        if point is not None:
+            point.close()
+
+    def _material(self, name, key, identifier):
+        b.require(
+            self.prepared is None and self._keys.get(name) == key,
+            "B2_REFERENCE_LOOKUP_SCOPE",
+        )
+        contexts.c.require(
+            type(identifier) is bytes and len(identifier) == 32,
+            "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
+        )
+        cache_key = name.encode() + identifier
+        material = self.cache.get(cache_key)
+        if material is None:
+            try:
+                if self.point is None:
+                    self.point = self.db.cursor()
+                statement = "b2_point_" + name
+                if name not in self.prepared_points:
+                    self.point.execute(
+                        f"PREPARE {statement} AS SELECT * FROM stage10_{name} WHERE {key}=$1"
+                    )
+                    self.prepared_points.add(name)
+                # EXECUTE cannot bind a DB-API placeholder. Bytes.hex emits only
+                # hex digits: the exact BLOB stays private and cannot inject SQL.
+                result = self.point.execute(
+                    f"EXECUTE {statement}(from_hex('{identifier.hex()}'))"
+                )
+                columns = [column[0] for column in result.description]
+                row, extra = result.fetchone(), result.fetchone()
+                contexts.c.require(
+                    row is not None and extra is None,
+                    "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
+                )
+                record = dict(zip(columns, row))
+                relation = {
+                    "registry": "reference_registry",
+                    "capabilities": "reference_capability",
+                    "objects": "reference_object",
+                }[name]
+                payload = contexts.encoded(
+                    contexts.c.ordered_values(
+                        record, contexts.reference_schema(relation)
+                    )
+                )
+                material = record, payload
+                self.cache.put(cache_key, material, len(payload) * 2)
+            except BaseException:
+                try:
+                    self.close()
+                except BaseException:
+                    pass
+                raise
+        return material[0], material[1]
 
 
 class LineageProjection:
@@ -316,11 +394,11 @@ class LineageProjection:
         found = None
         for row in contexts.sql_rows(
             self.db,
-            """select * from stage10_objects where object_kind='ISO_COUNTRY' and (
+            """select * from {} where object_kind='ISO_COUNTRY' and (
                 fields is null or list_count(fields) <> len(fields) or ? in (
                     list_extract([f.original_value for f in fields if f.field_name='alpha_2'],-1),
                     list_extract([f.original_value for f in fields if f.field_name='alpha_3'],-1)
-                ))""",
+                ))""".format(getattr(self, "_country_relation", "stage10_objects")),
             [wanted],
         ):
             fields = {x["field_name"]: x["original_value"] for x in row["fields"]}
@@ -705,5 +783,120 @@ class LineageProjection:
         if self.progress is not None:
             self.progress("LINEAGE_CONTEXT_PROJECTION_END")
 
+    def freeze_reference_inputs(self, workspace, memory_bytes):
+        """Explicit 12A local selector; default/general callers remain unchanged.
+
+        All views were registered and all reference tables were constructed by
+        the accepted owner. The exact country subset and every other private
+        reference input now share one read-only database generation. No copied
+        country table can survive an allowed same-owner SQL mutation.
+        """
+        b.require(not hasattr(self, "_country_relation"), "B2_REFERENCE_LOOKUP_SCOPE")
+        b.uint(memory_bytes, True)
+        workspace = Path(workspace)
+        path = workspace / "working.duckdb"
+        io.private_directory(workspace)
+        io.private_directory(workspace / "spill")
+        databases = self.db.execute("pragma database_list").fetchall()
+        b.require(
+            any(row[1] == "working" and row[2] == str(path) for row in databases)
+            and self.db.execute("select current_database()").fetchone() == ("working",)
+            and path.resolve(strict=True) == path,
+            "B2_REFERENCE_GENERATION",
+        )
+        io._checkpoint()
+        settings_query = "select " + ",".join(
+            f"current_setting('{name}')"
+            for name in (
+                "memory_limit",
+                "threads",
+                "temp_directory",
+                "preserve_insertion_order",
+                "autoinstall_known_extensions",
+                "autoload_known_extensions",
+                "disabled_filesystems",
+            )
+        )
+        settings = self.db.execute(settings_query).fetchone()
+        self.db.execute(
+            "create table b2_iso_countries as select * from stage10_objects where object_kind='ISO_COUNTRY'"
+        )
+        self.db.execute("checkpoint")
+
+        def identity(info):
+            b.require(
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o600
+                and info.st_nlink == 1,
+                "B2_REFERENCE_GENERATION",
+            )
+            return info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink
+
+        def final(info):
+            return (*identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+        b.require(path.resolve(strict=True) == path, "B2_REFERENCE_GENERATION")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            before = identity(os.fstat(fd))
+            b.require(identity(path.lstat()) == before, "B2_REFERENCE_GENERATION")
+            self.db.close()
+            sealed = final(os.fstat(fd))
+            b.require(
+                sealed[:5] == before and final(path.lstat()) == sealed,
+                "B2_REFERENCE_GENERATION",
+            )
+            db = limits.duck_connect(
+                sqlio.base.duckdb.connect, str(path), read_only=True
+            )
+            try:
+                for setting in (
+                    "memory_limit=" + sqlio.base.sql_literal(str(memory_bytes) + "B"),
+                    "threads=1",
+                    "temp_directory="
+                    + sqlio.base.sql_literal(str(workspace / "spill")),
+                    "preserve_insertion_order=false",
+                    "autoinstall_known_extensions=false",
+                    "autoload_known_extensions=false",
+                    "disabled_filesystems='HTTPFileSystem'",
+                ):
+                    db.execute("SET " + setting)
+                io.private_directory(workspace)
+                b.require(
+                    path.resolve(strict=True) == path
+                    and final(path.lstat()) == sealed
+                    and final(os.fstat(fd)) == sealed,
+                    "B2_REFERENCE_GENERATION",
+                )
+                b.require(
+                    db.execute(settings_query).fetchone() == settings,
+                    "B2_REFERENCE_GENERATION",
+                )
+            except BaseException:
+                try:
+                    db.close()
+                except BaseException:
+                    pass
+                raise
+            self.db = db
+            self.access = _PointReferenceAccess(db)
+            self._country_relation = "b2_iso_countries"
+            io._checkpoint()
+        finally:
+            os.close(fd)
+
     def close(self):
-        self.db.close()
+        failure = None
+        if isinstance(self.access, _PointReferenceAccess):
+            try:
+                self.access.close()
+            except BaseException as error:
+                failure = error
+        try:
+            self.db.close()
+        except BaseException:
+            if failure is None:
+                raise
+        if failure is not None:
+            raise failure

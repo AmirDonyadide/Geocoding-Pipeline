@@ -893,6 +893,9 @@ def run(config, *, repository, profiling=None):
                     else {}
                 ),
             )
+            projection.freeze_reference_inputs(
+                scratch / "lineage", bounds["duckdb_memory_bytes"]
+            )
             authority.bind_projection(projection)
             if profiling is not None:
                 profiling.bind_projection(projection)
@@ -1087,6 +1090,8 @@ def safe_failure(error, stage):
         "B2_OCCURRENCE_TOTALITY",
         "B2_PRIVATE_SPILL_REQUIRED",
         "B2_OFFLINE_NETWORK_PROCESS_DENIED",
+        "B2_REFERENCE_LOOKUP_SCOPE",
+        "B2_REFERENCE_GENERATION",
     }
     stages = {
         "CONFIGURATION",
