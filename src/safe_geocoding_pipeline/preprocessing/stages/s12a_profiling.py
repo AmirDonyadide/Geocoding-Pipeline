@@ -94,6 +94,7 @@ def validate_profile_config(value):
             "decision_record_sha256",
             "profile_record_path",
         }
+        | ({"disk_attribution"} if "disk_attribution" in value else set())
         and value["schema_version"] == VERSION
         and value["operation"] == OPERATION
         and type(value["limits"]) is dict
@@ -122,6 +123,10 @@ def validate_profile_config(value):
         "S12A_PROFILE_CONFIGURATION",
     )
     b.validate_type(value["decision_record_sha256"], "D")
+    if "disk_attribution" in value:
+        from . import s12a_disk_attribution
+
+        s12a_disk_attribution.validate(value["disk_attribution"], parent)
     return value
 
 
@@ -142,6 +147,7 @@ class Recorder:
         limits=LIMITS,
         clock=time.monotonic,
         terminate=lambda: os.kill(os.getpid(), signal.SIGTERM),
+        disk_attribution=None,
     ):
         self.path, self.started, self.limits = Path(path), started, dict(limits)
         self.clock, self.terminate = clock, terminate
@@ -178,6 +184,11 @@ class Recorder:
         self.source_failure = None
         self.sqlite_connections = []
         self.sqlite_connections_closed = 0
+        self.disk = None
+        if disk_attribution is not None:
+            from .s12a_disk_attribution import Attribution
+
+            self.disk = Attribution(disk_attribution, self)
         io.private_directory(self.path.parent)
         self.fd = os.open(
             self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
@@ -375,6 +386,8 @@ class Recorder:
                         self.check()
                     except ProfileStop:
                         self.snapshot()
+                        if self.disk is not None:
+                            self.disk.publish("DEADLINE")
                         if self.done.wait(self.limits["stop_grace_seconds"]):
                             return
                         self.terminate()
@@ -397,10 +410,16 @@ class Recorder:
     def close(self):
         failure = None
         try:
+            if self.disk is not None:
+                try:
+                    self.disk.publish("PROFILE_STOP_OR_CLOSE")
+                except BaseException as error:
+                    failure = error
             try:
                 self.snapshot()
             except BaseException as error:
-                failure = error
+                if failure is None:
+                    failure = error
             for db in self.sqlite_connections:
                 try:
                     db.close()
@@ -509,6 +528,8 @@ class Recorder:
     def sqlite(self, db):
         b.require(len(self.sqlite_connections) < 2, "S12A_PROFILE_SIZE")
         self.sqlite_connections.append(db)
+        if self.disk is not None:
+            self.disk.bind_sqlite(db)
         return Database(db, self, sqlite=True)
 
 
@@ -549,7 +570,19 @@ class Database:
         category = self.category(sql)
         with self.recorder.span(category):
             self.recorder.metrics[category]["execute_calls"] += 1
-            result = self.value.execute(sql, *args, **kwargs)
+            disk = self.recorder.disk if self.is_sqlite else None
+            token = disk.before_execute(sql, args) if disk is not None else None
+            success = False
+            try:
+                result = self.value.execute(sql, *args, **kwargs)
+                success = True
+            finally:
+                if disk is not None:
+                    try:
+                        disk.after_execute(token, success)
+                    except BaseException:
+                        if success:
+                            raise
         return Cursor(result, self.recorder, category, sqlite=self.is_sqlite)
 
     def executescript(self, sql):
@@ -645,7 +678,11 @@ def main(argv=None):
             b.sha(decision).hex() == control["decision_record_sha256"],
             "S12A_PROFILE_CONFIGURATION",
         )
-        recorder = Recorder(control["profile_record_path"], started=started)
+        recorder = Recorder(
+            control["profile_record_path"],
+            started=started,
+            disk_attribution=control.get("disk_attribution"),
+        )
         recorder.start()
         local.run(
             control["build_configuration"],

@@ -497,10 +497,14 @@ class Authority:
         projection.rows = rows
 
 
-def _tree_bytes(root, *, profiling=None):
+def _tree_bytes(root, *, profiling=None, disk_scan=None):
     total = 0
     with profiling.span("TREE_SCAN") if profiling is not None else nullcontext():
-        for directory, dirs, files in os.walk(root, followlinks=False):
+        for directory, dirs, files in os.walk(
+            root,
+            followlinks=False,
+            **({"onerror": disk_scan.walk_error} if disk_scan is not None else {}),
+        ):
             for name in [*dirs, *files]:
                 if profiling is not None:
                     profiling.tree_entry()
@@ -512,8 +516,42 @@ def _tree_bytes(root, *, profiling=None):
                     "S12A_GENERATION_PERMISSIONS",
                 )
                 if path.is_file():
-                    total += path.stat().st_size
+                    info = path.stat()
+                    total += info.st_size
+                    if disk_scan is not None:
+                        disk_scan.file(path, info)
     return total
+
+
+def _generated_disk_bytes(out, scratch, maximum, *, profiling=None):
+    """One existing guard traversal; optional diagnostics reuse its exact stats."""
+    disk = getattr(profiling, "disk", None) if profiling is not None else None
+    scan = disk.begin(out, scratch, _STAGE, maximum) if disk is not None else None
+    try:
+        generated = sum(
+            _tree_bytes(
+                path,
+                **({"profiling": profiling} if profiling is not None else {}),
+                **({"disk_scan": scan} if scan is not None else {}),
+            )
+            for path in (out, scratch)
+            if path.exists()
+        )
+    except BaseException as error:
+        if disk is not None:
+            try:
+                disk.abort(scan, error)
+            except BaseException:
+                pass
+        raise
+    if disk is not None:
+        try:
+            disk.complete(scan, generated)
+        except BaseException:
+            if generated <= maximum:
+                raise
+    b.require(generated <= maximum, "S12A_DISK_LIMIT")
+    return generated
 
 
 def authorization_record(config):
@@ -775,16 +813,11 @@ def run(config, *, repository, profiling=None):
                         == expected,
                         "S12A_CONTROLLED_LOCATION",
                     )
-                generated = sum(
-                    _tree_bytes(
-                        path,
-                        **({"profiling": profiling} if profiling is not None else {}),
-                    )
-                    for path in (out, scratch)
-                    if path.exists()
-                )
-                b.require(
-                    generated <= bounds["max_generated_disk_bytes"], "S12A_DISK_LIMIT"
+                _generated_disk_bytes(
+                    out,
+                    scratch,
+                    bounds["max_generated_disk_bytes"],
+                    profiling=profiling,
                 )
                 for path in (out.parent, scratch.parent):
                     b.require(
