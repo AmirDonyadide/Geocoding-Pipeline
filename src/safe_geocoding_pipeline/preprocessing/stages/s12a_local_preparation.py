@@ -35,6 +35,8 @@ OWNER_INSTRUCTION_SHA256 = (
 )
 VALIDATED_PAYLOAD_BYTES = 1500838085
 OPERATING_POLICY = "stage12a_operating_43200_v1"
+CATALOG_LAYOUT = "stage12a_sqlite_8192_v1"
+REFERENCE_LOOKUP = "stage12a_frozen_object_lookup_v1"
 PROGRESS_VERSION = "stage12a_fixed_boundary_progress_v1"
 MAX_PROGRESS_BYTES = 32 * 512
 OPERATING_DECISION_SHA256 = (
@@ -166,6 +168,8 @@ def validate_config(value):
             "resources",
         }
         | ({"operating_policy"} if "operating_policy" in value else set())
+        | ({"catalog_layout"} if "catalog_layout" in value else set())
+        | ({"reference_lookup"} if "reference_lookup" in value else set())
         and value["schema_version"] == VERSION
         and value["operation"] == OPERATION
         and value["population_scope"] == b.DEVELOPMENT
@@ -174,6 +178,14 @@ def validate_config(value):
         "S12A_LOCAL_SCOPE",
     )
     policy = selected_operating_policy(value)
+    b.require(
+        ("catalog_layout" not in value or value["catalog_layout"] == CATALOG_LAYOUT)
+        and (
+            "reference_lookup" not in value
+            or value["reference_lookup"] == REFERENCE_LOOKUP
+        ),
+        "S12A_LOCAL_IMPLEMENTATION",
+    )
     b.require(
         type(value["source_git_sha"]) is str
         and len(value["source_git_sha"]) == 40
@@ -746,6 +758,11 @@ def reopen_artifact(
     )
     try:
         check()
+        if "catalog_layout" in config:
+            b.require(
+                opened.db.execute("pragma page_size").fetchone() == (8192,),
+                "S12A_CATALOG_LAYOUT",
+            )
         opened.verify()
         counts = opened.validate_relations(expected_counts)
         check()
@@ -929,6 +946,8 @@ def run(config, *, repository, profiling=None):
             projection.freeze_reference_inputs(
                 scratch / "lineage", bounds["duckdb_memory_bytes"]
             )
+            if "reference_lookup" in config:
+                projection.index_reference_objects(scratch / "lineage")
             authority.bind_projection(projection)
             if profiling is not None:
                 profiling.bind_projection(projection)
@@ -946,11 +965,17 @@ def run(config, *, repository, profiling=None):
                 authority=authority,
                 scratch=scratch / "stage10",
                 memory_bytes=bounds["duckdb_memory_bytes"],
+                **({"new_page_size": 8192} if "catalog_layout" in config else {}),
                 **({"profiling": profiling} if profiling is not None else {}),
             )
             if progress is not None:
                 progress("CATALOG_BUILD_END")
             _STAGE = "CATALOG_VALIDATE"
+            if "catalog_layout" in config:
+                b.require(
+                    built.db.execute("pragma page_size").fetchone() == (8192,),
+                    "S12A_CATALOG_LAYOUT",
+                )
             counts = built.validate_relations(EXPECTED_COUNTS)
             catalog_sha = built.file_sha256
             provenance = built.input_provenance
@@ -1088,6 +1113,9 @@ def safe_failure(error, stage):
         "S12A_PROGRESS_INCOMPLETE",
         "S12A_PROGRESS_CHANGED",
         "S12A_CONFIGURATION_BINDING",
+        "S12A_LOCAL_IMPLEMENTATION",
+        "S12A_CATALOG_LAYOUT",
+        "B2_CATALOG_NEW_LAYOUT",
         "S12A_ARTIFACT_MEMBERSHIP",
         "S12A_ARTIFACT_BINDING",
         "S12A_ARTIFACT_SEAL",

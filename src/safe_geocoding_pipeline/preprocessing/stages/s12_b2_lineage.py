@@ -50,12 +50,22 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
         super().__init__(db)
         self.point = None
         self.prepared_points = set()
+        self.object_lookup = None
 
     def close(self):
         point, self.point = self.point, None
+        lookup, self.object_lookup = self.object_lookup, None
         self.prepared_points.clear()
-        if point is not None:
-            point.close()
+        failure = None
+        for item in (point, lookup):
+            if item is not None:
+                try:
+                    item.close()
+                except BaseException as error:
+                    if failure is None:
+                        failure = error
+        if failure is not None:
+            raise failure
 
     def _material(self, name, key, identifier):
         b.require(
@@ -70,6 +80,11 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
         material = self.cache.get(cache_key)
         if material is None:
             try:
+                if name == "objects" and self.object_lookup is not None:
+                    material = self.object_lookup.get_or_none(identifier)
+                if material is not None:
+                    self.cache.put(cache_key, material, len(material[1]) * 2)
+                    return material
                 if self.point is None:
                     self.point = self.db.cursor()
                 statement = "b2_point_" + name
@@ -882,9 +897,80 @@ class LineageProjection:
             self.db = db
             self.access = _PointReferenceAccess(db)
             self._country_relation = "b2_iso_countries"
+            self._reference_generation = path, sealed
             io._checkpoint()
         finally:
             os.close(fd)
+
+    def index_reference_objects(self, workspace):
+        """Explicit fresh 12A selection; no shared Stage10 closure/revision owner."""
+        from . import s12a_reference_lookup as lookup
+
+        b.require(
+            isinstance(self.access, _PointReferenceAccess)
+            and self.access.object_lookup is None
+            and hasattr(self, "_reference_generation"),
+            "B2_REFERENCE_LOOKUP_SCOPE",
+        )
+        path, generation = self._reference_generation
+        b.require(Path(workspace) == path.parent, "B2_REFERENCE_GENERATION")
+        io.private_directory(path.parent)
+        b.require(
+            path.resolve(strict=True) == path
+            and self.db.execute("select current_setting('access_mode')").fetchone()
+            == ("read_only",)
+            and self.db.execute("select current_database()").fetchone() == ("working",)
+            and any(
+                row[1] == "working" and row[2] == str(path)
+                for row in self.db.execute("pragma database_list").fetchall()
+            ),
+            "B2_REFERENCE_GENERATION",
+        )
+        if self.population_scope == b.DEVELOPMENT:
+            row_limit = next(
+                row["row_count"]
+                for row in self.accepted.binding["stage09"]["reference_pack"][
+                    "relations"
+                ]
+                if row["name"] == "reference_object"
+            )
+        else:
+            row_limit = self.db.execute(
+                "select count(*) from stage10_objects"
+            ).fetchone()[0]
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        result = None
+        primary = None
+        try:
+            b.require(
+                lookup.identity(os.fstat(fd)) == generation
+                and lookup.identity(path.lstat()) == generation,
+                "B2_REFERENCE_GENERATION",
+            )
+            result = lookup.prepare(
+                self.db, path.parent / "object_lookup", row_limit=row_limit
+            )
+            b.require(
+                path.resolve(strict=True) == path
+                and lookup.identity(os.fstat(fd)) == generation
+                and lookup.identity(path.lstat()) == generation,
+                "B2_REFERENCE_GENERATION",
+            )
+            self.access.object_lookup = result
+        except BaseException as error:
+            primary = error
+            if result is not None:
+                try:
+                    result.close()
+                except BaseException:
+                    pass
+            raise
+        finally:
+            try:
+                os.close(fd)
+            except BaseException:
+                if primary is None:
+                    raise
 
     def close(self):
         failure = None

@@ -28,10 +28,18 @@ ACCEPTED = {
 }
 
 
-def connect(path: Path, *, read_only=False):
+def connect(path: Path, *, read_only=False, new_page_size=None):
+    if new_page_size is not None:
+        b.require(
+            type(new_page_size) is int
+            and new_page_size == 8192
+            and not read_only
+            and not path.exists(),
+            "B2_CATALOG_NEW_LAYOUT",
+        )
     limits.sqlite_before(path)
     io.private_directory(path.parent)
-    if not path.exists():
+    if new_page_size is not None or not path.exists():
         b.require(not read_only, "B2_CATALOG_MISSING")
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         os.close(fd)
@@ -43,9 +51,32 @@ def connect(path: Path, *, read_only=False):
         check_same_thread=False,
     )
     try:
+        if new_page_size is not None:
+            # A new empty 12A database only. Carry forward the previous SQLite
+            # byte ceiling before the allocation-specific cap is calculated.
+            old_page = db.execute("pragma page_size").fetchone()[0]
+            old_pages = db.execute("pragma max_page_count").fetchone()[0]
+            db.execute("pragma page_size=" + str(new_page_size))
+            b.require(
+                db.execute("pragma page_size").fetchone() == (new_page_size,)
+                and db.execute("pragma page_count").fetchone() == (0,),
+                "B2_CATALOG_NEW_LAYOUT",
+            )
+            ceiling = old_page * old_pages // new_page_size
+            b.require(
+                db.execute("pragma max_page_count=" + str(ceiling)).fetchone()[0]
+                <= ceiling,
+                "B2_CATALOG_NEW_LAYOUT",
+            )
         limits.sqlite_cap(db)
     except BaseException:
-        db.close()
+        if new_page_size is None:
+            db.close()
+        else:
+            try:
+                db.close()
+            except BaseException:
+                pass
         raise
     db.execute("pragma cache_size=-2048")
     db.execute("pragma temp_store=FILE")
@@ -79,6 +110,7 @@ class Catalog:
         *,
         expected_file_sha256: str | None = None,
         read_only=False,
+        new_page_size=None,
     ):
         b.validate(binding, "stage12_stage11_input_binding_b2_v1")
         if path.exists():
@@ -88,7 +120,11 @@ class Catalog:
                 "B2_CATALOG_HASH",
             )
         self.path, self.binding, self.file_sha256 = path, binding, expected_file_sha256
-        self.db = connect(path, read_only=read_only)
+        self.db = connect(
+            path,
+            read_only=read_only,
+            **({"new_page_size": new_page_size} if new_page_size is not None else {}),
+        )
 
     def close(self):
         self.db.close()
@@ -107,6 +143,7 @@ class Catalog:
         authority,
         sources: Callable | None = None,
         profiling=None,
+        new_page_size=None,
     ):
         """Factories reopen hash-validated accepted relations, never a row sample.
 
@@ -132,7 +169,11 @@ class Catalog:
                 "B2_ACCEPTED_POPULATION_REQUIRED",
             )
         b.require(not path.exists(), "B2_CATALOG_EXISTS")
-        self = cls(path, binding)
+        self = cls(
+            path,
+            binding,
+            **({"new_page_size": new_page_size} if new_page_size is not None else {}),
+        )
         if profiling is not None:
             self.db = profiling.sqlite(self.db)
         db = self.db
@@ -780,6 +821,7 @@ def build_accepted(
     scratch,
     memory_bytes,
     profiling=None,
+    new_page_size=None,
 ):
     """Accepted Stage11 and Stage10 readers plus the reviewed lineage projection.
 
@@ -832,6 +874,7 @@ def build_accepted(
                 db, "select * from d order by query_context_id,family"
             ),
             authority=authority,
+            **({"new_page_size": new_page_size} if new_page_size is not None else {}),
             **({"profiling": profiling} if profiling is not None else {}),
         )
         result.validate_relations(
