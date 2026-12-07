@@ -26,6 +26,10 @@ ACCEPTED = {
     "map_sha256": "ea23792566398856cba1372c914cec5c70e00412c80dac7f5fec259d663dfcc3",
     "dataset_sha256": "e110ff3eb2ad01ac6bf298c48f6c489b3b79bc067f28b41deab8d1bc1e46f337",
 }
+SOURCE_WITHOUT_CONTEXT_SQL = (
+    "select count(*) from source_lineage s where s.source is null or s.source not in "
+    "(select c.source from context c where c.source is not null)"
+)
 
 
 def connect(path: Path, *, read_only=False, new_page_size=None):
@@ -564,9 +568,9 @@ class Catalog:
             zero_query_contexts=db.execute(
                 "select count(*) from context c where not exists(select 1 from hypothesis h where h.u=c.u)"
             ).fetchone()[0],
-            sources_without_context=db.execute(
-                "select count(*) from source_lineage s where not exists(select 1 from context c where c.source=s.source)"
-            ).fetchone()[0],
+            sources_without_context=db.execute(SOURCE_WITHOUT_CONTEXT_SQL).fetchone()[
+                0
+            ],
             eligible_family_links=db.execute(
                 "select count(*) from family where h is not null"
             ).fetchone()[0],
