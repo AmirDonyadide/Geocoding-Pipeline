@@ -95,6 +95,7 @@ def validate_profile_config(value):
             "profile_record_path",
         }
         | ({"disk_attribution"} if "disk_attribution" in value else set())
+        | ({"work_attribution"} if "work_attribution" in value else set())
         and value["schema_version"] == VERSION
         and value["operation"] == OPERATION
         and type(value["limits"]) is dict
@@ -127,6 +128,16 @@ def validate_profile_config(value):
         from . import s12a_disk_attribution
 
         s12a_disk_attribution.validate(value["disk_attribution"], parent)
+    if "work_attribution" in value:
+        from .s12a_work_attribution import VERSION as work_version
+
+        b.require(
+            value["work_attribution"] == work_version
+            and "disk_attribution" in value
+            and config.get("reference_lookup") == local.REFERENCE_LOOKUP
+            and config.get("catalog_layout") == local.CATALOG_LAYOUT,
+            "S12A_PROFILE_CONFIGURATION",
+        )
     return value
 
 
@@ -148,6 +159,7 @@ class Recorder:
         clock=time.monotonic,
         terminate=lambda: os.kill(os.getpid(), signal.SIGTERM),
         disk_attribution=None,
+        work_attribution=None,
     ):
         self.path, self.started, self.limits = Path(path), started, dict(limits)
         self.clock, self.terminate = clock, terminate
@@ -184,6 +196,15 @@ class Recorder:
         self.source_failure = None
         self.sqlite_connections = []
         self.sqlite_connections_closed = 0
+        self.work = None
+        if work_attribution is not None:
+            from .s12a_work_attribution import VERSION as work_version, Work
+
+            b.require(
+                work_attribution == work_version and disk_attribution is not None,
+                "S12A_PROFILE_CONFIGURATION",
+            )
+            self.work = Work(self)
         self.disk = None
         if disk_attribution is not None:
             from .s12a_disk_attribution import Attribution
@@ -428,6 +449,12 @@ class Recorder:
                     if failure is None:
                         failure = error
         finally:
+            if self.work is not None:
+                try:
+                    self.work.restore()
+                except BaseException as error:
+                    if failure is None:
+                        failure = error
             self.sqlite_connections.clear()
             self.done.set()
             if self.thread is not None:
@@ -475,6 +502,8 @@ class Recorder:
         return rows
 
     def bind_projection(self, projection):
+        if self.work is not None:
+            self.work.bind_projection(projection)
         original = projection.rows
         for name, category in (("country", "COUNTRY"), ("capability", "CAPABILITY")):
             setattr(
@@ -519,9 +548,17 @@ class Recorder:
                 primary = sys.exc_info()[1]
                 try:
                     stream.close()
-                except BaseException:
+                except BaseException as error:
                     if primary is None:
+                        primary = error
                         raise
+                finally:
+                    if self.work is not None:
+                        try:
+                            self.work.restore()
+                        except BaseException:
+                            if primary is None:
+                                raise
 
         projection.rows = rows
 
@@ -531,6 +568,14 @@ class Recorder:
         if self.disk is not None:
             self.disk.bind_sqlite(db)
         return Database(db, self, sqlite=True)
+
+    def channel_body(self, value):
+        with self.work.span("CHANNEL_CANONICAL"):
+            return b.canonical(value)
+
+    def work_event(self, field, amount=1):
+        if self.work is not None:
+            self.work.event(field, amount)
 
 
 class Database:
@@ -570,6 +615,7 @@ class Database:
         category = self.category(sql)
         with self.recorder.span(category):
             self.recorder.metrics[category]["execute_calls"] += 1
+            self.recorder.work_event("execute_calls")
             disk = self.recorder.disk if self.is_sqlite else None
             token = disk.before_execute(sql, args) if disk is not None else None
             success = False
@@ -614,6 +660,7 @@ class Cursor(Database):
         sentinel = object()
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
+            self.recorder.work_event("fetch_calls")
             value = next(self.value, sentinel)
         if value is sentinel:
             raise StopIteration
@@ -622,11 +669,13 @@ class Cursor(Database):
     def fetchone(self):
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
+            self.recorder.work_event("fetch_calls")
             return self.value.fetchone()
 
     def fetchall(self):
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
+            self.recorder.work_event("fetch_calls")
             return self.value.fetchall()
 
     def to_arrow_reader(self, *args, **kwargs):
@@ -639,6 +688,8 @@ class Cursor(Database):
                     metric = self.recorder.metrics[self.fixed_category]
                     metric["arrow_batches"] += 1
                     metric["arrow_rows"] += batch.num_rows
+                self.recorder.work_event("arrow_batches")
+                self.recorder.work_event("arrow_rows", batch.num_rows)
                 yield batch
 
         return batches()
@@ -682,6 +733,7 @@ def main(argv=None):
             control["profile_record_path"],
             started=started,
             disk_attribution=control.get("disk_attribution"),
+            work_attribution=control.get("work_attribution"),
         )
         recorder.start()
         local.run(

@@ -257,6 +257,11 @@ class Catalog:
         )
         if profiling is not None:
             profiling.boundary("SEMANTIC_INSERT_END")
+        channel_body = (
+            profiling.channel_body
+            if profiling is not None and getattr(profiling, "work", None) is not None
+            else b.canonical
+        )
         for row in contexts():
             # This projection is controlled evidence, not a fifth scientific relation.
             required = {
@@ -316,7 +321,7 @@ class Catalog:
             )
             for ordinal, channel in enumerate(channels):
                 b.require(
-                    len(b.canonical(channel)) <= b.MAX_METADATA, "B2_CHANNEL_SIZE"
+                    len(channel_body(channel)) <= b.MAX_METADATA, "B2_CHANNEL_SIZE"
                 )
                 if channel.get("dependence_class") == "PROVEN_DISJOINT":
                     authority.require(
@@ -329,7 +334,7 @@ class Catalog:
                     (
                         bytes.fromhex(row["query_context_id"]),
                         ordinal,
-                        b.canonical(channel),
+                        channel_body(channel),
                     ),
                 )
         for row in hypotheses():

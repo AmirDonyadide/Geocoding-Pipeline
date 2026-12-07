@@ -236,6 +236,11 @@ class Attribution:
                 exclusive_publications=1,
                 profile_stop_reason=self.owner.reason,
             )
+            if self.owner.work is not None:
+                from .s12a_work_attribution import SUMMARY_VERSION
+
+                value["schema_version"] = SUMMARY_VERSION
+                value["work_attribution"] = self.owner.work.snapshot()
             raw = b.canonical(value)
             b.require(len(raw) <= MAX_BYTES, "S12A_PROFILE_DISK_SIZE")
         io.private_directory(self.path.parent)
