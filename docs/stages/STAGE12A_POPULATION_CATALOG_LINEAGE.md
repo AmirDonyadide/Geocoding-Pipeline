@@ -1,5 +1,62 @@
 # Scientific Stage 12A — population, catalog and lineage
 
+## Current execution checkpoint — 2026-12-07
+
+Scientific 12A remains incomplete. Job **1825006** ended **FAILED 1:0** at
+2026-12-07 18:19:35 UTC after its original 43,200-second application interval.
+The batch step also failed 1:0 and extern completed 0:0. Executed source is
+`460c04defc0157f37b6447bc707356c743a60a37`, tree
+`293d5cf4fa8303b9e2a02382f8d02395432a91e6`.
+
+The verified application original records `Stage12Error`,
+`S12A_RUNTIME_LIMIT`, at `CATALOG_BUILD`. All three completed accepted-input
+passes and 25 progress records are retained. The last boundary is
+`LINEAGE_CONTEXT_PROJECTION_END` at **34,035,616 ms**. Subsequent hypothesis,
+family and mapping insertion, membership construction, and internal catalog
+validation and sealing share the enclosing build stage. The retained boundary
+does not identify which subsequent operation consumed the remaining interval. No actual
+catalog acceptance or successful reopening is established.
+
+The selected source uses the reviewed fresh 8-KiB catalog, bounded frozen
+object lookup, typed member/decoder/body path and within-run public-object
+logical-fingerprint reuse. Every selected consumer retains fresh original
+byte, schema and binding checks. The successful-result proof requiring five
+consumers, one full public-object logical computation and four reuses is
+unestablished. Accepted Stage 11 population counts remain input expectations.
+
+Local observer query 15 and later query 22 each reached `QUERY_DEADLINE`.
+Their failures and unknown remote endpoint termination remain retained.
+The same job was observed through query 26, carrying supervisor queries 16–17
+and preserving the original observation deadline and spacing. Query 26
+establishes the terminal outcome. The subsequent bounded same-domain reader
+verified stdout, empty stderr and progress originals with full hashes and EOF.
+Result, binding, provenance and seal were individually
+`NOT_PRESENT_OR_UNREADABLE`. Reader cleanup is observed complete.
+
+| Evidence | SHA-256 |
+|---|---|
+| Genuine job binding | `d4d7009ca9c15dc84fb607a1faf7f537e863aeb3a4f9a226c264424e977f1ba3` |
+| Recovered terminal result | `ee071b064f3099cb742e77d9174d3722de3097d73a657069987740bf6a0df5c6` |
+| Terminal query 26 | `f5f315207669d5725b8bb2c9d7ca2ed5da3e0e374870e44dc37a6fe87eeebf85` |
+| Safe application result | `fcdf91b890455ac768d9c7bed299cee765fe37584b7f71236c5ef8c963b3d92e` |
+| Original-read verification | `91f4741bd6aeb46a229674b9d7b24ecdd4b4d2b04489c7616ee4336abc8a2957` |
+| Progress original | `84c7238dd9343918aa37cd3519473b6b768343a274ece1b775feeab1005249cf` |
+| Stdout original | `a385f03f91466a860f9099b58f57631f6e19eafff61f21596901c47855aec8a4` |
+| Independent failure-result review | `863bd76409ed1d453f93d251092a6aa41e9e1a0f0f48b79d304b53d2b0a9e1ca` |
+
+Independent outcome review records
+`DEVELOPMENT_FAILED_RUNTIME_LIMIT_NO_SCIENTIFIC_ACCEPTANCE`.
+
+Portable records are under
+`outputs/stage12a-population-catalog-lineage-20261114T151032Z/compiled-projection-full-execution-20261207T061215Z`
+in the controlled local task evidence directory. Scientific data and failed
+workspaces remain on Goethe. The next unresolved boundary is the actual
+post-projection operation and its cost. This continuation ends at the failed
+result and independent review. METHOD_FROZEN and
+DEVELOPMENT_RESULT_VALIDATED remain unclaimed. Work stops before 12B.
+
+## Preserved maintenance checkpoint — 2026-11-23
+
 **BLOCKED CHECKPOINT — SCIENTIFIC 12A INCOMPLETE.** Job **1823128** is queued
 for Goethe compute reserved for maintenance. This is a status checkpoint;
 METHOD_FROZEN and DEVELOPMENT_RESULT_VALIDATED are not claimed. The current
