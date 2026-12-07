@@ -179,8 +179,17 @@ def _consume_stage06(
 
 
 def _consume_stage09(
-    root: Path, expected: str
+    root: Path, expected: str, *, _public_object_validation=None
 ) -> tuple[dict[str, Any], dict[str, tuple[Path, ...]]]:
+    if _public_object_validation is not None:
+        from .s12a_public_object_validation import PublicObjectValidation
+
+        c.require(
+            type(_public_object_validation) is PublicObjectValidation
+            and _public_object_validation._active
+            and expected == PUBLIC_MANIFEST,
+            "STAGE10_12A_PUBLIC_REUSE_SCOPE",
+        )
     manifest = publication9.validate_terminal(root, expected, True)
     for item in publication9.inventory(manifest):
         path = pack.confined(root, item["path"])
@@ -209,11 +218,21 @@ def _consume_stage09(
                     "STAGE10_UPSTREAM_SCHEMA_MISMATCH",
                 )
             group.append(path)
-        c.require(
-            s9.relation_fingerprint(
+
+        def logical():
+            return s9.relation_fingerprint(
                 name, record["row_count"], upstream_io.parquet_rows(group, batch_rows=1)
             ).hex()
-            == record["logical_sha256"],
+
+        observed = (
+            _public_object_validation.fingerprint(
+                root, expected, manifest, record, group, logical
+            )
+            if _public_object_validation is not None and name == "reference_object"
+            else logical()
+        )
+        c.require(
+            observed == record["logical_sha256"],
             "STAGE10_UPSTREAM_LOGICAL_MISMATCH",
         )
         paths[name] = tuple(group)
@@ -258,10 +277,22 @@ class AcceptedInputs:
 
 
 def consume_inputs(
-    stage08_root: Path, stage09_root: Path, stage06_root: Path
+    stage08_root: Path,
+    stage09_root: Path,
+    stage06_root: Path,
+    *,
+    _public_object_validation=None,
 ) -> AcceptedInputs:
     require_goethe_nhr_slurm("stage10-query-input")
     c.require_runtime()
+    if _public_object_validation is not None:
+        from .s12a_public_object_validation import PublicObjectValidation
+
+        c.require(
+            type(_public_object_validation) is PublicObjectValidation
+            and _public_object_validation._active,
+            "STAGE10_12A_PUBLIC_REUSE_SCOPE",
+        )
     stage08_root, stage09_root, stage06_root = (
         controlled_path(path) for path in (stage08_root, stage09_root, stage06_root)
     )
@@ -286,7 +317,15 @@ def consume_inputs(
         "STAGE10_STAGE09_ACCEPTED_BINDING_MISMATCH",
     )
     public_root = controlled_path(Path(stage09["reference_pack"]["path"]))
-    public, public_paths = _consume_stage09(public_root, PUBLIC_MANIFEST)
+    public, public_paths = _consume_stage09(
+        public_root,
+        PUBLIC_MANIFEST,
+        **(
+            {"_public_object_validation": _public_object_validation}
+            if _public_object_validation is not None
+            else {}
+        ),
+    )
     c.require(
         public["kind"] == publication9.PUBLIC
         and public["lock_sha256"] == s9.LOCK_SHA256

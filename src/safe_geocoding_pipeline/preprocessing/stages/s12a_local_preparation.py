@@ -37,6 +37,8 @@ VALIDATED_PAYLOAD_BYTES = 1500838085
 OPERATING_POLICY = "stage12a_operating_43200_v1"
 CATALOG_LAYOUT = "stage12a_sqlite_8192_v1"
 REFERENCE_LOOKUP = "stage12a_frozen_object_lookup_v1"
+PUBLIC_OBJECT_VALIDATION = "stage12a_public_object_logical_reuse_v1"
+HOT_PATH = "stage12a_decode_member_body_v1"
 PROGRESS_VERSION = "stage12a_fixed_boundary_progress_v1"
 MAX_PROGRESS_BYTES = 32 * 512
 OPERATING_DECISION_SHA256 = (
@@ -170,6 +172,12 @@ def validate_config(value):
         | ({"operating_policy"} if "operating_policy" in value else set())
         | ({"catalog_layout"} if "catalog_layout" in value else set())
         | ({"reference_lookup"} if "reference_lookup" in value else set())
+        | ({"hot_path"} if "hot_path" in value else set())
+        | (
+            {"public_object_validation"}
+            if "public_object_validation" in value
+            else set()
+        )
         and value["schema_version"] == VERSION
         and value["operation"] == OPERATION
         and value["population_scope"] == b.DEVELOPMENT
@@ -178,6 +186,20 @@ def validate_config(value):
         "S12A_LOCAL_SCOPE",
     )
     policy = selected_operating_policy(value)
+    b.require(
+        "hot_path" not in value
+        or (
+            value["hot_path"] == HOT_PATH
+            and value.get("catalog_layout") == CATALOG_LAYOUT
+            and value.get("reference_lookup") == REFERENCE_LOOKUP
+        ),
+        "S12A_LOCAL_IMPLEMENTATION",
+    )
+    b.require(
+        "public_object_validation" not in value
+        or value["public_object_validation"] == PUBLIC_OBJECT_VALIDATION,
+        "S12A_LOCAL_IMPLEMENTATION",
+    )
     b.require(
         ("catalog_layout" not in value or value["catalog_layout"] == CATALOG_LAYOUT)
         and (
@@ -803,7 +825,7 @@ def run(config, *, repository, profiling=None):
 
     guard = OfflineGuard()
     old_umask = os.umask(0o077)
-    projection = built = progress = None
+    projection = built = progress = public_validation = None
     started = entry_started if policy is not None else time.monotonic()
     out, scratch = Path(config["output_path"]), Path(config["scratch_path"])
     bounds = config["resources"]
@@ -928,6 +950,10 @@ def run(config, *, repository, profiling=None):
         roots = {k: Path(v) for k, v in config["accepted_roots"].items()}
         with io.cooperative_io(check):
             _STAGE = "LINEAGE_INPUT_VALIDATE"
+            if "public_object_validation" in config:
+                from .s12a_public_object_validation import PublicObjectValidation
+
+                public_validation = PublicObjectValidation(config["source_git_sha"])
             projection = lineage.LineageProjection.open(
                 stage08_root=roots["stage08"],
                 stage09_root=roots["stage09"],
@@ -938,6 +964,11 @@ def run(config, *, repository, profiling=None):
                 interpretation=INTERPRETATION,
                 interpretation_sha256=b.digest(INTERPRETATION),
                 **(
+                    {"public_object_validation": public_validation}
+                    if public_validation is not None
+                    else {}
+                ),
+                **(
                     {"progress": project_progress}
                     if project_progress is not None
                     else {}
@@ -947,7 +978,10 @@ def run(config, *, repository, profiling=None):
                 scratch / "lineage", bounds["duckdb_memory_bytes"]
             )
             if "reference_lookup" in config:
-                projection.index_reference_objects(scratch / "lineage")
+                projection.index_reference_objects(
+                    scratch / "lineage",
+                    **({"hot_path": True} if "hot_path" in config else {}),
+                )
             authority.bind_projection(projection)
             if profiling is not None:
                 profiling.bind_projection(projection)
@@ -966,6 +1000,7 @@ def run(config, *, repository, profiling=None):
                 scratch=scratch / "stage10",
                 memory_bytes=bounds["duckdb_memory_bytes"],
                 **({"new_page_size": 8192} if "catalog_layout" in config else {}),
+                **({"reuse_channel_body": True} if "hot_path" in config else {}),
                 **({"profiling": profiling} if profiling is not None else {}),
             )
             if progress is not None:
@@ -996,6 +1031,11 @@ def run(config, *, repository, profiling=None):
             projection.validate()
             projection.close()
             projection = None
+            public_validation_report = (
+                public_validation.report(provenance)
+                if public_validation is not None
+                else None
+            )
             # Finish the private artifact, then atomically expose its new name.
             _STAGE = "ARTIFACT_SEAL"
             io.write(pending / "binding.json", b.canonical(config["input_binding"]))
@@ -1061,13 +1101,20 @@ def run(config, *, repository, profiling=None):
                     "decision_record_sha256": OPERATING_DECISION_SHA256,
                 }
                 result["progress"] = progress.snapshot()
+            if public_validation is not None:
+                result["public_object_validation"] = public_validation_report
             io.write(out / "result.json", b.canonical(result))
             return result
     except sqlite3.OperationalError as error:
         restore_sqlite_guard(error, first_guard_failure)
     finally:
         first_guard_failure.clear()
-        finish((built, projection, progress), guard, old_umask, sys.exc_info()[1])
+        finish(
+            (built, projection, progress, public_validation),
+            guard,
+            old_umask,
+            sys.exc_info()[1],
+        )
 
 
 def finish(values, guard, old_umask, primary):
@@ -1115,7 +1162,13 @@ def safe_failure(error, stage):
         "S12A_CONFIGURATION_BINDING",
         "S12A_LOCAL_IMPLEMENTATION",
         "S12A_CATALOG_LAYOUT",
+        "S12A_PUBLIC_OBJECT_STATE",
+        "S12A_PUBLIC_OBJECT_BINDING",
+        "S12A_PUBLIC_OBJECT_IDENTITY",
         "B2_CATALOG_NEW_LAYOUT",
+        "B2_CATALOG_BODY_POLICY",
+        "B2_MEMBER_BATCH_BOUND",
+        "STAGE10_12A_PUBLIC_REUSE_SCOPE",
         "S12A_ARTIFACT_MEMBERSHIP",
         "S12A_ARTIFACT_BINDING",
         "S12A_ARTIFACT_SEAL",

@@ -8,6 +8,7 @@ arbitrary source region to admin1. Unknown interpretation stays unevaluable.
 import os
 from pathlib import Path
 import stat
+import sys
 
 from . import s12_b2_contract as b
 from . import s12_b2_allocation_limits as limits
@@ -51,6 +52,7 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
         self.point = None
         self.prepared_points = set()
         self.object_lookup = None
+        self.hot_path = False
 
     def close(self):
         point, self.point = self.point, None
@@ -125,6 +127,47 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
                 raise
         return material[0], material[1]
 
+    def members(self, identifier):
+        if not self.hot_path or self.prepared is not None:
+            yield from super().members(identifier)
+            return
+        cached = self.member_cache.get(identifier)
+        if cached is not None:
+            yield from cached
+            return
+        from . import s12a_hot_path as hot
+
+        count = hot.batch_size(self.db, identifier)
+        if count is None:
+            yield from super().members(identifier)
+            return
+        saved, size = [], 0
+        stream = hot.typed_members(self.db, identifier, count)
+        try:
+            for row in stream:
+                if saved is not None:
+                    size += 1024 + len(
+                        contexts.encoded(
+                            contexts.c.ordered_values(
+                                row, contexts.reference_schema("reference_match_member")
+                            )
+                        )
+                    )
+                    if 1024 + 8 * size > self.member_cache.limit:
+                        saved = None
+                    else:
+                        saved.append(row)
+                yield row
+            if saved is not None:
+                self.member_cache.put(identifier, tuple(saved), size)
+        finally:
+            primary = sys.exc_info()[1]
+            try:
+                stream.close()
+            except BaseException:
+                if primary is None:
+                    raise
+
 
 class LineageProjection:
     @classmethod
@@ -148,36 +191,73 @@ class LineageProjection:
         interpretation,
         interpretation_sha256,
         progress=None,
+        public_object_validation=None,
     ):
         authority.require(
             "protected_lineage_input", interpretation_sha256, interpretation
         )
+        if public_object_validation is not None:
+            from .s12a_public_object_validation import PublicObjectValidation
+
+            b.require(
+                type(public_object_validation) is PublicObjectValidation
+                and not public_object_validation._synthetic
+                and public_object_validation._reader is inputs.consume_inputs
+                and not public_object_validation._active
+                and not public_object_validation._closed
+                and not public_object_validation._poisoned,
+                "S12A_PUBLIC_OBJECT_STATE",
+            )
 
         # Existing consume_inputs enforces Goethe/DEVELOPMENT and all accepted identities.
         pass_number = 0
 
         def reload():
             nonlocal pass_number
-            if progress is not None:
-                pass_number += 1
-                progress(f"ACCEPTED_INPUT_PASS_{pass_number}_BEGIN")
-            result = inputs.consume_inputs(stage08_root, stage09_root, stage06_root)
-            if progress is not None:
-                progress(f"ACCEPTED_INPUT_PASS_{pass_number}_END")
-            return result
+            try:
+                if progress is not None:
+                    pass_number += 1
+                    progress(f"ACCEPTED_INPUT_PASS_{pass_number}_BEGIN")
+                consumer = (
+                    inputs.consume_inputs
+                    if public_object_validation is None
+                    else public_object_validation.consume
+                )
+                result = consumer(stage08_root, stage09_root, stage06_root)
+                if progress is not None:
+                    progress(f"ACCEPTED_INPUT_PASS_{pass_number}_END")
+                return result
+            except BaseException:
+                if public_object_validation is not None:
+                    try:
+                        public_object_validation.invalidate()
+                    except BaseException:
+                        pass
+                raise
 
-        accepted = reload()
-        return cls(
-            accepted,
-            _construction=_PRODUCTION_CONSTRUCTION,
-            scratch=scratch,
-            memory_bytes=memory_bytes,
-            reload_accepted=reload,
-            authority=authority,
-            interpretation=interpretation,
-            interpretation_sha256=interpretation_sha256,
-            progress=progress,
-        )
+        try:
+            accepted = reload()
+            result = cls(
+                accepted,
+                _construction=_PRODUCTION_CONSTRUCTION,
+                scratch=scratch,
+                memory_bytes=memory_bytes,
+                reload_accepted=reload,
+                authority=authority,
+                interpretation=interpretation,
+                interpretation_sha256=interpretation_sha256,
+                progress=progress,
+            )
+            if public_object_validation is not None:
+                result._public_object_validation = public_object_validation
+            return result
+        except BaseException:
+            if public_object_validation is not None:
+                try:
+                    public_object_validation.invalidate()
+                except BaseException:
+                    pass
+            raise
 
     def __init__(
         self,
@@ -391,15 +471,24 @@ class LineageProjection:
         )
 
     def validate(self):
-        if self.population_scope == b.DEVELOPMENT:
-            self.assert_accepted_chain()
-        current = self.reload()
-        b.require(
-            current.binding == self.accepted.binding
-            and current.identifier == self.accepted.identifier,
-            "B2_LINEAGE_CHANGED",
-        )
-        self.validate_source_relations()
+        try:
+            if self.population_scope == b.DEVELOPMENT:
+                self.assert_accepted_chain()
+            current = self.reload()
+            b.require(
+                current.binding == self.accepted.binding
+                and current.identifier == self.accepted.identifier,
+                "B2_LINEAGE_CHANGED",
+            )
+            self.validate_source_relations()
+        except BaseException:
+            memo = getattr(self, "_public_object_validation", None)
+            if memo is not None:
+                try:
+                    memo.invalidate()
+                except BaseException:
+                    pass
+            raise
 
     def country(self, code):
         # Exact accepted ISO country object fields, not a hand-maintained mapping.
@@ -902,10 +991,11 @@ class LineageProjection:
         finally:
             os.close(fd)
 
-    def index_reference_objects(self, workspace):
+    def index_reference_objects(self, workspace, *, hot_path=False):
         """Explicit fresh 12A selection; no shared Stage10 closure/revision owner."""
         from . import s12a_reference_lookup as lookup
 
+        b.require(type(hot_path) is bool, "B2_REFERENCE_LOOKUP_SCOPE")
         b.require(
             isinstance(self.access, _PointReferenceAccess)
             and self.access.object_lookup is None
@@ -948,7 +1038,10 @@ class LineageProjection:
                 "B2_REFERENCE_GENERATION",
             )
             result = lookup.prepare(
-                self.db, path.parent / "object_lookup", row_limit=row_limit
+                self.db,
+                path.parent / "object_lookup",
+                row_limit=row_limit,
+                hot_path=hot_path,
             )
             b.require(
                 path.resolve(strict=True) == path
@@ -957,6 +1050,7 @@ class LineageProjection:
                 "B2_REFERENCE_GENERATION",
             )
             self.access.object_lookup = result
+            self.access.hot_path = hot_path
         except BaseException as error:
             primary = error
             if result is not None:
@@ -981,8 +1075,15 @@ class LineageProjection:
                 failure = error
         try:
             self.db.close()
-        except BaseException:
+        except BaseException as error:
             if failure is None:
-                raise
+                failure = error
+        memo = getattr(self, "_public_object_validation", None)
+        if memo is not None:
+            try:
+                memo.close()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
         if failure is not None:
             raise failure

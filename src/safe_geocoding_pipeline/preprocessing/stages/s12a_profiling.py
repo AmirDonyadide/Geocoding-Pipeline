@@ -129,6 +129,8 @@ def validate_profile_config(value):
 
         s12a_disk_attribution.validate(value["disk_attribution"], parent)
     if "work_attribution" in value:
+        # V1 describes the original two body encodings, not the new hot path.
+        b.require("hot_path" not in config, "S12A_PROFILE_CONFIGURATION")
         from .s12a_work_attribution import VERSION as work_version
 
         b.require(
@@ -677,6 +679,12 @@ class Cursor(Database):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
             self.recorder.work_event("fetch_calls")
             return self.value.fetchall()
+
+    def fetchmany(self, *args, **kwargs):
+        with self.recorder.span(self.fixed_category):
+            self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
+            self.recorder.work_event("fetch_calls")
+            return self.value.fetchmany(*args, **kwargs)
 
     def to_arrow_reader(self, *args, **kwargs):
         with self.recorder.span(self.fixed_category):

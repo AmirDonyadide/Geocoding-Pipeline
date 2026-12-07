@@ -144,6 +144,7 @@ class Catalog:
         sources: Callable | None = None,
         profiling=None,
         new_page_size=None,
+        reuse_channel_body=False,
     ):
         """Factories reopen hash-validated accepted relations, never a row sample.
 
@@ -151,6 +152,7 @@ class Catalog:
         chain, including contexts with no semantic request. Its origin binding
         is separately required by authority, not inferred from its text.
         """
+        b.require(type(reuse_channel_body) is bool, "B2_CATALOG_BODY_POLICY")
         b.validate(binding, "stage12_stage11_input_binding_b2_v1")
         authority.require("protected_input", b.digest(binding), binding)
         if binding["population_scope"] == b.DEVELOPMENT:
@@ -320,23 +322,35 @@ class Catalog:
                 ),
             )
             for ordinal, channel in enumerate(channels):
-                b.require(
-                    len(channel_body(channel)) <= b.MAX_METADATA, "B2_CHANNEL_SIZE"
-                )
+                if reuse_channel_body:
+                    raw_body = channel_body(channel)
+                    b.require(len(raw_body) <= b.MAX_METADATA, "B2_CHANNEL_SIZE")
+                else:
+                    b.require(
+                        len(channel_body(channel)) <= b.MAX_METADATA, "B2_CHANNEL_SIZE"
+                    )
                 if channel.get("dependence_class") == "PROVEN_DISJOINT":
                     authority.require(
                         "positive_importer_lineage",
                         channel["origin_record_sha256"],
                         channel,
                     )
+                    if reuse_channel_body:
+                        raw_body = (
+                            None  # Preserve the callback's original second encoding.
+                        )
                 db.execute(
                     "insert into channel values(?,?,?)",
                     (
                         bytes.fromhex(row["query_context_id"]),
                         ordinal,
-                        channel_body(channel),
+                        raw_body
+                        if reuse_channel_body and raw_body is not None
+                        else channel_body(channel),
                     ),
                 )
+                if reuse_channel_body:
+                    del raw_body
         for row in hypotheses():
             q = s11.semantic_id(
                 s11.core_bytes(s11.project(row["intent"], row["selection_status"]))
@@ -827,6 +841,7 @@ def build_accepted(
     memory_bytes,
     profiling=None,
     new_page_size=None,
+    reuse_channel_body=False,
 ):
     """Accepted Stage11 and Stage10 readers plus the reviewed lineage projection.
 
@@ -835,6 +850,7 @@ def build_accepted(
     of representative context or a new geocoder/source of reference truth.
     Both full validations are mandatory and bracket the external joins.
     """
+    b.require(type(reuse_channel_body) is bool, "B2_CATALOG_BODY_POLICY")
     from . import s11_semantic_assets as upstream_assets
     from . import s11_semantic_input as upstream
     from . import s12_b2_publication as publication
@@ -879,6 +895,7 @@ def build_accepted(
                 db, "select * from d order by query_context_id,family"
             ),
             authority=authority,
+            **({"reuse_channel_body": True} if reuse_channel_body else {}),
             **({"new_page_size": new_page_size} if new_page_size is not None else {}),
             **({"profiling": profiling} if profiling is not None else {}),
         )

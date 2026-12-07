@@ -91,11 +91,16 @@ def bounded_material(row):
 
 
 class ObjectLookup(store.Lookup):
-    def __init__(self, root, expected, hashes):
+    def __init__(self, root, expected, hashes, *, hot_path=False):
         self.root, self.expected, self.hashes = root, expected, hashes
         self.closed = False
         try:
             super().__init__(root, 32, contexts.reference_schema("reference_object"))
+            self.decoder = None
+            if hot_path:
+                from .s12a_hot_path import decoder
+
+                self.decoder = decoder(self.schema)
             self.check()
         except BaseException:
             try:
@@ -103,6 +108,19 @@ class ObjectLookup(store.Lookup):
             except BaseException:
                 pass
             raise
+
+    def material(self, ordinal):
+        if self.decoder is None:
+            return super().material(ordinal)
+        self.key(ordinal)
+        start = ordinal * self.width + self.key_bytes
+        offset, size = struct.unpack(">QQ", self.index[start : start + 16])
+        contexts.c.require(
+            offset + size <= self.data_size, "STAGE10_REFERENCE_CACHE_INDEX"
+        )
+        payload = os.pread(self.data.fileno(), size, offset)
+        contexts.c.require(len(payload) == size, "STAGE10_REFERENCE_CACHE_TRUNCATED")
+        return self.decoder(payload), payload
 
     def check(self):
         b.require(not self.closed, "B2_REFERENCE_GENERATION")
@@ -163,7 +181,7 @@ class ObjectLookup(store.Lookup):
             raise failure
 
 
-def prepare(db, root, *, row_limit):
+def prepare(db, root, *, row_limit, hot_path=False):
     """One bounded ordered stream; two exclusive files, no reuse or acceptance cache."""
     b.uint(row_limit, True)
     root = Path(root)
@@ -255,7 +273,10 @@ def prepare(db, root, *, row_limit):
         if primary is None and cleanup is not None:
             raise cleanup
     result = ObjectLookup(
-        root, expected, {name: value.hexdigest() for name, value in hashes.items()}
+        root,
+        expected,
+        {name: value.hexdigest() for name, value in hashes.items()},
+        hot_path=hot_path,
     )
     result.inventory = dict(
         selected_rows=selected,
