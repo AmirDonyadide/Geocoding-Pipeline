@@ -29,6 +29,88 @@ EXPECTED, CATALOG_PATH, CONFIG_PATH = (
 )
 ROOT, MAX_JOURNAL, MAX_RESULT = prior.ROOT, prior.MAX_JOURNAL, prior.MAX_RESULT
 VALIDATION_VM_PER_PAGE = 2048
+TEMP_POLICY = "stage12a_expected_sets_temp_quote_v1"
+SELECTED_CATALOG_SHA = (
+    "e582693e78bca02df5091d1bbf7ec3e8abcf6db7c2c4247ad099ae17567bca11"
+)
+MAX_NAMED_TEMP = 16 * 2**30
+MAX_DIAGNOSTIC_STORAGE = 64 * 2**30
+TEMP_SAMPLE_INTERVAL = 65536
+TEMP_INPUT_FIELDS = (
+    "edges",
+    "families",
+    "metadata_edges",
+    "metadata_families",
+    "metadata_max",
+    "mode_max",
+    "country_max",
+    "family_name_max",
+    "contexts",
+    "queries",
+    "membership_rows",
+    "membership_bytes",
+    "tuple_rows",
+    "tuple_bytes",
+    "stratum_rows",
+    "stratum_bytes",
+)
+TEMP_QUOTE_FIELDS = (
+    "page_size",
+    "named_quote",
+    "except_quote",
+    "other_aux_quote",
+    "journal_quote",
+    "operating_quote",
+)
+TEMP_SAMPLE_FIELDS = (
+    "inserts",
+    "page_size",
+    "page_count",
+    "freelist_count",
+    "max_page_count",
+    "available_bytes",
+    "visible_bytes",
+)
+EXPECTED_TABLES = ("membership", "tuple", "stratum")
+TEMP_COMPARISONS = {
+    f"select count(*) from (select * from {left} except select * from {right})": (
+        1 << (i * 2 + direction),
+        f"{actual.upper()}_{suffix}",
+    )
+    for i, (actual, expected) in enumerate(
+        (
+            ("membership", "expected_membership"),
+            ("occurrence_tuple", "expected_tuple"),
+            ("stratum", "expected_stratum"),
+        )
+    )
+    for direction, (left, right, suffix) in enumerate(
+        (
+            (actual, expected, "ACTUAL_MINUS_EXPECTED"),
+            (expected, actual, "EXPECTED_MINUS_ACTUAL"),
+        )
+    )
+}
+TEMP_OPERATIONS = {
+    *(f"EXPECTED_{table.upper()}_INSERT" for table in EXPECTED_TABLES),
+    *(name for _, name in TEMP_COMPARISONS.values()),
+}
+TEMP_OPERATION_CODES = tuple(sorted(TEMP_OPERATIONS))
+TEMP_COMPARISON_COMPLETE = (1 << len(TEMP_COMPARISONS)) - 1
+TEMP_STORAGE_FIELDS = (
+    "policy",
+    "initial",
+    "inputs",
+    "quote",
+    "last",
+    "peak",
+    "first_error",
+    "sample_count",
+    "snapshot_failure",
+    "compared_mask",
+    "operation",
+)
+TEMP_SCOPE = "SAMPLED_POST_STATEMENT_PAGES_ENGINE_ROLLBACK_MAY_PRECEDE_ERROR"
 
 
 def validation_vm_limit():
@@ -101,8 +183,12 @@ def validate_config(value):
         "S12A_COST_CONFIG",
     )
     converted = {
-        k: v for k, v in value.items() if k != "prior_inspection_result_sha256"
+        k: v
+        for k, v in value.items()
+        if k not in ("prior_inspection_result_sha256", "validation_temp_policy")
     }
+    if "validation_temp_policy" in value:
+        b.require(value["validation_temp_policy"] == TEMP_POLICY, "S12A_COST_CONFIG")
     converted.update(schema_version=prior.VERSION, operation=prior.OPERATION)
     prior.validate_config(converted)
     return value
@@ -117,6 +203,7 @@ def failure(error):
         "S12A_COST_STATE",
         "COST_ONLY_VERIFIED_OWNER_VIEW",
         "LP1_DENIAL_NOT_ACTIVE",
+        "S12A_COST_TEMP_QUOTE",
     }:
         value["code"] = code
     return value
@@ -133,6 +220,204 @@ def _sha(value):
         and all(c in "0123456789abcdef" for c in value),
         "S12A_COST_OUTPUT",
     )
+
+
+def storage_quote(inputs, page):
+    """Prospective conservative planning quote, not physical containment.
+
+    All WITHOUT ROWID records (interior and leaf) are counted. 128 bytes per
+    record include fixed 32-byte keys/source/ordering and record/cell headers.
+    U uses the maximum possible reserved-byte field, not an assumed zero.
+    """
+    names = set(TEMP_INPUT_FIELDS)
+    b.require(type(inputs) is dict and set(inputs) == names, "S12A_COST_TEMP_QUOTE")
+    for n in inputs.values():
+        b.require(type(n) is int and 0 <= n < 2**64, "S12A_COST_TEMP_QUOTE")
+    b.require(
+        type(page) is int
+        and page in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536)
+        and inputs["edges"] <= 142677
+        and inputs["families"] <= 172112
+        and inputs["contexts"] <= 69747
+        and inputs["queries"] <= 105805
+        and all(
+            inputs[k] <= b.MAX_METADATA
+            for k in ("metadata_max", "mode_max", "country_max")
+        )
+        and inputs["membership_rows"] <= TABLE_LIMITS["membership"]
+        and inputs["tuple_rows"] <= TABLE_LIMITS["occurrence_tuple"]
+        and inputs["stratum_rows"] <= TABLE_LIMITS["stratum"],
+        "S12A_COST_TEMP_QUOTE",
+    )
+    b.require(inputs["family_name_max"] <= 2, "S12A_COST_TEMP_QUOTE")
+    u = max(480, page - 255)
+
+    def tree(n, payload):
+        # One B-tree page and one partial overflow page per record, then all
+        # payload pages; 64 pages reserve schema/lock-byte/rebalance overhead.
+        return page * (2 * n + (payload + 128 * n + u - 5) // (u - 4) + 64)
+
+    e, f, q = inputs["edges"], inputs["families"], inputs["queries"]
+    # Sixfold UTF-8 length safely covers JSON string escaping. Raw canonical
+    # context metadata bounds each extracted value independently.
+    framing = 6 * (inputs["mode_max"] + inputs["country_max"]) + 128
+    membership = 5 * inputs["metadata_edges"] + (5 * e + f) * framing
+    tuples = inputs["metadata_families"] + 64 * f
+    strata = tuples + f + q * framing
+    expected = (tree(5 * e + f, membership), tree(f, tuples), tree(q, strata))
+    actual = tuple(
+        tree(inputs[n + "_rows"], inputs[n + "_bytes"])
+        for n in ("membership", "tuple", "stratum")
+    )
+    named = sum(expected)
+    # Six EXCEPT statements execute sequentially. Other temporary operators
+    # are priced separately rather than hidden inside the largest EXCEPT.
+    except_bytes = max((*expected, *actual))
+    distinct_order = 2 * tree(e, inputs["metadata_edges"] + 32 * e)
+    family_distinct = tree(f, 64 * f)
+    group_in = tree(142677 + inputs["contexts"], 128 * (142677 + inputs["contexts"]))
+    quote_materialization = tree(inputs["contexts"], 64 * inputs["contexts"])
+    auxiliary = (
+        except_bytes
+        + distinct_order
+        + family_distinct
+        + group_in
+        + quote_materialization
+    )
+    # A full configured named-TEMP journal plus 8 bytes/page and headers.
+    journal = MAX_NAMED_TEMP + 8 * (MAX_NAMED_TEMP // page) + 2**20
+    operating = MAX_NAMED_TEMP + auxiliary + journal
+    return dict(
+        page_size=page,
+        named_quote=named,
+        except_quote=except_bytes,
+        other_aux_quote=auxiliary - except_bytes,
+        journal_quote=journal,
+        operating_quote=operating,
+    )
+
+
+def export_temporary_storage(value):
+    """Only the selected supplement uses fixed vectors to retain the16KiB cap."""
+    result = dict(value)
+    b.require(
+        result.pop("scope") == TEMP_SCOPE and set(result) <= set(TEMP_STORAGE_FIELDS),
+        "S12A_COST_OUTPUT",
+    )
+    for key, fields in (
+        ("inputs", TEMP_INPUT_FIELDS),
+        ("quote", TEMP_QUOTE_FIELDS),
+        *(
+            (name, TEMP_SAMPLE_FIELDS)
+            for name in ("initial", "last", "peak", "first_error")
+        ),
+    ):
+        if key in result:
+            result[key] = [result[key][field] for field in fields]
+    if "operation" in result:
+        result["operation"] = TEMP_OPERATION_CODES.index(result["operation"])
+    return [result.get(field) for field in TEMP_STORAGE_FIELDS]
+
+
+def decode_temporary_storage(value):
+    """Pure closed supplement decoder; sampled peaks are lower bounds only."""
+    b.require(
+        type(value) is list and len(value) == len(TEMP_STORAGE_FIELDS),
+        "S12A_COST_OUTPUT",
+    )
+    value = {
+        key: item
+        for key, item in zip(TEMP_STORAGE_FIELDS, value, strict=True)
+        if item is not None
+    }
+    value["scope"] = TEMP_SCOPE
+    b.require(
+        type(value) is dict
+        and {"policy", "initial", "scope"}
+        <= set(value)
+        <= {
+            "policy",
+            "initial",
+            "inputs",
+            "quote",
+            "last",
+            "peak",
+            "first_error",
+            "sample_count",
+            "snapshot_failure",
+            "compared_mask",
+            "operation",
+            "scope",
+        }
+        and value["policy"] == TEMP_POLICY
+        and value["scope"] == TEMP_SCOPE,
+        "S12A_COST_OUTPUT",
+    )
+    value = dict(value)
+    for key, fields in (
+        ("inputs", TEMP_INPUT_FIELDS),
+        ("quote", TEMP_QUOTE_FIELDS),
+        *(
+            (name, TEMP_SAMPLE_FIELDS)
+            for name in ("initial", "last", "peak", "first_error")
+        ),
+    ):
+        if key in value:
+            b.require(
+                type(value[key]) is list and len(value[key]) == len(fields),
+                "S12A_COST_OUTPUT",
+            )
+            for n in value[key]:
+                _uint(n)
+            value[key] = dict(zip(fields, value[key], strict=True))
+    for name in ("initial", "last", "peak", "first_error"):
+        if name in value:
+            item = value[name]
+            b.require(
+                type(item) is dict
+                and set(item)
+                == {
+                    "inserts",
+                    "page_size",
+                    "page_count",
+                    "freelist_count",
+                    "max_page_count",
+                    "available_bytes",
+                    "visible_bytes",
+                },
+                "S12A_COST_OUTPUT",
+            )
+            for n in item.values():
+                _uint(n)
+            b.require(
+                item["page_size"] in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536),
+                "S12A_COST_OUTPUT",
+            )
+    if "quote" in value:
+        b.require(
+            value["quote"]
+            == storage_quote(value["inputs"], value["initial"]["page_size"]),
+            "S12A_COST_OUTPUT",
+        )
+    else:
+        b.require("inputs" not in value, "S12A_COST_OUTPUT")
+    if "sample_count" in value:
+        _uint(value["sample_count"])
+    if "compared_mask" in value:
+        _uint(value["compared_mask"])
+        b.require(
+            value["compared_mask"] <= TEMP_COMPARISON_COMPLETE, "S12A_COST_OUTPUT"
+        )
+    if "operation" in value:
+        code = value["operation"]
+        b.require(
+            type(code) is int and 0 <= code < len(TEMP_OPERATION_CODES),
+            "S12A_COST_OUTPUT",
+        )
+        value["operation"] = TEMP_OPERATION_CODES[code]
+    if "snapshot_failure" in value:
+        _failure(value["snapshot_failure"])
+    return value
 
 
 def _failure(value):
@@ -423,6 +708,8 @@ def validate_result(value, config):
         "temp_page_cap_bytes",
         "view_scope",
     }
+    if "validation_temp_policy" in config:
+        optional.add("temporary_storage")
     b.require(
         type(value) is dict
         and base <= set(value) <= base | optional
@@ -442,7 +729,9 @@ def validate_result(value, config):
         "S12A_COST_OUTPUT",
     )
     old_config = {
-        k: v for k, v in config.items() if k != "prior_inspection_result_sha256"
+        k: v
+        for k, v in config.items()
+        if k not in ("prior_inspection_result_sha256", "validation_temp_policy")
     }
     old_config.update(schema_version=prior.VERSION, operation=prior.OPERATION)
     projected = {
@@ -612,7 +901,25 @@ def validate_result(value, config):
         if key in value:
             _failure(value[key])
     if "temp_page_cap_bytes" in value:
-        b.require(value["temp_page_cap_bytes"] == 2**30, "S12A_COST_OUTPUT")
+        b.require(
+            value["temp_page_cap_bytes"]
+            == (MAX_NAMED_TEMP if "validation_temp_policy" in config else 2**30),
+            "S12A_COST_OUTPUT",
+        )
+    if "temporary_storage" in value:
+        storage = decode_temporary_storage(value["temporary_storage"])
+    if "validation_temp_policy" in config and "temp_page_cap_bytes" in value:
+        b.require(
+            "temporary_storage" in value and "quote" in storage,
+            "S12A_COST_OUTPUT",
+        )
+        if value["outcomes"].get("VALIDATE_RELATIONS", {}).get("status") == "COMPLETE":
+            b.require(
+                storage["quote"]["named_quote"] <= MAX_NAMED_TEMP
+                and storage["quote"]["operating_quote"] <= MAX_DIAGNOSTIC_STORAGE
+                and storage.get("compared_mask") == TEMP_COMPARISON_COMPLETE,
+                "S12A_COST_OUTPUT",
+            )
     if "view_scope" in value:
         b.require(
             value["view_scope"] == "COST_ONLY_VERIFIED_OWNER_VIEW", "S12A_COST_OUTPUT"
@@ -756,11 +1063,19 @@ class Journal(prior.Journal):
 
 
 class Cursor:
-    def __init__(self, owner, raw, kind):
+    def __init__(self, owner, raw, kind, comparison=None):
         self.owner, self.raw, self.kind = owner, raw, kind
+        self.comparison = comparison
 
     def fetchone(self):
-        return self.owner.sql_call(self.kind, self.raw.fetchone)
+        if self.comparison is not None:
+            mask, operation = self.comparison
+            storage = self.owner.state["temporary_storage"]
+            storage["operation"] = operation
+        value = self.owner.sql_call(self.kind, self.raw.fetchone)
+        if self.comparison is not None and value == (0,):
+            storage["compared_mask"] |= mask
+        return value
 
     def fetchall(self):
         return self.owner.sql_call(self.kind, self.raw.fetchall)
@@ -787,13 +1102,40 @@ class Database:
 
     def execute(self, sql, parameters=()):
         kind = self.owner.kind(sql)
+        comparison = None
+        if self.owner.temp_storage_ready:
+            storage = self.owner.state["temporary_storage"]
+            comparison = TEMP_COMPARISONS.get(sql)
+            if comparison is not None:
+                storage["operation"] = comparison[1]
+            elif kind == "EXPECTED_INSERT":
+                for table in EXPECTED_TABLES:
+                    if sql.lower().startswith(
+                        f"insert or ignore into expected_{table} values("
+                    ) or (
+                        table == "stratum"
+                        and sql.lower().startswith(
+                            "insert into expected_stratum values("
+                        )
+                    ):
+                        storage["operation"] = f"EXPECTED_{table.upper()}_INSERT"
+                        break
+                else:
+                    storage.pop("operation", None)
+            else:
+                storage.pop("operation", None)
         return Cursor(
             self.owner,
             self.owner.sql_call(kind, self.raw.execute, sql, parameters),
             kind,
+            comparison,
         )
 
     def executescript(self, sql):
+        if self.owner.temp_storage_ready:
+            self.owner.state["temporary_storage"].pop("operation", None)
+            if sql.startswith("drop table temp.expected_membership;"):
+                self.owner.sample_temporary_storage()
         return self.owner.sql_call("TEMP_SETUP", self.raw.executescript, sql)
 
     def __getattr__(self, name):
@@ -837,12 +1179,14 @@ class CostView(catalog.Catalog):
         owner.db.execute("pragma query_only=OFF")
         page = owner.db.execute("pragma temp.page_size").fetchone()[0]
         b.require(type(page) is int and 512 <= page <= 65536, "S12A_COST_STATE")
-        limit = (2**30) // page
-        b.require(
-            owner.db.execute("pragma temp.max_page_count=" + str(limit)).fetchone()[0]
-            <= limit,
-            "S12A_COST_STATE",
-        )
+        selected = "validation_temp_policy" in owner.config
+        if selected:
+            owner.prepare_temporary_storage(page)
+        limit = (MAX_NAMED_TEMP if selected else 2**30) // page
+        applied = owner.db.execute(
+            "pragma temp.max_page_count=" + str(limit)
+        ).fetchone()[0]
+        b.require(applied == limit if selected else applied <= limit, "S12A_COST_STATE")
         owner.state["temp_page_cap_bytes"] = page * limit
         owner.db.set_authorizer(_authorize)
 
@@ -889,6 +1233,7 @@ class Owner:
         self.bound = self.db = self.journal = None
         self.original, self.hash_verified, self.last_disk = None, False, 0.0
         self.cleanup_error = None
+        self.temp_inserts, self.temp_storage_ready = 0, False
         self.guard, self.first = OfflineGuard(), []
         self.metrics = {p: metric() for p in PHASES}
         self.sql_metrics = {k: dict(calls=0, wall_ns=0, cpu_ns=0) for k in SQL_KINDS}
@@ -983,7 +1328,12 @@ class Owner:
                 )
             b.require(
                 prior.local._tree_bytes(Path(self.config["output_path"])) <= 65536
-                and prior.local._tree_bytes(Path(self.config["scratch_path"])) <= 2**30,
+                and prior.local._tree_bytes(Path(self.config["scratch_path"]))
+                <= (
+                    MAX_DIAGNOSTIC_STORAGE
+                    if "validation_temp_policy" in self.config
+                    else 2**30
+                ),
                 "S12A_COST_OUTPUT",
             )
         self.limit_only(run_only=run_only)
@@ -1072,14 +1422,38 @@ class Owner:
         }
         wall, cpu = time.monotonic_ns(), time.process_time_ns()
         try:
-            return fn(*args)
+            result = fn(*args)
         except sqlite3.OperationalError as error:
+            if (
+                self.temp_storage_ready
+                and not self.first
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+            ):
+                previous_limit = self.state.get("limit")
+                try:
+                    self.state["temporary_storage"].setdefault(
+                        "first_error", self.temporary_snapshot()
+                    )
+                except BaseException as snapshot_error:
+                    self.state["temporary_storage"].setdefault(
+                        "snapshot_failure", failure(snapshot_error)
+                    )
+                    # A diagnostic started after the primary error cannot
+                    # replace it or claim a primary guard failure.
+                    self.first.clear()
+                    self.state["limit"] = previous_limit
+                raise
             prior.local.restore_sqlite_guard(error, self.first)
         finally:
             m = self.sql_metrics[kind]
             m["calls"] += 1
             m["wall_ns"] += time.monotonic_ns() - wall
             m["cpu_ns"] += time.process_time_ns() - cpu
+        if self.temp_storage_ready and kind == "EXPECTED_INSERT":
+            self.temp_inserts += 1
+            if self.temp_inserts == 1 or self.temp_inserts % TEMP_SAMPLE_INTERVAL == 0:
+                self.sample_temporary_storage()
+        return result
 
     def invoke(self, name, seconds, fn, *, capped=False, rejection=False):
         self.phase, self.state["phase"], self.phase_started = (
@@ -1279,6 +1653,144 @@ class Owner:
                 if primary is None:
                     raise
         return dict(observation)
+
+    def temporary_snapshot(self):
+        """Bounded scalar observation; an engine error may already roll back."""
+        page, count, free, maximum = (
+            self.db.execute("pragma temp." + name).fetchone()[0]
+            for name in ("page_size", "page_count", "freelist_count", "max_page_count")
+        )
+        info = os.statvfs(Path(self.config["scratch_path"]) / "sqlite_spill")
+        return dict(
+            inserts=self.temp_inserts,
+            page_size=page,
+            page_count=count,
+            freelist_count=free,
+            max_page_count=maximum,
+            available_bytes=info.f_bavail * info.f_frsize,
+            visible_bytes=prior.local._tree_bytes(Path(self.config["scratch_path"])),
+        )
+
+    def sample_temporary_storage(self):
+        storage = self.state["temporary_storage"]
+        sample = self.temporary_snapshot()
+        storage["last"] = sample
+        storage["sample_count"] = storage.get("sample_count", 0) + 1
+        if (
+            "peak" not in storage
+            or sample["page_count"] > storage["peak"]["page_count"]
+        ):
+            storage["peak"] = sample
+
+    def prepare_temporary_storage(self, page):
+        b.require(
+            self.hash_verified and self.state["catalog_sha256"] == SELECTED_CATALOG_SHA,
+            "S12A_COST_TEMP_QUOTE",
+        )
+        self.db.execute("pragma temp.auto_vacuum=NONE")
+        b.require(
+            self.db.execute("pragma temp.auto_vacuum").fetchone() == (0,)
+            and self.db.execute("pragma temp_store").fetchone() == (1,),
+            "S12A_COST_TEMP_QUOTE",
+        )
+        initial = self.temporary_snapshot()
+        b.require(
+            initial["page_size"] == page
+            and initial["page_count"] == initial["freelist_count"] == 0,
+            "S12A_COST_TEMP_QUOTE",
+        )
+        storage = self.state["temporary_storage"] = dict(
+            policy=TEMP_POLICY,
+            initial=initial,
+            compared_mask=0,
+            scope=TEMP_SCOPE,
+        )
+        inputs = dict.fromkeys(
+            (
+                "edges",
+                "families",
+                "metadata_edges",
+                "metadata_families",
+                "metadata_max",
+                "contexts",
+            ),
+            0,
+        )
+        cursor = self.sql_call(
+            "METADATA",
+            self.db.execute,
+            """
+            select case when typeof(metadata)='blob' and length(metadata)<=4194304 then metadata end,
+            (select count(distinct m.q) from hypothesis h join mapping m on m.h=h.h where h.u=c.u),
+            (select count(*) from family f join mapping m on m.h=f.h where f.u=c.u and f.h is not null)
+            from context c order by c.u
+        """,
+        )
+        primary = None
+        try:
+            while (row := self.sql_call("METADATA", cursor.fetchone)) is not None:
+                raw, e, f = row
+                b.require(
+                    type(raw) is bytes and len(raw) <= b.MAX_METADATA,
+                    "S12A_COST_TEMP_QUOTE",
+                )
+                b.require(b.canonical(json.loads(raw)) == raw, "S12A_COST_TEMP_QUOTE")
+                inputs["contexts"] += 1
+                inputs["edges"] += e
+                inputs["families"] += f
+                inputs["metadata_edges"] += len(raw) * e
+                inputs["metadata_families"] += len(raw) * f
+                inputs["metadata_max"] = max(inputs["metadata_max"], len(raw))
+                b.require(
+                    inputs["contexts"] <= 69747
+                    and inputs["edges"] <= 142677
+                    and inputs["families"] <= 172112,
+                    "S12A_COST_TEMP_QUOTE",
+                )
+                if inputs["contexts"] % 128 == 0:
+                    self.guarded()
+        except BaseException as error:
+            primary = error
+            raise
+        finally:
+            try:
+                cursor.close()
+            except BaseException:
+                if primary is None:
+                    raise
+        invalid, family_max = self.sql_call(
+            "METADATA",
+            self.db.execute,
+            "select coalesce(sum(typeof(name)<>'text' or name not in ('Q1','Q2','Q3','Q4','Q5','Q6')),0),coalesce(max(length(cast(name as blob))),0) from family",
+        ).fetchone()
+        b.require(invalid == 0 and family_max <= 2, "S12A_COST_TEMP_QUOTE")
+        inputs["family_name_max"] = family_max
+        row = self.sql_call(
+            "METADATA",
+            self.db.execute,
+            "select count(*),coalesce(max(length(cast(mode as blob))),0),coalesce(max(length(cast(country as blob))),0) from semantic",
+        ).fetchone()
+        inputs.update(zip(("queries", "mode_max", "country_max"), row, strict=True))
+        for label, table, columns in (
+            ("membership", "membership", "length(q)+length(cell)+length(source)"),
+            ("tuple", "occurrence_tuple", "length(q)+length(body)"),
+            ("stratum", "stratum", "length(q)+length(body)+length(ordering)"),
+        ):
+            n, size = self.sql_call(
+                "METADATA",
+                self.db.execute,
+                "select count(*),coalesce(sum(" + columns + "),0) from " + table,
+            ).fetchone()
+            inputs[label + "_rows"], inputs[label + "_bytes"] = n, size
+        quote = storage_quote(inputs, page)
+        storage.update(inputs=inputs, quote=quote)
+        b.require(
+            quote["named_quote"] <= MAX_NAMED_TEMP
+            and quote["operating_quote"] <= MAX_DIAGNOSTIC_STORAGE
+            and initial["available_bytes"] >= 2 * quote["operating_quote"],
+            "S12A_COST_TEMP_QUOTE",
+        )
+        self.temp_storage_ready = True
 
     def full_hash(self):
         digest = hashlib.sha256()
@@ -1487,6 +1999,10 @@ def run(config, *, repository, started=None):
         if not owner.state["closure_complete"]:
             owner.state["status"] = "COST_INSPECTION_INCOMPLETE"
     owner.state["metrics"] = export_metrics(owner.metrics)
+    if "temporary_storage" in owner.state:
+        owner.state["temporary_storage"] = export_temporary_storage(
+            owner.state["temporary_storage"]
+        )
     try:
         validate_result(owner.state, config)
         raw = b.canonical(owner.state)
