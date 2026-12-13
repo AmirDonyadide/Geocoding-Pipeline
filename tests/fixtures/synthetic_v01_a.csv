@@ -1,0 +1,5 @@
+id,street_address_line_1,street_address_line_2,street_address_line_3,street_address_line_4,street_address_line_1_native,street_address_line_2_native,street_address_line_3_native,street_address_line_4_native,postcode,city,region_in_country,country_iso_code,batch_priority,location_information
+duplicate-provider-id,"  Example Street 12  ",,,,Example Street 12,,,,00123,Exampleville,,DE,,"Synthetic note,
+with a quoted newline"
+no-query,,,,,,,,,00007,Exampleville,,DE,,
+no-result,Fixture No Result,,,,,,,,01234,Exampleville,,DE,,

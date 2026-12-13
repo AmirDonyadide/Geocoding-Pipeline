@@ -1,0 +1,160 @@
+# Source-file delivery v0.1
+
+This workflow produces inspectable Parquet for a selected set of complete source
+files. The demonstrated scope is the two checked-in synthetic CSV fixtures.
+The guarded offline pilot command reads selected complete files from accepted
+production Stage 1 Parquet. The registered population contains 1,411 files
+and 141,048,582 rows, and production acceptance covers Stages 0–1.
+Benchmark V1 DEVELOPMENT and its 35,000 rows and 105,805 Stage 11 semantic
+requests remain a separate scope.
+
+## Dependency impact
+
+| Boundary | v0.1 use | Downstream impact |
+| --- | --- | --- |
+| Source and Stage 1 | Reads the canonical 15-string CSV fixture schema or accepted per-source Parquet. Verifies source file, logical record, source hash, stable ID and version fields. | The original values and identity formula carry through to each output row. |
+| Stages 3–5 | Calls the existing cleaning, lowercase and separate standard/native reconstruction methods. | Adds clean values, change reasons, lowercase values, candidate text and line provenance to the delivery row. |
+| Stages 10–11 | Builds exact full-text intents for available standard and native candidates with an explicitly selected source-country allowlist checked against the existing ISO alpha-2 asset. Uses the frozen semantic core and ID functions. | The query subset is specific to v0.1. Exact semantic IDs are compatible when the full cores agree. Stage 7–9 evidence, the full Stage 10 families and Stage 11 snapshot totals require their own accepted inputs. |
+| Stage 12 | Uses retrieval materialization and execution ID helpers for the synthetic provider. | Synthetic results have their own service, index, policy and effective-behavior bindings. The real-data pilot mode plans requests offline. |
+
+The branch adds a delivery entry point, schemas, fixtures and tests. Existing
+stages and historical acceptance records retain their original code and scope.
+The retained 12A catalog and its validator are outside this execution path.
+The workflow validates each committed chunk and file coverage independently
+of population-wide sets. Any population-wide membership, strata or calibration
+claims still require complete coverage and scientific review.
+
+## Run and resume the example
+
+From a checkout of the delivery branch, set `V01_PYTHON` to an existing Python
+with the repository dependencies. The example uses PyArrow and ftfy from the
+existing environment.
+
+```sh
+export V01_PYTHON=/path/to/existing/venv/bin/python
+export PYTHONPATH="$PWD/src"
+run="$(mktemp -d)/run"
+
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 example --run-dir "$run" --interrupt before-commit
+# Expected exit code 75. Run the next commands after this deliberate interruption.
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 example --run-dir "$run" --status
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 example --run-dir "$run"
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 example --run-dir "$run"
+```
+
+To inspect the second recovery boundary, repeat with a fresh `run` and
+`--interrupt after-commit`. Status should show zero checkpointed rows before
+the commit and two after it. Both resume commands should produce the same
+six source rows and six representation links. There are four semantic requests
+and four synthetic executions. One request has three links spanning both
+files. Row-level outcomes are three candidate rows, one empty response,
+one no-eligible-query row and one simulated processing failure.
+
+For a small synthetic run, export an optional workbook with an existing
+`openpyxl` installation importable by the example interpreter.
+
+```sh
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 excel-example \
+  --run-dir "$run" --output "${run%/*}/example.xlsx"
+"$V01_PYTHON" -m pytest -q tests/test_delivery_v01.py
+```
+
+## Read the outputs
+
+Start at `run/manifest.json`. Its `source_manifests` identify one published
+manifest per original source file. Each lists ordered chunks with explicit
+row ranges, hashes and paths relative to `run/`. Use the listed paths. Failed
+or interrupted attempts are retained under the same run for diagnosis and
+have no manifest entry.
+
+- `rows.parquet` contains one row per source record, the original Stage 1 values
+  and provenance, derived text and candidate fields, query count, status and
+  reason. Postcodes and provider IDs are strings.
+- `request_map.parquet` contains one record per source row and eligible
+  representation. It carries semantic and execution IDs, response provenance,
+  status and geographic candidates. Join it to source rows on source file and
+  logical record number and verify the shared stable ID. A source row can have
+  zero, one or two links.
+- `registry.sqlite` stores the complete canonical cores, unique synthetic
+  execution bindings and terminal outcomes, plus chunk receipts. Registry
+  reuse covers the files selected for this run.
+
+Row status uses the highest applicable linked status in this order:
+`CANDIDATES_RETURNED`, `PROCESSING_FAILURE`, `UNKNOWN_DELIVERY`,
+`NOT_YET_PROCESSED`, `NO_RETURNED_RESULT`. A row without links has
+`NO_ELIGIBLE_QUERY` and an explicit reason. Read the request map for mixed
+outcomes. In offline mode, eligible links carry `NOT_YET_PROCESSED` with
+`OFFLINE_NO_RESPONSE_SOURCE`. The status summary separately counts input rows
+that have yet to reach a durable checkpoint. Candidate coordinates are
+unverified and the example coordinates are fabricated.
+
+The workbook has source-row and request-map sheets. It preserves populated
+postcode strings, writes digests as hexadecimal text, and serializes
+nested candidates as JSON. Parquet is authoritative for typed values and
+the distinction between empty strings and blank worksheet cells. Workbook
+export rejects oversized cells or nonrepresentable XML characters and caps
+combined sheet records and input bytes.
+
+## Recovery and operational limits
+
+Resume with the same run directory, source selection, chunk settings,
+execution settings and runtime. The binding includes source artifact hashes
+and hashes of the reused implementation. The runner reopens the input,
+checks its hash and file identity, and verifies committed output hashes and
+chunk input fingerprints. Chunk boundaries count decoded Stage 1 UTF-8 bytes
+with per-field framing and a row limit. Byte bounds apply to chunk input,
+while decoding can require a Parquet page or one logical CSV record.
+A single record above the configured bound stops the run before that chunk
+commits. A changed bound requires a new run directory. Oversized synthetic
+request targets record a failure and retain the original value and map-back.
+
+Each chunk's Parquet files are written, synced and read back for exact equality
+before the SQLite transaction commits its receipt and registry changes.
+Per-source manifests publish only after whole-file coverage. A single writer
+uses an exclusive lock with SQLite rollback journaling. Resume rereads the
+selected shards. Local process interruption was tested. Filesystem behavior,
+cross-node recovery, power-loss durability and large production throughput
+need validation on the intended storage and runtime.
+
+The synthetic provider, offline planning mode, real replay and fresh service
+calls have distinct mode values. v0.1 accepts the first two modes. A future
+real response integration needs an accepted capture or separately authorized
+service binding. A call whose remote outcome is uncertain must retain an
+`UNKNOWN_DELIVERY` attempt, outside reusable success or empty-result
+outcomes, and follow the approved attempt budget. The offline example
+exercises checkpoint recovery and makes zero service calls.
+
+## Bounded real-data pilot
+
+The Stage 1 adoption launcher records the input root on Goethe-NHR as
+`/work/footprint/donyadidegan/safe_geocoding_pipeline/staging/controlled/phase02_v1/runs/phase02_20260810T173851Z_1349152b`.
+Confirm the available mount spelling and owner-only access before use.
+The command requires the accepted `dataset_manifest.json` with SHA-256
+`1fb6176d8eff6dfe71c3c02c1e36e00d35937c7bc662234b7620289d4b055bd7`,
+its matching `_SUCCESS.json`, and the selected files' immutable shards from
+that manifest. No source CSVs, Stage 12A catalog, credentials or service
+access are needed for this offline pilot.
+
+Obtain one explicit authorization for the selected two source-file names,
+their combined row ceiling, the intended country allowlist, one private
+durable output parent, and Goethe account/partition access. Use a clean
+detached checkout of the exact reviewed and pushed commit and the existing
+pinned Goethe environment (Python 3.14.3, Unicode 16.0.0, ftfy 6.3.1 and
+PyArrow 25.0.0). Before protected reads, validate synthetic interruption
+and recovery on the proposed filesystem, including cross-node recovery if
+that is required. Inside the authorized SLURM allocation, with
+`SAFE_EXECUTION_SITE=goethe-nhr` and the real `SLURM_JOB_ID`, invoke:
+
+```sh
+PYTHONPATH="$PWD/src" python -m safe_geocoding_pipeline.delivery_v01 stage1-offline \
+  --stage1-root "$V01_STAGE1_ROOT" --run-dir "$V01_RUN_DIR" \
+  --source "$V01_SOURCE_A" --source "$V01_SOURCE_B" \
+  --country "$V01_COUNTRY" --row-budget "$V01_ROW_BUDGET"
+```
+
+Add one `--country` per selected source country. The country allowlist
+applies uniformly across all selected files. The pilot publishes the
+selected complete-file scope with offline status. Keep outputs in controlled
+storage and share only sanitized aggregate evidence. An authorized
+DEVELOPMENT subset would need a separate input adapter and an explicit
+subset label.
