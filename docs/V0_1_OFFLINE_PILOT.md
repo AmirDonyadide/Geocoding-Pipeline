@@ -76,6 +76,13 @@ storage observations. The same 20,000-row launcher will stop at that decision
 again. A complete-file pilot requires a newly authorized ceiling and a
 reviewed launcher binding that ceiling.
 
+## Exact 148,582-row pilot
+
+The `--approved-148582-pair` launcher mode pins the first two eligible files
+to 48,582 and 100,000 rows and preserves the 20,000-row default. Job `1829294`
+used that mode. See the [colleague handoff](V0_1_COLLEAGUE_HANDOFF.md) for
+its terminal status, verified checkpoint and resume boundary.
+
 ## Inspect controlled outputs
 
 - `selection.json` holds the exact input scope, names, original and shard
