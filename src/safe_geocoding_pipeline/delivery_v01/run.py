@@ -522,3 +522,10 @@ def execute(
                 },
             )
         return summary
+
+
+def stage1_offline(plan: Plan, root: Path, *, status_only: bool = False) -> Row:
+    """Shared stage1-offline command for explicit and manifest-selected inputs."""
+    if plan.scope != STAGE1_SCOPE or plan.response_mode != ResponseMode.NONE:
+        raise DeliveryError("STAGE1_OFFLINE_PLAN_REQUIRED")
+    return execute(plan, root, status_only=status_only)

@@ -16,8 +16,13 @@ umask 077
 ulimit -c 0
 : "${SLURM_JOB_ID:?scheduled execution required}"
 [[ "${SLURM_RESTART_COUNT:-0}" == 0 ]]
-[[ "$#" == 3 ]]
+[[ "$#" == 3 || "$#" == 4 ]]
 readonly checkout="$1" campaign="$2" commit="$3"
+pilot_args=()
+if [[ "$#" == 4 ]]; then
+    [[ "$4" == --approved-148582-pair ]]
+    pilot_args+=("$4")
+fi
 readonly project=/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline
 readonly stage1_root="${project}/staging/controlled/phase02_v1/runs/phase02_20260826T174646Z_396e7af7"
 readonly pinned="${project}/runtimes/stage06/stage06_development_20260828T223804Z_f39047cc825d/venv"
@@ -68,7 +73,14 @@ PY
 # Each allocation keeps its own preflight artifacts on the campaign filesystem.
 readonly preflight="${campaign}/preflight-${SLURM_JOB_ID}"
 mkdir -m 700 -- "${preflight}"
-"${python}" -B -m pytest -q -p no:cacheprovider --basetemp="${preflight}/pytest"     tests/test_delivery_v01.py tests/test_delivery_v01_pilot.py     tests/test_stage03_cleaning.py tests/test_stage04_lowercase.py     tests/test_stage05_reconstruction.py tests/test_stage05_reporting.py
+tests=(tests/test_delivery_v01.py tests/test_delivery_v01_pilot.py)
+if [[ "${#pilot_args[@]}" == 0 ]]; then
+    tests+=(tests/test_stage03_cleaning.py tests/test_stage04_lowercase.py
+            tests/test_stage05_reconstruction.py tests/test_stage05_reporting.py)
+else
+    printf '%s\n' 'stage3_to_5_regression_evidence_job=1828972'
+fi
+"${python}" -B -m pytest -q -p no:cacheprovider --basetemp="${preflight}/pytest" "${tests[@]}"
 
 for phase in before-commit after-commit; do
     run_dir="${preflight}/${phase}"
@@ -95,4 +107,4 @@ for boundary, completed in (("before-commit", 0), ("after-commit", 2)):
         raise RuntimeError("SYNTHETIC_FILESYSTEM_RECOVERY_MISMATCH")
 print("synthetic_filesystem_recovery=PASS")
 PY
-"${python}" -B -m safe_geocoding_pipeline.delivery_v01.pilot     --stage1-root "${stage1_root}" --campaign "${campaign}" --commit "${commit}"
+"${python}" -B -m safe_geocoding_pipeline.delivery_v01.pilot     --stage1-root "${stage1_root}" --campaign "${campaign}" --commit "${commit}" "${pilot_args[@]}"

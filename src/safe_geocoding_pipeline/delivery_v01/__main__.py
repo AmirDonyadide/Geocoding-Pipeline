@@ -22,7 +22,7 @@ from .inputs import (
     load_stage1_sources,
 )
 from .model import Plan, ResponseMode, json_text, validate_countries
-from .run import execute
+from .run import execute, stage1_offline
 
 FIXTURES = (
     (
@@ -112,7 +112,7 @@ def main() -> int:
                 args.chunk_rows,
                 args.chunk_bytes,
             )
-            summary = execute(plan, args.run_dir, status_only=args.status)
+            summary = stage1_offline(plan, args.run_dir, status_only=args.status)
         print(json_text(summary))
     except (
         DeliveryError,

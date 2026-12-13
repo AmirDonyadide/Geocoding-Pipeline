@@ -138,7 +138,7 @@ def test_blocked_pair_preserves_metadata_only_result(
     monkeypatch.setattr(pilot, "validate_stage03_runtime", lambda: None)
     monkeypatch.setenv("SLURM_JOB_ID", "synthetic-pilot-preflight")
 
-    def read_metadata_only(_):
+    def read_metadata_only(_, *, approved_pair=False):
         raise pilot.NoPairWithinBudget((10_001, 10_002))
 
     monkeypatch.setattr(pilot, "_load_pair", read_metadata_only)
@@ -156,3 +156,50 @@ def test_blocked_pair_preserves_metadata_only_result(
     )
     assert evidence["pilot_outcome"] == "BLOCKED_BY_ROW_CEILING"
     assert evidence["protected_shards_opened"] == 0
+
+
+def test_approved_pair_does_not_change_default_or_allow_other_populations() -> None:
+    entries = [_entry("c", 100_000), _entry("b", 100_000), _entry("a", 48_582)]
+    pair = pilot._eligible_pair(entries, approved_pair=True)
+    assert [entry["source_file"] for entry in pair] == ["a", "b"]
+    with pytest.raises(pilot.NoPairWithinBudget, match="MINIMUM_ROWS=148582"):
+        pilot._eligible_pair(entries)
+    with pytest.raises(
+        pilot.WrongApprovedPair, match="APPROVED_PAIR_ROW_COUNTS_MISMATCH"
+    ):
+        pilot._eligible_pair(
+            [_entry("a", 48_583), _entry("b", 99_999)], approved_pair=True
+        )
+    with pytest.raises(pilot.NoPairWithinBudget, match="MINIMUM_ROWS=148583"):
+        pilot._eligible_pair(
+            [_entry("a", 48_583), _entry("b", 100_000)], approved_pair=True
+        )
+
+
+def test_wrong_approved_pair_is_recorded_before_shard_preflight(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(pilot, "require_goethe_nhr_slurm", lambda _: None)
+    monkeypatch.setattr(pilot, "validate_stage03_runtime", lambda: None)
+    monkeypatch.setenv("SLURM_JOB_ID", "synthetic-wrong-pair")
+
+    def read_metadata_only(_, *, approved_pair=False):
+        assert approved_pair
+        raise pilot.WrongApprovedPair((48_583, 99_999))
+
+    def shard_preflight(*_):
+        pytest.fail("wrong-pair campaign attempted shard preflight")
+
+    monkeypatch.setattr(pilot, "_load_pair", read_metadata_only)
+    monkeypatch.setattr(pilot, "_footers", shard_preflight)
+    campaign = tmp_path / "campaign"
+    campaign.mkdir(mode=0o700)
+    evidence = pilot.execute_pilot(
+        tmp_path / "unavailable-shards",
+        campaign,
+        commit="1" * 40,
+        approved_pair=True,
+    )
+    assert evidence["pilot_outcome"] == "BLOCKED_BY_APPROVED_PAIR_MISMATCH"
+    assert evidence["protected_shards_opened"] == 0
+    assert (campaign / "verification-synthetic-wrong-pair.json").is_file()

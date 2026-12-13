@@ -13,6 +13,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from time import perf_counter
 
 import pyarrow.parquet as pq
 
@@ -26,6 +27,7 @@ from ..preprocessing.stages.s03_cleaning import (
 from . import inputs, model, run
 
 ROW_BUDGET = 20_000
+APPROVED_PAIR = (48_582, 100_000)
 CHUNK_ROWS = 1024
 CHUNK_BYTES = 8 * 1024 * 1024
 
@@ -36,7 +38,15 @@ class NoPairWithinBudget(inputs.DeliveryError):
         super().__init__(f"NO_PAIR_WITHIN_BUDGET_MINIMUM_ROWS={sum(source_rows)}")
 
 
-def _eligible_pair(entries: Sequence[inputs.Row]) -> tuple[inputs.Row, inputs.Row]:
+class WrongApprovedPair(inputs.DeliveryError):
+    def __init__(self, source_rows: tuple[int, int]) -> None:
+        self.source_rows = source_rows
+        super().__init__("APPROVED_PAIR_ROW_COUNTS_MISMATCH")
+
+
+def _eligible_pair(
+    entries: Sequence[inputs.Row], *, approved_pair: bool = False
+) -> tuple[inputs.Row, inputs.Row]:
     eligible = []
     for entry in entries:
         rows = entry["source_rows"]
@@ -60,12 +70,17 @@ def _eligible_pair(entries: Sequence[inputs.Row]) -> tuple[inputs.Row, inputs.Ro
         raise inputs.DeliveryError("INSUFFICIENT_ELIGIBLE_COMPLETE_FILES")
     first, second = eligible[:2]
     row_counts = (first["source_rows"], second["source_rows"])
-    if sum(row_counts) > ROW_BUDGET:
+    row_budget = sum(APPROVED_PAIR) if approved_pair else ROW_BUDGET
+    if sum(row_counts) > row_budget:
         raise NoPairWithinBudget(row_counts)
+    if approved_pair and row_counts != APPROVED_PAIR:
+        raise WrongApprovedPair(row_counts)
     return first, second
 
 
-def _load_pair(stage1_root: Path) -> tuple[inputs.Source, ...]:
+def _load_pair(
+    stage1_root: Path, *, approved_pair: bool = False
+) -> tuple[inputs.Source, ...]:
     inputs.reject_holdout(stage1_root)
     stage1_root = stage1_root.resolve(strict=True)
     inputs.reject_holdout(stage1_root)
@@ -84,14 +99,18 @@ def _load_pair(stage1_root: Path) -> tuple[inputs.Source, ...]:
         or success.get("phase02_completion_gate") != "PASS"
     ):
         raise inputs.DeliveryError("STAGE1_SUCCESS_BINDING_INVALID")
-    selected = _eligible_pair(manifest["files"])
+    selected = _eligible_pair(manifest["files"], approved_pair=approved_pair)
+    if approved_pair and selected[0]["source_sha256"] == selected[1]["source_sha256"]:
+        raise inputs.DeliveryError("APPROVED_PAIR_SOURCE_IDENTITIES_NOT_DISTINCT")
     return inputs.load_stage1_sources(
-        stage1_root, [entry["source_file"] for entry in selected], ROW_BUDGET
+        stage1_root,
+        [entry["source_file"] for entry in selected],
+        sum(APPROVED_PAIR) if approved_pair else ROW_BUDGET,
     )
 
 
 def _footers(sources: Sequence[inputs.Source], parent: Path) -> inputs.Row:
-    sizes, uncompressed, max_column_chunks = [], [], []
+    sizes, uncompressed, max_column_chunks, max_row_groups = [], [], [], []
     for source in sources:
         inputs.private_file(source.path)
         if run._sha(source.path) != source.artifact_sha256:
@@ -103,6 +122,7 @@ def _footers(sources: Sequence[inputs.Source], parent: Path) -> inputs.Row:
                 raise inputs.DeliveryError("STAGE1_SHARD_ROW_COUNT_MISMATCH")
             groups = [metadata.row_group(i) for i in range(metadata.num_row_groups)]
             uncompressed.append(sum(group.total_byte_size for group in groups))
+            max_row_groups.append(max(group.total_byte_size for group in groups))
             max_column_chunks.append(
                 max(
                     group.column(i).total_uncompressed_size
@@ -120,6 +140,7 @@ def _footers(sources: Sequence[inputs.Source], parent: Path) -> inputs.Row:
         "selected_shard_bytes": sizes,
         "parquet_declared_uncompressed_bytes": uncompressed,
         "largest_declared_column_chunk_bytes": max_column_chunks,
+        "largest_declared_row_group_bytes": max_row_groups,
         "available_output_filesystem_bytes": free,
         "estimated_working_space_bytes": estimated_required,
     }
@@ -223,7 +244,8 @@ def _verify_offline(root: Path, plan: model.Plan, summary: inputs.Row) -> inputs
     counts: Counter[str] = Counter()
     reasons: Counter[str] = Counter()
     per_file = []
-    chunk_count = 0
+    file_chunks = []
+    parquet_bytes = 0
     for source in plan.sources:
         path = root / "files" / source.key / "manifest.json"
         inputs.private_file(path)
@@ -239,7 +261,13 @@ def _verify_offline(root: Path, plan: model.Plan, summary: inputs.Row) -> inputs
         per_file.append(
             _verify_source(source, root, receipts, plan.countries, counts, reasons)
         )
-        chunk_count += len(receipts)
+        file_chunks.append(len(receipts))
+        parquet_bytes += sum(
+            (root / receipt[key]["path"]).stat().st_size
+            for receipt in receipts
+            for key in ("rows", "request_map")
+        )
+    chunk_count = sum(file_chunks)
     first, second = per_file
     all_links = first + second
     shared = first.keys() & second.keys()
@@ -273,6 +301,10 @@ def _verify_offline(root: Path, plan: model.Plan, summary: inputs.Row) -> inputs
     return {
         "commit_manifest_sha256": run._sha(summary_path),
         "checkpoints": chunk_count,
+        "verified_file_row_counts": [source.rows for source in plan.sources],
+        "file_checkpoint_counts": file_chunks,
+        "committed_parquet_bytes": parquet_bytes,
+        "registry_bytes": registry.stat().st_size,
         "representation_links": sum(all_links.values()),
         "file_request_counts": [len(first), len(second)],
         "file_link_counts": [sum(first.values()), sum(second.values())],
@@ -282,7 +314,13 @@ def _verify_offline(root: Path, plan: model.Plan, summary: inputs.Row) -> inputs
     }
 
 
-def execute_pilot(stage1_root: Path, campaign: Path, *, commit: str) -> inputs.Row:
+def execute_pilot(
+    stage1_root: Path,
+    campaign: Path,
+    *,
+    commit: str,
+    approved_pair: bool = False,
+) -> inputs.Row:
     require_goethe_nhr_slurm("delivery_v01_bounded_offline_pilot")
     validate_stage03_runtime()
     inputs.reject_holdout(campaign)
@@ -292,19 +330,26 @@ def execute_pilot(stage1_root: Path, campaign: Path, *, commit: str) -> inputs.R
         or campaign.stat().st_mode & 0o777 != 0o700
     ):
         raise inputs.DeliveryError("PRIVATE_PILOT_CAMPAIGN_DIR_REQUIRED")
+    started = perf_counter()
+    row_budget = sum(APPROVED_PAIR) if approved_pair else ROW_BUDGET
+    job_id = os.environ["SLURM_JOB_ID"]
     try:
-        sources = _load_pair(stage1_root)
-    except NoPairWithinBudget as exc:
-        evidence = {
-            "pilot_outcome": "BLOCKED_BY_ROW_CEILING",
-            "source_row_budget": ROW_BUDGET,
+        sources = _load_pair(stage1_root, approved_pair=approved_pair)
+    except (NoPairWithinBudget, WrongApprovedPair) as exc:
+        evidence: inputs.Row = {
+            "pilot_outcome": (
+                "BLOCKED_BY_ROW_CEILING"
+                if isinstance(exc, NoPairWithinBudget)
+                else "BLOCKED_BY_APPROVED_PAIR_MISMATCH"
+            ),
+            "source_row_budget": row_budget,
             "minimum_pair_source_rows": list(exc.source_rows),
             "minimum_combined_source_rows": sum(exc.source_rows),
             "protected_shards_opened": 0,
             "published_source_files": 0,
             "service_calls": 0,
             "available_output_filesystem_bytes": shutil.disk_usage(campaign).free,
-            "job_id": os.environ["SLURM_JOB_ID"],
+            "job_id": job_id,
             "implementation_git_sha": commit,
             "stage1_manifest_sha256": inputs.PRODUCTION_MANIFEST,
         }
@@ -312,9 +357,37 @@ def execute_pilot(stage1_root: Path, campaign: Path, *, commit: str) -> inputs.R
             campaign / f"verification-{evidence['job_id']}.json", evidence
         )
         return evidence
+    if approved_pair:
+        run._publish_once(
+            campaign / "selected-inputs.json",
+            {
+                "implementation_git_sha": commit,
+                "stage1_manifest_sha256": inputs.PRODUCTION_MANIFEST,
+                "source_row_budget": row_budget,
+                "sources": [source.binding() for source in sources],
+            },
+        )
     # A selection receipt remains stable across resumes. Storage observations are
     # recorded with the actual verifying job because free capacity is mutable.
     storage = _footers(sources, campaign)
+    if approved_pair:
+        # Row groups can dominate native decoding even when Python chunks
+        # are small. Reserve headroom for decoder workspaces, output
+        # conversion, and the per-file request counters during verification.
+        requested_memory = int(os.environ["SLURM_MEM_PER_NODE"]) * 1024**2
+        estimated_memory = (
+            1024**3
+            + 8 * max(storage["largest_declared_row_group_bytes"])
+            + 32 * CHUNK_BYTES
+            + 2 * row_budget * 1024
+        )
+        storage.update(
+            requested_memory_bytes=requested_memory,
+            estimated_working_memory_bytes=estimated_memory,
+        )
+        run._publish_once(campaign / f"resource-check-{job_id}.json", storage)
+        if estimated_memory > requested_memory:
+            raise inputs.DeliveryError("INSUFFICIENT_MEMORY_FOR_PILOT_ESTIMATE")
     countries = _countries(sources)
     plan = model.Plan(
         sources,
@@ -331,7 +404,7 @@ def execute_pilot(stage1_root: Path, campaign: Path, *, commit: str) -> inputs.R
             "implementation_git_sha": commit,
             "stage1_manifest_sha256": inputs.PRODUCTION_MANIFEST,
             "source_selection_rule": "nonempty_eligible_pass_stage1_by_rows_then_source_file",
-            "source_row_budget": ROW_BUDGET,
+            "source_row_budget": row_budget,
             "output_scope": "CLEANED_COMPLETE_SOURCE_FILES_WITH_PLANNED_REQUESTS",
             "input_scope": inputs.STAGE1_SCOPE,
             "country_allowlist": list(countries),
@@ -341,10 +414,13 @@ def execute_pilot(stage1_root: Path, campaign: Path, *, commit: str) -> inputs.R
             "chunk_bytes": CHUNK_BYTES,
         },
     )
-    summary = run.execute(plan, root)
+    ready = perf_counter()
+    summary = run.stage1_offline(plan, root)
+    published = perf_counter()
     result = _verify_offline(root, plan, summary)
+    verified = perf_counter()
     if (
-        run.execute(plan, root) != summary
+        run.stage1_offline(plan, root) != summary
         or _verify_offline(root, plan, summary) != result
     ):
         raise inputs.DeliveryError("PILOT_RESUME_CHANGED_COMMITTED_OUTPUTS")
@@ -361,6 +437,10 @@ def execute_pilot(stage1_root: Path, campaign: Path, *, commit: str) -> inputs.R
         "output_scope": "CLEANED_COMPLETE_SOURCE_FILES_WITH_PLANNED_REQUESTS",
         "service_calls": 0,
         "verified_originals_links_and_resume": True,
+        "preflight_seconds": round(ready - started, 3),
+        "publish_seconds": round(published - ready, 3),
+        "verify_seconds": round(verified - published, 3),
+        "resume_and_reverify_seconds": round(perf_counter() - verified, 3),
         "processing_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         * 1024,
     }
@@ -373,10 +453,16 @@ def main() -> int:
     parser.add_argument("--stage1-root", required=True, type=Path)
     parser.add_argument("--campaign", required=True, type=Path)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--approved-148582-pair", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        evidence = execute_pilot(args.stage1_root, args.campaign, commit=args.commit)
+        evidence = execute_pilot(
+            args.stage1_root,
+            args.campaign,
+            commit=args.commit,
+            approved_pair=args.approved_148582_pair,
+        )
     except inputs.DeliveryError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -385,7 +471,9 @@ def main() -> int:
         print("PILOT_EXECUTION_ERROR", type(exc).__name__, file=sys.stderr)
         return 1
     print(model.json_text(evidence))
-    return 0
+    return int(
+        args.approved_148582_pair and evidence["pilot_outcome"] != "PILOT_VERIFIED"
+    )
 
 
 if __name__ == "__main__":
