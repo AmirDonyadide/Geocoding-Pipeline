@@ -116,15 +116,18 @@ selected shards. Local process interruption was tested. Filesystem behavior,
 cross-node recovery, power-loss durability and large production throughput
 need validation on the intended storage and runtime.
 
-The synthetic provider, offline planning mode, real replay and fresh service
-calls have distinct mode values. v0.1 accepts the first two modes. A future
-real response integration needs an accepted capture or separately authorized
-service binding. A call whose remote outcome is uncertain must retain an
-`UNKNOWN_DELIVERY` attempt, outside reusable success or empty-result
-outcomes, and follow the approved attempt budget. The offline example
-exercises checkpoint recovery and makes zero service calls.
+The source-file command supports synthetic responses and offline planning.
+The [response adapter](V0_1_RESPONSE_ADAPTER.md) creates a separate publication
+for a compatible authorized replay and exercises fresh capture using synthetic
+transport. A call whose remote outcome is uncertain retains an
+`UNKNOWN_DELIVERY` attempt outside reusable success or empty-result outcomes.
+The offline example exercises checkpoint recovery with zero service calls.
 
 ## Bounded real-data pilot
+
+The [20,000-row Goethe preflight](V0_1_OFFLINE_PILOT.md) records the exact
+launcher, pinned runtime and minimum full-file pair. No eligible pair fit
+that ceiling.
 
 The accepted production Stage 1 adoption record binds the input root on Goethe-NHR as
 `/work/footprint/donyadidegan/safe_geocoding_pipeline/staging/controlled/phase02_v1/runs/phase02_20260826T174646Z_396e7af7`.

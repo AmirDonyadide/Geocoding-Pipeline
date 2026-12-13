@@ -55,6 +55,27 @@ The original selection and committed data are reopened. Using the newer
 response-integration worktree for an older offline resume can fail the
 implementation binding. Keep the offline pilot commit and checkout available.
 
+## Observed preflight
+
+Goethe SLURM job `1828972` used delivery commit
+`93c1ac889155e567d7489854d8c9ac06c04675c1`. Its recorded campaign is
+`derived/controlled/v01_offline_20261213T1141Z` under the project PanFS root.
+The submission used `--cpus-per-task=1 --mem=6G --time=00:30:00` to override
+the launcher defaults for the metadata-bound preflight. It completed in 38
+seconds with MaxRSS 160,696 KiB. Python 3.14.3, Unicode 16.0.0, ftfy 6.3.1,
+PyArrow 25.0.0, and pytest 8.4.2 were observed. The Stage 3–5 runtime guards
+passed. The focused and Stage 3–5 tests reported 146 passes and one optional
+Excel skip. Both synthetic interruption and resume boundaries passed on PanFS.
+
+The first two eligible source files contain 48,582 and 100,000 rows. Their
+148,582-row total exceeds the authorized 20,000-row cap. The selector reported
+`BLOCKED_BY_ROW_CEILING` before opening either shard. There are no protected
+pilot outputs or observed shard sizes, countries, row statuses, or request
+counts. `verification-1828972.json` contains the bounded decision and sanitized
+storage observations. The same 20,000-row launcher will stop at that decision
+again. A complete-file pilot requires a newly authorized ceiling and a
+reviewed launcher binding that ceiling.
+
 ## Inspect controlled outputs
 
 - `selection.json` holds the exact input scope, names, original and shard
