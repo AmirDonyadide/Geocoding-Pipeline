@@ -389,7 +389,8 @@ are unstarted.
 - **Acceptance:** Predeclared evidence/contradiction policy, deterministic
   ranking, DEVELOPMENT calibration/ablation, bias analysis, and review. No
   numeric weights are frozen here.
-- **Status:** **PROPOSED — NOT STARTED**.
+- **Status:** **BOUNDED SYNTHETIC SCORER IMPLEMENTED**. Scientific evaluation has not started.
+  See the [adoption and offline walkthrough](stages/STAGE13_OFFLINE_IMPLEMENTATION.md).
 
 ### Stage 14 — Final match, granularity, and abstention
 
