@@ -47,6 +47,14 @@ The exact selection and artifact bindings are in the controlled
 files are under `cleaned-with-planned-requests/`. Treat them as checkpoint
 evidence. Keep the filenames, payload and request map on Goethe.
 
+## Local demonstration
+
+The oversized-record repair is closed on local synthetic evidence. The
+[offline response example](V0_1_RESPONSE_ADAPTER.md#run-the-offline-example)
+runs two fixture files through planning, capture and replay and writes
+per-file candidate views with synthetic coordinates. Its result has a
+separate scope from this Goethe checkpoint.
+
 ## Resume boundary
 
 The executed commit pinned the 8 MiB limit in its run binding. Repeating
