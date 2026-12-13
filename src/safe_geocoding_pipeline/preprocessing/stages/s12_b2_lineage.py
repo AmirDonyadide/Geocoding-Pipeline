@@ -323,13 +323,12 @@ class LineageProjection:
             reload_accepted,
             interpretation,
         )
-        self.binding_sha256 = b.digest(
-            {
-                "accepted_input_sha256": accepted.identifier.hex(),
-                "interpretation_sha256": interpretation_sha256,
-                "algorithm": "stage12_accepted_lineage_projection_b2_v1",
-            }
-        )
+        self.binding = {
+            "accepted_input_sha256": accepted.identifier.hex(),
+            "interpretation_sha256": interpretation_sha256,
+            "algorithm": "stage12_accepted_lineage_projection_b2_v1",
+        }
+        self.binding_sha256 = b.digest(self.binding)
         io.reserve(scratch)
         b.uint(memory_bytes, True)
         self.db = limits.duck_connect(

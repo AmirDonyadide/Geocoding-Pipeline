@@ -508,6 +508,22 @@ class Catalog:
                 "query_semantic_id": q.hex() if q else None,
             }
 
+    def family_mapback(self):
+        """Source-first catalog membership, in stable source/context/family order."""
+        for raw, u, metadata, family, h, q in self.db.execute(
+            "select s.body,c.u,c.metadata,f.name,f.h,m.q from source_lineage s "
+            "left join context c on c.source=s.source left join family f on f.u=c.u "
+            "left join mapping m on m.h=f.h order by s.source,c.u,f.name"
+        ):
+            yield {
+                **json.loads(raw),
+                "query_context_id": u,
+                "representation": json.loads(metadata)["representation"] if metadata else None,
+                "family": family,
+                "hypothesis_id": h,
+                "query_semantic_id": q,
+            }
+
     def validate_relations(self, expected_counts=None):
         """Reopenable relational validation; returns protected-safe counts only.
 

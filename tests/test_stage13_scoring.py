@@ -723,3 +723,16 @@ def test_response_repacking_creates_a_new_stage13_input_binding(tmp_path):
     assert _records(root / "first", "score_candidate") == _records(
         root / "second", "score_candidate"
     )
+
+
+def test_bound_iso_without_source_country_has_no_v01_fallback():
+    (candidate,) = _single(
+        _source(country="DE"),
+        [{"country_a": "AUT"}],
+        policy.Evidence(
+            candidate_country_codes={"AUT": "AT"}, resolved_source_country=None
+        ),
+    )
+    assert candidate.score == (0, 0, 0, 0)
+    assert candidate.evidence["country"]["source_present"]
+    assert candidate.evidence["country"]["state"] == "NOT_COMPARABLE"

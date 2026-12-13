@@ -1422,12 +1422,16 @@ class ArtifactReader:
             "B2_ARTIFACT_CHANGED",
         )
 
-    def read(self, q):
+    def execution(self, q):
+        """Return the already validated execution and exact raw-pack locator."""
         import json
 
         row = self.db.execute("select e from execution where q=?", (q,)).fetchone()
         b.require(row is not None, "B2_CALIBRATION_TOTALITY")
-        e = json.loads(row[0])
+        return json.loads(row[0])
+
+    def read(self, q):
+        e = self.execution(q)
         physical = io.read(
             self.root / "raw_packs" / e["raw_pack_key"], limit=packs.MAX_COMPRESSED
         )

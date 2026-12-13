@@ -103,6 +103,16 @@ def synthetic_inputs(reference_view: Any, tmp_path: Any, request: Any) -> Any:
             "stage03_clean_country_iso_code": country,
             "stage08_source_row_ordinal": index,
         }
+        if isinstance(settings, dict) and settings.get("complete_source_identity"):
+            from safe_geocoding_pipeline.preprocessing.stages.s01_identity import stable_source_row_id_v1
+
+            digest = hashlib.sha256(b"synthetic Stage 13 source identity").digest()
+            row.update(
+                source_file="synthetic_stage13_source.csv",
+                source_logical_record_number=index + 1,
+                source_file_sha256=digest,
+                stable_source_row_id_v1=stable_source_row_id_v1(digest, index + 1),
+            )
         for role in c.ROLES:
             row[f"stage06_{role.lower()}_exact_candidate_id"] = (
                 candidate_id if present else None

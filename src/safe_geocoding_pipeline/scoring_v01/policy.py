@@ -103,10 +103,19 @@ class Evidence:
     provider_ancestry: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Absent typed admin declaration means the source region cannot be aligned.
     admin_level: str | None = None
+    locality_aligned: bool = True
+    # None selects the v0.1 fixture codebook. The DEVELOPMENT-shaped boundary
+    # supplies explicit interpreted ISO mappings, including an empty mapping.
+    candidate_country_codes: Mapping[str, str] | None = None
+    resolved_source_country: str | None = None
 
 
 def _context(row: Row, evidence: Evidence) -> dict[str, list[Assertion]]:
-    country = normalized_country(row[SOURCE_FIELDS["country"]] or "")
+    country = (
+        normalized_country(row[SOURCE_FIELDS["country"]] or "")
+        if evidence.candidate_country_codes is None
+        else evidence.resolved_source_country
+    )
     grouped: dict[str, list[Assertion]] = {field: [] for field in WEIGHTS}
     for field, column in SOURCE_FIELDS.items():
         value = row[column]
@@ -121,10 +130,10 @@ def _context(row: Row, evidence: Evidence) -> dict[str, list[Assertion]]:
     return grouped
 
 
-def _candidate_values(feature: Row, admin_level: str | None) -> tuple[Row, Row, Row]:
+def _candidate_values(feature: Row, evidence: Evidence) -> tuple[Row, Row, Row]:
     fields = dict(CANDIDATE_FIELDS)
-    if admin_level is not None:
-        fields["admin"] = admin_level
+    if evidence.admin_level is not None:
+        fields["admin"] = evidence.admin_level
     elif feature["layer"] in (
         "region",
         "localadmin",
@@ -135,7 +144,12 @@ def _candidate_values(feature: Row, admin_level: str | None) -> tuple[Row, Row, 
         fields["admin"] = feature["layer"]
     raw = {field: feature[column] for field, column in fields.items()}
     values = {field: normalized(value) for field, value in raw.items()}
-    values["country"] = COUNTRY_ALPHA3.get((values["country"] or "").upper())
+    codes = (
+        COUNTRY_ALPHA3
+        if evidence.candidate_country_codes is None
+        else evidence.candidate_country_codes
+    )
+    values["country"] = codes.get((values["country"] or "").upper())
     return fields, raw, values
 
 
@@ -147,11 +161,15 @@ def _field_comparison(
     candidate_field: str,
     country: str | None,
     comparable_scope: bool,
+    bound_iso: bool,
 ) -> Row:
-    source_values = [
-        (a, normalized_country(a.value) if field == "country" else normalized(a.value))
-        for a in assertions
-    ]
+    if field == "country":
+        source_values = [
+            (a, a.country if bound_iso else normalized_country(a.value))
+            for a in assertions
+        ]
+    else:
+        source_values = [(a, normalized(a.value)) for a in assertions]
     admissible = [
         (a, value)
         for a, value in source_values
@@ -329,17 +347,21 @@ def _evaluate(
     evidence: Evidence,
     anchors: dict[str, list[Assertion]],
 ) -> CandidateScore:
-    field_names, raw, values = _candidate_values(feature, evidence.admin_level)
+    field_names, raw, values = _candidate_values(feature, evidence)
     country = values["country"]
-    source_countries = {
-        valid
-        for anchor in anchors["country"]
-        if anchor.kind != "PARSER"
-        and (valid := normalized_country(anchor.value)) is not None
-    }
-    source_country = (
-        next(iter(source_countries)) if len(source_countries) == 1 else None
-    )
+    bound_iso = evidence.candidate_country_codes is not None
+    if bound_iso:
+        source_country = evidence.resolved_source_country
+    else:
+        source_countries = {
+            valid
+            for anchor in anchors["country"]
+            if anchor.kind != "PARSER"
+            and (valid := normalized_country(anchor.value)) is not None
+        }
+        source_country = (
+            next(iter(source_countries)) if len(source_countries) == 1 else None
+        )
     fields: dict[str, Row] = {}
     for field in WEIGHTS:
         country_match = field == "country" or fields["country"]["state"] == "MATCH"
@@ -350,6 +372,7 @@ def _evaluate(
             country_match
             and parent_match
             and (field != "admin" or evidence.admin_level is not None)
+            and (field != "locality" or evidence.locality_aligned)
         )
         fields[field] = _field_comparison(
             field,
@@ -359,6 +382,7 @@ def _evaluate(
             field_names[field],
             source_country,
             comparable,
+            bound_iso,
         )
     _credit_fields(fields)
     independent = _reference_credit(fields, feature, evidence, country)

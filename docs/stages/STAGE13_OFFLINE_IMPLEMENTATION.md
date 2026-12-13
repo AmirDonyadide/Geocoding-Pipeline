@@ -71,6 +71,11 @@ delivery, contract and recovery tests. The independent re-review passed
 keys, source conflicts, typed convergence, independent evidence, and captured
 response closure and part bindings. Ruff and scoped mypy checks passed.
 
+## DEVELOPMENT-shaped input preparation
+
+The [synthetic B2 input boundary](STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md) exercises the
+scientific publication and upstream readers separately from this v0.1 demo.
+
 ## Remaining scientific gates
 
 Real Stage 12 retrieval requires the reviewed service-view/profile evidence

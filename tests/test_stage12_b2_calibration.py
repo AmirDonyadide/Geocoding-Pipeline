@@ -12,8 +12,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
-    world = World(tmp_path)
+def synthetic_final_publication(tmp_path, world, *, check_final=None):
     selection = cal.select(
         world.catalog,
         tmp_path / "selection.sqlite",
@@ -23,7 +22,6 @@ def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
         authority=world.gate,
         decision_hash=H,
     )
-    assert selection["ordinary_observations"] == 16
     readers = []
     campaigns = []
     publication_specs = []
@@ -225,6 +223,28 @@ def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
         ),
     )
     assert reopened["service_evidence_state"] == "CLOSED_OBSERVATIONAL"
+    if check_final is not None:
+        reopen_ordinal = 0
+
+        def reopen_final():
+            nonlocal reopen_ordinal
+            reopen_ordinal += 1
+            return cli.execute(
+                "reopen",
+                cli.Session(
+                    port, config, tmp_path / "unused_output",
+                    tmp_path / f"stage13_final_reopen_{reopen_ordinal}", H,
+                ),
+            )
+
+        final_reader = pub.ArtifactReader(
+            tmp_path / "final", expected, scratch=tmp_path / "stage13_reader.sqlite",
+            catalog=world.catalog, rules=world.rules, validate_artifact=reopen_final,
+        )
+        try:
+            check_final(final_reader, config["N_decision_sha256"], readers[0])
+        finally:
+            final_reader.close()
     direct_reader.close()
     changed = replace(observations[1], window_plan_sha256=H)
     with pytest.raises(c.Stage12Error, match="WINDOW_TRANSFER_FORBIDDEN"):
@@ -239,6 +259,12 @@ def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
         )
     for reader in readers:
         reader.close()
+    return selection
+
+
+def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
+    selection = synthetic_final_publication(tmp_path, World(tmp_path))
+    assert selection["ordinary_observations"] == 16
 
 
 def memory_observations(world, selection, mutation=None):

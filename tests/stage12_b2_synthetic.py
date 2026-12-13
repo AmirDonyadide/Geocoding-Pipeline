@@ -96,7 +96,7 @@ class SyntheticGate:
 
 
 class World:
-    def __init__(self, root: Path, count=2):
+    def __init__(self, root: Path, count=2, *, catalog_factory=None, lineage_hash=H):
         root.chmod(0o700)
         self.root = root
         io.reserve(root / "records")
@@ -105,7 +105,11 @@ class World:
         self.gate = SyntheticGate(self.records, self.clock)
         self.counter = 0
         self.count = count
-        self.catalog = self.build_catalog(count)
+        self.catalog = (
+            self.build_catalog(count) if catalog_factory is None
+            else catalog_factory(root / "catalog.sqlite", self.gate)
+        )
+        self.count = self.catalog.binding["semantic_count"]
         io.write(
             self.records.root / (H + ".json"),
             b"B2 SYNTHETIC ONLY, NO AUTHORITY OR INSTITUTIONAL PERMISSION",
@@ -128,7 +132,7 @@ class World:
             self.records,
             selected,
             self.catalog,
-            lineage_hash=H,
+            lineage_hash=lineage_hash,
             capability_hash=H,
             decision_hash=H,
             owner=lambda: None,
