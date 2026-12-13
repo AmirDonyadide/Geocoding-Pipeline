@@ -27,6 +27,7 @@ from . import s12_storage as io
 
 VERSION = "stage12a_catalog_lineage_local_v1"
 OPERATION = "BUILD_VALIDATE_REOPEN"
+RETAINED_OPERATION = "RECONCILE_RETAINED_PUBLISH_REOPEN"
 CONTROLLED_ROOT = Path(
     "/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/derived/controlled/stage12/12a"
 )
@@ -173,13 +174,19 @@ def validate_config(value):
         | ({"catalog_layout"} if "catalog_layout" in value else set())
         | ({"reference_lookup"} if "reference_lookup" in value else set())
         | ({"hot_path"} if "hot_path" in value else set())
+        | ({"retained_evidence"} if "retained_evidence" in value else set())
         | (
             {"public_object_validation"}
             if "public_object_validation" in value
             else set()
         )
         and value["schema_version"] == VERSION
-        and value["operation"] == OPERATION
+        and (
+            value["operation"] == OPERATION
+            and "retained_evidence" not in value
+            or value["operation"] == RETAINED_OPERATION
+            and "retained_evidence" in value
+        )
         and value["population_scope"] == b.DEVELOPMENT
         and value["network"] == "DENY_ALL"
         and value["holdout"] == "EXCLUDED",
@@ -724,7 +731,13 @@ def input_graph(provenance):
 
 
 def reopen_artifact(
-    root, config, *, expected_counts=EXPECTED_COUNTS, check=lambda: None
+    root,
+    config,
+    *,
+    expected_counts=EXPECTED_COUNTS,
+    check=lambda: None,
+    expected_catalog_sha256=None,
+    configure_connection=None,
 ):
     """Read-only complete artifact opener, including original seal and binding."""
     root = Path(root)
@@ -765,6 +778,10 @@ def reopen_artifact(
     )
     seal = io.metadata(seal_raw)
     b.validate_type(seal.get("catalog_sha256"), "D")
+    if expected_catalog_sha256 is not None:
+        b.require(
+            seal["catalog_sha256"] == expected_catalog_sha256, "S12A_ARTIFACT_SEAL"
+        )
     b.require(
         seal_raw
         == b.canonical(
@@ -786,6 +803,8 @@ def reopen_artifact(
                 "S12A_CATALOG_LAYOUT",
             )
         opened.verify()
+        if configure_connection is not None:
+            configure_connection(opened.db)
         counts = opened.validate_relations(expected_counts)
         check()
         opened.verify()
@@ -809,6 +828,7 @@ def run(config, *, repository, profiling=None):
     _STAGE = "SITE_SOURCE_VALIDATE"
     require_goethe_nhr_slurm("scientific Stage12A catalog/lineage")
     config = validate_config(config)
+    b.require(config["operation"] == OPERATION, "S12A_LOCAL_SCOPE")
     policy = selected_operating_policy(config)
     repository = Path(repository)
     # Git is local/read-only and completes before process-wide process denial.
