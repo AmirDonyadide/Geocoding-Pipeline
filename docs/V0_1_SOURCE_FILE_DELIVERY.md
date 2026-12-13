@@ -126,8 +126,8 @@ exercises checkpoint recovery and makes zero service calls.
 
 ## Bounded real-data pilot
 
-The Stage 1 adoption launcher records the input root on Goethe-NHR as
-`/work/footprint/donyadidegan/safe_geocoding_pipeline/staging/controlled/phase02_v1/runs/phase02_20260810T173851Z_1349152b`.
+The accepted production Stage 1 adoption record binds the input root on Goethe-NHR as
+`/work/footprint/donyadidegan/safe_geocoding_pipeline/staging/controlled/phase02_v1/runs/phase02_20260826T174646Z_396e7af7`.
 Confirm the available mount spelling and owner-only access before use.
 The command requires the accepted `dataset_manifest.json` with SHA-256
 `1fb6176d8eff6dfe71c3c02c1e36e00d35937c7bc662234b7620289d4b055bd7`,

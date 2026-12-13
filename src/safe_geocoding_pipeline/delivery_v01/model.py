@@ -114,11 +114,18 @@ def country_reference() -> EligibilityManifest:
     )
 
 
-def validate_countries(countries: Sequence[str]) -> None:
-    known = country_reference().valid_iso_alpha2_codes
-    if not countries or any(
-        re.fullmatch(r"[A-Z]{2}", country) is None or country.lower() not in known
-        for country in countries
+def normalized_country(clean_country: str) -> str | None:
+    if (
+        re.fullmatch(r"[A-Za-z]{2}", clean_country) is not None
+        and clean_country.lower() in country_reference().valid_iso_alpha2_codes
+    ):
+        return clean_country.upper()
+    return None
+
+
+def validate_countries(countries: Sequence[str], *, allow_empty: bool = False) -> None:
+    if (not countries and not allow_empty) or any(
+        normalized_country(country) != country for country in countries
     ):
         raise DeliveryError("COUNTRY_ALLOWLIST_INVALID")
 
@@ -143,6 +150,7 @@ class Plan:
             raise DeliveryError("REAL_RESPONSE_MODES_UNAVAILABLE_IN_V01")
         if (self.scope, self.response_mode) not in (
             (SYNTHETIC_SCOPE, ResponseMode.SYNTHETIC),
+            (SYNTHETIC_SCOPE, ResponseMode.NONE),
             (STAGE1_SCOPE, ResponseMode.NONE),
         ):
             raise DeliveryError("RESPONSE_MODE_DOES_NOT_MATCH_INPUT_SCOPE")
@@ -150,7 +158,7 @@ class Plan:
             self.sources
         ):
             raise DeliveryError("SOURCE_SELECTION_INVALID")
-        validate_countries(self.countries)
+        validate_countries(self.countries, allow_empty=self.scope == STAGE1_SCOPE)
         if (
             min(
                 self.chunk_rows,
@@ -206,7 +214,7 @@ def project(row: Row, countries: Sequence[str]) -> tuple[Row, list[Request]]:
             reasons[name] = result.reason_codes
     derived["stage03_cleaning_reasons"] = json_text(reasons)
     raw_country = derived["stage03_clean_country_iso_code"]
-    country = raw_country.upper() if re.fullmatch(r"[A-Za-z]{2}", raw_country) else ""
+    country = normalized_country(raw_country)
     requests = []
     for role, columns in (
         ("standard", STANDARD_ADDRESS_COLUMNS),
@@ -228,7 +236,7 @@ def project(row: Row, countries: Sequence[str]) -> tuple[Row, list[Request]]:
                 f"{prefix}_contributing_line_mask": clean.contributing_line_mask,
             }
         )
-        if lower.available and country in countries:
+        if lower.available and country is not None and country in countries:
             core = semantic.project(
                 full_intent(lower.candidate, country), "ALL_ELIGIBLE_CATALOG"
             )
@@ -236,9 +244,14 @@ def project(row: Row, countries: Sequence[str]) -> tuple[Row, list[Request]]:
             requests.append(
                 Request(role.upper(), core, payload, semantic.semantic_id(payload))
             )
-    derived["reason"] = (
-        "COUNTRY_OUTSIDE_QUERY_SCOPE" if country not in countries else "EMPTY_ADDRESS"
-    )
+    if not raw_country:
+        derived["reason"] = "COUNTRY_MISSING"
+    elif country is None:
+        derived["reason"] = "COUNTRY_INVALID"
+    elif country not in countries:
+        derived["reason"] = "COUNTRY_OUTSIDE_QUERY_SCOPE"
+    else:
+        derived["reason"] = "EMPTY_ADDRESS"
     return derived, requests
 
 
