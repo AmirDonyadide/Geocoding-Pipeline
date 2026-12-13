@@ -130,3 +130,91 @@ does not supply the reviewed workload, routing and closure gates. Fresh
 dispatch needs reviewed runner support for the v0.1 input binding and
 workload. Scientific Stage 12 acceptance and C, T and operational N remain
 open.
+
+## Proposed four-request runner bridge
+
+**Decision requested.** Approve offline implementation and focused review of
+the following new Stage 12 input scope for the [completed job 1829317 snapshot](V0_1_COLLEAGUE_HANDOFF.md).
+The design covers one separately authorized response run with one to four
+distinct standard/native country-bound full-text requests. It covers one
+attempt per request and at most four geocoder calls in total. Additional
+service control calls are outside the proposal. If the reviewed service
+controls require them, the pilot remains closed. This proposal sets no
+numeric retrieval depth and leaves the existing scientific acceptance states
+in place.
+
+### Input, selection and authority
+
+1. Use the existing Goethe-only `responses.describe_workload` planning path
+   with a protected-input grant for the completed offline publication. Run
+   the site guard, path and split checks, and input authority checks before
+   protected artifact access. Pin the verified job receipt and root manifest
+   SHA-256 from job `1829317` in the input grant. Reuse
+   `response_snapshot.open_snapshot` to verify the two source manifests and
+   chunk hashes, schemas and coverage, stable IDs, the closed registry and
+   the exact offline cores and links. Require the
+   `COMPLETE_SELECTED_STAGE1_SOURCE_FILES` snapshot scope, two complete files
+   with 48,582 and 100,000 rows, and zero prior executions. Preflight makes
+   zero service calls and uses only the published snapshot.
+2. Use the existing sorted semantic-ID prefix in `responses._plan` with an
+   explicit budget of one to four. Require every selected member to have an
+   eligible map link and an admissible target. Stop on an inadmissible member
+   without silently replacing it. Reuse `response_capture.materialize` and
+   Stage 12's identity functions to regenerate the complete execution ID and
+   exact GET target hash from the canonical core and reviewed profile. The
+   versioned workload record binds the new scope, offline root manifest and
+   complete snapshot digests, the profile digest, and the ordered triples of
+   semantic ID, execution ID and target SHA-256. Keep the work rows and target
+   bytes controlled. A sanitized preflight may report the binding digests
+   and counts.
+3. Use the runner's trusted control-plane records for the new scope. The
+   fresh-workload grant must bind that exact workload and profile, privacy
+   permission for this source-file use, reviewed executable/runtime,
+   operator-approved route and deployment/index/effective behavior, retrieval
+   policy and explicit result limit, response rules and operations, the
+   one-attempt limit and the authorized dispatch window. Bind the TLS route,
+   target and header limits, and response validation/extraction settings in
+   the reviewed profile. The real pilot requires an attested profile value
+   for retrieval size. The request budget cannot select that value. Reopen
+   and compare the workload in the runner. Verify current permission, phase,
+   window and exact attempt grant before runtime key access or transport.
+   Check the authorized retained work row, target and ordinal again at
+   emission. Fixture callbacks and caller-supplied approval flags confer no
+   production authority.
+
+### Affected entry points
+
+| Entry point | Proposed change |
+| --- | --- |
+| `stage12_development_cli.main` and `s12_b2_runtime` | Add one explicitly versioned `run-v01-responses` phase at the reviewed configuration and port boundary. Route it before the DEVELOPMENT `Session` and catalog path. Require a distinct v0.1 scope and a scope-specific admission check for the retained exact work rows. Reuse `Authority`'s exact-grant verification, the current permission and window checks, reviewed transport binding and emission hooks, and authenticated postflight closure. Keep DEVELOPMENT `run-campaign`, `run-direct-n`, `Gate.validate_workload`, the accepted catalog and calibration checks, and the DEVELOPMENT dynamic dispatch grant branch as they are. |
+| Stage 12 campaign, attempt and closure controls | Add a versioned v0.1 snapshot binding to the protected run and attempt provenance. The source-file digest must never occupy `stage11_input_binding_sha256`. Reuse Stage 12's durable begin, bounded transport, raw capture, reopening and interval reconciliation. Reserve the campaign once. Reopening reconciles started attempts, preserves uncertain delivery, and never reopens a dispatch window. Retain safe raw evidence and provenance. Withhold candidate publication when identity, inventory or reviewed closure cannot be verified. |
+| `responses.describe_workload` and `responses.execute_fresh` | Reuse the read-only planning and snapshot checks. Replace the closed stub only with delegation to the reviewed runner phase and consumption of its verified result. Do not enable the fixture `Driver` on the protected path or start a second production dispatch loop in the adapter. |
+| `responses._publish` and `_overlay` | Project the runner's authenticated, closed outcomes into the existing separate response publication. Retain response origin, execution ID, raw evidence reference, response digest and rank. Apply each execution to every linked source row and representation. Preserve original values and the missing-country/no-query status. Unselected links stay `NOT_YET_PROCESSED` with no execution ID, even when another link on the same row has a result. Distinguish an empty response, technical failure and uncertain delivery. Candidate coordinates remain unverified. |
+
+### Offline acceptance tests before any live approval
+
+- Use a small synthetic snapshot with more than four distinct semantic requests,
+  a request linked from both files, a row with selected and unselected links,
+  and a missing-country row. Through the reviewed entry point, verify one and
+  four valid selections, the exact recorded transport targets, and stable
+  selection under reordered request iteration. Reject zero, five, duplicates,
+  unlinked or inadmissible targets, and changed work rows. Keep test grants
+  and the recording fake transport in fixtures.
+- Assert zero credential-provider and transport calls for absent, expired,
+  revoked or wrong-scope grants, a wrong window, changed manifest/chunk/core,
+  or a mismatched execution ID, target, profile, route or operations policy.
+  Check again at emission, including when a grant is withdrawn after preflight.
+  Confirm the existing DEVELOPMENT dispatch phases still require their
+  accepted input binding and full workload checks.
+- Reopen the separate publication and compare all source rows and request
+  links to the fixture, including every shared link and original candidate
+  rank. Verify original values, statuses for no query and unselected links,
+  successful empty captures and raw provenance. Interrupt before emission
+  and after a durable begin with uncertain delivery. Reopen a closed result
+  and verify zero additional sends or logical records. Missing or mismatched
+  postflight evidence must withhold candidates.
+
+After offline implementation and review, a real pilot still needs a current
+owner/operator authorization for the exact preflight workload digest and
+reviewed profile and window. The offline pilot's authorization and the
+scientific Stage 12 design freeze grant no authority for this new input scope.

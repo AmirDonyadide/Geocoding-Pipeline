@@ -1,80 +1,71 @@
 # v0.1 offline source-file pilot handoff
 
-The two-file delivery is incomplete. Goethe-NHR job `1829294` verified the
-accepted Stage 1 manifest, success record and selected shard hashes. Its
-approved scope was two complete source files with 48,582 and 100,000 rows,
-for 148,582 total. The job exited `FAILED` with code `1:0` after 67 seconds.
-A decoded source record exceeded the 8 MiB v0.1 chunk input limit.
+Goethe-NHR job `1829317` completed in **6 minutes 37 seconds** using commit
+`d01a65ef6598dce27641f0dccb77391228b66019`. It published and verified all
+**148,582 rows** from the two selected complete Stage 1 source files. The
+delivery contains cleaned source data and planned requests. The job made
+zero geocoder calls and kept HOLDOUT sealed.
 
-| Expected source rows | Committed chunks | Checkpointed source rows | Published file |
-| ---: | ---: | ---: | --- |
-| 48,582 | 0 | 0 | No |
-| 100,000 | 12 | 12,288 | No |
+| Selected file | Expected rows | Published and verified rows | Committed chunks |
+| --- | ---: | ---: | ---: |
+| First | 48,582 | 48,582 | 48 |
+| Second | 100,000 | 100,000 | 100 |
+| Total | 148,582 | 148,582 | 148 |
 
-The read-only checkpoint ledger showed contiguous logical ordinals 1–12,288
-for the second file. There is no per-file or campaign publication manifest.
-The complete source-row, stable-identity, representation-map and replay
-checks did not run. The checkpoint is a failed attempt and has no complete
-file or population-level request statistics. The job used zero service calls.
+Of the published rows, 52,657 have planned requests and carry
+`NOT_YET_PROCESSED`. The other 95,925 remain present with `NO_ELIGIBLE_QUERY`
+and `COUNTRY_MISSING`. The 101,239 standard/native request links resolve to
+75,469 distinct semantic requests, with zero requests shared across the two
+files. No request has an execution ID or geographic candidates.
 
-## Locate the evidence
+The accepted manifest, success record and both shard identities matched the
+approved selection. The pinned runtime and both Parquet singleton interruption
+and recovery checks passed on PanFS before the protected shards were opened.
+Both files passed the 8 MiB ordinary chunk and 16 MiB singleton admission
+policy. In-job readback verified original values, stable source identities,
+logical row coverage, the request map and output checksums. Reopening and
+resuming the completed run added zero logical records.
 
-Use authorized Goethe access. The campaign and its data are owner-only.
-The following commands inspect sanitized orchestration records.
+## Locate and inspect the completed delivery
+
+Use authorized Goethe access. The campaign is owner-only. Use the existing
+controlled access route if you need access from another account. The commands
+below read scheduler accounting and the sanitized verification receipt.
 
 ```bash
 V01_BASE=/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline
-V01_CAMPAIGN="$V01_BASE/derived/controlled/v01_offline_exact148582_20261213"
-V01_EXECUTED_SHA=00a3fb7fd0d5fcc1a19acf5c29c22531301edfa6
-V01_CHECKOUT="$V01_BASE/integration/v01-offline-${V01_EXECUTED_SHA:0:12}"
-V01_JOB=1829294
+V01_CAMPAIGN="$V01_BASE/derived/controlled/v01_offline_exact148582_d01a65e_20261213"
+V01_DELIVERY="$V01_CAMPAIGN/cleaned-with-planned-requests"
+V01_JOB=1829317
 
 sacct -j "$V01_JOB" -P --format JobID,State,ExitCode,Elapsed,ReqCPUS,ReqMem,MaxRSS
-cat "$V01_CAMPAIGN/checkpoint-$V01_JOB.txt"
-jq . "$V01_CAMPAIGN/resource-check-$V01_JOB.json"
+jq '{pilot_outcome, verified_file_row_counts, row_statuses, row_reasons,
+     unique_semantic_requests, representation_links, cross_file_shared_requests,
+     service_calls, verified_originals_links_and_resume, commit_manifest_sha256}' \
+  "$V01_CAMPAIGN/verification-$V01_JOB.json"
 ```
 
-The scheduler requested two CPUs, 8 GiB and two hours on
-`footprint/sgeneral1`. Peak Slurm RSS was 107,672 KiB. The two shard sizes
-totaled 12,137,246 bytes. Parquet footers declared 44,279,427 uncompressed
-bytes, and the partial output tree occupied 8,774,918 apparent bytes.
-The pinned runtime passed its guards, 14 focused tests passed with one
-optional Excel skip, and both synthetic recovery checks passed on PanFS.
-Job `1828972` remains the Stage 3–5 regression evidence for this runtime.
+Inspect the protected artifacts read-only on an authorized compute node. Start
+at `$V01_DELIVERY/manifest.json`, whose SHA-256 is
+`a795d18219d4fad820159d6d050ac62a1834e25b55aa6453abeb3e95440d9603`.
+Follow its `source_manifests` entries. Each manifest lists ordered chunk
+receipts, with paths relative to `$V01_DELIVERY`, logical row bounds and
+SHA-256 checksums. Use the listed Parquet files. Left-join `rows` to
+`request_map` on `source_file`, `source_logical_record_number` and
+`stable_source_row_id_v1` to retain rows without a query. The rows relation
+has one record per source row. The map has one record per eligible
+representation, so a row can have multiple joined records.
 
-The exact selection and artifact bindings are in the controlled
-`selected-inputs.json` and `selection.json`. The partial registry and chunk
-files are under `cleaned-with-planned-requests/`. Treat them as checkpoint
-evidence. Keep the filenames, payload and request map on Goethe.
+Keep selection records, source names, request cores and Parquet contents on
+controlled Goethe storage. Preserve the completed snapshot in place. The
+response milestone reads this snapshot and writes to a separate run directory.
+No cleaning rerun is needed. See the [response pilot proposal](V0_1_RESPONSE_ADAPTER.md#proposed-four-request-runner-bridge).
 
-## Local demonstration
+## Preserved predecessor
 
-The oversized-record repair is closed on local synthetic evidence. The
-[offline response example](V0_1_RESPONSE_ADAPTER.md#run-the-offline-example)
-runs two fixture files through planning, capture and replay and writes
-per-file candidate views with synthetic coordinates. Its result has a
-separate scope from this Goethe checkpoint.
-
-## Resume boundary
-
-The executed commit pinned the 8 MiB limit in its run binding. Repeating
-the exact invocation hits the same record. The current delivery branch
-adds a versioned 16 MiB singleton ceiling while keeping ordinary chunks
-at 8 MiB. The [local Parquet quickstart](V0_1_SOURCE_FILE_DELIVERY.md#run-the-oversized-parquet-demonstration)
-exercises that path and recovery with synthetic source files. The size of
-the record that stopped job `1829294` is unknown.
-
-A corrected protected pilot needs a new campaign directory and a newly
-authorized allocation. Preserve this campaign, its binding and the twelve
-committed chunks. The two-file Goethe validation and scientific Stage 12
-acceptance remain open.
-
-After a corrected run publishes both files, start at its root
-`manifest.json`, follow `source_manifests` and read each listed Parquet
-chunk on a compute node. Join `rows.parquet` and `request_map.parquet` on
-`source_file` and `source_logical_record_number`, and verify their shared
-`stable_source_row_id_v1`. The map retains every standard/native
-representation link. Eligible planned requests await geocoding.
-
-The [bounded pilot runbook](V0_1_OFFLINE_PILOT.md) records the manifest,
-deterministic selection and prior PanFS preflight.
+Job `1829294` used the earlier 8 MiB-only binding and stopped on a decoded
+record of unknown size. Its separate campaign
+`derived/controlled/v01_offline_exact148582_20261213` retains 12,288
+checkpointed rows across 12 committed chunks and zero published files. Its
+checkpoint is historical evidence. The [bounded pilot runbook](V0_1_OFFLINE_PILOT.md)
+records the selection and launch history.

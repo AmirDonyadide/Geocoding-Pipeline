@@ -47,8 +47,9 @@ boundaries around the synthetic Parquet singleton on the campaign filesystem.
 It then verifies selected shard hashes and lengths, checks space using the
 Parquet footer estimate, and screens decoded record sizes in the same pass
 that detects countries. Delivery starts after both complete files pass that
-screen. The revised singleton recovery check has been exercised locally. Neither filesystem free space nor chunk
-limits certify storage quota or native decoding peak.
+screen. Job `1829317` passed the revised singleton recovery check on PanFS.
+Neither filesystem free space nor chunk limits certify storage quota or
+native decoding peak.
 
 For an authorized resume, use the same detached checkout and campaign
 directory and repeat the active-job check and `sbatch` command. The new
@@ -82,8 +83,10 @@ reviewed launcher binding that ceiling.
 
 The `--approved-148582-pair` launcher mode pins the first two eligible files
 to 48,582 and 100,000 rows and preserves the 20,000-row default. Job `1829294`
-used that mode. See the [colleague handoff](V0_1_COLLEAGUE_HANDOFF.md) for
-its terminal status, verified checkpoint and resume boundary.
+stopped with a partial checkpoint under the earlier binding. Job `1829317`
+published and verified both complete files under the reviewed singleton
+policy. See the [colleague handoff](V0_1_COLLEAGUE_HANDOFF.md) to inspect the
+completed delivery and locate the preserved predecessor.
 
 ## Inspect controlled outputs
 
