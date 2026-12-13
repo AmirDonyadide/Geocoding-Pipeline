@@ -76,6 +76,11 @@ response closure and part bindings. Ruff and scoped mypy checks passed.
 The [synthetic B2 input boundary](STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md) exercises the
 scientific publication and upstream readers separately from this v0.1 demo.
 
+## Paired offline evaluation
+
+The [synthetic paired evaluator](STAGE13_OFFLINE_EVALUATION.md) compares stored
+Pelias and Stage 13 ranks using separately supplied relevance labels.
+
 ## Remaining scientific gates
 
 Real Stage 12 retrieval requires the reviewed service-view/profile evidence

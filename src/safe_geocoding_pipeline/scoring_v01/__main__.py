@@ -29,6 +29,21 @@ def main(argv: list[str] | None = None) -> int:
         "demo", help="generate and score the synthetic worked example"
     )
     demo.add_argument("--run-dir", type=Path, required=True)
+    evaluate = commands.add_parser(
+        "evaluate",
+        help="compare Pelias and Stage 13 order using supplied synthetic labels",
+    )
+    evaluate.add_argument("--ranking", type=Path, required=True)
+    evaluate.add_argument("--ranking-sha256", required=True)
+    evaluate.add_argument("--labels", type=Path, required=True)
+    evaluate.add_argument("--labels-sha256", required=True)
+    evaluate.add_argument("--plan", type=Path, required=True)
+    evaluate.add_argument("--plan-sha256", required=True)
+    evaluation_demo = commands.add_parser(
+        "evaluation-demo",
+        help="generate and compare the hand-checkable synthetic example",
+    )
+    evaluation_demo.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     previous_umask = os.umask(0o077)
     try:
@@ -36,6 +51,21 @@ def main(argv: list[str] | None = None) -> int:
             from .demo import example
 
             summary = example(args.run_dir)
+        elif args.command == "evaluation-demo":
+            from .evaluation_demo import example
+
+            summary = example(args.run_dir)
+        elif args.command == "evaluate":
+            from .evaluation import compare
+
+            summary = compare(
+                args.ranking,
+                args.ranking_sha256,
+                args.labels,
+                args.labels_sha256,
+                args.plan,
+                args.plan_sha256,
+            )
         else:
             result = delivery.execute(
                 args.offline,

@@ -1,0 +1,22 @@
+{
+  "promoted": {
+    "synthetic:promoted:correct-site": "RELEVANT",
+    "synthetic:promoted:other-country": "NOT_RELEVANT"
+  },
+  "demoted": {
+    "synthetic:demoted:correct-site": "RELEVANT",
+    "synthetic:demoted:other-building": "NOT_RELEVANT"
+  },
+  "adjudicated-none": {
+    "synthetic:adjudicated-none:other-site": "NOT_RELEVANT",
+    "synthetic:adjudicated-none:other-building": "NOT_RELEVANT"
+  },
+  "unresolved": {
+    "synthetic:unresolved:unknown-site": "UNKNOWN",
+    "synthetic:unresolved:ambiguous-site": "AMBIGUOUS"
+  },
+  "cross-query": {
+    "synthetic:cross-query:other-building": "NOT_RELEVANT",
+    "synthetic:cross-query:correct-site": "RELEVANT"
+  }
+}
