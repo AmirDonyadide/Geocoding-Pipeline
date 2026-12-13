@@ -42,10 +42,12 @@ sbatch --parsable --export=NONE \
 The launcher requests one node and task, 2 CPUs, 8 GiB and two hours on
 `footprint/sgeneral1` with requeue disabled. Before opening the selected
 shards, it verifies the pinned runtime guards, runs the v0.1 and pertinent
-Stage 3–5 regression suites, and tests both checkpoint interruption boundaries
-on the campaign filesystem. It then verifies selected shard hashes and lengths,
-records an output space estimate based on compressed size and Parquet footer
-metadata, and checks available space. Neither filesystem free space nor chunk
+Stage 3–5 regression checks, and tests both checkpoint interruption
+boundaries around the synthetic Parquet singleton on the campaign filesystem.
+It then verifies selected shard hashes and lengths, checks space using the
+Parquet footer estimate, and screens decoded record sizes in the same pass
+that detects countries. Delivery starts after both complete files pass that
+screen. The revised singleton recovery check has been exercised locally. Neither filesystem free space nor chunk
 limits certify storage quota or native decoding peak.
 
 For an authorized resume, use the same detached checkout and campaign
@@ -65,7 +67,7 @@ the launcher defaults for the metadata-bound preflight. It completed in 38
 seconds with MaxRSS 160,696 KiB. Python 3.14.3, Unicode 16.0.0, ftfy 6.3.1,
 PyArrow 25.0.0, and pytest 8.4.2 were observed. The Stage 3–5 runtime guards
 passed. The focused and Stage 3–5 tests reported 146 passes and one optional
-Excel skip. Both synthetic interruption and resume boundaries passed on PanFS.
+Excel skip. Both synthetic CSV interruption and resume boundaries passed on PanFS.
 
 The first two eligible source files contain 48,582 and 100,000 rows. Their
 148,582-row total exceeds the authorized 20,000-row cap. The selector reported

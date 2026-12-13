@@ -216,16 +216,22 @@ def _row_bytes(row: Row) -> int:
     )
 
 
+def _admitted_row_bytes(row: Row, chunk_bytes: int, singleton_bytes: int | None) -> int:
+    size = _row_bytes(row)
+    if size > chunk_bytes:
+        if singleton_bytes is None:
+            raise DeliveryError("SINGLE_RECORD_EXCEEDS_CHUNK_BYTE_BUDGET")
+        if size > singleton_bytes:
+            raise DeliveryError("SINGLE_RECORD_EXCEEDS_SINGLETON_BYTE_CEILING")
+    return size
+
+
 def _chunks(source: Source, plan: Plan) -> Iterator[tuple[list[Row], int]]:
     rows: list[Row] = []
     size = 0
     for row in inputs.verified_rows(source, plan.scope):
-        row_size = _row_bytes(row)
+        row_size = _admitted_row_bytes(row, plan.chunk_bytes, plan.singleton_bytes)
         if row_size > plan.chunk_bytes:
-            if plan.singleton_bytes is None:
-                raise DeliveryError("SINGLE_RECORD_EXCEEDS_CHUNK_BYTE_BUDGET")
-            if row_size > plan.singleton_bytes:
-                raise DeliveryError("SINGLE_RECORD_EXCEEDS_SINGLETON_BYTE_CEILING")
             if rows:
                 yield rows, size
                 rows, size = [], 0

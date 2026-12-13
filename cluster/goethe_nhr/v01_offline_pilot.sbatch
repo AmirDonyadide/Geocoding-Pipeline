@@ -84,14 +84,18 @@ fi
 
 for phase in before-commit after-commit; do
     run_dir="${preflight}/${phase}"
-    if "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example         --run-dir "${run_dir}" --interrupt "${phase}"; then
+    if "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example-parquet \
+        --run-dir "${run_dir}" --interrupt "${phase}"; then
         exit 1
     else
         [[ "$?" == 75 ]]
     fi
-    "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example         --run-dir "${run_dir}" --status > "${preflight}/${phase}-interrupted.json"
-    "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example         --run-dir "${run_dir}" > "${preflight}/${phase}-resumed.json"
-    "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example         --run-dir "${run_dir}" > "${preflight}/${phase}-reopened.json"
+    "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example-parquet \
+        --run-dir "${run_dir}" --status > "${preflight}/${phase}-interrupted.json"
+    "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example-parquet \
+        --run-dir "${run_dir}" > "${preflight}/${phase}-resumed.json"
+    "${python}" -B -m safe_geocoding_pipeline.delivery_v01 example-parquet \
+        --run-dir "${run_dir}" > "${preflight}/${phase}-reopened.json"
     cmp -- "${preflight}/${phase}-resumed.json" "${preflight}/${phase}-reopened.json"
 done
 "${python}" -B - "${preflight}" <<'PY'
@@ -99,11 +103,28 @@ import json
 import sys
 from pathlib import Path
 
+from safe_geocoding_pipeline.delivery_v01.demo_parquet import DEMO_RECORD_BYTES
+
 root = Path(sys.argv[1])
-for boundary, completed in (("before-commit", 0), ("after-commit", 2)):
+for boundary, completed in (("before-commit", 1), ("after-commit", 2)):
     interrupted = json.loads((root / f"{boundary}-interrupted.json").read_bytes())
     resumed = json.loads((root / f"{boundary}-resumed.json").read_bytes())
-    if interrupted["checkpointed_rows"] != completed or resumed["checkpointed_rows"] != 6:
+    run_root = root / boundary
+    manifest = json.loads((run_root / "manifest.json").read_bytes())
+    singleton_sizes = [
+        chunk["input_bytes"]
+        for source in manifest["source_manifests"]
+        for chunk in json.loads((run_root / source).read_bytes())["chunks"]
+        if chunk["chunk_kind"] == "OVERSIZED_SINGLETON"
+        and chunk["first_record"] == chunk["last_record"] == 2
+    ]
+    if (
+        interrupted["checkpointed_rows"] != completed
+        or resumed["checkpointed_rows"] != 5
+        or resumed["published_source_files"] != 2
+        or resumed["unique_request_executions"] != 0
+        or singleton_sizes != [DEMO_RECORD_BYTES]
+    ):
         raise RuntimeError("SYNTHETIC_FILESYSTEM_RECOVERY_MISMATCH")
 print("synthetic_filesystem_recovery=PASS")
 PY

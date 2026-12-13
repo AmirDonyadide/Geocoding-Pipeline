@@ -9,6 +9,10 @@ import pyarrow.parquet as pq
 import pytest
 
 from safe_geocoding_pipeline.delivery_v01 import inputs, model, pilot, run
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s11_semantic_contract as semantic,
+)
+from safe_geocoding_pipeline.preprocessing.stages.s01_constants import STAGING_COLUMNS
 from safe_geocoding_pipeline.preprocessing.stages.s01_schema import (
     base_staging_schema,
     schema_fingerprint,
@@ -45,9 +49,7 @@ def test_pair_selection_skips_ineligible_and_breaks_ties() -> None:
         pilot._eligible_pair([_entry("a", 10000), _entry("b", 10001)])
 
 
-def test_pilot_reopens_originals_and_shared_requests(
-    tmp_path: Path, monkeypatch
-) -> None:
+def _stage1_fixture(tmp_path, monkeypatch, files):
     for module in (inputs, run, pilot):
         monkeypatch.setattr(module, "require_goethe_nhr_slurm", lambda _: None)
     for module in (run, pilot):
@@ -56,25 +58,24 @@ def test_pilot_reopens_originals_and_shared_requests(
     stage1 = tmp_path / "accepted"
     stage1.mkdir(mode=0o700)
     (stage1 / "data").mkdir(mode=0o700)
-    entries = []
-    for name, countries in (("a.csv", ["  us ", ""]), ("b.csv", ["US", "ZZ"])):
-        entry = _entry(name, len(countries))
+    entries, originals = [], {}
+    for name, records in files.items():
+        entry = _entry(name, len(records))
         path = stage1 / entry["output_file"]
         source_hash = hashlib.sha256(name.encode()).hexdigest()
-        source = inputs.Source(name, source_hash, len(countries), path, "0" * 64)
+        source = inputs.Source(name, source_hash, len(records), path, "0" * 64)
         rows = [
-            dict.fromkeys(SOURCE_COLUMNS, "")
-            | {
-                "postcode": "00123",
-                "country_iso_code": country,
-                "street_address_line_1": "A test road",
-                "street_address_line_1_native": "A test road",
-            }
-            | inputs.provenance(source, i)
-            for i, country in enumerate(countries, 1)
+            dict.fromkeys(SOURCE_COLUMNS, "") | record | inputs.provenance(source, i)
+            for i, record in enumerate(records, 1)
         ]
-        pq.write_table(pa.Table.from_pylist(rows, schema=base_staging_schema()), path)
+        pq.write_table(
+            pa.Table.from_pylist(rows, schema=base_staging_schema()),
+            path,
+            row_group_size=1,
+            write_page_checksum=True,
+        )
         path.chmod(0o600)
+        originals[name] = rows
         entries.append(
             entry
             | {
@@ -106,6 +107,25 @@ def test_pilot_reopens_originals_and_shared_requests(
     success.chmod(0o600)
     campaign = tmp_path / "controlled"
     campaign.mkdir(mode=0o700)
+    return stage1, campaign, originals
+
+
+def test_pilot_reopens_originals_and_shared_requests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    records = {
+        name: [
+            {
+                "postcode": "00123",
+                "country_iso_code": country,
+                "street_address_line_1": "A test road",
+                "street_address_line_1_native": "A test road",
+            }
+            for country in countries
+        ]
+        for name, countries in (("a.csv", ["  us ", ""]), ("b.csv", ["US", "ZZ"]))
+    }
+    stage1, campaign, _ = _stage1_fixture(tmp_path, monkeypatch, records)
     evidence = pilot.execute_pilot(stage1, campaign, commit="1" * 40)
     assert evidence["checkpointed_rows"] == 4
     assert evidence["representation_links"] == 4
@@ -203,3 +223,217 @@ def test_wrong_approved_pair_is_recorded_before_shard_preflight(
     assert evidence["pilot_outcome"] == "BLOCKED_BY_APPROVED_PAIR_MISMATCH"
     assert evidence["protected_shards_opened"] == 0
     assert (campaign / "verification-synthetic-wrong-pair.json").is_file()
+
+
+def _approved_fixture(tmp_path, monkeypatch, *, late_record=""):
+    # Keep real selection, exact manifest/shard hashing and provenance checks.
+    # Only the approved sizes are replaced with a small two-file fixture pair.
+    monkeypatch.setattr(pilot, "APPROVED_PAIR", (2, 3))
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "8192")
+    records = {
+        "a.csv": [
+            {
+                "id": "a1",
+                "postcode": "00123",
+                "country_iso_code": " us ",
+                "street_address_line_1": "  Sample Road 12  ",
+                "street_address_line_1_native": "SAMPLE ROAD 12",
+            },
+            {"id": "a2", "street_address_line_1_native": "Missing country"},
+        ],
+        "b.csv": [
+            {
+                "id": "b1",
+                "country_iso_code": "US",
+                "street_address_line_1": "Sample Road 12",
+            },
+            {
+                "id": "b2",
+                "country_iso_code": "US",
+                "street_address_line_1": " Café Alley 9 ",
+                "street_address_line_1_native": "架空通り",
+                "location_information": "界" * (3 * 1024**2),
+            },
+            {
+                "id": "b3",
+                "country_iso_code": "ZZ",
+                "street_address_line_1": "Ineligible country",
+                "location_information": late_record,
+            },
+        ],
+    }
+    return _stage1_fixture(tmp_path, monkeypatch, records)
+
+
+def _semantic_id(text):
+    core = {
+        **semantic.CONSTANTS,
+        **dict.fromkeys(semantic.NULLABLE),
+        "endpoint": "/v1/search",
+        "search_mode": "FULL_TEXT",
+        "text": text,
+        "boundary_country": "US",
+    }
+    return semantic.semantic_id(semantic.core_bytes(core))
+
+
+def _assert_approved_publication(output, originals):
+    manifest = json.loads((output / "manifest.json").read_bytes())
+    expected = {
+        "a.csv": [
+            (("STANDARD", "sample road 12"), ("NATIVE", "sample road 12")),
+            (),
+        ],
+        "b.csv": [
+            (("STANDARD", "sample road 12"),),
+            (("STANDARD", "café alley 9"), ("NATIVE", "架空通り")),
+            (),
+        ],
+    }
+    seen = set()
+    singleton_chunks = []
+    for path in manifest["source_manifests"]:
+        published = json.loads((output / path).read_bytes())
+        name = published["source_file"]
+        assert name not in seen
+        seen.add(name)
+        rows, links = [], []
+        for chunk in published["chunks"]:
+            run._verify_receipt(output, chunk)
+            rows.extend(pq.read_table(output / chunk["rows"]["path"]).to_pylist())
+            links.extend(
+                pq.read_table(output / chunk["request_map"]["path"]).to_pylist()
+            )
+            if chunk["chunk_kind"] == "OVERSIZED_SINGLETON":
+                singleton_chunks.append(
+                    (name, chunk["first_record"], chunk["last_record"])
+                )
+                assert 8388608 < chunk["input_bytes"] <= 16777216
+        assert published["expected_source_rows"] == len(rows) == len(originals[name])
+        assert [
+            {key: row[key] for key in STAGING_COLUMNS} for row in rows
+        ] == originals[name]
+        assert [row["query_count"] for row in rows] == [
+            len(items) for items in expected[name]
+        ]
+        assert [row["processing_status"] for row in rows] == [
+            "NOT_YET_PROCESSED" if items else "NO_ELIGIBLE_QUERY"
+            for items in expected[name]
+        ]
+        assert links == [
+            {
+                "source_file": name,
+                "source_logical_record_number": number,
+                "stable_source_row_id_v1": originals[name][number - 1][
+                    "stable_source_row_id_v1"
+                ],
+                "representation": role,
+                "query_semantic_id": _semantic_id(text),
+                "request_execution_id": None,
+                "processing_status": "NOT_YET_PROCESSED",
+                "reason": "OFFLINE_NO_RESPONSE_SOURCE",
+                "response_origin": "NONE",
+                "geographic_candidates": [],
+            }
+            for number, items in enumerate(expected[name], 1)
+            for role, text in items
+        ]
+    assert seen == set(originals)
+    assert singleton_chunks == [("b.csv", 2, 2)]
+
+
+def test_approved_pilot_publishes_and_reopens_with_singleton(tmp_path, monkeypatch):
+    stage1, campaign, originals = _approved_fixture(tmp_path, monkeypatch)
+    first = pilot.execute_pilot(stage1, campaign, commit="1" * 40, approved_pair=True)
+    assert first["pilot_outcome"] == "PILOT_VERIFIED"
+    assert first["verified_file_row_counts"] == [2, 3]
+    assert first["checkpointed_rows"] == first["representation_links"] == 5
+    assert first["published_source_files"] == 2
+    assert first["unique_semantic_requests"] == 3
+    assert first["unique_request_executions"] == 0
+    assert first["cross_file_shared_requests"] == 1
+    assert first["verified_originals_links_and_resume"] is True
+    resource = json.loads(
+        (campaign / "resource-check-synthetic-pilot-test.json").read_bytes()
+    )
+    assert resource["requested_memory_bytes"] == 8 * 1024**3
+    assert (
+        0
+        < resource["estimated_working_memory_bytes"]
+        < resource["requested_memory_bytes"]
+    )
+    assert len(resource["largest_declared_row_group_bytes"]) == 2
+    selection = json.loads((campaign / "selection.json").read_bytes())
+    output = campaign / "cleaned-with-planned-requests"
+    binding = json.loads((output / "manifest.json").read_bytes())["binding"]
+    for record in (selection, binding):
+        assert record["chunk_bytes"] == 8388608
+        assert record["oversized_record_policy"] == {
+            "version": "decoded_utf8_singleton_v1",
+            "ceiling_bytes": 16777216,
+        }
+    _assert_approved_publication(output, originals)
+    # A subsequent allocation may reopen the completed binding. The fixture
+    # changes only the job identifier for its job-specific receipts.
+    before = {path: run._sha(path) for path in output.rglob("*") if path.is_file()}
+    monkeypatch.setenv("SLURM_JOB_ID", "synthetic-pilot-resume")
+    reopened = pilot.execute_pilot(
+        stage1, campaign, commit="1" * 40, approved_pair=True
+    )
+    assert reopened["commit_manifest_sha256"] == first["commit_manifest_sha256"]
+    assert reopened["checkpointed_rows"] == first["checkpointed_rows"]
+    _assert_approved_publication(output, originals)
+    assert {
+        path: run._sha(path) for path in output.rglob("*") if path.is_file()
+    } == before
+
+
+def test_approved_pilot_memory_failure_precedes_row_scan(tmp_path, monkeypatch):
+    stage1, campaign, _ = _approved_fixture(tmp_path, monkeypatch)
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "256")
+
+    def unexpected_decode(*_):
+        pytest.fail("row decoder called before memory admission")
+
+    monkeypatch.setattr(inputs, "verified_rows", unexpected_decode)
+    with pytest.raises(
+        inputs.DeliveryError, match="INSUFFICIENT_MEMORY_FOR_PILOT_ESTIMATE"
+    ):
+        pilot.execute_pilot(stage1, campaign, commit="1" * 40, approved_pair=True)
+    resource = json.loads(
+        (campaign / "resource-check-synthetic-pilot-test.json").read_bytes()
+    )
+    assert (
+        resource["estimated_working_memory_bytes"] > resource["requested_memory_bytes"]
+    )
+    assert not (campaign / "cleaned-with-planned-requests").exists()
+
+
+def test_approved_pilot_rejects_late_record_before_delivery(tmp_path, monkeypatch):
+    # The last row has fewer than 16 MiB code points but exceeds 16 MiB
+    # after UTF-8 accounting. Country eligibility must not skip the check.
+    stage1, campaign, _ = _approved_fixture(
+        tmp_path,
+        monkeypatch,
+        late_record="界" * (6 * 1024**2),
+    )
+    verified_rows = inputs.verified_rows
+    seen = []
+
+    def record_decoded(source, scope):
+        for row in verified_rows(source, scope):
+            seen.append(row["id"])
+            yield row
+
+    def unexpected_delivery(*_):
+        pytest.fail("delivery called with an inadmissible record")
+
+    monkeypatch.setattr(inputs, "verified_rows", record_decoded)
+    monkeypatch.setattr(run, "stage1_offline", unexpected_delivery)
+    with pytest.raises(inputs.DeliveryError) as error:
+        pilot.execute_pilot(stage1, campaign, commit="1" * 40, approved_pair=True)
+    assert str(error.value) == "SINGLE_RECORD_EXCEEDS_SINGLETON_BYTE_CEILING"
+    assert seen == ["a1", "a2", "b1", "b2", "b3"]
+    assert (campaign / "resource-check-synthetic-pilot-test.json").is_file()
+    assert not (campaign / "selection.json").exists()
+    assert not (campaign / "cleaned-with-planned-requests").exists()

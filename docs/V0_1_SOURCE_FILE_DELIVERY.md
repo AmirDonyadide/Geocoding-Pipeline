@@ -132,7 +132,9 @@ With the versioned singleton policy enabled, a record above the ordinary
 above the singleton ceiling stops before its chunk commits. The protected
 `stage1-offline` command accepts the explicit `--single-record-bytes`
 setting, and the reviewed exact-pair launcher selects the 16 MiB ceiling.
-Changing the run binding requires a fresh run directory. Oversized synthetic
+The pilot checks each decoded row during the existing country scan, before
+any delivery chunk commits. Changing the run binding requires a fresh run
+directory. Oversized synthetic
 request targets retain the original value and map-back with a failure status.
 
 On the local Python 3.14.7 environment, synthetic Stage 1 cases completed
@@ -189,8 +191,15 @@ that is required. Inside the authorized SLURM allocation, with
 PYTHONPATH="$PWD/src" python -m safe_geocoding_pipeline.delivery_v01 stage1-offline \
   --stage1-root "$V01_STAGE1_ROOT" --run-dir "$V01_RUN_DIR" \
   --source "$V01_SOURCE_A" --source "$V01_SOURCE_B" \
-  --country "$V01_COUNTRY" --row-budget "$V01_ROW_BUDGET"
+  --country "$V01_COUNTRY" --row-budget "$V01_ROW_BUDGET" \
+  --chunk-bytes 8388608 --single-record-bytes 16777216
 ```
+
+For a new binding, set `V01_RUN_DIR` to a fresh path. This includes starting
+with a new code revision, different inputs or different byte limits.
+To resume, repeat the command with the original directory, revision,
+runtime, inputs and settings, including both byte limits. Preserve job
+`1829294`'s directory and checkpoint under their original binding.
 
 Add one `--country` per selected source country. The country allowlist
 applies uniformly across all selected files. The pilot publishes the

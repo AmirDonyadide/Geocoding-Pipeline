@@ -146,10 +146,13 @@ def _footers(sources: Sequence[inputs.Source], parent: Path) -> inputs.Row:
     }
 
 
-def _countries(sources: Sequence[inputs.Source]) -> tuple[str, ...]:
+def _countries(
+    sources: Sequence[inputs.Source], *, singleton_bytes: int | None
+) -> tuple[str, ...]:
     countries = set()
     for source in sources:
         for row in inputs.verified_rows(source, inputs.STAGE1_SCOPE):
+            run._admitted_row_bytes(row, CHUNK_BYTES, singleton_bytes)
             cleaned = clean_stage03_text(row["country_iso_code"]).value
             if (country := model.normalized_country(cleaned)) is not None:
                 countries.add(country)
@@ -389,7 +392,7 @@ def execute_pilot(
         run._publish_once(campaign / f"resource-check-{job_id}.json", storage)
         if estimated_memory > requested_memory:
             raise inputs.DeliveryError("INSUFFICIENT_MEMORY_FOR_PILOT_ESTIMATE")
-    countries = _countries(sources)
+    countries = _countries(sources, singleton_bytes=singleton_bytes)
     plan = model.Plan(
         sources,
         inputs.STAGE1_SCOPE,
