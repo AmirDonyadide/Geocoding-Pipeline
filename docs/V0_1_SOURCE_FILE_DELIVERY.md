@@ -59,6 +59,29 @@ For a small synthetic run, export an optional workbook with an existing
 "$V01_PYTHON" -m pytest -q tests/test_delivery_v01.py
 ```
 
+## Run the oversized Parquet demonstration
+
+From the reviewed checkout use the same `V01_PYTHON` and `PYTHONPATH`
+setup above. This example generates two synthetic Stage 1 Parquet shards
+in memory. The second record in the first source occupies 8,388,609
+accounted bytes and carries separate standard and native address text.
+
+```sh
+V01_RUN="$(mktemp -d)/run"
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 example-parquet \
+  --run-dir "$V01_RUN" --interrupt before-commit
+# Expected exit code 75. Resume the same run.
+"$V01_PYTHON" -m safe_geocoding_pipeline.delivery_v01 example-parquet --run-dir "$V01_RUN"
+jq '.summary' "$V01_RUN/manifest.json"
+```
+
+The example publishes two files with five source rows, five representation
+links and three unique planned requests. Three links span both files for
+one common request. Two rows have no eligible query, and every eligible
+link awaits geocoding. The first chunk survives the deliberate interruption.
+The `--interrupt after-commit` variant also retains the oversized chunk.
+Use a fresh directory for each variant.
+
 ## Read the outputs
 
 Start at `run/manifest.json`. Its `source_manifests` identify one published
@@ -104,9 +127,23 @@ checks its hash and file identity, and verifies committed output hashes and
 chunk input fingerprints. Chunk boundaries count decoded Stage 1 UTF-8 bytes
 with per-field framing and a row limit. Byte bounds apply to chunk input,
 while decoding can require a Parquet page or one logical CSV record.
-A single record above the configured bound stops the run before that chunk
-commits. A changed bound requires a new run directory. Oversized synthetic
-request targets record a failure and retain the original value and map-back.
+With the versioned singleton policy enabled, a record above the ordinary
+8 MiB limit gets its own chunk through 16 MiB of accounted input. A record
+above the singleton ceiling stops before its chunk commits. The protected
+`stage1-offline` command accepts the explicit `--single-record-bytes`
+setting, and the reviewed exact-pair launcher selects the 16 MiB ceiling.
+Changing the run binding requires a fresh run directory. Oversized synthetic
+request targets retain the original value and map-back with a failure status.
+
+On the local Python 3.14.7 environment, synthetic Stage 1 cases completed
+at 4 KiB, 8 MiB, 8 MiB plus one byte, and 16 MiB. At 16 MiB the process
+peaked at about 750 MiB RSS and the delivery took 1.316 seconds. The
+measurement includes fixture generation, Parquet decoding, Unicode cleaning,
+construction of both request representations, registry writes and output
+readback. The 16 MiB plus one byte case stopped with zero committed chunks.
+The byte ceiling governs admitted decoded records. Actual decoder and
+transformation memory also depend on data shape and runtime. These are local
+measurements for the synthetic files.
 
 Each chunk's Parquet files are written, synced and read back for exact equality
 before the SQLite transaction commits its receipt and registry changes.

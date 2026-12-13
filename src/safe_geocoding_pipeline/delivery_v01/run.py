@@ -135,6 +135,7 @@ def _binding(plan: Plan) -> Row:
         "country_reference_sha256": model.country_reference().sha256,
         "chunk_rows": plan.chunk_rows,
         "chunk_bytes": plan.chunk_bytes,
+        "oversized_record_policy": plan.singleton_policy(),
         "runtime": {
             "python": list(sys.version_info[:3]),
             "unicode": unicodedata.unidata_version,
@@ -221,7 +222,15 @@ def _chunks(source: Source, plan: Plan) -> Iterator[tuple[list[Row], int]]:
     for row in inputs.verified_rows(source, plan.scope):
         row_size = _row_bytes(row)
         if row_size > plan.chunk_bytes:
-            raise DeliveryError("SINGLE_RECORD_EXCEEDS_CHUNK_BYTE_BUDGET")
+            if plan.singleton_bytes is None:
+                raise DeliveryError("SINGLE_RECORD_EXCEEDS_CHUNK_BYTE_BUDGET")
+            if row_size > plan.singleton_bytes:
+                raise DeliveryError("SINGLE_RECORD_EXCEEDS_SINGLETON_BYTE_CEILING")
+            if rows:
+                yield rows, size
+                rows, size = [], 0
+            yield [row], row_size
+            continue
         if rows and (
             len(rows) == plan.chunk_rows or size + row_size > plan.chunk_bytes
         ):
@@ -382,6 +391,9 @@ def _checkpoint(
             "last_record": last,
             "input_bytes": size,
             "input_sha256": input_sha,
+            "chunk_kind": "OVERSIZED_SINGLETON"
+            if size > plan.chunk_bytes
+            else "ORDINARY",
             "statuses": dict(Counter(row["processing_status"] for row in rows)),
             **outputs,
         }
@@ -426,10 +438,17 @@ def _source_run(
 ) -> None:
     source_dir = root / "files" / source.key
     _directory(source_dir)
-    snapshot = inputs.file_snapshot(source.path.stat())
+    snapshot = (
+        None
+        if plan.scope == inputs.SYNTHETIC_STAGE1_SCOPE
+        else inputs.file_snapshot(source.path.stat())
+    )
 
     def verify_input() -> None:
-        if inputs.file_snapshot(source.path.stat()) != snapshot:
+        if (
+            snapshot is not None
+            and inputs.file_snapshot(source.path.stat()) != snapshot
+        ):
             raise DeliveryError("INPUT_ARTIFACT_CHANGED_DURING_READ")
 
     receipts = [

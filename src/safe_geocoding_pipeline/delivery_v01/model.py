@@ -39,11 +39,21 @@ from ..preprocessing.stages.s07_country_eligibility import (
     load_eligibility_manifest,
 )
 from ..preprocessing.stages.s10_query_contract import full_intent
-from .inputs import STAGE1_SCOPE, SYNTHETIC_SCOPE, DeliveryError, Row, Source
+from .inputs import (
+    STAGE1_SCOPE,
+    SYNTHETIC_SCOPE,
+    SYNTHETIC_STAGE1_SCOPE,
+    DeliveryError,
+    GeneratedParquetSource,
+    Row,
+    Source,
+)
 
 VERSION = "safe_geocoding_source_delivery_v0.1"
 QUERY_PROFILE = "v01_full_text_standard_and_native_selected_country_v1"
 SYNTHETIC_SERVICE = "synthetic_fixture_geocoder_v1"
+SINGLETON_POLICY = "decoded_utf8_singleton_v1"
+SINGLETON_MAX_BYTES = 16 * 1024**2
 
 
 class ResponseMode(StrEnum):
@@ -141,6 +151,7 @@ class Plan:
     synthetic_limit: int = 2
     target_bytes: int = 8192
     synthetic_service: str = SYNTHETIC_SERVICE
+    singleton_bytes: int | None = None
 
     def __post_init__(self) -> None:
         if self.response_mode in (
@@ -151,6 +162,7 @@ class Plan:
         if (self.scope, self.response_mode) not in (
             (SYNTHETIC_SCOPE, ResponseMode.SYNTHETIC),
             (SYNTHETIC_SCOPE, ResponseMode.NONE),
+            (SYNTHETIC_STAGE1_SCOPE, ResponseMode.NONE),
             (STAGE1_SCOPE, ResponseMode.NONE),
         ):
             raise DeliveryError("RESPONSE_MODE_DOES_NOT_MATCH_INPUT_SCOPE")
@@ -158,6 +170,10 @@ class Plan:
             self.sources
         ):
             raise DeliveryError("SOURCE_SELECTION_INVALID")
+        if self.scope == SYNTHETIC_STAGE1_SCOPE and any(
+            not isinstance(source, GeneratedParquetSource) for source in self.sources
+        ):
+            raise DeliveryError("SYNTHETIC_PARQUET_REQUIRES_GENERATED_BYTES")
         validate_countries(self.countries, allow_empty=self.scope == STAGE1_SCOPE)
         if (
             min(
@@ -169,6 +185,16 @@ class Plan:
             <= 0
         ):
             raise DeliveryError("BOUNDS_MUST_BE_POSITIVE")
+        if self.singleton_bytes is not None and (
+            type(self.singleton_bytes) is not int
+            or not self.chunk_bytes < self.singleton_bytes <= SINGLETON_MAX_BYTES
+        ):
+            raise DeliveryError("SINGLETON_BYTE_CEILING_INVALID")
+
+    def singleton_policy(self) -> Row | None:
+        if self.singleton_bytes is None:
+            return None
+        return {"version": SINGLETON_POLICY, "ceiling_bytes": self.singleton_bytes}
 
     def execution_settings(self) -> Row | None:
         if self.response_mode == ResponseMode.NONE:

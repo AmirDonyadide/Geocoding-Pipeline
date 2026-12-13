@@ -5,6 +5,7 @@ import csv
 import os
 import sqlite3
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pyarrow as pa
@@ -52,11 +53,31 @@ def example_plan(
     )
 
 
+def _interrupt(boundary: str | None, chunk: int) -> Callable[[str], None]:
+    seen = 0
+
+    def check(point: str) -> None:
+        nonlocal seen
+        if point == boundary:
+            seen += 1
+            if seen == chunk:
+                # Leave delivery files and any hot SQLite journal available to reopen.
+                os._exit(75)
+
+    return check
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="SAFE source-file delivery v0.1")
     commands = parser.add_subparsers(dest="command", required=True)
     example = commands.add_parser("example", help="run the two synthetic CSV fixtures")
     example.add_argument("--interrupt", choices=("before-commit", "after-commit"))
+    parquet = commands.add_parser(
+        "example-parquet", help="plan queries on two generated Stage 1 Parquet fixtures"
+    )
+    parquet.add_argument("--run-dir", type=Path, required=True)
+    parquet.add_argument("--status", action="store_true")
+    parquet.add_argument("--interrupt", choices=("before-commit", "after-commit"))
     pilot = commands.add_parser(
         "stage1-offline", help="plan queries on selected accepted shards"
     )
@@ -64,6 +85,7 @@ def main() -> int:
     pilot.add_argument("--source", action="append", required=True)
     pilot.add_argument("--country", action="append", required=True)
     pilot.add_argument("--row-budget", type=int, required=True)
+    pilot.add_argument("--single-record-bytes", type=int)
     for command, rows, size in ((example, 2, 4096), (pilot, 1024, 8 * 1024 * 1024)):
         command.add_argument("--run-dir", type=Path, required=True)
         command.add_argument("--chunk-rows", type=int, default=rows)
@@ -93,13 +115,20 @@ def main() -> int:
             ):
                 raise DeliveryError("SYNTHETIC_FIXTURE_SYMLINK_PROHIBITED")
 
-            def interrupt(point: str) -> None:
-                if point == args.interrupt:
-                    # Deliberately leave files and a possible hot SQLite journal intact.
-                    os._exit(75)
+            summary = execute(
+                plan,
+                args.run_dir,
+                status_only=args.status,
+                hook=_interrupt(args.interrupt, 1),
+            )
+        elif args.command == "example-parquet":
+            from .demo_parquet import fixture_plan
 
             summary = execute(
-                plan, args.run_dir, status_only=args.status, hook=interrupt
+                fixture_plan(),
+                args.run_dir,
+                status_only=args.status,
+                hook=_interrupt(args.interrupt, 2),
             )
         else:
             require_goethe_nhr_slurm("delivery_v01_stage1_cli")
@@ -111,6 +140,7 @@ def main() -> int:
                 tuple(args.country),
                 args.chunk_rows,
                 args.chunk_bytes,
+                singleton_bytes=args.single_record_bytes,
             )
             summary = stage1_offline(plan, args.run_dir, status_only=args.status)
         print(json_text(summary))

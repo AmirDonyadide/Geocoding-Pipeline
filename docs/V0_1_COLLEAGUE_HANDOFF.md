@@ -50,12 +50,16 @@ evidence. Keep the filenames, payload and request map on Goethe.
 ## Resume boundary
 
 The executed commit pinned the 8 MiB limit in its run binding. Repeating
-the exact invocation hits the same record. A corrected pilot needs a
-reviewed byte ceiling or an explicit bounded path for oversized single
-records, validated against synthetic large inputs and the allocated memory.
-A changed binding requires a new run directory. Preserve this campaign and
-its twelve committed chunks for diagnosis. Any additional protected job
-requires separate authorization.
+the exact invocation hits the same record. The current delivery branch
+adds a versioned 16 MiB singleton ceiling while keeping ordinary chunks
+at 8 MiB. The [local Parquet quickstart](V0_1_SOURCE_FILE_DELIVERY.md#run-the-oversized-parquet-demonstration)
+exercises that path and recovery with synthetic source files. The size of
+the record that stopped job `1829294` is unknown.
+
+A corrected protected pilot needs a new campaign directory and a newly
+authorized allocation. Preserve this campaign, its binding and the twelve
+committed chunks. The two-file Goethe validation and scientific Stage 12
+acceptance remain open.
 
 After a corrected run publishes both files, start at its root
 `manifest.json`, follow `source_manifests` and read each listed Parquet

@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
@@ -27,6 +27,7 @@ from ..raw_csv import SOURCE_COLUMNS, csv_field_limit, strict_csv_reader
 PRODUCTION_MANIFEST = "1fb6176d8eff6dfe71c3c02c1e36e00d35937c7bc662234b7620289d4b055bd7"
 STAGE1_SCOPE = "COMPLETE_SELECTED_STAGE1_SOURCE_FILES"
 SYNTHETIC_SCOPE = "COMPLETE_SYNTHETIC_SOURCE_FILES"
+SYNTHETIC_STAGE1_SCOPE = "COMPLETE_SYNTHETIC_STAGE1_SOURCE_FILES"
 ROW_VERSIONS = {
     "source_schema_version": SOURCE_SCHEMA_VERSION,
     "parser_version": PARSER_VERSION,
@@ -90,6 +91,13 @@ class Source:
             "input_artifact_sha256": self.artifact_sha256,
             "expected_source_rows": self.rows,
         }
+
+
+@dataclass(frozen=True)
+class GeneratedParquetSource(Source):
+    """In-memory fixture bytes. The inherited path is a display name only."""
+
+    artifact: bytes = field(repr=False)
 
 
 def load_stage1_sources(
@@ -208,6 +216,14 @@ def file_snapshot(info: os.stat_result) -> tuple[int, ...]:
 
 
 def verified_rows(source: Source, scope: str) -> Iterator[Row]:
+    if scope == SYNTHETIC_STAGE1_SCOPE:
+        if not isinstance(source, GeneratedParquetSource):
+            raise DeliveryError("SYNTHETIC_PARQUET_REQUIRES_GENERATED_BYTES")
+        if hashlib.sha256(source.artifact).hexdigest() != source.artifact_sha256:
+            raise DeliveryError("INPUT_ARTIFACT_HASH_MISMATCH")
+        with io.BytesIO(source.artifact) as stream:
+            yield from _checked_rows(_parquet_rows(stream, source), source)
+        return
     if scope == STAGE1_SCOPE:
         require_goethe_nhr_slurm("delivery_v01_stage1_shard")
         private_file(source.path)
@@ -222,12 +238,16 @@ def verified_rows(source: Source, scope: str) -> Iterator[Row]:
             raise DeliveryError("INPUT_ARTIFACT_CHANGED_DURING_READ")
         stream.seek(0)
         read = _parquet_rows if scope == STAGE1_SCOPE else _csv_rows
-        count = 0
-        for count, row in enumerate(read(stream, source), 1):
-            if count > source.rows:
-                raise DeliveryError("SOURCE_ROW_COUNT_MISMATCH")
-            yield row
+        yield from _checked_rows(read(stream, source), source)
         if file_snapshot(os.fstat(stream.fileno())) != snapshot:
             raise DeliveryError("INPUT_ARTIFACT_CHANGED_DURING_READ")
-        if count != source.rows:
+
+
+def _checked_rows(rows: Iterator[Row], source: Source) -> Iterator[Row]:
+    count = 0
+    for count, row in enumerate(rows, 1):
+        if count > source.rows:
             raise DeliveryError("SOURCE_ROW_COUNT_MISMATCH")
+        yield row
+    if count != source.rows:
+        raise DeliveryError("SOURCE_ROW_COUNT_MISMATCH")

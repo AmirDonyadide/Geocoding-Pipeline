@@ -370,7 +370,8 @@ def execute_pilot(
     # A selection receipt remains stable across resumes. Storage observations are
     # recorded with the actual verifying job because free capacity is mutable.
     storage = _footers(sources, campaign)
-    if approved_pair:
+    singleton_bytes = model.SINGLETON_MAX_BYTES if approved_pair else None
+    if singleton_bytes is not None:
         # Row groups can dominate native decoding even when Python chunks
         # are small. Reserve headroom for decoder workspaces, output
         # conversion, and the per-file request counters during verification.
@@ -378,7 +379,7 @@ def execute_pilot(
         estimated_memory = (
             1024**3
             + 8 * max(storage["largest_declared_row_group_bytes"])
-            + 32 * CHUNK_BYTES
+            + 32 * (CHUNK_BYTES + singleton_bytes)
             + 2 * row_budget * 1024
         )
         storage.update(
@@ -396,6 +397,7 @@ def execute_pilot(
         countries,
         chunk_rows=CHUNK_ROWS,
         chunk_bytes=CHUNK_BYTES,
+        singleton_bytes=singleton_bytes,
     )
     root = campaign / "cleaned-with-planned-requests"
     run._publish_once(
@@ -412,6 +414,7 @@ def execute_pilot(
             "sources": [source.binding() for source in sources],
             "chunk_rows": CHUNK_ROWS,
             "chunk_bytes": CHUNK_BYTES,
+            "oversized_record_policy": plan.singleton_policy(),
         },
     )
     ready = perf_counter()
