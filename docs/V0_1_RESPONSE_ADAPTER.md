@@ -105,10 +105,10 @@ the exact workload and index hashes. The replay authorization digest is
 recorded in the output binding. No compatible genuine archive was authorized
 for the test run.
 
-## Fresh runner compatibility
+## Prior fresh runner compatibility
 
-`responses.execute_fresh` remains closed before access to data or
-credentials. The installed Stage 12 port accepts real
+Before the v0.1 bridge, `responses.execute_fresh` stopped before access to
+data or credentials. The existing DEVELOPMENT Stage 12 port accepts
 `run-campaign` and `run-direct-n` execution only for the DEVELOPMENT scope.
 It requires the accepted Stage 11 input-binding record and catalog. The
 binding pins the frozen publication, its 35,000 sources and its 105,805
@@ -218,3 +218,43 @@ After offline implementation and review, a real pilot still needs a current
 owner/operator authorization for the exact preflight workload digest and
 reviewed profile and window. The offline pilot's authorization and the
 scientific Stage 12 design freeze grant no authority for this new input scope.
+
+## Offline implementation record
+
+Amir approved offline implementation, focused testing, repairs and independent
+review of the four-request design at document revision
+`caf8043631383c777726b6da5cdc72655482f59a`. The exact approved bytes of this
+file at that revision have SHA-256
+`6b2a54911239ee952a53ab8ceeee13f39797acefff95c2ff3c2e74958e9b845a`.
+The approval grants zero live dispatch authority.
+
+The reviewed Stage 12 CLI entry point is
+`python -m safe_geocoding_pipeline.preprocessing.stage12_development_cli`.
+It accepts `preflight-v01-responses` and `run-v01-responses` with its existing
+configuration, runtime port, authorization, output and scratch arguments.
+Use the installed `stage12_development_runtime_port.py` bytes in an approved
+owner-only file and pass the pinned file and configuration hashes. Both
+phases require the shared protected execution guard and pinned runtime.
+
+- `preflight-v01-responses` verifies the authorized job `1829317` snapshot and
+  writes `workload.json` to its own private `--output` directory. Its stdout
+  reports binding hashes and counts. Use the private ordered work rows when
+  reviewing and issuing the exact workload and attempt grants. Preflight
+  makes zero service calls.
+- `run-v01-responses` recomputes that exact workload and requires a separately
+  authorized response directory, scope, profile, window and per-attempt
+  grants. Reinvoke with the same configuration, port and output path to
+  reconcile durable attempts. If the run reports `AWAITING_REVIEWED_CLOSURE`,
+  use its `campaign/dispatch-stopped.json` and retained inventory for operator
+  reconciliation. Candidate publication requires the exact reviewed
+  postflight records. Reopening reserves no additional attempt.
+
+For a real pilot, the owner and operator must authorize controlled preflight
+on the preserved snapshot and supply a current SAFE profile and evidence for
+the actual route, deployment and immutable data, response interpretation and
+explicit result limit. After preflight they must issue the exact workload
+and attempt grants, authorize the Goethe run and dispatch window, and arrange
+reviewed postflight closure. The selected requests have a one-attempt limit
+and a total budget of four geocoder calls. If the operator requires extra
+geocoder calls, the pilot remains closed. The local synthetic tests do not
+establish real-service compatibility or scientific Stage 12 acceptance.

@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -217,8 +218,7 @@ class IndeterminateDelivery(Exception):
         }
 
 
-def _dispatch(driver: Driver, target: bytes, profile: Profile) -> transport.Capture:
-    capture = driver.dispatch(target)
+def _checked_capture(capture: transport.Capture, profile: Profile) -> transport.Capture:
     if capture.outcome == "TECHNICAL_FAILURE_RETRYABLE" and (
         capture.status is None or ops.classify(capture.status)[0] != capture.outcome
     ):
@@ -369,6 +369,51 @@ def _review_attempts(
     )
 
 
+def run_attempts(
+    attempts: Path,
+    worklist: Mapping[bytes, Work],
+    profile: Profile,
+    start: Row,
+    *,
+    dispatch: Callable[[Work, bytes], transport.Capture],
+    verify_identity: Digest,
+    clock_ms: Callable[[], int],
+    wait_ms: Callable[[int], None],
+    now_utc: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> bool:
+    """Use the Stage 12 attempt engine after the runner has reserved a new interval."""
+    admission = ops.Admission(profile.operations)
+    for work in worklist.values():
+        if work.target is None:
+            continue
+        if admission.open_reason is not None:
+            break
+        try:
+            result = runtime.execute_one(
+                attempts,
+                campaign.checkpoint_binding(start, work.execution),
+                work.target,
+                size=profile.result_limit,
+                operations=profile.operations,
+                admission=admission,
+                dispatch=lambda target: _checked_capture(
+                    dispatch(work, target), profile
+                ),
+                verify_identity=verify_identity,
+                extract=lambda raw, meta: extract(raw, meta, work, profile),
+                clock_ms=clock_ms,
+                wait_ms=wait_ms,
+                now_utc=now_utc,
+            )
+        except IndeterminateDelivery as uncertain:
+            unit = _work_paths(attempts, work, profile.operations.max_attempts)[-1]
+            storage.write(unit / "uncertain.json", c.canonical(uncertain.audit))
+            break
+        if result.outcome == "DEPLOYMENT_IDENTITY_FAILURE":
+            return False
+    return True
+
+
 def capture(
     root: Path,
     workload_sha: bytes,
@@ -405,37 +450,18 @@ def capture(
             },
         )
         storage.reserve(attempts)
-        admission = ops.Admission(profile.operations)
-        identity_failed = False
-        for work in worklist.values():
-            if work.target is None:
-                continue
-            if admission.open_reason is not None:
-                break
-            bound = campaign.checkpoint_binding(start, work.execution)
-            try:
-                attempt_result = runtime.execute_one(
-                    attempts,
-                    bound,
-                    work.target,
-                    size=profile.result_limit,
-                    operations=profile.operations,
-                    admission=admission,
-                    dispatch=lambda target: _dispatch(driver, target, profile),
-                    verify_identity=driver.controls.verify_identity,
-                    extract=lambda raw, meta: extract(raw, meta, work, profile),
-                    clock_ms=driver.clock_ms,
-                    wait_ms=driver.wait_ms,
-                )
-            except IndeterminateDelivery as uncertain:
-                unit = _work_paths(attempts, work, profile.operations.max_attempts)[-1]
-                storage.write(unit / "uncertain.json", c.canonical(uncertain.audit))
-                break
-            if attempt_result.outcome == "DEPLOYMENT_IDENTITY_FAILURE":
-                identity_failed = True
-                break
+        identity_ok = run_attempts(
+            attempts,
+            worklist,
+            profile,
+            start,
+            dispatch=lambda _work, target: driver.dispatch(target),
+            verify_identity=driver.controls.verify_identity,
+            clock_ms=driver.clock_ms,
+            wait_ms=driver.wait_ms,
+        )
         inventory = _inventory(attempts, worklist, profile.operations.max_attempts)
-        if not identity_failed:
+        if identity_ok:
             inventory_sha = c.sha(c.canonical(inventory))
             closure = c.digest(
                 driver.controls.verify_closure(workload_sha, inventory_sha)

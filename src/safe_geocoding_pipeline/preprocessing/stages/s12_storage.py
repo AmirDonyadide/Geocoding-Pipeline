@@ -96,6 +96,11 @@ campaign_id campaign_start_sha256 authorization_sha256 response_validation_contr
 response_extraction_contract_sha256 candidate_schema_sha256
 """.split()
 )
+V01_SNAPSHOT_KEY = "v01_offline_snapshot_sha256"
+V01_BINDING_KEYS = tuple(
+    V01_SNAPSHOT_KEY if key == "stage11_input_binding_sha256" else key
+    for key in BINDING_KEYS
+)
 
 
 def fsync_directory(path: Path) -> None:
@@ -213,7 +218,8 @@ def metadata(raw: bytes) -> dict[str, Any]:
 
 
 def validate_binding(binding: Mapping[str, Any]) -> None:
-    c.require(set(binding) == set(BINDING_KEYS), "S12_CHECKPOINT_BINDING_INVALID")
+    keys = V01_BINDING_KEYS if V01_SNAPSHOT_KEY in binding else BINDING_KEYS
+    c.require(set(binding) == set(keys), "S12_CHECKPOINT_BINDING_INVALID")
     for k, v in binding.items():
         c.require(
             type(v) is str

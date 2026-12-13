@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -29,6 +29,9 @@ from .inputs import (
     reject_holdout,
 )
 from .model import LINK_SCHEMA, ROW_SCHEMA, ResponseMode, Status, row_status
+
+if TYPE_CHECKING:
+    from ..preprocessing.stages.s12_v01_runner import Runner
 
 VERSION = "safe_geocoding_response_delivery_v0.1"
 LINKS = pa.schema(
@@ -97,22 +100,17 @@ def describe_workload(
     offline_manifest_sha256: str,
     profile: capture.Profile,
     request_budget: int,
+    controls: Runner | None = None,
 ) -> Row:
     """Read-only preflight for approval of the exact request workload."""
     _require_protected_runtime()
-    planned = _plan(
-        offline_root, offline_manifest_sha256, profile, request_budget, STAGE1_SCOPE
+    from ..preprocessing.stages.s12_v01_runner import Runner
+
+    if type(controls) is not Runner:
+        raise DeliveryError("RESPONSE_PREFLIGHT_AUTHORIZATION_REQUIRED")
+    return controls.describe(
+        offline_root, offline_manifest_sha256, profile, request_budget
     )
-    return {
-        "offline_snapshot_sha256": planned.snapshot.binding_sha256,
-        "workload_sha256": planned.workload_sha256.hex(),
-        "profile_sha256": planned.profile_sha256,
-        "selected_semantic_requests": len(planned.work),
-        "eligible_for_dispatch": sum(
-            item.target is not None for item in planned.work.values()
-        ),
-        "attempts_per_request_ceiling": profile.operations.max_attempts,
-    }
 
 
 def _part(root: Path, receipt: Row, records: list[Row], schema: Any) -> None:
@@ -214,6 +212,7 @@ def _publish(
     outcomes: Mapping[bytes, capture.Outcome],
     *,
     evidence_root: Path,
+    interval_closure_sha256: str | None = None,
 ) -> Row:
     mode = binding["response_origin"]
     files = root / "files"
@@ -302,6 +301,11 @@ def _publish(
             "request_executions_sha256": run._sha(root / "request-executions.json"),
             "candidate_artifacts": candidate_part,
             "summary": summary,
+            **(
+                {"interval_closure_sha256": interval_closure_sha256}
+                if interval_closure_sha256 is not None
+                else {}
+            ),
         },
     )
     return summary
@@ -316,6 +320,7 @@ def _execute(
     driver: capture.Driver | None = None,
     replay: capture.Replay | None = None,
     authorize_replay: Callable[[bytes, bytes], bytes] | None = None,
+    runner: Runner | None = None,
 ) -> Row:
     reject_holdout(output)
     if output.is_symlink():
@@ -371,8 +376,19 @@ def _execute(
             )
         },
     }
+    if runner is not None:
+        binding["fresh_authority_sha256"] = runner.campaign["workload_authority_sha256"]
+        binding["fresh_configuration_sha256"] = c.sha(c.canonical(runner.config)).hex()
     with run._registry(root, binding, status_only=False):
-        if mode == ResponseMode.FRESH_SERVICE_CALL and fixture and driver is not None:
+        closure = None
+        if mode == ResponseMode.FRESH_SERVICE_CALL and runner is not None:
+            outcomes, closure = runner.capture(root, planned)
+            if closure is None:
+                return {
+                    "response_publication": "AWAITING_REVIEWED_CLOSURE",
+                    "selected_semantic_requests": len(planned.work),
+                }
+        elif mode == ResponseMode.FRESH_SERVICE_CALL and fixture and driver is not None:
             outcomes = capture.capture(
                 root,
                 planned.workload_sha256,
@@ -403,7 +419,14 @@ def _execute(
                     )
         else:
             raise DeliveryError("RESPONSE_MODE_OR_DRIVER_INVALID")
-        return _publish(root, planned, binding, outcomes, evidence_root=evidence_root)
+        return _publish(
+            root,
+            planned,
+            binding,
+            outcomes,
+            evidence_root=evidence_root,
+            interval_closure_sha256=closure,
+        )
 
 
 def execute_fresh(
@@ -412,15 +435,17 @@ def execute_fresh(
     output: Path,
     profile: capture.Profile,
     request_budget: int,
-    controls: capture.Controls,
+    controls: Runner,
 ) -> Row:
-    """Fresh capture requires a reviewed production Stage 12 dispatch bridge.
-
-    The Stage 12 attempt engine is exercised via synthetic transport fixtures.
-    A caller-supplied route and untyped receipt hashes cannot open live routing.
-    """
+    """Use only the installed scope-specific Stage 12 runner."""
     _require_protected_runtime()
-    raise DeliveryError("AUTHORIZED_LIVE_STAGE12_RUNNER_NOT_CONNECTED")
+    from ..preprocessing.stages.s12_v01_runner import Runner
+
+    if type(controls) is not Runner:
+        raise DeliveryError("AUTHORIZED_LIVE_STAGE12_RUNNER_NOT_CONNECTED")
+    return controls.execute(
+        offline_root, offline_manifest_sha256, output, profile, request_budget
+    )
 
 
 def execute_replay(

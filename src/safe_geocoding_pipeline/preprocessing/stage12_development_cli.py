@@ -17,6 +17,7 @@ _RESOURCE_ROLE_ENTRY_NS = _entry_clock.monotonic_ns()
 import argparse
 from dataclasses import dataclass
 import importlib.util
+import json
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from contextlib import ExitStack
 from .stages import s12_public_journal as journal
 from .stages import s12_storage as io
 from .stages import s12_retrieval_contract as c
+from .stages import s12_v01_runner as v01
 
 PHASES = (
     "build-catalog",
@@ -553,7 +555,7 @@ def _execute(phase: str, session: Session, resources):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=PHASES)
+    parser.add_argument("phase", choices=(*PHASES, *v01.PHASES))
     parser.add_argument("--configuration", type=Path, required=True)
     parser.add_argument("--configuration-sha256", required=True)
     parser.add_argument("--runtime-port", type=Path, required=True)
@@ -563,6 +565,8 @@ def main(argv=None):
     parser.add_argument("--scratch", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.phase in v01.PHASES:
+            v01.guard_invocation(args.configuration, args.runtime_port)
         # These are explicit reviewed code/metadata inputs. No discovery through
         # environment variables, shell, service clients or credential stores.
         raw = io.read(args.configuration, limit=b.MAX_METADATA)
@@ -577,6 +581,14 @@ def main(argv=None):
             config["runtime_port_sha256"] == args.runtime_port_sha256,
             "B2_RUNTIME_INPUT_CHANGED",
         )
+        if args.phase in v01.PHASES:
+            installed = Path(__file__).with_name("stage12_development_runtime_port.py")
+            b.require(code == installed.read_bytes(), "V01_INSTALLED_PORT_REQUIRED")
+            result = v01.execute(
+                args.phase, config, args.output, args.scratch, args.authorization_sha256,
+            )
+            print(json.dumps({"phase": args.phase, **result, "stage12_accepted": False}, sort_keys=True))
+            return 0
         spec = importlib.util.spec_from_file_location(
             "_stage12_explicit_reviewed_port", args.runtime_port
         )

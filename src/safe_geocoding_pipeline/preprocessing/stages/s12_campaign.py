@@ -12,6 +12,7 @@ from . import s12_retrieval_contract as c
 from . import s12_storage as io
 
 VERSION = "stage12_campaign_provenance_v1"
+V01_VERSION = "stage12_v01_source_file_campaign_provenance_v1"
 START_KEYS = tuple(
     """
 campaign_version campaign_id executable_sha runtime_inventory_sha256 operations_policy_sha256
@@ -20,11 +21,17 @@ retrieval_policy_id pelias_deployment_fingerprint index_data_identity effective_
 response_validation_contract_sha256 response_extraction_contract_sha256 candidate_schema_sha256
 """.split()
 )
+V01_START_KEYS = tuple(
+    io.V01_SNAPSHOT_KEY if key == "stage11_input_binding_sha256" else key
+    for key in START_KEYS
+)
 
 
 def validate_start(start: Mapping[str, Any]) -> None:
+    version = start.get("campaign_version")
     c.require(
-        set(start) == set(START_KEYS) and start["campaign_version"] == VERSION,
+        (version == VERSION and set(start) == set(START_KEYS))
+        or (version == V01_VERSION and set(start) == set(V01_START_KEYS)),
         "S12_CAMPAIGN_INVALID",
     )
     for key, value in start.items():
@@ -40,13 +47,16 @@ def validate_start(start: Mapping[str, Any]) -> None:
         )
 
 
-def create(root: Path, provenance: Mapping[str, Any]) -> dict[str, Any]:
+def create(
+    root: Path, provenance: Mapping[str, Any], *, version: str = VERSION
+) -> dict[str, Any]:
+    keys = V01_START_KEYS if version == V01_VERSION else START_KEYS
     c.require(
-        set(provenance) == set(START_KEYS) - {"campaign_id", "campaign_version"},
+        set(provenance) == set(keys) - {"campaign_id", "campaign_version"},
         "S12_CAMPAIGN_INVALID",
     )
     start = {
-        "campaign_version": VERSION,
+        "campaign_version": version,
         "campaign_id": os.urandom(32).hex(),
         **provenance,
     }
@@ -156,9 +166,12 @@ def checkpoint_binding(
     start: Mapping[str, Any], execution: Mapping[str, Any]
 ) -> dict[str, str]:
     validate_start(start)
-    result: dict[str, str] = {
-        key: str(start[key]) for key in io.BINDING_KEYS if key in start
-    }
+    keys = (
+        io.V01_BINDING_KEYS
+        if start["campaign_version"] == V01_VERSION
+        else io.BINDING_KEYS
+    )
+    result: dict[str, str] = {key: str(start[key]) for key in keys if key in start}
     result["campaign_start_sha256"] = c.sha(c.canonical(dict(start))).hex()
     result.update(
         {key: c.digest(execution[key]).hex() for key in c.EXECUTION_FIELDS[1:]}

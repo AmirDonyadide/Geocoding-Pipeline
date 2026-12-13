@@ -17,6 +17,7 @@ from . import s12_storage as io
 from . import s12_retrieval_contract as c
 
 PREFIX = "stage12_"
+V01_SCOPE = "V01_SOURCE_FILE_RESPONSE_PILOT"
 REQUIRED_SUBJECTS = frozenset(
     (
         "api_image",
@@ -345,7 +346,8 @@ class Gate:
         binding_hash: str,
         selection_hash: str,
     ):
-        b.validate_type(population_scope, "PopulationScope")
+        if population_scope != V01_SCOPE:
+            b.validate_type(population_scope, "PopulationScope")
         self.records, self.authority, self.scope, self.clock = (
             records,
             authority,
@@ -406,10 +408,11 @@ class Gate:
 
     def check(self):
         b.require(self.notice is None, "OBSERVATION_CONTRACT_FAILURE")
-        if self.scope == b.DEVELOPMENT:
+        if self.scope in (b.DEVELOPMENT, V01_SCOPE):
             from ...execution_policy import require_goethe_nhr_slurm
 
-            require_goethe_nhr_slurm("stage12 observational DEVELOPMENT")
+            role = "DEVELOPMENT" if self.scope == b.DEVELOPMENT else V01_SCOPE
+            require_goethe_nhr_slurm("stage12 observational " + role)
         plan = self.records.get(self.window_hash, "window_plan")
         now = self.clock.utc()
         b.require(

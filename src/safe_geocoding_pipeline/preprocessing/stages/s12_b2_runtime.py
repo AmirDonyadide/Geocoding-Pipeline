@@ -97,6 +97,59 @@ def scope_hash(config):
     return b.digest(value)
 
 
+def permission_current(path, permission_hash, now):
+    x = object_at(path)
+    b.require(
+        set(x)
+        == {
+            "version",
+            "permission_sha256",
+            "state",
+            "valid_from",
+            "valid_until",
+            "evidence_sha256",
+        }
+        and x["version"] == "stage12_permission_current_v1"
+        and x["permission_sha256"] == permission_hash
+        and x["state"] == "CURRENT"
+        and x["valid_from"] <= now < x["valid_until"],
+        "PERMISSION_REVOKED",
+    )
+    return x["evidence_sha256"]
+
+
+def runtime_secret():
+    b.require(
+        os.environ.get("SAFE_PELIAS_API_KEY_FILE")
+        == str(Path.home() / ".config/safe-geocoding/pelias_api_key")
+        and not os.environ.get("SAFE_PELIAS_API_KEY"),
+        "B2_RUNTIME_PROVIDER_UNAUTHORIZED",
+    )
+    return transport.Secret.runtime()
+
+
+def read_window_state(path, window_hash, records):
+    marker = Path(path).parent / (window_hash + "_CLOSED.json")
+    if marker.exists():
+        closed = object_at(marker)
+        b.require(
+            set(closed) == {"window_plan_sha256", "closure_sha256"}
+            and closed["window_plan_sha256"] == window_hash,
+            "WINDOW_CLOSED",
+        )
+        records.raw(closed["closure_sha256"])
+        return {"state": "CLOSED", "evidence_sha256": closed["closure_sha256"]}
+    x = object_at(path)
+    b.require(
+        set(x) == {"version", "window_plan_sha256", "state", "evidence_sha256"}
+        and x["version"] == "stage12_window_runtime_state_v1"
+        and x["window_plan_sha256"] == window_hash
+        and x["state"] in ("OPEN", "CLOSED", "INTERRUPTED"),
+        "WINDOW_CLOSED",
+    )
+    return {"state": x["state"], "evidence_sha256": x["evidence_sha256"]}
+
+
 class Clock:
     def now_ns(self):
         return time.monotonic_ns()
@@ -1254,24 +1307,9 @@ class RuntimePort:
             )
 
     def revocation(self, permission_hash, now):
-        x = object_at(self.settings["permission_current_path"])
-        b.require(
-            set(x)
-            == {
-                "version",
-                "permission_sha256",
-                "state",
-                "valid_from",
-                "valid_until",
-                "evidence_sha256",
-            }
-            and x["version"] == "stage12_permission_current_v1"
-            and x["permission_sha256"] == permission_hash
-            and x["state"] == "CURRENT"
-            and x["valid_from"] <= now < x["valid_until"],
-            "PERMISSION_REVOKED",
+        return permission_current(
+            self.settings["permission_current_path"], permission_hash, now
         )
-        return x["evidence_sha256"]
 
     def observe_ordering(self, force=False):
         """Physical ordering spill checks in ALL phases, including reopen.
@@ -1404,27 +1442,9 @@ class RuntimePort:
         )
 
     def window_state(self, window_hash):
-        marker = Path(self.settings["window_state_path"]).parent / (
-            window_hash + "_CLOSED.json"
+        return read_window_state(
+            self.settings["window_state_path"], window_hash, self.records
         )
-        if marker.exists():
-            closed = object_at(marker)
-            b.require(
-                set(closed) == {"window_plan_sha256", "closure_sha256"}
-                and closed["window_plan_sha256"] == window_hash,
-                "WINDOW_CLOSED",
-            )
-            self.records.raw(closed["closure_sha256"])
-            return {"state": "CLOSED", "evidence_sha256": closed["closure_sha256"]}
-        x = object_at(self.settings["window_state_path"])
-        b.require(
-            set(x) == {"version", "window_plan_sha256", "state", "evidence_sha256"}
-            and x["version"] == "stage12_window_runtime_state_v1"
-            and x["window_plan_sha256"] == window_hash
-            and x["state"] in ("OPEN", "CLOSED", "INTERRUPTED"),
-            "WINDOW_CLOSED",
-        )
-        return {"state": x["state"], "evidence_sha256": x["evidence_sha256"]}
 
     def register_closed_window(self, closure_hash):
         # Closing authority registry is separate from the campaign writer.
@@ -1495,13 +1515,7 @@ class RuntimePort:
             if self.test_only:
                 self._key = self._test["key_provider"]()
             else:
-                b.require(
-                    os.environ.get("SAFE_PELIAS_API_KEY_FILE")
-                    == str(Path.home() / ".config/safe-geocoding/pelias_api_key")
-                    and not os.environ.get("SAFE_PELIAS_API_KEY"),
-                    "B2_RUNTIME_PROVIDER_UNAUTHORIZED",
-                )
-                self._key = transport.Secret.runtime()
+                self._key = runtime_secret()
         return self._key.value
 
     def free_bytes(self):
