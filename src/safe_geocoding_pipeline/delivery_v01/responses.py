@@ -113,7 +113,14 @@ def describe_workload(
     )
 
 
-def _part(root: Path, receipt: Row, records: list[Row], schema: Any) -> None:
+def _part(
+    root: Path,
+    receipt: Row,
+    records: list[Row],
+    schema: Any,
+    *,
+    check_schema_metadata: bool,
+) -> None:
     path = source.inside(root, receipt["path"])
     private_file(path)
     if (
@@ -121,7 +128,10 @@ def _part(root: Path, receipt: Row, records: list[Row], schema: Any) -> None:
         or receipt["records"] != len(records)
         or not pq.ParquetFile(path, page_checksum_verification=True)
         .read()
-        .equals(pa.Table.from_pylist(records, schema=schema))
+        .equals(
+            pa.Table.from_pylist(records, schema=schema),
+            check_metadata=check_schema_metadata,
+        )
     ):
         raise DeliveryError("RESPONSE_COMMITTED_PART_INVALID")
 
@@ -131,6 +141,8 @@ def _publish_parts(
     parent: Path,
     key: str,
     tables: Mapping[str, tuple[list[Row], Any]],
+    *,
+    check_schema_metadata: bool = False,
 ) -> Row:
     marker = parent / (key + ".json")
     if marker.is_file():
@@ -140,7 +152,13 @@ def _publish_parts(
         if set(receipt) != set(tables):
             raise DeliveryError("RESPONSE_PART_RECEIPT_INVALID")
         for name, (records, schema) in tables.items():
-            _part(root, receipt[name], records, schema)
+            _part(
+                root,
+                receipt[name],
+                records,
+                schema,
+                check_schema_metadata=check_schema_metadata,
+            )
         return receipt
     attempt = parent / ("part-" + uuid.uuid4().hex)
     run._directory(attempt)
@@ -207,12 +225,15 @@ def _hex(value: bytes | None) -> str | None:
 
 def _publish(
     root: Path,
-    planned: Planned,
+    snapshot: source.Snapshot,
+    work: Mapping[bytes, capture.Work],
     binding: Row,
     outcomes: Mapping[bytes, capture.Outcome],
     *,
     evidence_root: Path,
     interval_closure_sha256: str | None = None,
+    projection_labels: Row | None = None,
+    candidate_schema: pa.Schema | None = None,
 ) -> Row:
     mode = binding["response_origin"]
     files = root / "files"
@@ -221,10 +242,10 @@ def _publish(
     statuses: Counter[str] = Counter()
     link_statuses: Counter[str] = Counter()
     receipts: dict[str, list[Row]] = defaultdict(list)
-    for name, original, rows, links in source.chunks(planned.snapshot):
+    for name, original, rows, links in source.chunks(snapshot):
         path = files / hashlib.sha256(name.encode()).hexdigest()
         run._directory(path)
-        mapped = _overlay(rows, links, planned.work, outcomes, mode)
+        mapped = _overlay(rows, links, work, outcomes, mode)
         new = _publish_parts(
             root,
             path,
@@ -243,7 +264,7 @@ def _publish(
                 **new,
             }
         )
-    for offline in planned.snapshot.manifests:
+    for offline in snapshot.manifests:
         name = offline["source_file"]
         path = files / hashlib.sha256(name.encode()).hexdigest()
         run._directory(path)
@@ -253,6 +274,7 @@ def _publish(
             "scope": offline["scope"],
             "response_origin": mode,
             "chunks": receipts[name],
+            **(projection_labels or {}),
         }
         run._publish_once(path / "manifest.json", statement)
         source_manifests.append(str((path / "manifest.json").relative_to(root)))
@@ -262,8 +284,14 @@ def _publish(
         root,
         "candidate-index",
         {
-            "candidates": (candidates, c.schema("request_candidate")),
+            "candidates": (
+                candidates,
+                candidate_schema
+                if candidate_schema is not None
+                else c.schema("request_candidate"),
+            ),
         },
+        check_schema_metadata=candidate_schema is not None,
     )
     executions = [
         {
@@ -278,24 +306,28 @@ def _publish(
             "evidence": outcomes[key].evidence,
             "response_sha256": _hex(outcomes[key].response_sha),
         }
-        for key, item in planned.work.items()
+        for key, item in work.items()
     ]
-    run._publish_once(root / "request-executions.json", {"executions": executions})
+    run._publish_once(
+        root / "request-executions.json",
+        {"executions": executions, **(projection_labels or {})},
+    )
     summary = {
         "response_origin": mode,
         "source_rows": sum(statuses.values()),
         "request_links": sum(link_statuses.values()),
         "row_statuses": dict(statuses),
         "request_link_statuses": dict(link_statuses),
-        "selected_semantic_requests": len(planned.work),
+        "selected_semantic_requests": len(work),
         "candidate_rows": len(candidates),
         "candidate_coordinates": "UNVERIFIED",
+        **(projection_labels or {}),
     }
     run._publish_once(
         root / "manifest.json",
         {
             "binding": binding,
-            "offline_snapshot": str(planned.snapshot.root),
+            "offline_snapshot": str(snapshot.root),
             "raw_evidence_root": str(evidence_root),
             "source_manifests": source_manifests,
             "request_executions_sha256": run._sha(root / "request-executions.json"),
@@ -421,7 +453,8 @@ def _execute(
             raise DeliveryError("RESPONSE_MODE_OR_DRIVER_INVALID")
         return _publish(
             root,
-            planned,
+            planned.snapshot,
+            planned.work,
             binding,
             outcomes,
             evidence_root=evidence_root,

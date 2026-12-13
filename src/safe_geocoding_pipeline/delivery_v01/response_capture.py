@@ -128,17 +128,25 @@ def materialize(key: bytes, payload: bytes, profile: Profile) -> Work:
         if str(error) != "REQUEST_TARGET_TOO_LARGE":
             raise
         target = target_sha = None
-    echo: Row = {}
-    if profile.echo_countries:
-        codes = dict(profile.echo_countries).get(core["boundary_country"])
-        if codes is None:
-            raise DeliveryError("RESPONSE_ECHO_COUNTRY_NOT_BOUND")
-        echo = {
-            "text": core["text"],
-            "size": response.Number(str(profile.result_limit)),
-            "boundary.country": list(codes),
-        }
+    echo = expected_full_text_echo(
+        core, profile.result_limit, dict(profile.echo_countries)
+    )
     return Work(execution, c.execution_id(execution), target, target_sha, echo)
+
+
+def expected_full_text_echo(
+    core: Row, size: int, countries: Mapping[str, tuple[str, ...]]
+) -> Row:
+    if not countries:
+        return {}
+    codes = countries.get(core["boundary_country"])
+    if codes is None:
+        raise DeliveryError("RESPONSE_ECHO_COUNTRY_NOT_BOUND")
+    return {
+        "text": core["text"],
+        "size": response.Number(str(size)),
+        "boundary.country": list(codes),
+    }
 
 
 def extract(

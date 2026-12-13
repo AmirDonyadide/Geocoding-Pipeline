@@ -258,3 +258,63 @@ reviewed postflight closure. The selected requests have a one-attempt limit
 and a total budget of four geocoder calls. If the operator requires extra
 geocoder calls, the pilot remains closed. The local synthetic tests do not
 establish real-service compatibility or scientific Stage 12 acceptance.
+
+## Observational pilot adoption and local implementation
+
+The adopted observational amendment has SHA-256
+`fbdd38f24c431f027ea52be054845b67d0daba33f84fcc0774b52c87a4967ae9`.
+Its bytes were verified against the project owner's decision in this session.
+The decision is preserved here as a record of scope and implementation
+authority. The runtime still requires independently provisioned exact grants.
+
+> I adopt amendment SHA-256 fbdd38f24c431f027ea52be054845b67d0daba33f84fcc0774b52c87a4967ae9 for the job 1829317 snapshot only. I accept attributed, window-bound SAFE observations without claims of immutable backing content, continuous unchanged service state, or reproducible future results. I authorize local implementation, synthetic verification, independent review, and in-scope repairs for up to four distinct requests at size=3, with one attempt each. This approval is limited to local work.
+
+`preflight-v01-observational-responses` uses the normal Stage 12 CLI. It
+verifies the scoped adoption, exact local-input and profile grants, reviewed
+SAFE route and response evidence, and the pinned snapshot. It writes and
+reopens the private `stage12_v01_observational_workload_v1` plan with ordered
+semantic IDs and exact GET target hashes. The output carries the observational
+provenance labels. A service window, campaign nonce and execution IDs enter
+only in the fixture exercise after the window evidence exists.
+`run-v01-observational-responses` remains closed in the installed CLI.
+The fixture path tests campaigns, attempts and closure using invented records
+and a recording transport on synthetic snapshots. Its candidate publication
+uses observational execution IDs and the B2 candidate schema. An ambiguous
+first attempt cannot be resent or promote a partial candidate view.
+
+Run the local observational contract checks from an environment with the
+repository test dependencies.
+
+```sh
+PYTHONPATH=src python -m pytest -q tests/test_delivery_v01_observational.py
+```
+
+The focused checks use a synthetic snapshot, invented grants, operator
+records and an in-memory recording transport. The local fixture adjusts the
+Python patch-version expectation for that test process. The installed
+protected preflight keeps its pinned runtime and execution-site checks.
+
+### Controlled preflight handoff
+
+- **SAFE operator and applicable reviewer.** Supply the reviewed current
+  service-view and attributed correspondence references, approved HTTPS
+  route/IP and client limits, applicable size-3 capability evidence, emitted
+  layer and source vocabularies, and the exact country echo arrays or
+  attested echo absence. Provide the nonsecret interpretation evidence
+  referenced by the profile, including authentication and no-secret-echo
+  review. The planner uses no credential provider and makes zero service
+  calls. The observational profile needs no immutable backing-content record.
+- **Authorized control-plane delegate.** Provision the canonical
+  `stage12_v01_observational_profile_v1` record and `v01_observational_profile`
+  grant tying its digest to the pilot scope, adopted amendment, service view,
+  interpretation and pinned runtime inventory. Bind the exact phase,
+  runtime inventory, local permission and its current status, and
+  protected-input grant to job `1829317`'s receipt, published snapshot
+  manifest and fresh private output. A reviewed revision published through
+  the authorized Git route and allocation authority for that exact successor
+  are required before scheduling. The existing allocation is unused and was
+  approved for the earlier immutable runner revision.
+
+Institutional transfer and service logging permission, the live workload
+grant, the approved service window and postflight closure remain separate
+live decisions. The new path confers no Stage 12 scientific acceptance.

@@ -462,12 +462,10 @@ class Fixture:
             )
         return _reply(body([]) if b"fixture%20no%20result" in target else body())
 
-    def close(self, *, mismatch=False, future=False):
+    def close(self, *, mismatch=False, future=False, stop_name="dispatch-stopped.json"):
         w = self.world
         gate = self.fixture_gate
-        stopped = json.loads(
-            (self.output / "campaign/dispatch-stopped.json").read_bytes()
-        )
+        stopped = json.loads((self.output / "campaign" / stop_name).read_bytes())
         self.clock.advance(1_000_000_000)
         now = self.clock.utc()
         pre = w.records.get(gate.preflight_hash, "window_observation")
@@ -542,6 +540,7 @@ class Fixture:
         storage.write(self.closure, b.canonical({"closure_sha256": digest}))
         if future:
             self.clock.advance(-1_000_000_000)
+        return digest
 
 
 @pytest.mark.parametrize("count", [1, 4])

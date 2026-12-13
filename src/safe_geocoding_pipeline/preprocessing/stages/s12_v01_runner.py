@@ -106,6 +106,40 @@ def _inventory() -> dict:
     }
 
 
+def verify_pilot_receipt(receipt_path, receipt_sha256, manifest, pilot):
+    raw = storage.read(receipt_path, limit=b.MAX_METADATA)
+    b.require(
+        b.sha(raw).hex() == receipt_sha256,
+        "V01_PILOT_RECEIPT_HASH",
+    )
+    receipt = json.loads(raw, object_pairs_hook=storage.pairs)
+    b.require(
+        type(receipt) is dict
+        and (json_text(receipt) + "\n").encode() == raw
+        and receipt["pilot_outcome"] == "PILOT_VERIFIED"
+        and receipt["job_id"] == pilot.job_id
+        and receipt["implementation_git_sha"] == pilot.implementation_git_sha
+        and receipt["stage1_manifest_sha256"] == inputs.PRODUCTION_MANIFEST
+        and receipt["commit_manifest_sha256"] == manifest
+        and receipt["verified_originals_links_and_resume"] is True
+        and receipt["verified_file_row_counts"] == list(pilot.row_counts)
+        and receipt["checkpointed_rows"] == sum(pilot.row_counts)
+        and receipt["published_source_files"] == 2
+        and receipt["uncheckpointed_source_rows"] == 0
+        and receipt["service_calls"] == receipt["unique_request_executions"] == 0,
+        "V01_PILOT_RECEIPT_BINDING",
+    )
+
+
+def verify_pilot_sources(snapshot, pilot):
+    b.require(
+        sorted(m["expected_source_rows"] for m in snapshot.manifests)
+        == list(pilot.row_counts)
+        and len({m["source_file_sha256"] for m in snapshot.manifests}) == 2,
+        "V01_INADMISSIBLE_WORKLOAD",
+    )
+
+
 def profile_from_records(records, profile_sha256, deployment_sha256):
     values = storage.metadata(records.raw(profile_sha256))
     cores = storage.metadata(records.raw(deployment_sha256))
@@ -356,34 +390,13 @@ class Runner:
         digest = self.settings["input_authority_sha256"]
         b.require(self.records.raw(digest) == b.canonical(binding), "V01_INPUT_BINDING")
         self.authority.require("protected_input", digest, binding)
-        raw = storage.read(self.receipt, limit=b.MAX_METADATA)
-        b.require(
-            b.sha(raw).hex() == binding["pilot_receipt_sha256"],
-            "V01_PILOT_RECEIPT_HASH",
-        )
-        receipt = json.loads(raw, object_pairs_hook=storage.pairs)
-        b.require(
-            type(receipt) is dict
-            and (json_text(receipt) + "\n").encode() == raw
-            and receipt["pilot_outcome"] == "PILOT_VERIFIED"
-            and receipt["job_id"] == PILOT.job_id
-            and receipt["implementation_git_sha"] == PILOT.implementation_git_sha
-            and receipt["stage1_manifest_sha256"] == inputs.PRODUCTION_MANIFEST
-            and receipt["commit_manifest_sha256"] == manifest
-            and receipt["verified_originals_links_and_resume"] is True
-            and receipt["verified_file_row_counts"] == list(PILOT.row_counts)
-            and receipt["checkpointed_rows"] == sum(PILOT.row_counts)
-            and receipt["published_source_files"] == 2
-            and receipt["uncheckpointed_source_rows"] == 0
-            and receipt["service_calls"] == receipt["unique_request_executions"] == 0,
-            "V01_PILOT_RECEIPT_BINDING",
+        verify_pilot_receipt(
+            self.receipt, binding["pilot_receipt_sha256"], manifest, PILOT
         )
         planned = responses._plan(root, manifest, profile, budget, PILOT.scope)
+        verify_pilot_sources(planned.snapshot, PILOT)
         b.require(
-            sorted(m["expected_source_rows"] for m in planned.snapshot.manifests)
-            == list(PILOT.row_counts)
-            and len({m["source_file_sha256"] for m in planned.snapshot.manifests}) == 2
-            and len(planned.work) == budget
+            len(planned.work) == budget
             and len({w.execution_id for w in planned.work.values()}) == budget
             and all(
                 w.target is not None and w.target_sha is not None
