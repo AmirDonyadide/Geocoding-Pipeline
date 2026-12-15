@@ -1,6 +1,10 @@
 # DEVELOPMENT stage reports
 
-These are the human-readable, sanitized, authoritative DEVELOPMENT reports.
+These reports preserve the accepted DEVELOPMENT results through Stage 11.
+For [Stage 12A checks](../README.md#engineering-checkpoints), the
+[two-file pilot](../README.md#offline-source-file-pilot) and
+[synthetic scoring](../README.md#offline-scoring), see the separate
+engineering summaries. None is an additional acceptance report.
 
 - [Stage 00 — Source inventory](stage00.md)
 - [Stage 01 — Lossless ingestion](stage01.md)

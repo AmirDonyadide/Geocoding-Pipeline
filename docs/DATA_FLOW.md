@@ -63,13 +63,24 @@ Stage 9: offline reference evidence (accepted on DEVELOPMENT)
   scoped reference checks and witnesses; no address-validity decision
         |
         v
-Stage 10: query hypotheses (implemented, DEVELOPMENT not executed)
+Stage 10: query hypotheses (accepted on DEVELOPMENT)
   occurrence-specific intents + family decisions + aggregate diagnostics
         |
         v
-Proposed Stages 11–14 (not started)
-  request identities/QA -> top-N results -> scoring/granularity
-  -> complete source-row mappings
+Stage 11: semantic request catalog (accepted on DEVELOPMENT)
+  one semantic core per unique request + every hypothesis link
+        |
+        v
+Stage 12: retrieval and provenance (validation open)
+  catalog lineage -> authorized attempts -> ranked candidates + outcomes
+        |
+        v
+Stage 13: evidence scoring (synthetic evaluation)
+  preserve service ranks -> score and compare candidates per source row
+        |
+        v
+Stage 14: final match and precision (proposed)
+  select a supported granularity or abstain, retaining every source row
 ```
 
 ## Raw source record
@@ -276,18 +287,29 @@ Stage 8 source/representation occurrence -> Stage 10 query context
   -> the same hypothesis/context -> original occurrence/source row
 ```
 
-Stage 11 later resolves every result-affecting parameter and globally deduplicates
-complete requests, preserving all context edges. Stage 12 additionally binds
-deployment/index/data identity. Stage 10 intent fingerprints are not final
-query_semantic_id values. Contexts sharing candidate text cannot contaminate or
-suppress each other. Equal intents across contexts retain separate hypotheses
-until the future request layer shares their execution. Final left joins retain
-no-candidate and zero-hypothesis source rows. Q7 is globally deferred, with no
-pseudo-context hypotheses. Q5/Q6 may coexist. The uniform engineering bounds
-are five hypotheses/context and ten/source row; the tighter reachable role
-maximum is nine/row. The scientific operating budget is unselected. The
-implementation is complete, but the latest
-[execution record](stages/STAGE10_IMPLEMENTATION.md#development-timeout-reconciliation--2026-09-19)
-reports DEVELOPMENT job `1772639` timed out with no committed candidate. Partial
-workspace files are not validated outputs or a Stage 11 handoff. Stage 11 remains
-unimplemented.
+[Stage 10](../reports/development/stage10.md) publishes intent fingerprints.
+[Stage 11](stages/STAGE11_OWNER_ACCEPTANCE.md) computes `query_semantic_id`
+from the complete semantic core. On DEVELOPMENT, 142,677 hypothesis mappings
+resolve to 105,805 distinct requests. Equal intent can share execution while
+each source context keeps its own links and evidence.
+
+Stage 12 binds the retrieval limit, serving environment, execution and
+response provenance separately. Changing the result limit must preserve the
+semantic request ID. Keep no-query, pending, uncertain, failed and successful
+zero-result outcomes distinct. A left join back to source rows must also
+preserve rows with no candidates or hypotheses.
+
+Q7 is deferred. Q5 and Q6 may coexist. Engineering bounds are five hypotheses
+per context and ten per source row, with a tighter reachable maximum of nine
+per row. The Stage 10 operating budget remains unselected.
+
+The [original Stage 10 timeout](stages/STAGE10_IMPLEMENTATION.md#development-timeout-reconciliation--2026-09-19)
+belongs to job `1772639`. The accepted handoff uses the later
+[remediated job `1785683`](../reports/development/stage10.md).
+
+## Separate file-level pilot
+
+The [offline pilot](../reports/README.md#offline-source-file-pilot) starts
+from two complete Stage 1 files. It produces cleaned values and standard/native
+request links. It does not replace the benchmark catalog above or establish
+geographic matches.

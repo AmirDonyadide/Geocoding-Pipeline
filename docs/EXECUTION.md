@@ -35,11 +35,11 @@ Before an authorized submission:
 3. Record the full SHA and exact input/runtime/output bindings in the
    stage-specific submission environment.
 4. Create the owner-only SLURM log directory before submission.
-5. Submit the reviewed job once and retain its job ID.
+5. Run `sbatch` once without `--wait` for the reviewed job. Follow the
+   [receipt, stop and resume rules](DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
 
 The job checks its SHA before protected input access and never pulls code.
 Dirty, diverged or audit worktrees must not be reset, cleaned or repurposed.
-A pending job is not grounds for a duplicate; follow the recorded stop rule.
 See the [launcher index](../cluster/goethe_nhr/README.md) and the relevant
 [stage record](stages/README.md), not a generic batch loop.
 
@@ -96,6 +96,7 @@ added console command is missing from an existing environment, repeat
 ```bash
 python3 scripts/validate_stage_reports.py
 python3 scripts/validate_stage10_implementation.py
+python3 scripts/validate_stage11_implementation.py
 python3 -m pytest -m "not requires_production_transfer_payload"
 ```
 

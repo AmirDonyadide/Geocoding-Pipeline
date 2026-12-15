@@ -21,12 +21,16 @@ ordered identity stream.
 
 ## What is in Git
 
-Start with the [reports index](../reports/README.md). Each accepted stage has
-one `reports/development/stageXX.md` report. Stages 0–8 also have paired
-`reports/generated/stageXX.json` summaries with exact SHAs, jobs, counts and
-fingerprints. Stage 9 uses its acceptance report and
-[independent review evidence](../review/stage09_independent/REVIEW_EVIDENCE.json);
-there is no `reports/generated/stage09.json`.
+Start with the [reports index](../reports/README.md). Stages 0–8 have
+[paired JSON summaries](../reports/generated/README.md). For Stages 9–11
+follow the [stage-specific review links](../reports/development/README.md).
+The [Stage 11 owner decision](stages/STAGE11_OWNER_ACCEPTANCE.md) is the
+acceptance record for the preserved candidate report.
+
+Use the [pilot summary](../reports/README.md#offline-source-file-pilot)
+to distinguish cleaned rows from request links. The [offline scoring
+example](../reports/README.md#offline-scoring) uses synthetic candidates
+and can be inspected without access to the pilot files.
 
 These records contain aggregate audit evidence, never protected rows. Their
 historical stop statements describe the recorded checkpoint; use

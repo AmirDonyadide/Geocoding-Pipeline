@@ -168,11 +168,19 @@ fingerprints, job/commit identities, and non-sensitive resource metrics. They
 provide portable progress evidence without attempting to reproduce protected
 row content. Full scientific reproduction requires authorized access to the
 controlled input and immutable artifacts; documentation alone never grants
-that access. The [authoritative human reports](../reports/development/README.md)
-and [machine-readable summaries](../reports/generated/README.md) provide exactly
-one human report per accepted Stage 0–9 and one machine summary per Stage 0–8.
-Stage 9's structured review evidence is in
-[REVIEW_EVIDENCE.json](../review/stage09_independent/REVIEW_EVIDENCE.json).
+that access. The [stage index](../reports/development/README.md) covers
+Stages 0–11. Only Stages 0–8 have paired [machine summaries](../reports/generated/README.md).
+Stages 9–11 use stage-specific review records. Read the
+[Stage 11 owner decision](stages/STAGE11_OWNER_ACCEPTANCE.md) alongside
+the preserved candidate report.
+
+The annotated tags `stage11-semantic-request-deduplication-v1` and
+`stage12-pelias-topn-retrieval-design-v1` identify the last accepted
+DEVELOPMENT stage and the later design freeze, respectively. Use
+`git rev-parse '<tag>^{}'` with the selected tag to obtain the commit.
+Temporary branch names in old reports describe the original review context.
+The tag and recorded commit remain usable after a merged branch is retired.
+
 Superseded detailed reports remain in Git history. Missing early DEVELOPMENT
 execution identities are explicitly `HISTORICAL_PROVENANCE_NOT_RETAINED`; the
 206-file Phase history cannot substitute for the later 1,405-file benchmark.

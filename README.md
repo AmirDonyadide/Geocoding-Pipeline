@@ -1,20 +1,27 @@
 # SAFE Geocoding Pipeline
 
-Research pipeline for preparing protected Orbis company and facility addresses
-for SAFE's self-hosted Pelias service. It preserves source records, derives
-standard and native address candidates, and records the evidence needed to
-judge whether an eventual coordinate is suitable for point-level research.
+This pipeline prepares Orbis company and facility addresses for research on
+environmental exposure. It preserves every source row, keeps standard and
+native text separate, and records how each search candidate was produced.
+A locality centroid cannot establish the location of a particular facility.
 
-DEVELOPMENT Stages 0–11 are accepted and frozen. Stage 10 owner acceptance binds
-remediated job `1785683` after final independent rereview passed with zero
-candidate defects; see the [acceptance record](reports/development/stage10.md).
-Stage 11 [owner acceptance](docs/stages/STAGE11_OWNER_ACCEPTANCE.md) freezes
-job `1788751` after independent review `1790315` passed with zero candidate
-defects. Stage 12's [owner-reviewed design](docs/stages/STAGE12_PELIAS_TOPN_RETRIEVAL.md)
-is [OWNER FROZEN](docs/stages/STAGE12_DESIGN_FREEZE.md). Implementation and
-execution have not started; C, T and final operational N remain UNSELECTED.
-Production Stages 0–1 are accepted; production Stage 2 onward has not started. See
-[current progress](docs/DEVELOPMENT_PROGRESS.md).
+**Project status · 15 December 2026**
+
+DEVELOPMENT Stages **0–11** are accepted. Stage 12 retrieval is under
+validation. Stage 13 ranking has been tested with synthetic examples.
+The project has no accepted final coordinates for point-level analysis.
+
+| I want to… | Start here |
+|---|---|
+| Understand the accepted work | [Stage reports](reports/development/README.md) and [Stage 11 acceptance](docs/stages/STAGE11_OWNER_ACCEPTANCE.md) |
+| Check what remains before release | [Current checkpoint](docs/DEVELOPMENT_PROGRESS.md#current-checkpoint) and [recent evidence](reports/README.md#engineering-checkpoints) |
+| Inspect the two-file offline pilot | [Colleague handoff](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/V0_1_COLLEAGUE_HANDOFF.md) · 148,582 cleaned rows, zero geocoder calls |
+| Try ranking without protected data | [Synthetic scoring walkthrough](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_OFFLINE_IMPLEMENTATION.md) and [paired evaluation](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_OFFLINE_EVALUATION.md) |
+
+The pilot and scoring links point to a specific revision of the delivery
+branch. Use that revision for the examples. The canonical `main` branch
+contains the accepted baseline and the frozen retrieval design.
+See [where the code lives](docs/DEVELOPMENT_PROGRESS.md#working-branches).
 
 ## Pipeline
 
@@ -24,18 +31,16 @@ Production Stages 0–1 are accepted; production Stage 2 onward has not started.
 | 3–5 | Derived clean text, exact Unicode lowercase, separate standard/native line-body candidates |
 | 6–8 | Exact candidate deduplication with complete map-back, parser evidence, lossless evidence index |
 | 9 | Conservative offline country, postal-code, locality and administrative reference evidence |
-| 10 | Accepted bounded query hypotheses; operating budget UNSELECTED |
-| 11 | Accepted exact semantic request deduplication with complete hypothesis map-back |
-| 12 | Owner-frozen Pelias retrieval design; implementation/execution not started |
-| 13–14 | Proposed scoring and granularity/abstention; not started |
+| 10 | [Accepted query hypotheses](reports/development/stage10.md) |
+| 11 | 142,677 hypothesis links mapped to 105,805 distinct semantic requests on DEVELOPMENT |
+| 12 | [Frozen design](docs/stages/STAGE12_DESIGN_FREEZE.md) · catalog validation open, retrieval depth undecided |
+| 13 | Evidence scoring and ranking · provisional weights, scientific evaluation pending |
+| 14 | Final match, precision and abstention decisions · proposed |
 
-Parser labels and reference matches are evidence, not verified address truth.
-A returned geocoder feature is not automatically a usable research location.
-The [pipeline specification](docs/PIPELINE.md) defines each boundary and retains
-the legacy Stage 0–19 plan. Stage 19 was the older query-deduplication/QA gate,
-not a later dependency. The reconciled rule requires owner-frozen Stage 12,
-validated implementation and separate phase/workload approvals; no geocoding
-is currently authorized.
+The [pipeline specification](docs/PIPELINE.md) explains the scientific
+boundaries and the earlier numbering. Only production Stages 0–1 are accepted.
+The two-file pilot does not advance full production. HOLDOUT remains sealed.
+Repository access does not authorize geocoder calls or protected processing.
 
 ## Local setup
 
@@ -53,6 +58,7 @@ Local checks that need no protected inputs:
 ```bash
 python3 scripts/validate_stage_reports.py
 python3 scripts/validate_stage10_implementation.py
+python3 scripts/validate_stage11_implementation.py
 python3 -m ruff check src tests scripts
 python3 -m ruff format --check src tests scripts
 python3 -m mypy src
