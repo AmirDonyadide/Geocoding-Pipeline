@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import subprocess
 import time
@@ -78,6 +79,9 @@ def authorization(config):
         "population_scope": b.DEVELOPMENT,
         "authorization_source": "EXPLICIT_PROJECT_OWNER_INSTRUCTION_FOR_ONE_OFFLINE_ALLOCATION",
         "reviewed_evidence": EVIDENCE,
+        "prior_timed_out_job_id": 1829359,
+        "application_seconds": config["operating_policy"]["application_seconds"],
+        "scheduler_seconds": config["operating_policy"]["scheduler_seconds"],
         "configuration_core_sha256": b.digest(
             {
                 k: v
@@ -85,6 +89,16 @@ def authorization(config):
                 if k not in {"authorization_record_path", "authorization_record_sha256"}
             }
         ),
+    }
+
+
+def operating_successor(original):
+    """Preserve the accepted operating-record reference and pin the new interval."""
+    return {
+        **original["operating_policy"],
+        "schema_version": local.RETAINED_OPERATING_POLICY,
+        "application_seconds": local.RETAINED_APPLICATION_SECONDS,
+        "scheduler_seconds": local.RETAINED_SCHEDULER_SECONDS,
     }
 
 
@@ -100,15 +114,18 @@ def validate_config(config, original):
         "operation",
         "resources",
         "retained_evidence",
+        "operating_policy",
     }
     b.require(
         config["operation"] == local.RETAINED_OPERATION
         and config["retained_evidence"] == EVIDENCE
+        and config["operating_policy"] == operating_successor(original)
         and {k: v for k, v in config.items() if k not in allowed_updates}
         == {k: v for k, v in original.items() if k not in allowed_updates}
         and config["resources"]
         == {
             **original["resources"],
+            "max_duration_seconds": local.RETAINED_APPLICATION_SECONDS,
             "max_generated_disk_bytes": 256 * 2**30,
             "minimum_free_bytes": 512 * 2**30,
         },
@@ -745,5 +762,10 @@ def main(argv=None):
     return 0
 
 
+def stop_at_deadline(_signum, _frame):
+    b.require(False, "S12A_RUNTIME_LIMIT")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGUSR1, stop_at_deadline)
     raise SystemExit(main())

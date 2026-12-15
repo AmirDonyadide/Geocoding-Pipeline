@@ -36,6 +36,9 @@ OWNER_INSTRUCTION_SHA256 = (
 )
 VALIDATED_PAYLOAD_BYTES = 1500838085
 OPERATING_POLICY = "stage12a_operating_43200_v1"
+RETAINED_OPERATING_POLICY = "stage12a_retained_operating_82800_v1"
+RETAINED_APPLICATION_SECONDS = 23 * 3600
+RETAINED_SCHEDULER_SECONDS = 24 * 3600
 CATALOG_LAYOUT = "stage12a_sqlite_8192_v1"
 REFERENCE_LOOKUP = "stage12a_frozen_object_lookup_v1"
 PUBLIC_OBJECT_VALIDATION = "stage12a_public_object_logical_reuse_v1"
@@ -119,11 +122,29 @@ def selected_operating_policy(config):
             "decision_record_path",
             "decision_record_sha256",
         }
-        and value["schema_version"] == OPERATING_POLICY
         and type(value["application_seconds"]) is int
-        and value["application_seconds"] == 43200
         and type(value["scheduler_seconds"]) is int
-        and value["scheduler_seconds"] == 44100
+        and (
+            (
+                value["schema_version"],
+                value["application_seconds"],
+                value["scheduler_seconds"],
+            )
+            == (OPERATING_POLICY, 43200, 44100)
+            or (
+                config.get("operation") == RETAINED_OPERATION
+                and (
+                    value["schema_version"],
+                    value["application_seconds"],
+                    value["scheduler_seconds"],
+                )
+                == (
+                    RETAINED_OPERATING_POLICY,
+                    RETAINED_APPLICATION_SECONDS,
+                    RETAINED_SCHEDULER_SECONDS,
+                )
+            )
+        )
         and value["progress_policy"] == PROGRESS_VERSION
         and value["decision_record_sha256"] == OPERATING_DECISION_SHA256
         and type(value["decision_record_path"]) is str,
@@ -139,11 +160,19 @@ def validate_operating_entry(config, environment):
             policy is None
             and "STAGE12A_OPERATING_POLICY" not in environment
             and "STAGE12A_SCHEDULER_SECONDS" not in environment
+            and "STAGE12A_APPLICATION_SECONDS" not in environment
         )
         or (
             policy is not None
-            and environment.get("STAGE12A_OPERATING_POLICY") == OPERATING_POLICY
-            and environment.get("STAGE12A_SCHEDULER_SECONDS") == "44100"
+            and environment.get("STAGE12A_OPERATING_POLICY") == policy["schema_version"]
+            and environment.get("STAGE12A_SCHEDULER_SECONDS")
+            == str(policy["scheduler_seconds"])
+            and (
+                environment.get("STAGE12A_APPLICATION_SECONDS")
+                == str(policy["application_seconds"])
+                if policy["schema_version"] == RETAINED_OPERATING_POLICY
+                else "STAGE12A_APPLICATION_SECONDS" not in environment
+            )
         ),
         "S12A_OPERATING_ENTRY",
     )
@@ -322,7 +351,7 @@ def validate_config(value):
         and (
             resources["max_duration_seconds"] <= 7200
             if policy is None
-            else resources["max_duration_seconds"] == 43200
+            else resources["max_duration_seconds"] == policy["application_seconds"]
         )
         and resources["max_generated_disk_bytes"]
         >= max(64 * 2**30, 32 * VALIDATED_PAYLOAD_BYTES)

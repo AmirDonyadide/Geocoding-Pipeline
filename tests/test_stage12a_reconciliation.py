@@ -3,10 +3,12 @@
 from contextlib import closing
 from copy import deepcopy
 import os
+from pathlib import Path
 import sqlite3
 
 import pytest
 
+from test_stage12a_operating_successor import successor
 from test_stage12a_catalog_lineage import population  # noqa: F401, F811
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_catalog as catalog,
@@ -201,3 +203,74 @@ def test_native_entry_requires_actual_guard_before_config(
     )
     assert "FAILED" in capsys.readouterr().out
     assert not list(tmp_path.iterdir())
+
+
+def test_retained_deadline_matches_launcher_and_authorization(tmp_path):
+    original = successor(tmp_path)
+    config = {
+        **original,
+        "operation": local.RETAINED_OPERATION,
+        "retained_evidence": repair.EVIDENCE,
+        "operating_policy": repair.operating_successor(original),
+        "resources": {
+            **original["resources"],
+            "max_duration_seconds": 82800,
+            "max_generated_disk_bytes": 256 * 2**30,
+            "minimum_free_bytes": 512 * 2**30,
+        },
+    }
+    repair.validate_config(config, original)
+    auth = repair.authorization(config)
+    assert (auth["application_seconds"], auth["scheduler_seconds"]) == (82800, 86400)
+    env = {
+        "STAGE12A_OPERATING_POLICY": "stage12a_retained_operating_82800_v1",
+        "STAGE12A_APPLICATION_SECONDS": "82800",
+        "STAGE12A_SCHEDULER_SECONDS": "86400",
+    }
+    local.validate_operating_entry(config, env)
+    for field in ("STAGE12A_APPLICATION_SECONDS", "STAGE12A_SCHEDULER_SECONDS"):
+        with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_ENTRY"):
+            local.validate_operating_entry(config, {**env, field: "43200"})
+        with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_ENTRY"):
+            local.validate_operating_entry(
+                config, {k: v for k, v in env.items() if k != field}
+            )
+    with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_POLICY"):
+        local.validate_config(
+            {**original, "operating_policy": config["operating_policy"]}
+        )
+    for field in ("application_seconds", "scheduler_seconds"):
+        policy = {**config["operating_policy"], field: 43200}
+        with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_POLICY"):
+            repair.validate_config({**config, "operating_policy": policy}, original)
+    with pytest.raises(contract.Stage12Error, match="S12A_RESOURCE_SCOPE"):
+        repair.validate_config(
+            {
+                **config,
+                "resources": {**config["resources"], "max_duration_seconds": 43200},
+            },
+            original,
+        )
+    with pytest.raises(contract.Stage12Error, match="S12A_RECONCILE_CONTROL"):
+        repair.validate_config(
+            {
+                **config,
+                "resources": {**config["resources"], "minimum_free_bytes": 513 * 2**30},
+            },
+            original,
+        )
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "cluster/goethe_nhr/stage12a_reconcile_retained.sbatch"
+    )
+    shell = path.read_text()
+    assert "#SBATCH --time=1-00:00:00" in shell
+    assert "readonly stage12a_application_seconds=82800" in shell
+    assert "readonly stage12a_scheduler_seconds=86400" in shell
+    assert '--signal=USR1 --kill-after=1800s "${remaining}s"' in shell
+
+
+def test_timeout_signal_is_a_sanitized_runtime_failure():
+    with pytest.raises(contract.Stage12Error, match="^S12A_RUNTIME_LIMIT$"):
+        repair.stop_at_deadline(None, None)
