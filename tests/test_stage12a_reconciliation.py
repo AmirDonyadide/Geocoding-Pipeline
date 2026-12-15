@@ -214,20 +214,35 @@ def test_retained_deadline_matches_launcher_and_authorization(tmp_path):
         "operating_policy": repair.operating_successor(original),
         "resources": {
             **original["resources"],
-            "max_duration_seconds": 82800,
+            "max_duration_seconds": 169200,
             "max_generated_disk_bytes": 256 * 2**30,
             "minimum_free_bytes": 512 * 2**30,
         },
     }
     repair.validate_config(config, original)
     auth = repair.authorization(config)
-    assert (auth["application_seconds"], auth["scheduler_seconds"]) == (82800, 86400)
+    assert (auth["application_seconds"], auth["scheduler_seconds"]) == (169200, 172800)
     env = {
-        "STAGE12A_OPERATING_POLICY": "stage12a_retained_operating_82800_v1",
-        "STAGE12A_APPLICATION_SECONDS": "82800",
-        "STAGE12A_SCHEDULER_SECONDS": "86400",
+        "STAGE12A_OPERATING_POLICY": "stage12a_retained_operating_169200_v1",
+        "STAGE12A_APPLICATION_SECONDS": "169200",
+        "STAGE12A_SCHEDULER_SECONDS": "172800",
     }
     local.validate_operating_entry(config, env)
+    prior_policy = {
+        **config["operating_policy"],
+        "schema_version": "stage12a_retained_operating_82800_v1",
+        "application_seconds": 82800,
+        "scheduler_seconds": 86400,
+    }
+    with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_POLICY"):
+        repair.validate_config({**config, "operating_policy": prior_policy}, original)
+    for field, stale in (
+        ("STAGE12A_OPERATING_POLICY", prior_policy["schema_version"]),
+        ("STAGE12A_APPLICATION_SECONDS", "82800"),
+        ("STAGE12A_SCHEDULER_SECONDS", "86400"),
+    ):
+        with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_ENTRY"):
+            local.validate_operating_entry(config, {**env, field: stale})
     for field in ("STAGE12A_APPLICATION_SECONDS", "STAGE12A_SCHEDULER_SECONDS"):
         with pytest.raises(contract.Stage12Error, match="S12A_OPERATING_ENTRY"):
             local.validate_operating_entry(config, {**env, field: "43200"})
@@ -265,9 +280,15 @@ def test_retained_deadline_matches_launcher_and_authorization(tmp_path):
         / "cluster/goethe_nhr/stage12a_reconcile_retained.sbatch"
     )
     shell = path.read_text()
-    assert "#SBATCH --time=1-00:00:00" in shell
-    assert "readonly stage12a_application_seconds=82800" in shell
-    assert "readonly stage12a_scheduler_seconds=86400" in shell
+    assert "#SBATCH --time=2-00:00:00" in shell
+    assert "readonly stage12a_application_seconds=169200" in shell
+    assert "readonly stage12a_scheduler_seconds=172800" in shell
+    assert "TimeLimit=2-00:00:00 " in shell and "TimeLimit=48:00:00 " in shell
+    assert "TimeLimit=1-00:00:00 " not in shell and "TimeLimit=24:00:00 " not in shell
+    assert f"STAGE12A_OPERATING_POLICY={env['STAGE12A_OPERATING_POLICY']}" in shell
+    assert (
+        "remaining=$(( stage12a_start + stage12a_application_seconds - now ))" in shell
+    )
     assert '--signal=USR1 --kill-after=1800s "${remaining}s"' in shell
 
 
