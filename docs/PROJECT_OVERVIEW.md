@@ -25,10 +25,11 @@ Preprocessing makes each transformation and assumption independently reviewable.
 The implemented chain establishes source identity, preserves decoded values,
 adds clean and lowercase forms, reconstructs separate standard/native
 candidates, deduplicates exact candidate work, and records parser and reference
-evidence. Stage 10 generates query hypotheses offline. Retrieval design is
-owner-frozen but unimplemented; scoring and final selection remain proposed.
-See [PIPELINE.md](PIPELINE.md) for stage
-boundaries and [DATA_FLOW.md](DATA_FLOW.md) for schemas and map-back.
+evidence. Stage 10 generates hypotheses offline. Stage 11 shares identical
+semantic requests while retaining the links back to each source row.
+[Retrieval and scoring work](DEVELOPMENT_PROGRESS.md#working-branches) continues
+on separate branches. See the [pipeline](PIPELINE.md) for stage boundaries
+and [data flow](DATA_FLOW.md) for schemas and map-back.
 
 ## Standard and native Orbis representations
 
@@ -103,10 +104,10 @@ Job 1788751 produced the
 map exactly to 105,805 semantic requests. Publication and full reopen checks pass.
 The [owner accepts and freezes Stage 11](stages/STAGE11_OWNER_ACCEPTANCE.md)
 on 2026-10-08 after independent job 1790315 passed all 124 checks with zero
-candidate defects. Stage 12's
-[owner-reviewed design](stages/STAGE12_PELIAS_TOPN_RETRIEVAL.md) is
-[OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md), 2026-10-10; implementation
-and execution have not started. C, T and final N remain UNSELECTED.
+candidate defects. The owner [froze the Stage 12 design](stages/STAGE12_DESIGN_FREEZE.md)
+on 10 October 2026. Catalog reconciliation and scientific acceptance are
+separate milestones. See the [engineering checkpoints](../reports/README.md#engineering-checkpoints)
+for the scope of each run.
 The [Stage 10 acceptance](../reports/development/stage10.md) preserves the exact
 candidate, final independent rereview and UNSELECTED operating budget.
 Production Stages 0–1 are accepted. The [progress index](DEVELOPMENT_PROGRESS.md)
@@ -115,12 +116,11 @@ separate frozen design snapshots from later implementation evidence.
 
 ## SAFE Pelias role
 
-The repository has no geocoding client or implementation for authentication,
-request retries, rate limiting, result caching or match selection. Stage 10
-stores offline intents for `/v1/search` and `/v1/search/structured`; it sends no
-request.
-There is no implemented `X-API-Key` configuration, `/v1/autocomplete` or
-`/attribution` workflow.
+The accepted Stage 10 and 11 outputs are offline inputs for
+`/v1/search` and `/v1/search/structured`. The retrieval implementation lives
+outside the accepted baseline. A public capability observation describes
+the tested request and service window. It cannot certify the returned
+location, operational depth or protected workload.
 
 The [frozen Stage 12 design](stages/STAGE12_PELIAS_TOPN_RETRIEVAL.md) specifies
 deployment/index binding, exact request materialization, bounded retrieval,
@@ -129,14 +129,14 @@ remains unselected. The later scoring/granularity stages evaluate layer, match
 type, accuracy, independent agreement, contradictions and cross-query
 convergence. Proposed output granularities are `EXACT_ADDRESS`, `STREET_ADDRESS`,
 `STREET`, `POSTCODE`, `LOCALITY`, `ADMIN` and `UNRESOLVED`. Research usability
-thresholds remain undecided. Normal concurrency is constrained to 2–4 requests
-across the complete process; this is a project policy, not an implemented
-limiter or verified service quota.
+thresholds remain undecided. The normal concurrency policy covers the
+entire process. Actual operating limits require evidence for the selected
+configuration and workload.
 
 Owner-directed D092 reconciles the stale legacy Stage 19 query-deduplication/QA
 gate with accepted Stage 11 and Stage 12 execution QA. It is not a downstream
 dependency. Pelias requires owner-frozen Stage 12, validated implementation,
 separate public-probe authority and pre-DEVELOPMENT owner freeze of exact
 deployment/operations/calibration/tail policies and workloads. Final N remains
-UNSELECTED; size=1 is not a selection rule. No execution is authorized now.
+UNSELECTED. A historical size of 1 does not select N. This overview grants no execution authority.
 Credentials remain runtime-only and must never be logged.

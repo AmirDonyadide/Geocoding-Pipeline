@@ -23,7 +23,7 @@ invalidity. Parser success and high geocoder confidence do not establish truth.
 
 | Track | Population | Status |
 |---|---|---|
-| DEVELOPMENT | 35,000 Benchmark V1 rows from 1,405 files | Stages 0–9 accepted; Stage 10 implemented but unaccepted |
+| DEVELOPMENT | 35,000 Benchmark V1 rows from 1,405 files | Stages 0–11 accepted. Retrieval validation and scientific scoring evaluation remain open. |
 | HOLDOUT | 15,000 Benchmark V1 rows | Sealed for one authorized final evaluation |
 | Production | 1,411 files; 141,048,582 rows | Stages 0–1 accepted; Stage 2 onward not started |
 
@@ -40,10 +40,15 @@ Protected/heavy work runs through Goethe-NHR SLURM at an exact pushed Git SHA,
 with pinned runtimes, immutable outputs and complete source-row map-back.
 Production capacity must be demonstrated separately from DEVELOPMENT results.
 
-Addresses, row-level artifacts and credentials remain controlled; they never
-enter public APIs, external geocoders, LLMs or Git. SAFE Pelias is self-hosted,
-but no geocoding run is authorized. The existing Stage 19 acceptance gate must
-be reconciled explicitly before the proposed retrieval stage can execute.
+Addresses, row-level artifacts and credentials stay in controlled environments.
+The [active Pelias boundary](PIPELINE.md#current-safe-pelias-boundary)
+assigns request identity to Stage 11 and execution checks to Stage 12.
+The older Stage 19 numbering has been superseded. Protected dispatch requires
+explicit service, privacy and workload permissions.
+
+The [two-file pilot](../reports/README.md#offline-source-file-pilot) produced
+cleaned rows and planned requests. The [ranking examples](../reports/README.md#offline-scoring)
+use synthetic evidence. Neither supplies validated coordinates for research.
 
 For technical detail, use the [project overview](PROJECT_OVERVIEW.md),
 [pipeline specification](PIPELINE.md), [data model](DATA_FLOW.md),

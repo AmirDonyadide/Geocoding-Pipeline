@@ -143,16 +143,16 @@ documentation test pass.
 ## Current authorization boundary
 
 Production Stages 0–1 are accepted; production Stage 2 onward has not started.
-DEVELOPMENT Stages 0–11 are accepted and frozen. Stage 12 DESIGN is
-[owner-frozen](stages/STAGE12_DESIGN_FREEZE.md); implementation and execution
-have not started. C, T and final N remain UNSELECTED. See
-[current progress](DEVELOPMENT_PROGRESS.md) for the status index.
+DEVELOPMENT Stages 0–11 are accepted and frozen. Stage 12 has an
+[owner-frozen design](stages/STAGE12_DESIGN_FREEZE.md) with
+[implementation work on separate branches](DEVELOPMENT_PROGRESS.md#working-branches).
+Calibration and audit depths remain conditional. No operational N is selected.
 
 Under owner-directed D092, the old Stage 19 query-deduplication/QA reference is
 replaced by accepted Stage 11 plus Stage 12 execution QA. It is stale numbering,
 not an additional future stage dependency. Pelias access requires owner-frozen
 Stage 12, validated implementation and separate phase-specific exact-workload
-authorization. Public probing is separately authorized; protected calibration
+authorization. Public probing requires its own approval. Protected calibration
 also requires the post-probe owner deployment/operations/C/T freeze and exact
 workload approval described in the [state machine](stages/STAGE12_DEVELOPMENT_CALIBRATION.md#future-state-machine).
 No implementation, probe, protected retrieval, rerun, HOLDOUT or production
