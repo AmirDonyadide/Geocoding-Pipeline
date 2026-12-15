@@ -1,5 +1,5 @@
 import pytest
-from stage12_b2_synthetic import World, offline
+from stage12_b2_synthetic import World, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
@@ -17,6 +17,7 @@ def test_synthetic_coordinator_capture_report_reopen(tmp_path):
     "failure",
     [
         "malformed",
+        "warning",
         "secret",
         "unknown_delivery",
         "missing_closure",
@@ -34,12 +35,12 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
 
     world = World(tmp_path)
     options = {}
-    if failure in ("malformed", "secret"):
-        payload = (
-            b'{"invalid": true}'
-            if failure == "malformed"
-            else b'{"secret":"' + KEY + b'"}'
-        )
+    if failure in ("malformed", "secret", "warning"):
+        payload = {
+            "malformed": b'{"invalid": true}',
+            "secret": b'{"secret":"' + KEY + b'"}',
+            "warning": b'{"type":"FeatureCollection","features":[],"geocoding":{"warnings":["Invented warning"]}}',
+        }[failure]
         options["dispatch"] = lambda work, target, hooks: world.dispatch(
             work, target, hooks, raw=payload
         )
@@ -65,7 +66,7 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
     with pytest.raises(c.Stage12Error):
         world.run(**options)
     assert not (tmp_path / "segment/_SEGMENT_SEALED").exists()
-    if failure in ("malformed", "secret"):
+    if failure in ("malformed", "secret", "warning"):
         units = list((tmp_path / "segment/attempts").iterdir())
         assert units
         receipt, projection, raw = audit.reopen(units[0], **world.rules.kwargs())
@@ -73,6 +74,8 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
         assert (raw is None) == (failure == "secret")
         if failure == "secret":
             assert not (units[0] / "raw.zst").exists()
+        else:
+            assert raw == payload
     if failure in ("unknown_delivery", "resource_gap"):
         measured = b.parse(io.read(tmp_path / "segment/measurement_report.json"))
         assert not measured["report_complete"]

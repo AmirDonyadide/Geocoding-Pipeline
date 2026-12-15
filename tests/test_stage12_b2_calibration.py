@@ -1,6 +1,6 @@
 from dataclasses import replace
 import pytest
-from stage12_b2_synthetic import World, H, offline
+from stage12_b2_synthetic import World, H, offline as offline
 from test_stage12_b2_publication import publish_world
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_calibration as cal
@@ -12,7 +12,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def synthetic_final_publication(tmp_path, world, *, check_final=None):
+def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=1):
     selection = cal.select(
         world.catalog,
         tmp_path / "selection.sqlite",
@@ -50,7 +50,6 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None):
         campaigns.append(closure)
         publication_specs.append({"path": str(root), "manifest_sha256": expected.hex()})
     observations = [r.observation for r in readers]
-    comparisons = []
 
     def evaluate():
         return cal.evaluate(
@@ -65,10 +64,11 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None):
 
     report = evaluate()
     assert (
-        report["eligible_limits"] == [1, 3, 5]
-        and report["proposed_limit"] == 1
+        fixture_n in report["eligible_limits"]
         and report["scientific_N_selected"] is False
     )
+    if fixture_n == 1:
+        assert report["eligible_limits"] == [1, 3, 5] and report["proposed_limit"] == 1
     inventory = sorted(
         [
             {
@@ -88,13 +88,13 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None):
         "calibration_inventory_sha256": b.digest(inventory),
         "adequacy_report_sha256": b.digest(report),
         "owner_delegation_sha256": H,
-        "result_limit": 1,
-        "retrieval_policy_id": c.policy(1)["retrieval_policy_id"].hex(),
+        "result_limit": fixture_n,
+        "retrieval_policy_id": c.policy(fixture_n)["retrieval_policy_id"].hex(),
         "decision": "SELECTED",
         "decided_utc": world.clock.utc(),
     }
     # This record is tied only to the synthetic window; no actual N is selected.
-    inputs = world.inputs(size=1, kind="DIRECT_N")
+    inputs = world.inputs(size=fixture_n, kind="DIRECT_N")
     world.run("direct", inputs=inputs)
     profile, plan, start, science, admission, rows = inputs
     snap = b.parse(io.read(tmp_path / "direct/snapshot.json"), o.SNAPSHOT)
@@ -158,15 +158,18 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None):
         control_adapters={},
     )
     direct = direct_reader.observation
-    retention = lambda: cal.direct_n(
-        world.catalog,
-        observations[0],
-        direct,
-        N=1,
-        decision=decision,
-        authority=world.gate,
-        comparison_writer=lambda row: None,
-    )
+
+    def retention():
+        return cal.direct_n(
+            world.catalog,
+            observations[0],
+            direct,
+            N=fixture_n,
+            decision=decision,
+            authority=world.gate,
+            comparison_writer=lambda row: None,
+        )
+
     expected = pub.publish_campaign(
         tmp_path / "final",
         tmp_path / "final_work",
@@ -232,14 +235,21 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None):
             return cli.execute(
                 "reopen",
                 cli.Session(
-                    port, config, tmp_path / "unused_output",
-                    tmp_path / f"stage13_final_reopen_{reopen_ordinal}", H,
+                    port,
+                    config,
+                    tmp_path / "unused_output",
+                    tmp_path / f"stage13_final_reopen_{reopen_ordinal}",
+                    H,
                 ),
             )
 
         final_reader = pub.ArtifactReader(
-            tmp_path / "final", expected, scratch=tmp_path / "stage13_reader.sqlite",
-            catalog=world.catalog, rules=world.rules, validate_artifact=reopen_final,
+            tmp_path / "final",
+            expected,
+            scratch=tmp_path / "stage13_reader.sqlite",
+            catalog=world.catalog,
+            rules=world.rules,
+            validate_artifact=reopen_final,
         )
         try:
             check_final(final_reader, config["N_decision_sha256"], readers[0])

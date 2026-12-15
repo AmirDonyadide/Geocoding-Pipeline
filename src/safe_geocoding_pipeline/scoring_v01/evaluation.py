@@ -442,13 +442,7 @@ def compare(
         ):
             raise DeliveryError("STAGE13_EVAL_LABEL_OR_PLAN_BINDING_INVALID")
 
-    depths = plan["top_k"]
-    if (
-        type(depths) is not list
-        or any(type(k) is not int or k <= 1 for k in depths)
-        or depths != sorted(set(depths))
-    ):
-        raise DeliveryError("STAGE13_EVAL_TOP_K_INVALID")
+    depths = _top_depths(plan)
     source_rankings = {}
     counts: Counter[str] = Counter()
     for part in manifest["parts"]:
@@ -464,6 +458,42 @@ def compare(
     if dict(counts) != manifest["counts"]:
         raise DeliveryError("STAGE13_EVAL_RANKING_TOTALITY_INVALID")
 
+    return _compare_rankings(
+        source_rankings,
+        labels,
+        plan,
+        depths,
+        {
+            "version": VERSION,
+            "ranking_manifest_sha256": ranking_sha,
+            "labels_sha256": labels_sha,
+            "plan_sha256": plan_sha,
+            "stage12_projection_id": projection["projection_id"],
+        },
+    )
+
+
+def _top_depths(plan: Row, max_k: int | None = None) -> list[int]:
+    depths = plan["top_k"]
+    if (
+        type(depths) is not list
+        or any(
+            type(k) is not int or k <= 1 or (max_k is not None and k > max_k)
+            for k in depths
+        )
+        or depths != sorted(set(depths))
+    ):
+        raise DeliveryError("STAGE13_EVAL_TOP_K_INVALID")
+    return cast(list[int], depths)
+
+
+def _compare_rankings(
+    source_rankings: dict[SourceKey, SourceRanking],
+    labels: Row,
+    plan: Row,
+    depths: list[int],
+    binding: Row,
+) -> Row:
     universe = {
         (source, hit.key): hit
         for source, row in source_rankings.items()
@@ -566,11 +596,7 @@ def compare(
             label,
         )
     return {
-        "version": VERSION,
-        "ranking_manifest_sha256": ranking_sha,
-        "labels_sha256": labels_sha,
-        "plan_sha256": plan_sha,
-        "stage12_projection_id": projection["projection_id"],
+        **binding,
         "request_level": {
             "unit": "SOURCE_ROW_X_SEMANTIC_REQUEST",
             "unique_request_executions": len(executions),

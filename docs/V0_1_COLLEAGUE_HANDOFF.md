@@ -69,3 +69,18 @@ record of unknown size. Its separate campaign
 checkpointed rows across 12 committed chunks and zero published files. Its
 checkpoint is historical evidence. The [bounded pilot runbook](V0_1_OFFLINE_PILOT.md)
 records the selection and launch history.
+
+## Inspect retrieval and ranking with invented data
+
+Use the [connected B2 walkthrough](stages/STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md#reproduce-the-connected-b2-walkthrough)
+to see how planned representations become requests, how captured candidates
+retain their original rank and source links, and how Stage 13 compares the two
+orders. The walkthrough's CSV tables retain the no-query row and the valid empty
+response. Stage 12 capture and recovery preserve failure and uncertain-delivery
+evidence separately from a complete final-role publication.
+
+The cleaned files above are verified offline outputs for the selected pilot
+sources. The walkthrough uses an independent DEVELOPMENT-shaped synthetic
+population. Its candidates, scores and metrics illustrate the interfaces.
+Scientific release requires real authorized Stage 12 evidence and a separately
+approved, independently labelled DEVELOPMENT evaluation.
