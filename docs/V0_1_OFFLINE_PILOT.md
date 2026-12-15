@@ -1,5 +1,13 @@
 # Bounded v0.1 offline Stage 1 pilot
 
+**Completed pilot.** Job `1829317` published all 148,582 selected rows with
+planned requests and made zero geocoder calls. For existing outputs, use
+the [inspection guide](V0_1_COLLEAGUE_HANDOFF.md). See the
+[exact pair](#exact-148582-row-pilot) for the approved exception to the
+original row ceiling. Neither run grants permission for another submission.
+
+## Original 20,000-row preflight
+
 This run publishes cleaned complete source files with planned requests.
 The selection comes from the accepted production Stage 1 manifest, after
 verifying its SHA-256 and matching success record. Order eligible nonempty
@@ -76,8 +84,7 @@ The first two eligible source files contain 48,582 and 100,000 rows. Their
 pilot outputs or observed shard sizes, countries, row statuses, or request
 counts. `verification-1828972.json` contains the bounded decision and sanitized
 storage observations. The same 20,000-row launcher will stop at that decision
-again. A complete-file pilot requires a newly authorized ceiling and a
-reviewed launcher binding that ceiling.
+again. The subsequent complete-file run used the separate approval below.
 
 ## Exact 148,582-row pilot
 

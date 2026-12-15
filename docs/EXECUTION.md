@@ -35,11 +35,11 @@ Before an authorized submission:
 3. Record the full SHA and exact input/runtime/output bindings in the
    stage-specific submission environment.
 4. Create the owner-only SLURM log directory before submission.
-5. Submit the reviewed job once and retain its job ID.
+5. Run `sbatch` once without `--wait` for the reviewed job. Follow the
+   [receipt, stop and resume rules](DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
 
 The job checks its SHA before protected input access and never pulls code.
 Dirty, diverged or audit worktrees must not be reset, cleaned or repurposed.
-A pending job is not grounds for a duplicate; follow the recorded stop rule.
 See the [launcher index](../cluster/goethe_nhr/README.md) and the relevant
 [stage record](stages/README.md), not a generic batch loop.
 
@@ -89,6 +89,17 @@ for the verified Goethe runtime. See the
 
 ## Local-safe validation
 
+This branch includes later work on the Stage 10 input reader. The frozen
+inventory check below reports `STAGE10_IMPLEMENTATION_INVENTORY_MISMATCH`.
+For a check against the accepted bytes, use a separate clean checkout of
+[the original baseline](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/7543b8bac4f2953aab311fb58f73dbcb62ba401b).
+The Stage 12 implementation validator also requires an additions-only diff
+from that baseline. It reports `S12_ACCEPTED_HISTORY_CHANGED` on this branch.
+Both checks already failed before the documentation merge. Preserve their
+results and the frozen inventories when reviewing later changes.
+The changed inventory entries are `s10_query_input.py` and
+`tests/test_stage10_context_pipeline.py`.
+
 After [local setup](../README.md#local-setup), run the checks below. If a newly
 added console command is missing from an existing environment, repeat
 `python3 -m pip install -e '.[dev]'` to refresh the entry points.
@@ -96,6 +107,7 @@ added console command is missing from an existing environment, repeat
 ```bash
 python3 scripts/validate_stage_reports.py
 python3 scripts/validate_stage10_implementation.py
+python3 scripts/validate_stage11_implementation.py
 python3 -m pytest -m "not requires_production_transfer_payload"
 ```
 

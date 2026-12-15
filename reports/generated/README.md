@@ -1,7 +1,8 @@
 # Generated stage evidence
 
-These files are machine-readable, sanitized acceptance summaries. They contain
-structured facts, not raw controlled output and not a second narrative system.
+This directory contains the nine frozen machine-readable summaries for
+Stages 0–8. For Stages 9–11 use the [review and acceptance index](../README.md#accepted-evidence).
+The absence of later JSON pairs is intentional.
 
 - [Stage 00](stage00.json)
 - [Stage 01](stage01.json)

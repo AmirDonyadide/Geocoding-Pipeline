@@ -31,9 +31,11 @@ Their [remediation](stages/STAGE10_REVIEW_REMEDIATION.md),
 [forensic](stages/STAGE10_PUBLICATION_FORENSICS.md) and earlier timeout/performance
 evidence remain preserved. Historical F01's exception remains unresolved.
 Stage 11 [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), 2026-10-08,
-freezes job 1788751 after independent review 1790315: 124 checks PASS, zero defects.
-Stage 12's design is [OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md), with
-implementation/execution not started; Stages 13–14 remain unstarted proposals.
+freezes job 1788751 after independent review 1790315 passed all 124 checks.
+Stage 12 has an [owner-frozen design](stages/STAGE12_DESIGN_FREEZE.md).
+[Engineering checkpoints](../reports/README.md#engineering-checkpoints) cover
+offline catalog work and synthetic scoring. Neither stage has scientific
+acceptance. Final-match rules remain proposed.
 Production Stages 0–1 are accepted for the
 1,411-file population; production Stage 2 onward has not started.
 
@@ -75,8 +77,8 @@ scientific bytes.
 11 query identity/QA -> 12 Pelias top-N -> 13 scoring -> 14 granularity/abstain
 ```
 
-Stages 8–11 are accepted and frozen; Stage 12 DESIGN is frozen without
-implementation or execution; Stages 13–14 remain proposed.
+The accepted DEVELOPMENT chain ends at the Stage 11 semantic request catalog.
+The arrows beyond it describe the intended handoff to retrieval and ranking.
 Each stage requires its own approved design,
 authorized execution, DEVELOPMENT evidence, independent review and owner
 acceptance, then stops. The [current geocoding gate](#current-safe-pelias-boundary)
@@ -241,9 +243,9 @@ remains in force.
 ## Replacement Stages 8–14
 
 These stages separate source truth, parser/reference evidence, hypotheses,
-geocoder results and the final accepted match. Stages 8–11 are accepted and
-frozen; Stage 12 DESIGN is frozen without implementation, and Stages 13–14
-are unstarted.
+geocoder results and the final accepted match. See the
+[current checkpoint](DEVELOPMENT_PROGRESS.md#current-checkpoint) for the
+evidence available at each boundary.
 
 ### Stage 8 — Lossless address-evidence projection
 
@@ -376,8 +378,9 @@ are unstarted.
   subset T>C and T>10. Exact protected C/T await the public-capability owner
   gate; final operational N remains UNSELECTED. N!=C requires complete direct-N
   retrieval. Useful evidence beyond C forces insufficient-depth review.
-- **Status:** **DESIGN FROZEN; IMPLEMENTATION AND EXECUTION NOT STARTED**.
-  C, T and final N remain UNSELECTED. Separate phase/workload authority is required.
+- **Status:** Design frozen. Stage 12A catalog validation is open.
+  C and T remain conditional, N is unselected, and each live workload
+  requires separate authority. See the [working branches](DEVELOPMENT_PROGRESS.md#working-branches).
 
 ### Stage 13 — Result evidence scoring and cross-query convergence
 
@@ -389,8 +392,11 @@ are unstarted.
 - **Acceptance:** Predeclared evidence/contradiction policy, deterministic
   ranking, DEVELOPMENT calibration/ablation, bias analysis, and review. No
   numeric weights are frozen here.
-- **Status:** **BOUNDED SYNTHETIC SCORER IMPLEMENTED**. Scientific evaluation has not started.
-  See the [adoption and offline walkthrough](stages/STAGE13_OFFLINE_IMPLEMENTATION.md).
+- **Status:** The [adopted scoring contract and walkthrough](stages/STAGE13_OFFLINE_IMPLEMENTATION.md),
+  [DEVELOPMENT input bridge](stages/STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md) and
+  [paired evaluator](stages/STAGE13_OFFLINE_EVALUATION.md) have synthetic coverage.
+  Weights remain provisional. Scientific evaluation on independently labeled
+  DEVELOPMENT results remains open.
 
 ### Stage 14 — Final match, granularity, and abstention
 
@@ -407,10 +413,9 @@ are unstarted.
 ## Legacy unstarted Stages 8–19 — superseded proposal
 
 The following decomposition was never implemented. It is retained as
-historical planning context. Compact Stages 8–11 above have since been accepted;
-Stage 12 is design-only and Stages 13–14 remain proposals. The legacy safeguards remain:
-losslessness, bounded matching, absence-not-invalidity, query deduplication and
-explicit review.
+historical planning context. The compact pipeline above supersedes these
+numbers. Preserve source rows, bound matching work, treat absence as unknown,
+deduplicate queries and require explicit review.
 
 ### Legacy Stage 8 — Internal component mapping
 

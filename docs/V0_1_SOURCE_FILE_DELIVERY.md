@@ -1,7 +1,9 @@
 # Source-file delivery v0.1
 
 This workflow produces inspectable Parquet for a selected set of complete source
-files. The demonstrated scope is the two checked-in synthetic CSV fixtures.
+files. The [local examples](#run-and-resume-the-example) use synthetic fixtures.
+The [completed Goethe pilot](V0_1_COLLEAGUE_HANDOFF.md) verified 148,582
+real rows across two files. Its planned requests have not been dispatched.
 The guarded offline pilot command reads selected complete files from accepted
 production Stage 1 Parquet. The registered population contains 1,411 files
 and 141,048,582 rows, and production acceptance covers Stages 0–1.
@@ -164,9 +166,15 @@ The offline example exercises checkpoint recovery with zero service calls.
 
 ## Bounded real-data pilot
 
-The [20,000-row Goethe preflight](V0_1_OFFLINE_PILOT.md) records the exact
-launcher, pinned runtime and minimum full-file pair. No eligible pair fit
-that ceiling.
+The [original 20,000-row preflight](V0_1_OFFLINE_PILOT.md#observed-preflight)
+stopped before reading the selected files. Under a separate 148,582-row
+authorization, job `1829294` stopped after 12,288 checkpointed rows. Job
+`1829317` then published both files in a fresh directory with the revised
+single-record limit. Reopening it added zero logical records.
+
+Use the [inspection instructions](V0_1_COLLEAGUE_HANDOFF.md#locate-and-inspect-the-completed-delivery)
+to review existing outputs in place. The instructions below describe a new
+run and require fresh authorization.
 
 The accepted production Stage 1 adoption record binds the input root on Goethe-NHR as
 `/work/footprint/donyadidegan/safe_geocoding_pipeline/staging/controlled/phase02_v1/runs/phase02_20260826T174646Z_396e7af7`.

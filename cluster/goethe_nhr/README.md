@@ -19,7 +19,15 @@ before a separately authorized submission.
 | `stage09_filesystem_diagnostic.sbatch`, `stage09_exclusive_create_diagnostic.sbatch` | Preserved synthetic filesystem capability experiments |
 | [stage09_offline_reference_evidence.sbatch](stage09_offline_reference_evidence.sbatch) | Accepted offline reference evidence using the permanent reservation/commit-seal protocol |
 | [stage10_build_transliteration_runtime.sbatch](stage10_build_transliteration_runtime.sbatch) | Public-only locked ICU runtime preparation; completed job `1772341` |
-| [stage10_development.sbatch](stage10_development.sbatch) | One authorized execution, job `1772639`, timed out; partial work preserved; no rerun authorized; [checkpoint](../../docs/stages/STAGE10_IMPLEMENTATION.md#development-timeout-reconciliation--2026-09-19) |
+| [stage10_development.sbatch](stage10_development.sbatch) | Original timeout, job `1772639`. [Historical checkpoint](../../docs/stages/STAGE10_IMPLEMENTATION.md#development-timeout-reconciliation--2026-09-19). |
+| [Local storage probe](stage10_local_storage_probe.sbatch), [throughput diagnostic](stage10_throughput_diagnostic.sbatch), [publication forensics](stage10_publication_forensics.sbatch) | Stage 10 diagnostics and failure investigation |
+| [Repair confirmation](stage10_repair_confirmation.sbatch), [final confirmation](stage10_final_confirmation.sbatch), [remediated DEVELOPMENT](stage10_remediated_development.sbatch) | [Accepted Stage 10 result](../../reports/development/stage10.md) and repair history |
+| [stage11_development.sbatch](stage11_development.sbatch) | [Accepted Stage 11 semantic catalog](../../docs/stages/STAGE11_OWNER_ACCEPTANCE.md), job `1788751` |
+
+For Stage 12A use the [pinned implementation reference](../../docs/DEVELOPMENT_PROGRESS.md#working-branches)
+and [recorded job history](../../reports/README.md#engineering-checkpoints).
+Follow the [batch submission and verification rules](../../docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
+A pending submission must be reconciled before any replacement.
 
 The historical Stage 7 resource-cap crashes, DeepParse closure and failed
 semantic-readiness rule remain distinct from accepted parser evidence. See the

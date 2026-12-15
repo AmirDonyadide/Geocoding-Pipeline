@@ -19,7 +19,7 @@ design
   -> stop
 ```
 
-Stages 0–9 are accepted on DEVELOPMENT under their stage-specific review gates.
+Stages 0–11 are accepted on DEVELOPMENT under their stage-specific review gates.
 Stage 9's frozen aggregate/public/synthetic review required no protected human
 address inspection; its acceptance does not authorize such inspection or a rerun.
 Rejected scientific candidates and review-harness failures remain distinct in
@@ -90,22 +90,35 @@ It is used once only under a separately approved final-evaluation
 protocol. No stage workflow may inspect HOLDOUT for debugging, examples,
 documentation, profiling, review selection, or threshold tuning.
 
-## Long-running SLURM work
+## Goethe-NHR batch jobs
 
-One reviewed job is submitted once:
+Include the following instructions in every planner handoff, including automated
+prompts. Use the existing prompt format and append any active job's sanitized
+receipt.
 
-```text
-prepare exact pushed commit and immutable output identity
-  -> submit once
-  -> wait or monitor scheduler state
-  -> resume the same scientific workflow
-  -> reuse the resulting artifact
-```
+> Keep one scientific stage workflow active at a time. For each reviewed and
+> authorized Goethe-NHR job, run `sbatch` once without `--wait`. If submission
+> is uncertain, reconcile the original attempt before considering a replacement.
+>
+> After submission, record the Slurm job ID, last verified state, exact pushed
+> Git SHA, expected output location and next verification step. Keep protected
+> details in the approved environment and report only a sanitized receipt.
+>
+> If the job is `PENDING` or `RUNNING` and only waiting remains, leave it in place,
+> report the receipt and end the turn. Do not poll, hold the chat open or schedule
+> follow-up checks unless Amir explicitly requests monitoring.
+>
+> When Amir returns or provides a Slurm notification, check the current scheduler
+> state once for the same job ID. If still active, update the receipt and apply
+> the same stop rule. If finished, verify the final Slurm state, exit code and
+> expected outputs before reporting the outcome. Preserve all authorization and
+> scientific review gates.
 
-A pending job is not a reason to launch a duplicate. Failed attempts, logs, and
-partial run directories remain evidence and are not silently overwritten. A
-replacement submission requires a new explicit run identity and a documented
-reason.
+A missing queue entry or a notification alone cannot establish success. Record
+any gaps in accounting or output verification as unresolved. Reuse verified
+immutable artifacts. Preserve failed attempts, logs and partial run directories.
+A replacement requires a documented reason, a new explicit run identity and
+the applicable review and authorization.
 
 ## Production separation
 
@@ -116,6 +129,10 @@ run, its exact launcher, commit, population binding, resources, output paths,
 and validation plan require separate review and authorization.
 
 ## Repository workflow
+
+Use the [branch guide](DEVELOPMENT_PROGRESS.md#working-branches) to locate
+work in progress. For reproduction, use the exact recorded commit or tag.
+A documentation update or a branch merge does not confer scientific acceptance.
 
 The shared canonical branch is `main`, and it is the only persistent
 development branch. Temporary scientific stage and independent-review branches
