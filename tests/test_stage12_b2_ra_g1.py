@@ -990,7 +990,7 @@ def ra_lp_runtime(world, monkeypatch):
     world.clock = RealClock()
     r = config["runtime"]
     config.update(
-        schema_version=contract.CONFIG,
+        schema_version=contract.FIXTURE_HANDOFF_CONFIG,
         command_paths={"output_path": str(out), "scratch_path": str(scratch)},
     )
     context = world.put({"schema_version": "SYNTHETIC_TEST_ONLY_NOT_A_LIVE_SUPERVISOR"})

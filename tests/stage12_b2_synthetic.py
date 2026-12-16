@@ -96,7 +96,7 @@ class SyntheticGate:
 
 
 class World:
-    def __init__(self, root: Path, count=2):
+    def __init__(self, root: Path, count=2, *, lineage_hash=H):
         root.chmod(0o700)
         self.root = root
         io.reserve(root / "records")
@@ -128,7 +128,7 @@ class World:
             self.records,
             selected,
             self.catalog,
-            lineage_hash=H,
+            lineage_hash=lineage_hash,
             capability_hash=H,
             decision_hash=H,
             owner=lambda: None,

@@ -1374,6 +1374,7 @@ def actual_phase_opener(phase, session, result):
                 session.output,
                 binding,
                 expected_file_sha256=result["catalog_file_sha256"],
+                read_only=True,
             )
             resources.callback(catalog.close)
             catalog.verify()

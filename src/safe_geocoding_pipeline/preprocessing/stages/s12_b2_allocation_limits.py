@@ -545,15 +545,20 @@ def relation_writer(*args, **kwargs):
     return BoundedRelationWriter(*args, **kwargs)
 
 
+def sqlite_check_main_size(path):
+    controls = active()
+    if controls is not None and Path(path).exists():
+        b.require(
+            Path(path).stat().st_size <= controls.value["sqlite_main_bytes"],
+            "B2_RS1_SQLITE_MAIN_LIMIT",
+        )
+
+
 def sqlite_before(path):
     controls = active()
     if controls is not None:
         controls.claim("SQLITE")
-        if Path(path).exists():
-            b.require(
-                Path(path).stat().st_size <= controls.value["sqlite_main_bytes"],
-                "B2_RS1_SQLITE_MAIN_LIMIT",
-            )
+        sqlite_check_main_size(path)
 
 
 def sqlite_cap(db, requested=None):

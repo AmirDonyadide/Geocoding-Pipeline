@@ -116,7 +116,7 @@ def accepted_manifest_hashes():
 def validate_config(config):
     from . import s12_b2_ra_g1_contract as contract
 
-    contract.validate_configuration(config)
+    contract.validate_runtime_configuration(config)
     r = config["runtime"]
     b.require(
         r["version"] == RUNTIME_VERSION

@@ -36,6 +36,24 @@ class Grants:
             self.items.append(value)
 
 
+def historical_catalog_origin(w, config, grants):
+    config.setdefault("lineage_binding_sha256", H)
+    builder = {
+        "catalog_file_sha256": config["catalog_file_sha256"],
+        "input_binding_sha256": config["input_binding_sha256"],
+        "lineage_binding_sha256": config.get("lineage_binding_sha256", H),
+    }
+    origin = {
+        "schema_version": "stage12_historical_b2_catalog_origin_v1",
+        "scope": b.SYNTHETIC,
+        "catalog_path": config["catalog_path"],
+        "builder_result_sha256": w.put(builder),
+    }
+    digest = w.put(origin)
+    grants.require("protected_input", digest, origin)
+    config["catalog_source"] = {"family": "HISTORICAL_B2", "grant_sha256": digest}
+
+
 def configuration(
     w, phase="plan-calibration", *, gate=None, mode="OFFLINE_ONLY", grants=None
 ):
@@ -144,7 +162,9 @@ def configuration(
         "depth_decision_sha256": H,
         "lineage_binding_sha256": H,
     }
-    return config, gate, grants or Grants()
+    grants = grants or Grants()
+    historical_catalog_origin(w, config, grants)
+    return config, gate, grants
 
 
 def pin(w, config, grants):

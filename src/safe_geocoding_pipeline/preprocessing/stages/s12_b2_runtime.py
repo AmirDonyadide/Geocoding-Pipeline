@@ -821,7 +821,7 @@ class RuntimePort:
             from . import s12_b2_ra_g1_local as ra_local
             from . import s12_b2_ra_g1_contract as ra_contract
             self.local_contract=ra_local
-            ra_contract.validate_configuration(config)
+            ra_contract.validate_runtime_configuration(config)
         else:
             b.require(config.get("schema_version") != "stage12_development_sampling_configuration_b2_ap_ra_g1_v1","B2_RA_MIXED_METHOD")
         self.local_only = r.get("version") == self.local_contract.RUNTIME_VERSION
@@ -2132,12 +2132,14 @@ class RuntimePort:
         )
         self.authority.require("protected_input", b.digest(binding), binding)
         if self._catalog is None:
-            self._catalog = catalogs.Catalog(
-                absolute(self.config["catalog_path"]),
-                binding,
-                expected_file_sha256=self.config["catalog_file_sha256"],
+            from . import s12a_catalog_admission as admission
+
+            self._catalog = admission.open_catalog(
+                self.config, binding, self.records, self.authority
             )
             self._stack.callback(self._catalog.close)
+        else:
+            self._catalog.recheck_admission()
         self._catalog.verify()
         return self._catalog
 

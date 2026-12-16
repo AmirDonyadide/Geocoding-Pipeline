@@ -126,11 +126,9 @@ def catalog_for(session, resources):
     port.gate.check()
     binding = port.records.get(config["input_binding_sha256"], "stage11_input_binding")
     port.authority.require("protected_input", b.digest(binding), binding)
-    catalog = catalogs.Catalog(
-        Path(config["catalog_path"]),
-        binding,
-        expected_file_sha256=config["catalog_file_sha256"],
-    )
+    from .stages import s12a_catalog_admission as admission
+
+    catalog = admission.open_catalog(config, binding, port.records, port.authority)
     resources.callback(catalog.close)
     catalog.verify()
     return catalog

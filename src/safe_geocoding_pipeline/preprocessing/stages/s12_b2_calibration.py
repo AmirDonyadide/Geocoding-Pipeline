@@ -59,8 +59,12 @@ def select(
         decision_hash,
         {"C": C, "T": T, "supported": supported, "binding": catalog.binding},
     )
-    db = catalogs.connect(scratch)
-    db.execute("attach database ? as input", (str(catalog.path),))
+    db = catalogs.connect(scratch, uri=True)
+    try:
+        catalog.attach_input(db)
+    except BaseException:
+        db.close()
+        raise
     db.executescript(
         """create table chosen(q blob primary key,ordinal integer);create table covered(cell blob,source blob,primary key(cell,source));create table quota(cell blob primary key,n integer);create table ordering(q blob primary key,tie blob,pair blob);"""
     )

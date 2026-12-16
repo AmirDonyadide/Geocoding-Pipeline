@@ -173,13 +173,18 @@ def read_bounded(path, maximum=MAX_CAPTURE):
 def expected_provenance(config, assets):
     raw10 = read_bounded(assets / STAGE10_MANIFEST, 1024 * 1024)
     raw11 = read_bounded(assets / STAGE11_MANIFEST, 1024 * 1024)
+    return provenance_from_originals(config, raw10, raw11)
+
+
+def provenance_from_originals(config, raw10, raw11, *, fixture=False):
     require(
-        rr.b.sha(raw10).hex() == local.accepted10.MANIFEST_SHA
+        max(len(raw10), len(raw11)) <= 1024 * 1024
+        and (fixture or rr.b.sha(raw10).hex() == local.accepted10.MANIFEST_SHA)
         and rr.b.sha(raw11).hex() == config["input_binding"]["manifest_sha256"],
         "accepted manifest digest mismatch",
     )
-    manifest11 = json.loads(raw11)
-    lineage = json.loads(raw10)["input_binding"]
+    manifest11 = rr.io.metadata(raw11)
+    lineage = rr.io.metadata(raw10)["input_binding"]
     identity = local.lineage.s10.identity(
         "stage10-input:v1", local.lineage.s10.canonical(lineage)
     ).hex()
@@ -195,22 +200,43 @@ def expected_provenance(config, assets):
             }
         ),
     }
-    local.validate_provenance(result, config)
+    if fixture:
+        require(config["population_scope"] == rr.b.SYNTHETIC, "fixture provenance scope")
+    else:
+        local.validate_provenance(result, config)
     return result
 
 
+CONTROL_MEMBERS = (
+    "replacement_receipt", "run_binding", "configuration", "authorization",
+    "original_configuration", "retained_proof",
+)
+FIXTURE_JOB = 42
+FIXTURE_SOURCE = "a" * 40
+
+
 def load_control(root):
-    receipt = json.loads(read_bounded(root / "REPLACEMENT_RECEIPT.record"))
-    binding = rr.io.metadata(read_bounded(root / "RUN_BINDING.record"))
-    raw = read_bounded(root / "CONFIGURATION.record")
-    config = rr.io.metadata(raw)
-    authority = read_bounded(root / "AUTHORIZATION.record")
-    original_raw = read_bounded(
-        root.parent
-        / "compiled-projection-full-execution-20261207T061215Z"
-        / "controls"
-        / "CONFIGURATION.record"
+    paths = (
+        root / "REPLACEMENT_RECEIPT.record",
+        root / "RUN_BINDING.record",
+        root / "CONFIGURATION.record",
+        root / "AUTHORIZATION.record",
+        root.parent / "compiled-projection-full-execution-20261207T061215Z"
+        / "controls" / "CONFIGURATION.record",
+        root.parent / "postprojection-retained-state-20261207T183424Z"
+        / "validation-inspection-20261213T193800Z" / "result-read"
+        / "originals" / "result.original",
     )
+    return control_from_originals(*(read_bounded(path) for path in paths[:-1]),
+                                  lambda: read_bounded(paths[-1]))
+
+
+def control_from_originals(receipt_raw, binding_raw, raw, authority, original_raw, proof_raw):
+    require(max(map(len, (receipt_raw, binding_raw, raw, authority, original_raw)))
+            <= MAX_CAPTURE, "control original exceeds the bound")
+    receipt = json.loads(receipt_raw)
+    binding = rr.io.metadata(binding_raw)
+    config = rr.io.metadata(raw)
     require(
         rr.b.sha(original_raw).hex() == retained.ORIGINAL_CONFIG,
         "original configuration mismatch",
@@ -219,19 +245,12 @@ def load_control(root):
     rr.validate_run_paths(config, Path(binding["configuration"]))
     require(
         receipt["job_id"] == JOB_ID
-        and receipt["source_sha"]
-        == binding["sha"]
-        == config["source_git_sha"]
-        == SOURCE_SHA
-        and receipt["configuration_sha256"]
-        == binding["config_sha"]
-        == rr.b.sha(raw).hex()
-        == CONFIG_SHA
+        and receipt["source_sha"] == binding["sha"] == config["source_git_sha"] == SOURCE_SHA
+        and receipt["configuration_sha256"] == binding["config_sha"]
+        == rr.b.sha(raw).hex() == CONFIG_SHA
         and receipt["launcher_sha256"] == binding["launcher_sha256"] == LAUNCHER_SHA
         and receipt["expected_artifact"] == config["output_path"] + "/artifact"
-        and receipt["application_seconds"]
-        == local.RETAINED_APPLICATION_SECONDS
-        == 169200
+        and receipt["application_seconds"] == local.RETAINED_APPLICATION_SECONDS == 169200
         and receipt["scheduler_seconds"] == local.RETAINED_SCHEDULER_SECONDS == 172800
         and receipt["final_reserve_seconds"] == 3600
         and receipt["requeue"] is False
@@ -243,24 +262,53 @@ def load_control(root):
         binding["controls"] == str(Path(binding["configuration"]).parent)
         and binding["output"] == config["output_path"]
         and Path(binding["source"])
-        == local.CONTROLLED_ROOT.parents[3]
-        / "integration_stage12"
+        == local.CONTROLLED_ROOT.parents[3] / "integration_stage12"
         / f"source_{Path(config['output_path']).name}",
         "submitted path mismatch",
     )
-    proof_raw = read_bounded(
-        root.parent
-        / "postprojection-retained-state-20261207T183424Z"
-        / "validation-inspection-20261213T193800Z"
-        / "result-read"
-        / "originals"
-        / "result.original"
-    )
+    if callable(proof_raw):
+        proof_raw = proof_raw()
     require(
-        rr.b.sha(proof_raw).hex() == rr.EVIDENCE["result_sha256"],
+        len(proof_raw) <= MAX_CAPTURE and rr.b.sha(proof_raw).hex() == rr.EVIDENCE["result_sha256"],
         "retained proof digest mismatch",
     )
     proof = rr.validate_proof(rr.io.metadata(proof_raw))
+    return binding, config, proof
+
+
+def fixture_control_from_originals(receipt_raw, binding_raw, raw, authority, original_raw, proof_raw):
+    """Same control-file roles, with deliberately disjoint fixture identities."""
+    b, io = rr.b, rr.io
+    receipt, binding, config = map(io.metadata, (receipt_raw, binding_raw, raw))
+    proof = io.metadata(proof_raw)
+    output = Path(config["output_path"])
+    require(
+        raw == b.canonical(config)
+        and config["population_scope"] == config["input_binding"]["population_scope"] == b.SYNTHETIC
+        and config["source_git_sha"] == FIXTURE_SOURCE
+        and output.is_absolute()
+        and output.parent.name == "fixture-producer"
+        and output.name == "fixture-run"
+        and receipt == {
+            "job_id": FIXTURE_JOB, "source_sha": FIXTURE_SOURCE,
+            "configuration_sha256": b.digest(config), "launcher_sha256": "1" * 64,
+            "expected_artifact": str(output / "artifact"),
+            "application_seconds": 169200, "scheduler_seconds": 172800,
+            "final_reserve_seconds": 3600, "requeue": False,
+        }
+        and binding == {
+            "sha": FIXTURE_SOURCE, "config_sha": b.digest(config),
+            "launcher_sha256": "1" * 64, "output": str(output),
+            "configuration": str(output.parent / "controls" / "CONFIGURATION.record"),
+            "controls": str(output.parent / "controls"),
+            "source": str(output.parent / "fictional-source"),
+        }
+        and authority == b.canonical({"origin": "SYNTHETIC_ONLY", "job_id": FIXTURE_JOB})
+        and b.sha(authority).hex() == config["authorization_record_sha256"]
+        and original_raw == b.canonical({"origin": "SYNTHETIC_ONLY", "job_id": 41})
+        and proof["origin"] == "SYNTHETIC_ONLY",
+        "fixture control binding mismatch",
+    )
     return binding, config, proof
 
 
@@ -383,6 +431,24 @@ def validate_phases(evidence, common, config, scheduler_ms):
 
 
 def verify(raw, job, config, proof, provenance):
+    return _verify(raw, job, config, proof, provenance, rr.EVIDENCE, retained.EXPECTED["bytes"])
+
+
+def verify_fixture(raw, config, proof, provenance):
+    require(
+        config["population_scope"] == rr.b.SYNTHETIC
+        and config["source_git_sha"] == FIXTURE_SOURCE
+        and proof["origin"] == "SYNTHETIC_ONLY",
+        "fixture verifier scope",
+    )
+    size = rr.b.uint(proof["input_identity_after"]["bytes"], True)
+    evidence = proof["relation_evidence"]
+    rr.b.validate_type(evidence["catalog_sha256"], "D")
+    require(evidence["origin"] == "SYNTHETIC_ONLY", "fixture relation evidence scope")
+    return _verify(raw, FIXTURE_JOB, config, proof, provenance, evidence, size)
+
+
+def _verify(raw, job, config, proof, provenance, relation_evidence, catalog_bytes):
     ev = parse_capture(raw)
     rows = ev["ACCOUNTING"]
     require(
@@ -482,7 +548,7 @@ def verify(raw, job, config, proof, provenance):
             >= receipts["reconciliation.start"]["started_after_ms"],
             "accepted-input progress precedes reconciliation",
         )
-    sha = rr.EVIDENCE["catalog_sha256"]
+    sha = relation_evidence["catalog_sha256"]
     seal = local.artifact_seal(config, sha, rr.b.digest(provenance))
     frozen_counts = proof["outcomes"]["VALIDATE_RELATIONS"]["value"]
     if phases["reconciliation"] == "PASS":
@@ -506,7 +572,7 @@ def verify(raw, job, config, proof, provenance):
             and counts == {**expected, "channels": counts["channels"]}
             and rec["retained_identity_preserved"] is True
             and rec["catalog_sha256"] == sha
-            and rec["relation_evidence"] == rr.EVIDENCE
+            and rec["relation_evidence"] == relation_evidence
             and rec["input_provenance_sha256"] == seal["input_provenance_sha256"]
             and rec["selected_input_graph_sha256"]
             == rr.b.digest(local.input_graph(provenance))
@@ -518,7 +584,7 @@ def verify(raw, job, config, proof, provenance):
         pub = receipts["publication.json"]
         require(
             pub["retained_identity_preserved"] is True
-            and pub["catalog_bytes"] == retained.EXPECTED["bytes"]
+            and pub["catalog_bytes"] == catalog_bytes
             and pub["seal"] == seal
             and pub["seal_sha256"] == rr.b.digest(seal),
             "publication receipt mismatch",
@@ -527,7 +593,7 @@ def verify(raw, job, config, proof, provenance):
             ev.get("PENDING_COPY") is None
             and ev.get("MEMBER_COUNT", "").strip() == "4"
             and set(ev["MEMBER"]) == MEMBERS
-            and ev["MEMBER"]["catalog.sqlite"] == str(retained.EXPECTED["bytes"])
+            and ev["MEMBER"]["catalog.sqlite"] == str(catalog_bytes)
             and receipts.get("seal") == seal
             and ev["DIGEST"]
             == {

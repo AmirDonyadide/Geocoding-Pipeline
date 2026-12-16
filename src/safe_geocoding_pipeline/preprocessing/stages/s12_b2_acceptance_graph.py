@@ -2374,20 +2374,11 @@ class RuntimeOriginals(ScientificOriginals):
             and plan["window_plan_sha256"] == row["window_plan_sha256"],
             "B2_GRAPH_MEMBER_BINDING",
         )
-        work = runtime.WorkFile(
-            Path(
-                spec["work_path"]
-                if campaign is not None
-                else cfg["bootstrap_work_file"]["path"]
-            ),
-            row["work_file_sha256"],
-            plan,
-            self.check,
-        )
-        work.verify()
         bound = self.records.get(
             row["calibration_selection_sha256"], "calibration_selection"
         )
+        b.require(bound["lineage_binding_sha256"] == cfg["lineage_binding_sha256"],
+                  "S12A_LINEAGE_BINDING")
         core = self.records.get(bound["calibration_plan_sha256"], "calibration_plan")
         b.require(
             {
@@ -2432,15 +2423,23 @@ class RuntimeOriginals(ScientificOriginals):
                 for x in intents
             ],
         }
-        from . import s12_b2_catalog as catalogs
+        from . import s12a_catalog_admission as catalog_admission
 
         binding = self.records.get(cfg["input_binding_sha256"], "stage11_input_binding")
         self.authority.require("protected_input", b.digest(binding), binding)
-        catalog = catalogs.Catalog(
-            Path(cfg["catalog_path"]),
-            binding,
-            expected_file_sha256=cfg["catalog_file_sha256"],
+        open_original = catalog_admission.prepare_catalog(cfg, binding, self.records, self.authority)
+        work = runtime.WorkFile(
+            Path(
+                spec["work_path"]
+                if campaign is not None
+                else cfg["bootstrap_work_file"]["path"]
+            ),
+            row["work_file_sha256"],
+            plan,
+            self.check,
         )
+        work.verify()
+        catalog = open_original()
         admission = (
             self.records.get(spec["admission_sha256"], "segment_admission")
             if campaign is not None

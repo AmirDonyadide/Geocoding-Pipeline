@@ -32,7 +32,7 @@ SOURCE_WITHOUT_CONTEXT_SQL = (
 )
 
 
-def connect(path: Path, *, read_only=False, new_page_size=None):
+def connect(path: Path, *, read_only=False, new_page_size=None, uri=False, original=None):
     if new_page_size is not None:
         b.require(
             type(new_page_size) is int
@@ -41,7 +41,10 @@ def connect(path: Path, *, read_only=False, new_page_size=None):
             and not path.exists(),
             "B2_CATALOG_NEW_LAYOUT",
         )
-    limits.sqlite_before(path)
+    if original is not None:
+        original.before_open(path, read_only)
+    if original is None or not original.separate_main:
+        limits.sqlite_before(path)
     io.private_directory(path.parent)
     if new_page_size is not None or not path.exists():
         b.require(not read_only, "B2_CATALOG_MISSING")
@@ -51,7 +54,7 @@ def connect(path: Path, *, read_only=False, new_page_size=None):
         s11io.private(path)
     db = sqlite3.connect(
         path.as_uri() + "?mode=ro" if read_only else path,
-        uri=read_only,
+        uri=read_only or uri,
         check_same_thread=False,
     )
     try:
@@ -72,7 +75,10 @@ def connect(path: Path, *, read_only=False, new_page_size=None):
                 <= ceiling,
                 "B2_CATALOG_NEW_LAYOUT",
             )
-        limits.sqlite_cap(db)
+        if original is None or not original.separate_main:
+            limits.sqlite_cap(db)
+        if original is not None:
+            original.verify_pages(db, "main")
     except BaseException:
         if new_page_size is None:
             db.close()
@@ -115,23 +121,72 @@ class Catalog:
         expected_file_sha256: str | None = None,
         read_only=False,
         new_page_size=None,
+        check_identity=None,
+        original=None,
+        reauthorize=None,
     ):
         b.validate(binding, "stage12_stage11_input_binding_b2_v1")
-        if path.exists():
+        self._check_identity = check_identity
+        self._original = original
+        self._reauthorize = reauthorize
+        self.recheck_admission()
+        if original is not None:
+            b.require(read_only is True and path == original.path, "S12A_ORIGINAL_READ_ONLY")
+            original.check_identity()
+        if read_only:
+            io.private_directory(path.parent)
+            b.require(path.is_file(), "B2_CATALOG_MISSING")
+            s11io.private(path)
+            if original is None or not original.separate_main:
+                limits.sqlite_check_main_size(path)
+        if check_identity is not None:
+            check_identity()
+        if read_only or path.exists():
             b.require(
                 expected_file_sha256 is not None
-                and s11.sha256_file(path) == expected_file_sha256,
+                and self._hash(path) == expected_file_sha256,
                 "B2_CATALOG_HASH",
             )
+        if check_identity is not None:
+            check_identity()
         self.path, self.binding, self.file_sha256 = path, binding, expected_file_sha256
+        if original is not None:
+            original.byte_verified = True
         self.db = connect(
             path,
             read_only=read_only,
+            **({"original": original} if original is not None else {}),
             **({"new_page_size": new_page_size} if new_page_size is not None else {}),
         )
 
+    def _hash(self, path):
+        if self._original is not None:
+            self._original.check_identity()
+            self._original.charge_hash()
+            return s11.sha256_file(path, expected_bytes=self._original.size)
+        return s11.sha256_file(path)
+
+    def attach_input(self, db):
+        self.recheck_admission()
+        if self._original is not None:
+            self._original.before_open(self.path, True)
+        elif self._check_identity is not None:
+            self._check_identity()
+        db.execute("attach database ? as input", (self.path.absolute().as_uri() + "?mode=ro",))
+        if self._original is not None:
+            self._original.verify_pages(db, "input")
+
+    def recheck_admission(self):
+        if self._reauthorize is not None:
+            self._reauthorize()
+
     def close(self):
         self.db.close()
+        self.recheck_admission()
+        if self._original is not None:
+            self._original.check_identity()
+        if self._check_identity is not None:
+            self._check_identity()
 
     @classmethod
     def build(
@@ -444,12 +499,16 @@ class Catalog:
         self.file_sha256 = s11.sha256_file(self.path)
 
     def verify(self):
+        if self._check_identity is not None:
+            self._check_identity()
         s11io.private(self.path)
         b.require(
             self.file_sha256 is not None
-            and s11.sha256_file(self.path) == self.file_sha256,
+            and self._hash(self.path) == self.file_sha256,
             "B2_CATALOG_CHANGED",
         )
+        if self._check_identity is not None:
+            self._check_identity()
 
     def core(self, q):
         row = self.db.execute(
