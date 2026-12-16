@@ -1,18 +1,16 @@
 # SAFE Geocoding Pipeline
 
-**v0.1 delivery branch.** For the completed two-file pilot, start with the
-[inspection guide](docs/V0_1_COLLEAGUE_HANDOFF.md). For a local example,
-use the [synthetic source files](docs/V0_1_SOURCE_FILE_DELIVERY.md#run-and-resume-the-example),
-[response adapter](docs/V0_1_RESPONSE_ADAPTER.md) or
-[scoring walkthrough](docs/stages/STAGE13_OFFLINE_IMPLEMENTATION.md).
-The pilot has no geocoder responses. The examples use synthetic candidates.
+**[Start here · Team handover, 16 December 2026](HANDOVER.md)**
+Review the stage checklist, run the [offline retrieval and ranking example](docs/stages/STAGE13_SYNTHETIC_DECISION_STUDY.md),
+or inspect the [two-file pilot](docs/V0_1_COLLEAGUE_HANDOFF.md) if you have controlled access.
+The pilot contains planned searches. The example uses invented addresses and responses.
 
 This pipeline prepares Orbis company and facility addresses for research on
 environmental exposure. It preserves every source row, keeps standard and
 native text separate, and records how each search candidate was produced.
 A locality centroid cannot establish the location of a particular facility.
 
-**Project status · 15 December 2026**
+**Project status · 16 December 2026**
 
 DEVELOPMENT Stages **0–11** are accepted. Stage 12 retrieval is under
 validation. Stage 13 ranking has been tested with synthetic examples.
@@ -21,14 +19,13 @@ The project has no accepted final coordinates for point-level analysis.
 | I want to… | Start here |
 |---|---|
 | Understand the accepted work | [Stage reports](reports/development/README.md) and [Stage 11 acceptance](docs/stages/STAGE11_OWNER_ACCEPTANCE.md) |
-| Check what remains before release | [Current checkpoint](docs/DEVELOPMENT_PROGRESS.md#current-checkpoint) and [recent evidence](reports/README.md#engineering-checkpoints) |
-| Inspect the two-file offline pilot | [Colleague handoff](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/V0_1_COLLEAGUE_HANDOFF.md) · 148,582 cleaned rows, zero geocoder calls |
-| Try ranking without protected data | [Synthetic scoring walkthrough](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_OFFLINE_IMPLEMENTATION.md) and [paired evaluation](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_OFFLINE_EVALUATION.md) |
+| Check what remains before release | [Team handover](HANDOVER.md#remaining-decisions) and [earlier evidence](reports/README.md#engineering-checkpoints) |
+| Inspect the two-file offline pilot | [Colleague handoff](docs/V0_1_COLLEAGUE_HANDOFF.md) · 148,582 cleaned rows, zero geocoder calls |
+| Try ranking without protected data | [Both retrieval paths](docs/stages/STAGE13_SYNTHETIC_DECISION_STUDY.md), [scoring walkthrough](docs/stages/STAGE13_OFFLINE_IMPLEMENTATION.md) and [paired evaluation](docs/stages/STAGE13_OFFLINE_EVALUATION.md) |
 
-The pilot and scoring links point to a specific revision of the delivery
-branch. Use that revision for the examples. The canonical `main` branch
-contains the accepted baseline and the frozen retrieval design.
-See [where the code lives](docs/DEVELOPMENT_PROGRESS.md#working-branches).
+Use this branch for the examples. The canonical `main` branch contains the
+accepted baseline and the frozen retrieval design. The [12A cluster job](HANDOVER.md#current-cluster-work)
+uses its own pinned revision. These references serve different purposes.
 
 ## Pipeline
 

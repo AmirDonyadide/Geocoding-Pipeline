@@ -47,3 +47,55 @@ upstream fixture bytes. The end-to-end fixture and 86 focused regressions
 passed. Scoped Ruff and mypy checks passed. Independent review closed the
 findings on source ISO authority, interpretation binding, and exact upstream
 evidence bytes. No scientific threshold or result limit was selected for real data.
+
+## Reproduce the connected B2 walkthrough
+
+The [synthetic decision study](STAGE13_SYNTHETIC_DECISION_STUDY.md) gives the current
+both-branch command, grouped evaluation outputs and future DEVELOPMENT entry
+specification. The recorded result below describes the earlier N=3 case.
+
+The offline fixture starts at synthetic, schema-checked Stage 8 and 9 evidence
+and Stage 6 source identities. It constructs Stage 10 hypotheses and Stage 11
+semantic IDs, then uses the existing B2 workload and synthetic transport for
+calibration, the deeper audit, and the final-role publication. The Stage 12
+reopener verifies the publication and the Stage 13 bridge checks its exact
+source, request, evidence and result-limit bindings. Supplied synthetic labels
+identify the invented entities from the reopened Stage 12 evidence before any
+scoring. The paired evaluator uses the original Pelias ranks and the Stage 13
+ordering from the same execution. This example uses fixture C=5, T=12, N=3.
+
+From a checkout with the repository dependencies and pytest installed:
+
+```sh
+out="$(mktemp -d)"
+PYTHONPATH=src python -m pytest -q tests/test_stage13_development_handoff.py --basetemp "$out" &&
+printf 'Synthetic fixture and reports: %s\n' "$out"
+```
+
+Open the files named `synthetic-*.csv` and `synthetic-paired-report.json` in
+the case directory under `$out`. The source table retains the no-query row.
+The request table preserves each family and standard/native link, including
+the successful zero-result request. The candidate table carries original rank,
+scored position, response and feature digests, and component evidence. Join on
+the full source key and execution ID. Postal codes are strings. When importing a
+CSV into a spreadsheet, set `postcode_text` to text before loading.
+
+The B2 comparison entry point is
+`scoring_v01.development_evaluation.compare_development_fixture`. It admits a
+synthetic B2 final role through the existing scorer and rejects cutoffs above
+the fixture's bound result limit. Its label and plan documents bind the Stage 11
+manifest, Stage 12 manifest and projection, and N-decision digest. The
+[v0.1 evaluator](STAGE13_OFFLINE_EVALUATION.md) continues to use its original
+artifact and identity format. The [DEVELOPMENT preregistration
+proposal](STAGE13_DEVELOPMENT_PREREGISTRATION.md) covers the separate scientific
+and real-data gates.
+
+The reviewed run preserved three source rows, 24 family links, eight distinct
+requests and 14 ranked candidates. One row had no query and one request returned
+zero candidates. All seven nonempty request orders had a known relevant
+candidate. Stage 13 promoted four and tied three. Mean reciprocal rank moved
+from 1/2 to 11/14, and paired Top-1 moved from 0/7 to 4/7. Paired Top-3 was
+7/7 in both orders. At row level, the declared primary query and the Stage 13
+union shared one comparable pair. The other row with a relevant result had an
+empty primary query, so it contributes to availability and stays outside the
+paired ranking comparison.
