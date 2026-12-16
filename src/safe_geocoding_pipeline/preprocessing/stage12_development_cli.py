@@ -582,7 +582,10 @@ def main(argv=None):
         module = importlib.util.module_from_spec(spec)
         # Execute the exact verified bytes, avoiding a path reread/import race.
         exec(compile(code, str(args.runtime_port), "exec"), module.__dict__)
-        if config.get("schema_version") == "stage12_development_sampling_configuration_b2_ap_ra_g1_v1":
+        from .stages import s12_b2_ra_g1_contract as ra_contract
+        from .stages import s12a_handoff_v1 as handoff
+
+        if config.get("schema_version") in (ra_contract.CONFIG, handoff.CONFIG):
             port = module.create_port(config,resource_role_entry_ns=_RESOURCE_ROLE_ENTRY_NS)
         else:
             port = module.create_port(config)

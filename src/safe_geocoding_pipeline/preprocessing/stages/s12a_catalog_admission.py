@@ -9,11 +9,9 @@ from . import s12_b2_contract as b
 from . import s12_retrieval_contract as contract
 from . import s12_storage as io
 from . import s12a_local_preparation as local
+from . import s12a_handoff_v1 as handoff
 
-POLICY_SHA256 = "1b31384d5f440bd4eb06eaf934b061c4ca33ef99db8484a8fe6e678255235a80"
-# A reviewed release must bind an issued policy. No configuration can turn
-# this proposal into a live permission.
-LIVE_POLICY_SHA256 = None
+POLICY_SHA256 = handoff.POLICY
 SOURCE = "catalog_source"
 HISTORICAL = "HISTORICAL_B2"
 STAGE12A = "STAGE12A"
@@ -174,18 +172,32 @@ def completion_from_originals(records, originals, *, fixture):
     return producer, provenance, completion
 
 
-def open_stage12a(path, config, binding, records, authority, digest):
+def authorized_stage12a(path, config, binding, records, authority, digest, *, invocation):
     from . import s12a_postflight as post
-    from .s12a_registered_original import RegisteredOriginal, RESOURCE_SCHEMA
+    from .s12a_registered_original import RESOURCE_SCHEMA
 
     scope = binding["population_scope"]
     fixture = scope == b.SYNTHETIC and config["runtime"]["population_scope"] == b.SYNTHETIC
-    policy = POLICY_SHA256 if fixture else LIVE_POLICY_SHA256
-    b.require(policy is not None, "S12A_ADMISSION_POLICY_UNISSUED")
+    successor = config.get("schema_version") == handoff.CONFIG
+    if successor:
+        handoff.config_shape(config)
+        b.require(invocation is not None, "S12A_ORIGINAL_PRECHARGE_REQUIRED")
+        reference = config["handoff"]
+        role = invocation.role
+        b.require(reference["monitor_role_sha256"] == role.digest
+                  and reference["budget_sha256"] == invocation.digest
+                  and reference["release_sha256"] == role.record["release_sha256"]
+                  and role.path == path, "S12A_MONITOR_ROLE_BINDING")
+        extra = {"release_sha256": "=" + reference["release_sha256"],
+                 "monitor_role_sha256": "=" + role.digest, "budget_sha256": "=" + invocation.digest}
+    else:
+        b.require(fixture, "S12A_ADMISSION_POLICY_UNISSUED")
+        extra = {}
     grant = granted_record(records, authority, digest, {
-        "schema_version": "=stage12a_consumer_permission_v1",
+        "schema_version": "=stage12a_consumer_permission_v2" if successor else "=stage12a_consumer_permission_v1",
         "scope": "=" + scope,
-        "policy_sha256": "=" + policy,
+        "policy_sha256": "=" + POLICY_SHA256,
+        **extra,
         "originals_sha256": "D",
         "acceptance_sha256": "D",
         "registration_sha256": "D",
@@ -228,7 +240,34 @@ def open_stage12a(path, config, binding, records, authority, digest):
         and registration["identity"][2] == completion["catalog_bytes"],
         "S12A_ORIGINAL_REGISTRATION",
     )
-    original = RegisteredOriginal(path, registration_id, registration, authority, fixture=fixture)
+    if invocation is not None:
+        role = invocation.role
+        resources = registration["resources"]
+        b.require(
+            resources is not None and role.record["registration_sha256"] == registration_id
+            and role.identity == registration["identity"]
+            and resources["generated_roots"] == role.record["generated_roots"]
+            and role.identity[8] * 512 <= resources["occupied_bytes_limit"],
+            "S12A_ORIGINAL_REGISTRATION",
+        )
+    return grant, originals, producer, provenance, result, registration, fixture
+
+
+def open_stage12a(path, config, binding, records, authority, digest):
+    from . import s12a_postflight as post
+    from .s12a_registered_original import RegisteredOriginal
+
+    port = getattr(authority, "port", None)
+    invocation = getattr(port, "ra_original_invocation", None)
+    if invocation is not None:
+        b.require(invocation.claimed, "S12A_ORIGINAL_PRECHARGE_REQUIRED")
+    grant, originals, producer, provenance, result, registration, fixture = authorized_stage12a(
+        path, config, binding, records, authority, digest, invocation=invocation,
+    )
+    registration_id = grant["registration_sha256"]
+    original = RegisteredOriginal(
+        path, registration_id, registration, authority, fixture=fixture, invocation=invocation,
+    )
     envelope = local.ArtifactEnvelope(
         path.parent, producer, expected_catalog_sha256=result["catalog_sha256"],
         expected_provenance=provenance, charge=original.charge_metadata,
@@ -243,6 +282,11 @@ def open_stage12a(path, config, binding, records, authority, digest):
         # time cannot change the completion or the separately accepted result.
         for value in (digest, grant["originals_sha256"], grant["acceptance_sha256"], registration_id):
             authority.require("protected_input", value, io.metadata(records.raw(value)))
+        if invocation is not None:
+            release = invocation.role.record["release_sha256"]
+            adoption = io.metadata(records.raw(release))["adoption_sha256"]
+            for value in (release, adoption, invocation.role.digest, invocation.digest):
+                authority.require("protected_input", value, io.metadata(records.raw(value)))
         for key in (*post.CONTROL_MEMBERS, "stage10_manifest", "stage11_manifest", "capture"):
             records.raw(originals[key])
 

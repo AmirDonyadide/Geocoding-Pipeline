@@ -104,7 +104,9 @@ class GrowingPrefix:
         charge_read: Any,
         clock_ns: Any = time.monotonic_ns,
         test_only: Any = False,
+        original_role: Any = None,
     ) -> None:
+        self.original_role = original_role
         (
             self.path,
             self.selection,
@@ -158,7 +160,8 @@ class GrowingPrefix:
             row = m.unpack_observation(raw)
             original = self.original_reader(row["visible_identity_inventory_sha256"])
             m.validate_original_observation(
-                original, observation=row, allow_synthetic=self.test_only
+                original, observation=row, allow_synthetic=self.test_only,
+                original_role=self.original_role,
             )
             self.coverage.add(row)
             self.digest.update(raw)
@@ -265,7 +268,9 @@ class PhaseSession:
         bootstrap_adoption_reader: Any = None,
         start_to_start: bool = False,
         observer_stages: Any = None,
+        original_role: Any = None,
     ) -> None:
+        self.original_role = original_role
         if startup_trace is not None:
             m.emit_startup_trace(startup_trace, "SESSION_SETUP_ENTER")
         self.authority, self.binding, self.selection = (
@@ -341,8 +346,12 @@ class PhaseSession:
             )
 
             def retain(original: Any) -> str:
+                if original_role is not None:
+                    original = m.registered_original_observation(
+                        original, original_role, self.clock, self.check,
+                    )
                 raw = m.export_original_observation(
-                    original, allow_synthetic=self.test_only
+                    original, allow_synthetic=self.test_only, original_role=original_role,
                 )
                 return self.writer.stage_original(raw)
 
@@ -360,6 +369,7 @@ class PhaseSession:
                     read_charge=read_charge,
                     check=self.check,
                     clock_ns=clock_ns,
+                    original_role=original_role,
                     **({"observer_stages": observer_stages, "observer_phase_id": phase_id}
                        if observer_stages is not None else {}),
                 )
@@ -518,6 +528,7 @@ class PhaseSession:
             check=self.check,
             charge_read=self.read_charge,
             test_only=self.test_only,
+            original_role=self.original_role,
         )
 
     def abort(self) -> None:
@@ -802,6 +813,7 @@ class PhaseSession:
                 charge_read=self.read_charge,
                 clock_ns=self.clock,
                 test_only=self.test_only,
+                original_role=self.original_role,
             )
             c.require(
                 self.cursor.consume(prefix["last_seq"]) == prefix["inventory_sha256"]
@@ -1324,6 +1336,7 @@ def start_session(
     startup_trace: Any = None,
     start_to_start: bool = False,
     observer_stages: Any = None,
+    original_role: Any = None,
 ) -> PhaseSession:
     """Actual CLI entry: exact original context, genuine Linux roles, real monitor."""
     request = validate_execution_request(config.get("resource_execution"))
@@ -1400,6 +1413,7 @@ def start_session(
         cgroup_path=actual["cgroup_path"],
         native_paths=native_paths,
         native_roots=native_roots,
+        original_role=original_role,
         admitted_process_provider=register,
         read_charge=read_charge,
         clock_ns=clock_ns,

@@ -7,6 +7,7 @@ from . import s12_b2_allocation_limits as limits
 from . import s12_b2_contract as b
 from . import s12_retrieval_contract as contract
 
+RA_HASH_BLOCK = 4096
 RESOURCE_SCHEMA = {
     "schema_version": "=stage12a_registered_immutable_sqlite_input_v1",
     "generated_roots": "T[]",
@@ -31,23 +32,25 @@ class Budget:
 class RegisteredOriginal:
     """One exact original. The generated namespace and counters stay in force."""
 
-    def __init__(self, path, registration_id, registration, authority, *, fixture):
+    def __init__(self, path, registration_id, registration, authority, *, fixture, invocation=None):
         self.path = path
         self.identity = registration["identity"]
         self.size = self.identity[2]
         self.controls = limits.active()
         self.resource = registration["resources"]
-        self.original_read = getattr(getattr(authority, "port", None),
-                                     "charge_ra_original_read", None)
+        self.port = getattr(authority, "port", None)
+        self.original_read = getattr(self.port, "charge_ra_original_read", None)
+        self.invocation = invocation
         self.byte_verified = False
         self.envelope_check = None
         if self.resource is None:
+            b.require(invocation is None, "S12A_ORIGINAL_REGISTRATION")
             b.require(
                 self.controls is None or self.size <= self.controls.value["sqlite_main_bytes"],
                 "S12A_CATALOG_RESOURCE_POLICY_REQUIRED",
             )
             return
-        b.require(fixture, "S12A_RESOURCE_MONITOR_ROLE_UNISSUED")
+        b.require(invocation is not None or fixture, "S12A_RESOURCE_MONITOR_ROLE_UNISSUED")
         b.require(self.controls is not None, "S12A_ORIGINAL_CONTROLS_REQUIRED")
         b.validate_type(self.resource, RESOURCE_SCHEMA)
         roots = [Path(value) for value in self.resource["generated_roots"]]
@@ -59,6 +62,22 @@ class RegisteredOriginal:
         )
         b.require(self.identity[8] * 512 <= self.resource["occupied_bytes_limit"],
                   "S12A_ORIGINAL_OCCUPANCY")
+        if invocation is not None:
+            role = invocation.role
+            b.require(
+                role.record["registration_sha256"] == registration_id
+                and role.path == path and role.identity == self.identity
+                and tuple(roots) == role.roots
+                and all(invocation.limits[key] <= self.resource[field] for key, field in (
+                    ("hashes", "maximum_hash_passes"), ("metadata_calls", "maximum_metadata_calls"),
+                    ("metadata_bytes", "maximum_metadata_bytes"), ("opens", "maximum_native_opens"),
+                )),
+                "S12A_ORIGINAL_REGISTRATION",
+            )
+            b.require(invocation.reserved["opens"] <= self.controls.value["invocations"]["SQLITE"],
+                      "S12A_ORIGINAL_BUDGET_SCOPE")
+            self.check_monitor()
+            return
         # No reset on another open of this registration within the same
         # allocation-control scope. Existing RA-G1 live totals are separate.
         with self.controls.lock:
@@ -72,7 +91,17 @@ class RegisteredOriginal:
     def separate_main(self):
         return self.resource is not None
 
+    def check_monitor(self):
+        if self.invocation is not None:
+            session = getattr(self.port, "ra_resource_session", None)
+            monitor = getattr(self.port, "ra_monitor", None)
+            b.require(session is not None and monitor is not None
+                      and session.monitor is monitor and session.original_role is self.invocation.role
+                      and self.invocation.claimed, "S12A_ORIGINAL_MONITOR_REQUIRED")
+            monitor.barrier()
+
     def check_identity(self):
+        self.check_monitor()
         try:
             info = self.path.lstat()
             parent = self.path.parent.stat(follow_symlinks=False)
@@ -88,7 +117,9 @@ class RegisteredOriginal:
         )
 
     def charge_metadata(self, size):
-        if self.separate_main:
+        if self.invocation is not None:
+            self.invocation.debit(metadata_calls=1, metadata_bytes=size)
+        elif self.separate_main:
             with self.controls.lock:
                 self.budget.metadata_calls += 1
                 self.budget.metadata_bytes += size
@@ -101,14 +132,31 @@ class RegisteredOriginal:
             self.original_read(1, size)
 
     def charge_hash(self):
-        if self.separate_main:
+        if self.invocation is not None:
+            self.invocation.debit(hashes=1)
+        elif self.separate_main:
             with self.controls.lock:
                 self.budget.hashes += 1
                 b.require(self.budget.hashes <= self.resource["maximum_hash_passes"],
                           "S12A_ORIGINAL_HASH_BUDGET")
         if self.original_read is not None:
-            block = s11.SHA256_READ_BLOCK
+            block = RA_HASH_BLOCK if self.invocation is not None else s11.SHA256_READ_BLOCK
             self.original_read((self.size + block - 1) // block + 1, self.size + 1)
+
+    def hash_file(self):
+        if self.invocation is None:
+            return s11.sha256_file(self.path, expected_bytes=self.size)
+
+        from .s12_wf_ap2_scratch import ra_g1_lease
+
+        def verify_fd(info):
+            b.require(file_identity(info) == self.identity, "S12A_ORIGINAL_IDENTITY")
+
+        with ra_g1_lease("HASH"):
+            return s11.sha256_file(
+                self.path, expected_bytes=self.size, check=self.port.check_resource_deadline,
+                buffer=bytearray(RA_HASH_BLOCK), verify_fd=verify_fd,
+            )
 
     def before_open(self, path, read_only):
         b.require(path == self.path and read_only is True and self.byte_verified
@@ -117,11 +165,17 @@ class RegisteredOriginal:
         self.check_identity()
         if self.separate_main:
             b.require(limits.active() is self.controls, "S12A_ORIGINAL_CONTROLS_REQUIRED")
-            with self.controls.lock:
-                self.budget.opens += 1
-                b.require(self.budget.opens <= self.resource["maximum_native_opens"],
-                          "S12A_ORIGINAL_OPEN_BUDGET")
+            if self.invocation is not None:
+                self.invocation.debit(opens=1)
+            else:
+                self._fixture_open()
             self.controls.claim("SQLITE")
+
+    def _fixture_open(self):
+        with self.controls.lock:
+            self.budget.opens += 1
+            b.require(self.budget.opens <= self.resource["maximum_native_opens"],
+                      "S12A_ORIGINAL_OPEN_BUDGET")
 
     def verify_pages(self, db, schema):
         self.envelope_check()

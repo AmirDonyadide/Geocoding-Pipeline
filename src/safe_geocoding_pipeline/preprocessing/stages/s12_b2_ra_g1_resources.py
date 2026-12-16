@@ -58,6 +58,11 @@ def command_scope_record(config, *, plan_binding=None):
     value["configuration"]["schema_version"] = config.get("schema_version")
     value["configuration"]["resource_execution"] = config.get("resource_execution")
     value["configuration"]["resource_paths"] = config.get("resource_paths")
+    from . import s12a_handoff_v1 as handoff
+
+    if config.get("schema_version") == handoff.CONFIG:
+        value["configuration"]["catalog_source"] = config["catalog_source"]
+        value["configuration"]["handoff"] = config.get("handoff")
     return value
 
 
@@ -1592,6 +1597,21 @@ PENDING_SCHEMA = {
     "phase_deadline_ns": "U",
     "phase_until": "Z",
 }
+PENDING_ORIGINAL = "stage12_protected_phase_pending_original_ra_g1_v1"
+PENDING_ORIGINAL_SCHEMA = {
+    **PENDING_SCHEMA, "schema_version": "=" + PENDING_ORIGINAL,
+    "monitor_role_sha256": "D", "budget_sha256": "D",
+}
+
+
+def validate_pending(row):
+    from . import s12_b2_ra_g1_graph as graph
+
+    schema = PENDING_ORIGINAL_SCHEMA if row.get("schema_version") == PENDING_ORIGINAL else PENDING_SCHEMA
+    graph.shape(row, schema)
+    return row
+
+
 SUCCESS_SCHEMA = {
     "schema_version": "=" + SUCCESS,
     "model_sha256": "D",
@@ -1625,8 +1645,6 @@ def completion_root(output_parent, model_hash):
 
 
 def begin_worker_pending(port):
-    from . import s12_b2_ra_g1_graph as graph
-
     pointer = port.resource_binding
     root = completion_root(port.settings["output_parent"], pointer["model_sha256"])
     if not root.exists():
@@ -1658,7 +1676,12 @@ def begin_worker_pending(port):
         phase_deadline_ns=port.deadline,
         phase_until=port.phase_until,
     )
-    graph.shape(row, PENDING_SCHEMA)
+    invocation = getattr(port, "ra_original_invocation", None)
+    if invocation is not None:
+        invocation.claim(port.ra_phase_charge, port.charge_ra_original_read)
+        row.update(schema_version=PENDING_ORIGINAL, monitor_role_sha256=invocation.role.digest,
+                   budget_sha256=invocation.digest)
+    validate_pending(row)
     port.ra_phase_charge(8192, 1)
     io.write(path, b.canonical(row))
     b.require(io.metadata(io.read(path, limit=8192)) == row, "B2_RA_PENDING_CHANGED")
@@ -1676,8 +1699,27 @@ def require_worker_success(port, slot_id):
     )
     pending = io.metadata(io.read(root / f"{slot_id:06d}.pending.json", limit=8192))
     value = io.metadata(io.read(root / f"{slot_id:06d}.success.json", limit=8192))
-    graph.shape(pending, PENDING_SCHEMA)
+    validate_pending(pending)
     graph.shape(value, SUCCESS_SCHEMA)
+    reference = port.config.get("handoff") if hasattr(port, "config") else None
+    if reference is not None:
+        from .s12a_handoff_v1 import METERS, plan_shape
+
+        plan = io.metadata(port.records.raw(reference["budget_sha256"]))
+        plan_shape(plan)
+        b.require(1 <= slot_id <= len(plan["slots"]), "S12A_ORIGINAL_BUDGET_SCOPE")
+        reservation = plan["slots"][slot_id - 1]
+        if any(reservation[key] for key in METERS):
+            b.require(pending.get("budget_sha256") == reference["budget_sha256"]
+                      and pending.get("monitor_role_sha256") == reference["monitor_role_sha256"],
+                      "S12A_ORIGINAL_BUDGET_SCOPE")
+        else:
+            b.require(pending["schema_version"] == PENDING, "S12A_ORIGINAL_BUDGET_SCOPE")
+    if pending["schema_version"] == PENDING_ORIGINAL:
+        from .s12a_handoff_v1 import check_precharge
+
+        check_precharge(port.settings["output_parent"], pending, port.records.raw,
+                        port.charge_ra_original_read)
     b.require(
         value["model_sha256"]
         == pending["model_sha256"]
@@ -1734,6 +1776,59 @@ def require_worker_success(port, slot_id):
     return value
 
 
+def require_pending_configuration(pending_record, expected_configuration, *, test_only):
+    if expected_configuration is not None:
+        from . import s12_b2_ra_g1_contract as configuration
+        from . import s12a_handoff_v1 as handoff
+
+        configuration.validate_runtime_configuration(expected_configuration)
+        selected_reference = expected_configuration.get("handoff")
+        b.require(b.digest(expected_configuration) == pending_record["configuration_sha256"]
+                  and (selected_reference is not None) == (pending_record["schema_version"] == PENDING_ORIGINAL),
+                  "S12A_MONITOR_PENDING_BINDING")
+        if selected_reference is not None:
+            runtime = expected_configuration["runtime"]
+            slot = runtime["resource_retention"]
+            evidence_root = Path(expected_configuration["resource_paths"]["resource_evidence_root"])
+            selection = runtime["phase_monitor_selection_sha256"]
+            b.require(
+                expected_configuration["schema_version"] == handoff.CONFIG
+                and runtime["population_scope"] == (b.SYNTHETIC if test_only else b.DEVELOPMENT)
+                and pending_record["slot_id"] == slot["command_id"]
+                and pending_record["model_sha256"] == slot["model_sha256"]
+                and pending_record["slot_binding_sha256"] == slot["slot_binding_sha256"]
+                and pending_record["phase_id"] == 2
+                and pending_record["phase_until"] == runtime["phase_until"]
+                and pending_record["selection_sha256"] == selection
+                and pending_record["selection_record_path"] == str(Path(runtime["records_root"]) / (selection + ".json"))
+                and pending_record["supervisor_context_sha256"]
+                == expected_configuration["resource_execution"]["supervisor_context_sha256"]
+                and pending_record["resource_evidence_root"] == str(evidence_root)
+                and pending_record["setup_evidence_root"] == str(evidence_root.with_name(evidence_root.name + "_setup"))
+                and all(pending_record[key] == selected_reference[key] for key in
+                        ("monitor_role_sha256", "budget_sha256")),
+                "S12A_MONITOR_PENDING_BINDING",
+            )
+    else:
+        b.require(pending_record["schema_version"] == PENDING, "S12A_MONITOR_PENDING_BINDING")
+    if pending_record["schema_version"] == PENDING_ORIGINAL and not test_only:
+        from ...execution_policy import require_goethe_nhr_slurm
+
+        require_goethe_nhr_slurm("Stage 12A successor supervisor return")
+
+def require_pending_resource_binding(pending, config, read_charge):
+    from . import s12_ra_g1_assurance as assurance
+
+    path = Path(config["resource_paths"]["bindings_path"])
+    read_charge(1, 65537)
+    raw = io.read(path, limit=65536)
+    binding = io.metadata(raw)
+    assurance.shape(binding, assurance.SCHEMA)
+    b.require(b.sha(raw).hex() == pending["binding_sha256"]
+              and binding["selection_sha256"] == pending["selection_sha256"],
+              "S12A_MONITOR_PENDING_BINDING")
+
+
 def finalize_worker_pending(
     *,
     output_parent,
@@ -1748,6 +1843,8 @@ def finalize_worker_pending(
     clock_utc,
     charge,
     read_charge,
+    test_only=False,
+    expected_configuration=None,
 ):
     """Seal only freshly verified source-owned supervisor return/tail originals.
 
@@ -1759,7 +1856,8 @@ def finalize_worker_pending(
     from . import s12_ra_g1_monitor as monitor
 
     check()
-    graph.shape(pending_record, PENDING_SCHEMA)
+    validate_pending(pending_record)
+    require_pending_configuration(pending_record, expected_configuration, test_only=test_only)
     b.require(
         callable(charge)
         and callable(clock_utc)
@@ -1834,6 +1932,38 @@ def finalize_worker_pending(
         and setup_terminal["terminal_prewrite_ns"] <= returned["acquired_mono_ns"],
         "B2_RA_SETUP_TERMINAL_REQUIRED",
     )
+    if pending_record["schema_version"] == PENDING_ORIGINAL:
+        from .s12a_handoff_v1 import MonitorRole, check_precharge
+
+        b.require(str(output_parent) == expected_configuration["runtime"]["output_parent"],
+                  "S12A_MONITOR_PENDING_BINDING")
+        require_pending_resource_binding(pending_record, expected_configuration, read_charge)
+
+        phase_root = Path(pending_record["resource_evidence_root"])
+        b.require(Path(phase_terminal_path) == phase_root / "phase_terminal.record",
+                  "B2_RA_RESOURCE_TERMINAL_BINDING")
+        directory = Path(pending_record["selection_record_path"]).parent
+
+        def read_control(digest):
+            b.validate_type(digest, "D")
+            check()
+            read_charge(1, 65537)
+            raw = io.read(directory / (digest + ".json"), limit=65536)
+            b.require(b.sha(raw).hex() == digest, "B2_RA_RESOURCE_TERMINAL_BINDING")
+            return raw
+
+        plan = check_precharge(output_parent, pending_record, read_control, read_charge)
+        role_id = pending_record["monitor_role_sha256"]
+        role = MonitorRole(role_id, io.metadata(read_control(role_id)))
+        b.require(role.record["scope"] == plan["scope"] ==
+                  (b.SYNTHETIC if test_only else b.DEVELOPMENT), "S12A_HANDOFF_SCOPE")
+        role.observe_identity()
+        with HistoryLease(4 * 2**20):
+            replay_resource_stream(
+                phase_root, pending_record, terminal, child, returned, selected,
+                original_role=role, check=check, charge_read=read_charge, test_only=test_only,
+            )
+        role.observe_identity()
     row = dict(
         schema_version=SUCCESS,
         model_sha256=pending_record["model_sha256"],
@@ -1875,12 +2005,24 @@ REGISTERED_PATHS_SCHEMA = {
 }
 
 
+REGISTERED_ORIGINAL_PATHS_SCHEMA = {
+    **REGISTERED_PATHS_SCHEMA,
+    "schema_version": "=stage12_registered_native_and_original_paths_ra_g1_v1",
+    "monitor_role_sha256": "D", "budget_sha256": "D",
+}
+
+
 def registered_paths(port):
     from . import s12_b2_ra_g1_graph as graph
+    from . import s12a_handoff_v1 as handoff
 
     spec = port.config["resource_paths"]
     row = io.metadata(port.records.raw(spec["registered_paths_record_sha256"]))
-    graph.shape(row, REGISTERED_PATHS_SCHEMA)
+    reference = port.config.get("handoff") if port.config.get("schema_version") == handoff.CONFIG else None
+    graph.shape(row, REGISTERED_PATHS_SCHEMA if reference is None else REGISTERED_ORIGINAL_PATHS_SCHEMA)
+    if reference is not None:
+        b.require(all(row[key] == reference[key] for key in ("monitor_role_sha256", "budget_sha256")),
+                  "S12A_MONITOR_ROLE_BINDING")
     b.require(
         row["scope"] == port.ra_binding["scope"]
         and 1 <= len(row["native_roots"]) <= 16
@@ -1897,9 +2039,11 @@ def registered_paths(port):
     port.authority.require(
         "resource_registered_paths", spec["registered_paths_record_sha256"], row
     )
-    return tuple(Path(x) for x in row["native_roots"]), tuple(
-        Path(x) for x in row["native_paths"]
-    )
+    roots = tuple(Path(x) for x in row["native_roots"])
+    paths = tuple(Path(x) for x in row["native_paths"])
+    if reference is not None:
+        port.ra_original_invocation = handoff.bind_runtime(port, reference, roots, paths)
+    return roots, paths
 
 
 def execute_phase(phase, session):
@@ -1933,6 +2077,28 @@ def execute_phase(phase, session):
             if p.test_only and p._test is not None
             else None
         )
+        reference = p.config.get("handoff")
+        if reference is not None:
+            b.require(session.configuration == p.config and phase == p.phase,
+                      "B2_RA_CONFIGURATION_SCOPE")
+            p.authority.require("phase_" + phase, session.authorization_sha256, {
+                "configuration_sha256": b.digest(p.config), "population_scope": p.population_scope,
+            })
+            if p.local_only:
+                p.gate.check()
+        if reference is not None or factory is None:
+            roots, paths = registered_paths(p)
+        original = getattr(p, "ra_original_invocation", None)
+        role = original.role if original is not None else None
+        if role is not None:
+            from .s12a_catalog_admission import authorized_stage12a
+
+            binding = p.records.get(p.config["input_binding_sha256"], "stage11_input_binding")
+            p.authority.require("protected_input", b.digest(binding), binding)
+            authorized_stage12a(
+                role.path, p.config, binding, p.records, p.authority,
+                p.config["catalog_source"]["grant_sha256"], invocation=original,
+            )
         if factory is not None:
             b.require(
                 callable(factory) and p.population_scope == b.SYNTHETIC,
@@ -1943,12 +2109,12 @@ def execute_phase(phase, session):
                 isinstance(monitor_session, execution.PhaseSession)
                 and monitor_session.test_only
                 and monitor_session.binding == p.ra_binding
-                and monitor_session.selection == p.ra_selection,
+                and monitor_session.selection == p.ra_selection
+                and monitor_session.original_role is role,
                 "B2_RA_TEST_CONTEXT",
             )
             monitor_session.start()
         else:
-            roots, paths = registered_paths(p)
             monitor_session = execution.start_session(
                 p.authority,
                 p.config,
@@ -1964,6 +2130,7 @@ def execute_phase(phase, session):
                 clock_ns=p.clock.now_ns,
                 native_roots=roots,
                 native_paths=paths,
+                original_role=role,
                 scope_start_ns=command_entry_ns,
             )
         p.ra_monitor = monitor_session.monitor
@@ -2025,7 +2192,18 @@ def _terminal_guard(pending, selected, child, check, clock_ns):
     return guard
 
 
-def verify_setup_tail(
+def verify_setup_tail(pending, child, **kwargs):
+    """Check the resource-only prefix against the genuine worker return."""
+    return _verify_protected_tail(pending, child, **kwargs)
+
+
+def verify_registered_tail(pending, child, *, expected_configuration, **kwargs):
+    """Check the selected original-role phase from the independent supervisor."""
+    b.require(expected_configuration is not None, "S12A_MONITOR_PENDING_BINDING")
+    return _verify_protected_tail(pending, child, expected_configuration=expected_configuration, **kwargs)
+
+
+def _verify_protected_tail(
     pending,
     child,
     *,
@@ -2037,26 +2215,50 @@ def verify_setup_tail(
     genuine_wait_status,
     expected_child_pid,
     test_only=False,
+    expected_configuration=None,
 ):
-    """The same genuine worker return closes its earlier resource-only prefix."""
+    """Verify the resource-only prefix or its separately selected successor phase."""
+    validate_pending(pending)
+    original_role = None
+    if expected_configuration is not None:
+        from .s12a_handoff_v1 import MonitorRole
+
+        require_pending_configuration(pending, expected_configuration, test_only=test_only)
+        b.require(pending["schema_version"] == PENDING_ORIGINAL, "S12A_MONITOR_PENDING_BINDING")
+        require_pending_resource_binding(pending, expected_configuration, read_charge)
+        digest = pending["monitor_role_sha256"]
+        control_path = Path(pending["selection_record_path"]).with_name(digest + ".json")
+        read_charge(1, 65537)
+        original_role = MonitorRole(digest, io.metadata(io.read(control_path, limit=65536)))
+        b.require(original_role.record["scope"] == (b.SYNTHETIC if test_only else b.DEVELOPMENT),
+                  "S12A_HANDOFF_SCOPE")
+        original_role.observe_identity()
     from . import s12_ra_g1_assurance as assurance
     from . import s12_ra_g1_execution as execution
     from . import s12_ra_g1_monitor as monitor
 
-    root = Path(pending["setup_evidence_root"])
+    if original_role is None:
+        root = Path(pending["setup_evidence_root"])
+        binding_sha256 = pending["setup_binding_sha256"]
+        phase_id = 1
+    else:
+        root = Path(pending["resource_evidence_root"])
+        binding_sha256 = pending["binding_sha256"]
+        phase_id = pending["phase_id"]
 
     def read(name):
         read_charge(1, 8193)
         return io.metadata(io.read(root / (name + ".record"), limit=8192))
 
-    binding = read("binding")
-    assurance.shape(binding, execution.ADMIN_BINDING_SCHEMA)
-    b.require(
-        b.digest(binding) == pending["setup_binding_sha256"]
-        and binding["role"] == "PROTECTED_SETUP"
-        and binding["phase_id"] == 1,
-        "B2_RA_SETUP_TERMINAL_REQUIRED",
-    )
+    if original_role is None:
+        binding = read("binding")
+        assurance.shape(binding, execution.ADMIN_BINDING_SCHEMA)
+        b.require(
+            b.digest(binding) == pending["setup_binding_sha256"]
+            and binding["role"] == "PROTECTED_SETUP"
+            and binding["phase_id"] == 1,
+            "B2_RA_SETUP_TERMINAL_REQUIRED",
+        )
     read_charge(1, 65537)
     selected = io.metadata(io.read(Path(pending["selection_record_path"]), limit=65536))
     assurance.validate_selection(selected)
@@ -2070,14 +2272,13 @@ def verify_setup_tail(
         read("opener_return"),
         read("monitor_terminal"),
     )
-    b.require(
-        opener["actual_opener_return_ns"] < binding["deadline_mono_ns"],
-        "B2_RA_SETUP_TERMINAL_REQUIRED",
-    )
+    if original_role is None:
+        b.require(opener["actual_opener_return_ns"] < binding["deadline_mono_ns"],
+                  "B2_RA_SETUP_TERMINAL_REQUIRED")
     protocol = monitor.reopen_phase_protocol(
-        binding_sha256=pending["setup_binding_sha256"],
+        binding_sha256=binding_sha256,
         selection_sha256=pending["selection_sha256"],
-        phase_id=1,
+        phase_id=phase_id,
         closure=closure,
         opener_return=opener,
         monitor_terminal=terminal,
@@ -2097,12 +2298,12 @@ def verify_setup_tail(
     seed = b.digest(
         dict(
             schema_version="stage12_resource_monitor_seed_ra_g1_v1",
-            binding_sha256=pending["setup_binding_sha256"],
+            binding_sha256=binding_sha256,
             selection_sha256=pending["selection_sha256"],
-            phase_id=1,
+            phase_id=phase_id,
         )
     )
-    return monitor.verify_tail(
+    result = monitor.verify_tail(
         protocol=protocol,
         monitor_path=root / "observations.bin",
         selected=selected,
@@ -2118,11 +2319,16 @@ def verify_setup_tail(
             check=check,
             charge_read=read_charge,
             test_only=test_only,
+            original_role=original_role,
         ),
         test_only=test_only,
         worker_validation=read("worker_validation"),
         charge_read=read_charge,
+        original_role=original_role,
     )
+    if original_role is not None:
+        original_role.observe_identity()
+    return result
 
 
 def _monitor_history(function):
@@ -2147,8 +2353,6 @@ def reopen_prior_resource_stream(
     """
     from . import s12_ra_g1_assurance as assurance
     from . import s12_ra_g1_execution as execution
-    from . import s12_ra_g1_monitor as monitor
-
     root = Path(pending["resource_evidence_root"])
     if administrative:
         binding = io.metadata(io.read(root / "binding.record", limit=8192))
@@ -2169,9 +2373,35 @@ def reopen_prior_resource_stream(
         "B2_RA_RESOURCE_TERMINAL_BINDING",
     )
 
+    original_role = None
+    role_digest = pending.get("monitor_role_sha256")
+    if role_digest is not None and not administrative:
+        from .s12a_handoff_v1 import MonitorRole
+
+        original_role = MonitorRole(role_digest, io.metadata(port.records.raw(role_digest)))
+        if not getattr(port, "ra_setup_running", False):
+            original_role.observe_identity()
+
+    result = replay_resource_stream(
+        root, pending, phase_terminal, child, returned, selected,
+        original_role=original_role, check=port.check_deadline,
+        charge_read=port.charge_ra_original_read, test_only=port.test_only,
+    )
+    if original_role is not None and not getattr(port, "ra_setup_running", False):
+        original_role.observe_identity()
+    return result
+
+
+def replay_resource_stream(
+    root, pending, phase_terminal, child, returned, selected, *,
+    original_role, check, charge_read, test_only,
+):
+    from . import s12_ra_g1_execution as execution
+    from . import s12_ra_g1_monitor as monitor
+
     def read_record(name):
         path = root / (name + ".record")
-        port.charge_ra_original_read(1, 8193)
+        charge_read(1, 8193)
         return io.metadata(io.read(path, limit=8192))
 
     closure = read_record("preopening")
@@ -2182,6 +2412,16 @@ def reopen_prior_resource_stream(
     monitor.validate(opener, monitor.OPENER)
     monitor.validate(terminal, monitor.MONITOR_TERMINAL)
     execution.validate_worker_validation(worker)
+    if original_role is not None:
+        protocol = monitor.reopen_phase_protocol(
+            binding_sha256=pending["binding_sha256"], selection_sha256=pending["selection_sha256"],
+            phase_id=pending["phase_id"], closure=closure, opener_return=opener,
+            monitor_terminal=terminal, deadline_ns=pending["phase_deadline_ns"], check=check,
+            clock_ns=lambda: returned["acquired_mono_ns"],
+        )
+        execution.validate_worker_validation(worker, protocol=protocol)
+        b.require(worker["first_pass_end_ns"] <= child["acquired_mono_ns"],
+                  "B2_RA_RESOURCE_TERMINAL_BINDING")
     b.require(
         closure["binding_sha256"]
         == opener["binding_sha256"]
@@ -2232,11 +2472,15 @@ def reopen_prior_resource_stream(
     # Bounded digest/name membership fits the selected 8MiB history allowance;
     # no observation or original JSON row is retained beyond its own read.
     allowed = set()
+    path = root / "observations.bin"
+    if original_role is not None:
+        stream_hash = hashlib.sha256()
+        stream_identity = _signature(path.stat(follow_symlinks=False))
     for row in monitor.read_observations(
-        root / "observations.bin",
+        path,
         maximum_rows=selected["limits"]["monitor_rows"],
-        check=port.check_deadline,
-        charge_read=port.charge_ra_original_read,
+        check=check,
+        charge_read=charge_read,
     ):
         digest = row["visible_identity_inventory_sha256"]
         b.require(
@@ -2247,14 +2491,17 @@ def reopen_prior_resource_stream(
         original = monitor.read_original_observation(
             root / "originals" / (digest + ".record"),
             expected_sha256=digest,
-            check=port.check_deadline,
-            charge_read=port.charge_ra_original_read,
-            test_only=port.test_only,
+            check=check,
+            charge_read=charge_read,
+            test_only=test_only,
+            original_role=original_role,
         )
         monitor.validate_original_observation(
-            original, observation=row, allow_synthetic=port.test_only
+            original, observation=row, allow_synthetic=test_only, original_role=original_role,
         )
         coverage.add(row)
+        if original_role is not None:
+            stream_hash.update(monitor.pack_observation(row))
         if coverage.seq == closure["last_seq"]:
             b.require(
                 coverage.inventory_sha256()
@@ -2263,6 +2510,11 @@ def reopen_prior_resource_stream(
                 "B2_RA_MONITOR_PREFIX_CHANGED",
             )
         del row, original
+    if original_role is not None:
+        info = path.stat(follow_symlinks=False)
+        b.require(_signature(info) == stream_identity
+                  and b.digest(monitor.worker_stream_identity(info, stream_hash.hexdigest()))
+                  == worker["monitor_source_identity_sha256"], "B2_RA_MONITOR_PREFIX_CHANGED")
     coverage.require_complete(
         opener_return_ns=opener["actual_opener_return_ns"],
         last_ack_ns=terminal["last_ack_ns"],
@@ -2278,7 +2530,7 @@ def reopen_prior_resource_stream(
     entries = 0
     with os.scandir(root / "originals") as directory:
         for entry in directory:
-            port.check_deadline()
+            check()
             entries += 1
             b.require(
                 entries <= selected["limits"]["monitor_rows"]
@@ -2290,9 +2542,10 @@ def reopen_prior_resource_stream(
             monitor.read_original_observation(
                 Path(entry.path),
                 expected_sha256=digest,
-                check=port.check_deadline,
-                charge_read=port.charge_ra_original_read,
-                test_only=port.test_only,
+                check=check,
+                charge_read=charge_read,
+                test_only=test_only,
+                original_role=original_role,
             )
             allowed.remove(digest)
     b.require(

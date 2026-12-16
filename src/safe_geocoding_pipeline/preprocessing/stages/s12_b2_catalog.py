@@ -163,7 +163,7 @@ class Catalog:
         if self._original is not None:
             self._original.check_identity()
             self._original.charge_hash()
-            return s11.sha256_file(path, expected_bytes=self._original.size)
+            return self._original.hash_file()
         return s11.sha256_file(path)
 
     def attach_input(self, db):

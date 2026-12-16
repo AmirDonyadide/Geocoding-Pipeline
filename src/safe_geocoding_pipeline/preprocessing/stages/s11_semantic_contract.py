@@ -158,7 +158,9 @@ def decode_json(raw: bytes) -> dict[str, Any]:
 SHA256_READ_BLOCK = 8 * 1024 * 1024
 
 
-def sha256_file(path: Path, *, expected_bytes: int | None = None) -> str:
+def sha256_file(
+    path: Path, *, expected_bytes: int | None = None, check=None, buffer=None, verify_fd=None,
+) -> str:
     digest = hashlib.sha256()
     if expected_bytes is None:
         with path.open("rb") as stream:
@@ -170,14 +172,31 @@ def sha256_file(path: Path, *, expected_bytes: int | None = None) -> str:
     # An unbuffered descriptor keeps the overflow test to one byte.
     require(type(expected_bytes) is int and expected_bytes >= 0, "S11_LENGTH_INVALID")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb", buffering=0) as stream:
+        if verify_fd is not None:
+            verify_fd(os.fstat(stream.fileno()))
         remaining = expected_bytes
+        block_size = SHA256_READ_BLOCK if buffer is None else len(buffer)
+        require(block_size > 0, "S11_LENGTH_INVALID")
         while remaining:
-            requested = min(SHA256_READ_BLOCK, remaining)
-            block = stream.read(requested)
-            require(len(block) == requested, "S11_LENGTH_INVALID")
+            if check is not None:
+                check()
+            requested = min(block_size, remaining)
+            if buffer is None:
+                block = stream.read(requested)
+                amount = len(block)
+            else:
+                block = memoryview(buffer)[:requested]
+                amount = stream.readinto(block)
+            require(amount == requested, "S11_LENGTH_INVALID")
             digest.update(block)
             remaining -= requested
+        if check is not None:
+            check()
         require(stream.read(1) == b"", "S11_LENGTH_INVALID")
+        if verify_fd is not None:
+            verify_fd(os.fstat(stream.fileno()))
+        if check is not None:
+            check()
     return digest.hexdigest()
 
 

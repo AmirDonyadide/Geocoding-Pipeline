@@ -823,7 +823,12 @@ class RuntimePort:
             self.local_contract=ra_local
             ra_contract.validate_runtime_configuration(config)
         else:
-            b.require(config.get("schema_version") != "stage12_development_sampling_configuration_b2_ap_ra_g1_v1","B2_RA_MIXED_METHOD")
+            from . import s12_b2_ra_g1_contract as ra_contract
+            from . import s12a_handoff_v1 as handoff
+
+            b.require(config.get("schema_version") not in
+                      (ra_contract.CONFIG, ra_contract.FIXTURE_HANDOFF_CONFIG, handoff.CONFIG),
+                      "B2_RA_MIXED_METHOD")
         self.local_only = r.get("version") == self.local_contract.RUNTIME_VERSION
         runtime_fields = (RUNTIME_FIELDS - RA_REPLACED) | RA_FIELDS if self.ra_enabled else RUNTIME_FIELDS
         self.resource_binding = r.get("resource_retention")
@@ -1195,6 +1200,11 @@ class RuntimePort:
             all(not x.is_relative_to(y) for x in roots for y in roots if x != y),
             "B2_RUNTIME_PATH",
         )
+        original = getattr(self, "ra_original_invocation", None)
+        if original is not None:
+            selected = original.role.path
+            b.require(all(not selected.is_relative_to(root) for root in roots),
+                      "S12A_ORIGINAL_NAMESPACE")
         self.verify_sampling_assurance()
         self._bind_resource_command()
         self._generation_roots = roots

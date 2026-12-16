@@ -965,7 +965,7 @@ def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     assert (world.root / "segment_telemetry").exists()
 
 
-def ra_lp_runtime(world, monkeypatch):
+def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_bytes=8 * 2**20):
     """Real RuntimePort/Gate/ledger, synthetic issuers and kernel originals only."""
     import stat
     from types import SimpleNamespace
@@ -1019,7 +1019,7 @@ def ra_lp_runtime(world, monkeypatch):
     for key in runtime.RA_REPLACED:
         r.pop(key)
     value, allocation = model(world, first_duration_ms=120000, inventory_rows=64)
-    allocation.update(sqlite_main_bytes=8 * 2**20, max_python_write_bytes=8 * 2**20)
+    allocation.update(sqlite_main_bytes=sqlite_main_bytes, max_python_write_bytes=8 * 2**20)
     allocation["invocations"].update(EXCLUSIVE_FILE=200, PREFIX_FILE=20)
     next(x for x in value["components"] if x["component_id"] == "SQLITE_INDEX")[
         "logical_prewrite_limit"
@@ -1186,6 +1186,9 @@ def ra_lp_runtime(world, monkeypatch):
         "command_id": 1,
         "allocation_limits_sha256": world.put(allocation),
     }
+    handoff_grants, exact_handoff_records = (
+        configure_handoff(config, bound, value) if configure_handoff is not None else ([], set())
+    )
     # LP authority self pointers and later SlotBinding are the only scope holes.
     workload = io.metadata(world.records.raw(config["local_workload_sha256"]))
     workload["parameters_sha256"] = local.workload_parameters_hash(config)
@@ -1261,7 +1264,7 @@ def ra_lp_runtime(world, monkeypatch):
         "valid_until": "2027-01-01T00:00:00.000000Z",
         "phase_authority_sha256": H,
         "phase_names": [r["phase"]],
-        "grants": [],
+        "grants": handoff_grants,
         "grant_directory": str(world.root / ("grants_" + r["phase"])),
         "dynamic_purposes": ["nonsecret_record"],
     }
@@ -1270,6 +1273,8 @@ def ra_lp_runtime(world, monkeypatch):
 
     def provision(self, purpose, digest, context):
         assert self.config["runtime"]["population_scope"] == b.SYNTHETIC
+        if digest in exact_handoff_records:
+            return original_require(self, purpose, digest, context)
         subject = {
             "purpose": purpose,
             "evidence_sha256": digest,
@@ -1294,12 +1299,21 @@ def ra_lp_runtime(world, monkeypatch):
     monkeypatch.setattr(runtime.Authority, "require", provision)
 
     def resource_session(port, charge, root, deadline, phase, binding, cls):
+        invocation = getattr(port, "ra_original_invocation", None)
+        role = invocation.role if phase == 2 and invocation is not None else None
+
         def observer_factory(retain):
             def acquire(kind):
                 at = port.clock.now_ns()
                 row = observation(selected, enter=at, kind=kind)
                 row["counters"] = port.resource_monitor_counters()
                 original = original_observation(row)
+                if role is not None:
+                    for index, path in enumerate(role.paths, 1):
+                        original["native"].append({"role_id": index, "status": "ABSENT"})
+                        assert not path.exists()
+                    row["native_visibility"]["registered_paths_checked"] = len(role.paths)
+                    row["native_visibility"]["discovered_names"] = len(role.paths)
                 return {
                     "readings": row["readings"],
                     "counters": row["counters"],
@@ -1324,6 +1338,7 @@ def ra_lp_runtime(world, monkeypatch):
             read_charge=port.charge_ra_original_read,
             clock_ns=port.clock.now_ns,
             observer_factory=observer_factory,
+            original_role=role,
             scope_start_ns=port.started_ns if phase == 1 else port.ra_command_entry_ns,
         )
 
