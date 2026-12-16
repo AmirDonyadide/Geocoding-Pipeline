@@ -300,6 +300,18 @@ class PairMetric:
         }
 
 
+@dataclass(frozen=True)
+class UnitMetrics:
+    source: SourceKey
+    semantic: bytes | None
+    status: str
+    pelias_oracle: str
+    stage13_oracle: str
+    labels: tuple[str, ...]
+    ranking_eligible: bool
+    pairs: dict[str, tuple[Fraction | bool | None, Fraction | bool | None]]
+
+
 @dataclass
 class Results:
     baseline_oracles: Counter[str] = field(default_factory=Counter)
@@ -310,6 +322,7 @@ class Results:
     top: dict[int, PairMetric] = field(default_factory=dict)
     diagnostics: Counter[str] = field(default_factory=Counter)
     pairs: list[Row] = field(default_factory=list)
+    unit_metrics: list[UnitMetrics] | None = None
 
     def add(
         self,
@@ -319,6 +332,7 @@ class Results:
         stage13_statuses: list[str],
         baseline_statuses: list[str],
         label: Callable[[Hit], str],
+        status: str = "",
     ) -> None:
         staged = [label(hit) for hit in stage13]
         original = [label(hit) for hit in baseline or []]
@@ -348,22 +362,42 @@ class Results:
                 baseline[0].conflicts
             )
         reference_rank = stage13_rank = None
-        if baseline_oracle == stage13_oracle == "RELEVANT_RETRIEVED" and all(
+        metrics: dict[str, tuple[Fraction | bool | None, Fraction | bool | None]] = {}
+        eligible = baseline_oracle == stage13_oracle == "RELEVANT_RETRIEVED" and all(
             status in COMPLETE for status in [*stage13_statuses, *baseline_statuses]
-        ):
+        )
+        if eligible:
             self.pair_outcomes["RELEVANT_IN_BOTH_COMPLETE"] += 1
             reference_rank, stage13_rank = (
                 _first_relevant(original),
                 _first_relevant(staged),
             )
-            self.reciprocal.add(
+            reciprocal = (
                 Fraction(1, reference_rank) if reference_rank is not None else None,
                 Fraction(1, stage13_rank) if stage13_rank is not None else None,
             )
+            self.reciprocal.add(*reciprocal)
+            metrics["reciprocal_rank"] = reciprocal
             for k, metric in self.top.items():
-                metric.add(_top_k(original, k), _top_k(staged, k))
+                values = _top_k(original, k), _top_k(staged, k)
+                metric.add(*values)
+                metrics[f"top_{k}"] = values
         else:
             self.pair_outcomes["OUTSIDE_CONDITIONAL_PAIR_COHORT"] += 1
+        if self.unit_metrics is not None:
+            semantic = identity.get("query_semantic_id")
+            self.unit_metrics.append(
+                UnitMetrics(
+                    _source(identity, json_input=True),
+                    _digest(semantic) if semantic is not None else None,
+                    status,
+                    baseline_oracle,
+                    stage13_oracle,
+                    tuple(staged),
+                    eligible,
+                    metrics,
+                )
+            )
         self.pairs.append(
             {
                 **identity,
@@ -493,6 +527,8 @@ def _compare_rankings(
     plan: Row,
     depths: list[int],
     binding: Row,
+    *,
+    unit_metrics: tuple[list[UnitMetrics], list[UnitMetrics]] | None = None,
 ) -> Row:
     universe = {
         (source, hit.key): hit
@@ -529,8 +565,14 @@ def _compare_rankings(
             raise DeliveryError("STAGE13_EVAL_PRIMARY_QUERY_INVALID")
         primary[source] = semantic
 
-    requests = Results(top={k: PairMetric() for k in (1, *depths)})
-    rows = Results(top={k: PairMetric() for k in (1, *depths)})
+    requests = Results(
+        top={k: PairMetric() for k in (1, *depths)},
+        unit_metrics=unit_metrics[0] if unit_metrics is not None else None,
+    )
+    rows = Results(
+        top={k: PairMetric() for k in (1, *depths)},
+        unit_metrics=unit_metrics[1] if unit_metrics is not None else None,
+    )
     request_status: Counter[str] = Counter()
     row_status: Counter[str] = Counter()
     executions: dict[bytes, tuple[Request, tuple[tuple[int, bytes], ...]]] = {}
@@ -577,6 +619,7 @@ def _compare_rankings(
                 [request.status],
                 [request.status],
                 label,
+                request.status,
             )
             if primary.get(source) == semantic:
                 baseline, baseline_statuses = original, [request.status]
@@ -594,6 +637,7 @@ def _compare_rankings(
             [request.status for request in row.requests.values()],
             baseline_statuses,
             label,
+            row.status,
         )
     return {
         **binding,

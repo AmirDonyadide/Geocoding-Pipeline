@@ -50,6 +50,10 @@ evidence bytes. No scientific threshold or result limit was selected for real da
 
 ## Reproduce the connected B2 walkthrough
 
+The [synthetic decision study](STAGE13_SYNTHETIC_DECISION_STUDY.md) gives the current
+both-branch command, grouped evaluation outputs and future DEVELOPMENT entry
+specification. The recorded result below describes the earlier N=3 case.
+
 The offline fixture starts at synthetic, schema-checked Stage 8 and 9 evidence
 and Stage 6 source identities. It constructs Stage 10 hypotheses and Stage 11
 semantic IDs, then uses the existing B2 workload and synthetic transport for

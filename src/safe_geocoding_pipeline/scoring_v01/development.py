@@ -175,6 +175,7 @@ def _binding(
         "population_scope": b2.SYNTHETIC,
         "projection_kind": manifest["kind"],
         "stage12_manifest_sha256": reader.expected_hash.hex(),
+        "stage11_manifest_sha256": catalog_binding["manifest_sha256"],
         "result_limit": n,
         "catalog_sha256": reader.catalog.file_sha256,
         "stage10_input_sha256": stage10.identifier.hex(),

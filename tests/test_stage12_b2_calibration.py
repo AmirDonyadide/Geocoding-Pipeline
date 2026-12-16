@@ -12,7 +12,9 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=1):
+def synthetic_final_publication(
+    tmp_path, world, *, check_final=None, fixture_n=1, check_depth=None
+):
     selection = cal.select(
         world.catalog,
         tmp_path / "selection.sqlite",
@@ -25,6 +27,7 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
     readers = []
     campaigns = []
     publication_specs = []
+    full_inputs = None
     for i, intent in enumerate(selection["intents"]):
         inputs = world.inputs(
             size=intent["size"],
@@ -33,10 +36,11 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
             subset=intent["subset"],
         )
         world.run("segment_" + str(i), inputs=inputs)
+        segment = tmp_path / ("segment_" + str(i))
         root = tmp_path / ("published_" + str(i))
-        expected, validate, closure = publish_world(
-            world, inputs, tmp_path / ("segment_" + str(i)), root
-        )
+        expected, validate, closure = publish_world(world, inputs, segment, root)
+        if intent["kind"] == "FULL_C":
+            full_inputs = (segment, inputs, closure)
         readers.append(
             pub.ArtifactReader(
                 root,
@@ -62,7 +66,21 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
             comparison_writer=lambda row: None,
         )
 
-    report = evaluate()
+    if check_depth is not None:
+        from safe_geocoding_pipeline.preprocessing.stages import s12_b2_depth_report
+
+        depth_report = s12_b2_depth_report.summarize(
+            world.catalog,
+            selection,
+            readers,
+            window_hash=world.window_hash,
+            selection_hash=world.selection_hash,
+            authority=world.gate,
+        )
+        check_depth(depth_report)
+        report = depth_report["adequacy"]
+    else:
+        report = evaluate()
     assert (
         fixture_n in report["eligible_limits"]
         and report["scientific_N_selected"] is False
@@ -94,30 +112,39 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
         "decided_utc": world.clock.utc(),
     }
     # This record is tied only to the synthetic window; no actual N is selected.
-    inputs = world.inputs(size=fixture_n, kind="DIRECT_N")
-    world.run("direct", inputs=inputs)
-    profile, plan, start, science, admission, rows = inputs
-    snap = b.parse(io.read(tmp_path / "direct/snapshot.json"), o.SNAPSHOT)
-    closure = world.put(
-        {
-            "schema_version": "stage12_campaign_closure_b2_v1",
-            "window_plan_sha256": world.window_hash,
-            "campaign_start_sha256": b.digest(science),
-            "ordered_segment_closure_hashes": [snap["segment_closure_sha256"]],
-            "workload_sha256": b.digest(plan),
-            "workload_kind": "DIRECT_N",
-            "operator_campaign_account_sha256": H,
-            "account_status": "NO_KNOWN_INTERVENTION",
-            "disposition": "CLOSED_OBSERVATIONAL",
-            "reviewed_utc": world.clock.utc(),
-            "review_decision_sha256": H,
-        }
-    )
+    reuse = fixture_n == selection["C"]
+    assert full_inputs is not None
+    if reuse:
+        segment, inputs, closure = full_inputs
+        profile, plan, start, science, admission, rows = inputs
+    else:
+        segment = tmp_path / "direct"
+        inputs = world.inputs(size=fixture_n, kind="DIRECT_N")
+        world.run("direct", inputs=inputs)
+        profile, plan, start, science, admission, rows = inputs
+        snap = b.parse(io.read(segment / "snapshot.json"), o.SNAPSHOT)
+        closure = world.put(
+            {
+                "schema_version": "stage12_campaign_closure_b2_v1",
+                "window_plan_sha256": world.window_hash,
+                "campaign_start_sha256": b.digest(science),
+                "ordered_segment_closure_hashes": [snap["segment_closure_sha256"]],
+                "workload_sha256": b.digest(plan),
+                "workload_kind": "DIRECT_N",
+                "operator_campaign_account_sha256": H,
+                "account_status": "NO_KNOWN_INTERVENTION",
+                "disposition": "CLOSED_OBSERVATIONAL",
+                "reviewed_utc": world.clock.utc(),
+                "review_decision_sha256": H,
+            }
+        )
     window = world.put(
         {
             "schema_version": "stage12_window_closure_b2_v1",
             "window_plan_sha256": world.window_hash,
-            "ordered_campaign_closure_hashes": campaigns + [closure],
+            "ordered_campaign_closure_hashes": campaigns
+            if reuse
+            else campaigns + [closure],
             "operator_campaign_account_sha256": H,
             "account_status": "NO_KNOWN_INTERVENTION",
             "disposition": "CLOSED_OBSERVATIONAL",
@@ -129,14 +156,12 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
     def verify():
         def receipt(work, event):
             return audit.reopen(
-                tmp_path
-                / "direct/attempts"
-                / f"{work['work_id']:020d}_{event['attempt']:02d}",
+                segment / "attempts" / f"{work['work_id']:020d}_{event['attempt']:02d}",
                 **world.rules.kwargs(),
             )[0]
 
         return recovery.reopen(
-            tmp_path / "direct",
+            segment,
             start,
             profile,
             plan,
@@ -148,22 +173,26 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
 
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_phase_io as phase_io
 
-    direct_reader = phase_io.CampaignReader(
-        tmp_path / "direct",
+    (full_reader,) = [
+        reader for reader in readers if reader.observation.kind == "FULL_C"
+    ]
+    campaign_reader = phase_io.CampaignReader(
+        segment,
         catalog=world.catalog,
         rules=world.rules,
         gate=world.gate,
         closure_hash=closure,
-        scratch=tmp_path / "actual_direct_reader",
+        scratch=tmp_path / "actual_final_campaign_reader",
         control_adapters={},
     )
-    direct = direct_reader.observation
 
     def retention():
+        if reuse:
+            return full_reader.validate()
         return cal.direct_n(
             world.catalog,
-            observations[0],
-            direct,
+            full_reader.observation,
+            campaign_reader.observation,
             N=fixture_n,
             decision=decision,
             authority=world.gate,
@@ -173,7 +202,7 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
     expected = pub.publish_campaign(
         tmp_path / "final",
         tmp_path / "final_work",
-        segment=tmp_path / "direct",
+        segment=segment,
         start=start,
         scientific_start=science,
         profile=profile,
@@ -205,7 +234,7 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
         authority=world.gate.authority,
         records=world.records,
         gate=world.gate,
-        segment=tmp_path / "direct",
+        segment=segment,
         response_rules=world.rules,
         control_adapters={},
         open_catalog=lambda: world.catalog,
@@ -252,10 +281,54 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
             validate_artifact=reopen_final,
         )
         try:
-            check_final(final_reader, config["N_decision_sha256"], readers[0])
+            assert list(final_reader.ids()) == list(full_reader.ids())
+            assert final_reader.root != full_reader.root
+            if reuse:
+                assert (
+                    final_reader.manifest["publication_bindings"][
+                        "campaign_closure_sha256"
+                    ]
+                    == full_reader.manifest["publication_bindings"][
+                        "campaign_closure_sha256"
+                    ]
+                )
+                for key in (
+                    "profile_sha256",
+                    "retrieval_policy_id",
+                    "campaign_id",
+                    "observation_binding_id",
+                    "workload_sha256",
+                ):
+                    assert (
+                        final_reader.manifest["publication_bindings"][key]
+                        == (full_reader.manifest["publication_bindings"][key])
+                    )
+                assert (
+                    final_reader.manifest["raw_response_set_sha256"]
+                    == (full_reader.manifest["raw_response_set_sha256"])
+                )
+                for q in full_reader.ids():
+                    assert final_reader.read(q) == full_reader.read(q)
+                    assert final_reader.execution(q) == full_reader.execution(q)
+                assert [*pub.relation_rows(final_reader.root, "request_attempt")] == (
+                    [*pub.relation_rows(full_reader.root, "request_attempt")]
+                )
+            else:
+                for q in full_reader.ids():
+                    assert (
+                        final_reader.execution(q)["request_execution_id"]
+                        != (full_reader.execution(q)["request_execution_id"])
+                    )
+                    assert (
+                        final_reader.execution(q)["retrieval_policy_id"]
+                        == (decision["retrieval_policy_id"])
+                    )
+            full_reader.validate()
+            assert full_reader.manifest["kind"] == b.SYNTHETIC + "_" + pub.CALIBRATION
+            check_final(final_reader, config["N_decision_sha256"], full_reader)
         finally:
             final_reader.close()
-    direct_reader.close()
+    campaign_reader.close()
     changed = replace(observations[1], window_plan_sha256=H)
     with pytest.raises(c.Stage12Error, match="WINDOW_TRANSFER_FORBIDDEN"):
         cal.evaluate(
@@ -273,8 +346,68 @@ def synthetic_final_publication(tmp_path, world, *, check_final=None, fixture_n=
 
 
 def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
-    selection = synthetic_final_publication(tmp_path, World(tmp_path))
+    def assert_report(report):
+        assert report["status"] == "ELIGIBLE_FOR_OWNER_REVIEW"
+        assert not report["scientific_N_selected"]
+        assert (
+            report["independent_relevance"] == "UNAVAILABLE_WITHOUT_INDEPENDENT_LABELS"
+        )
+        assert report["catalog_semantic_requests"] == 2
+        (full,) = [item for item in report["observations"] if item["role"] == "FULL_C"]
+        assert full["candidate_count_per_request"] == [{"value": 2, "count": 2}]
+        assert full["distinct_observed_source_rows"] == 2
+        assert full["observed_source_rows_with_candidates"] == 2
+        assert full["observed_source_rows_with_only_empty_responses"] == 0
+        assert full["candidate_positions_by_rank"] == [
+            {"value": 1, "count": 2},
+            {"value": 2, "count": 2},
+        ]
+        assert full["candidate_positions_by_layer"] == [
+            {"value": "address", "count": 4}
+        ]
+        assert full["candidate_positions_by_provider"] == [
+            {"value": "synthetic", "count": 4}
+        ]
+        assert {
+            item["dimension"]: item["value"]
+            for item in full["request_availability_by_stratum"]
+        } == {
+            "country": "DE",
+            "representation": "STANDARD",
+            "script": "Latin",
+        }
+        assert report["depth_requirements"][-1] == {
+            "depth": 5,
+            "disposition": "REUSE_EXACT_FULL_C_AFTER_OWNER_DECISION",
+        }
+        assert report["depth_requirements"][0] == {
+            "depth": 1,
+            "disposition": "COMPLETE_DIRECT_N_REQUIRED_AFTER_OWNER_DECISION",
+        }
+
+    selection = synthetic_final_publication(
+        tmp_path, World(tmp_path), check_depth=assert_report
+    )
     assert selection["ordinary_observations"] == 16
+
+
+def test_depth_report_when_calibration_publications_are_missing(tmp_path):
+    from safe_geocoding_pipeline.preprocessing.stages import s12_b2_depth_report
+
+    world = World(tmp_path)
+    report = s12_b2_depth_report.summarize(
+        world.catalog,
+        world.selection,
+        [],
+        window_hash=world.window_hash,
+        selection_hash=world.selection_hash,
+        authority=world.gate,
+    )
+    assert report["status"] == "INCOMPLETE_CALIBRATION"
+    assert report["observations"] is None
+    assert report["adequacy"] is None
+    assert report["depth_requirements"] == []
+    assert len(report["missing_observations"]) == len(world.selection["intents"])
 
 
 def memory_observations(world, selection, mutation=None):
@@ -293,8 +426,11 @@ def memory_observations(world, selection, mutation=None):
         def read(q, intent=intent, i=i):
             features = [feature()] * min(2, intent["size"])
             if mutation == "tail_novel" and intent["kind"] == "TAIL":
-                features = [feature()] * 2 + [feature()]
+                features = [feature() for _ in range(2)] + [feature()]
                 features[-1]["properties"]["name"] = "invented novel tail"
+            if mutation == "tail_beyond_C" and intent["kind"] == "TAIL":
+                features = [feature() for _ in range(selection["C"] + 1)]
+                features[-1]["properties"]["source_id"] = "invented-site-beyond-C"
             if (
                 mutation == "repeat_difference"
                 and intent["kind"] == "TAIL"
@@ -400,6 +536,74 @@ def test_calibration_rejects_missing_population_and_other_window(tmp_path, mutat
             observations,
             window_hash=world.window_hash,
             selection_hash=world.selection_hash,
+            authority=world.gate,
+            comparison_writer=lambda row: None,
+        )
+
+
+def test_novel_candidate_first_beyond_c_stops_adequacy(tmp_path):
+    world = World(tmp_path)
+    selection = world.selection
+    evidence = []
+    result = cal.evaluate(
+        world.catalog,
+        selection,
+        memory_observations(world, selection, "tail_beyond_C"),
+        window_hash=world.window_hash,
+        selection_hash=world.selection_hash,
+        authority=world.gate,
+        comparison_writer=evidence.append,
+    )
+    assert result["disposition"] == "INSUFFICIENT_CALIBRATION_DEPTH"
+    assert result["eligible_limits"] == [] and result["proposed_limit"] is None
+    assert result["repeats_stable"] and not result["tail_adequate"]
+    tail_rows = [row for row in evidence if row.get("comparison") == "TAIL"]
+    assert tail_rows and not any(
+        row["within_T_no_novelty_beyond_C"] for row in tail_rows
+    )
+    marginals = [
+        row
+        for row in evidence
+        if row.get("observation") == "TAIL"
+        and row.get("diagnostic") == "ADJACENT_RANK"
+        and row["new_unresolved_tokens"]
+    ]
+    assert {row["rank"] for row in marginals} == {1, selection["C"] + 1}
+
+
+@pytest.mark.parametrize(
+    "kind,complete", [("FULL_C", True), ("TAIL", True), ("DIRECT_N", False)]
+)
+def test_direct_n_cannot_relabel_calibration_or_use_an_incomplete_population(
+    tmp_path, kind, complete
+):
+    world = World(tmp_path)
+    full = memory_observations(world, world.selection)[0]
+    depth = 3
+    decision = {
+        "schema_version": "stage12_n_decision_b2_v1",
+        "window_plan_sha256": world.window_hash,
+        "calibration_inventory_sha256": H,
+        "adequacy_report_sha256": H,
+        "owner_delegation_sha256": H,
+        "result_limit": depth,
+        "retrieval_policy_id": c.policy(depth)["retrieval_policy_id"].hex(),
+        "decision": "SELECTED",
+        "decided_utc": world.clock.utc(),
+    }
+    candidate = replace(
+        full,
+        kind=kind,
+        size=depth,
+        semantic_count=full.semantic_count if complete else full.semantic_count - 1,
+    )
+    with pytest.raises(c.Stage12Error, match="B2_DIRECT_N_TOTALITY"):
+        cal.direct_n(
+            world.catalog,
+            full,
+            candidate,
+            N=depth,
+            decision=decision,
             authority=world.gate,
             comparison_writer=lambda row: None,
         )
