@@ -96,11 +96,13 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None):
             from test_stage12_b2_sampling_composition import ap_inputs
             from test_stage12_b2_ra_g1 import ra_pipeline_inputs
 
-            profile, plan, _, _, _, rows = (ra_pipeline_inputs if graph_kind == "RA" else ap_inputs)(world)
+            profile, workload_plan, _, _, _, rows = (
+                ra_pipeline_inputs if graph_kind == "RA" else ap_inputs
+            )(world)
             work = world.root / "fictional_graph_work"
             raw = b"".join(b.canonical(row) for row in rows)
             io.write(work, raw)
-            config["bootstrap"] = {"plan_sha256": world.put(plan), "profile_sha256": world.put(profile)}
+            config["bootstrap"] = {"plan_sha256": world.put(workload_plan), "profile_sha256": world.put(profile)}
             config["bootstrap_work_file"] = {"path": str(work), "sha256": b.sha(raw).hex()}
         exact = [grant for grant in grants if grant["evidence_sha256"] != old]
         for record in (design, release, role, plan, revised):
