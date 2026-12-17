@@ -361,6 +361,10 @@ class Authority:
             and set(root["dynamic_purposes"]) <= {"dispatch", "nonsecret_record"},
             "B2_RUNTIME_AUTHORITY_SCOPE",
         )
+        from . import s12b_integrated_plan as integrated
+        if integrated.selected(self.config):
+            b.require(root["phase_names"] == [integrated.PHASE]
+                      and "dispatch" not in root["dynamic_purposes"], "S12B_PHASE_SCOPE")
         if self.config["runtime"]["phase"] == "verify-catalog":
             b.require(root["phase_names"] == ["verify-catalog"]
                       and "dispatch" not in root["dynamic_purposes"], "S12B_PHASE_SCOPE")
@@ -527,7 +531,7 @@ class Authority:
     def charge_identity_check(self,record):
         with self._enforcement_lock:
             self._ra_identity_checks += 1
-            if getattr(self.port, "catalog_only", False) and self.port.ra_selection:
+            if getattr(self.port, "monitored_handoff", False) and self.port.ra_selection:
                 baseline = getattr(self.port, "catalog_setup_counts", {})
                 stage = self.port.ra_selection["limits"]["stages"][int(bool(baseline))]
                 b.require(self._ra_identity_checks - baseline.get("identity_checks", 0)
@@ -816,7 +820,15 @@ class RuntimePort:
         r = self.settings
         self.ra_enabled = r.get("version") in (RA_VERSION,"stage12_development_runtime_lp1_ra_g1_v1")
         from . import s12b_verify_contract as verify
+        from . import s12b_integrated_plan as integrated
+        self.integrated_plan = integrated.selected(config)
+        if self.integrated_plan:
+            if _test is None:
+                integrated.require_release()
+            integrated.configuration(config)
+            b.require(r["population_scope"] == b.SYNTHETIC, "S12B_PLAN_SCOPE")
         self.catalog_only = verify.selected(config)
+        self.monitored_handoff = self.catalog_only or self.integrated_plan
         if self.catalog_only:
             b.require(self.ra_enabled, "S12B_CATALOG_CONFIGURATION")
             if _test is None:
@@ -937,7 +949,7 @@ class RuntimePort:
                   "B2_RA_ROLE_ENTRY_REQUIRED")
         self._last_generation_check = self.started_ns
         self.deadline = self.started_ns + r["phase_duration_ms"] * 1000000
-        if self.catalog_only:
+        if self.monitored_handoff:
             self.invocation_ns = _test["invocation_ns"]
             b.require(type(self.invocation_ns) is int and 0 <= self.invocation_ns <= self.started_ns,
                       "B2_RA_ROLE_ENTRY_REQUIRED")
@@ -946,15 +958,20 @@ class RuntimePort:
         self.phase_until = r["phase_until"]
         b.require(self.clock.utc() < self.phase_until, "B2_RUNTIME_DEADLINE")
         self.ra_original_read_calls = self.ra_original_read_bytes = 0
-        if self.catalog_only:
-            # Configuration and runtime port in each of the three fresh processes.
-            self.charge_ra_original_read(6, 6 * (b.MAX_METADATA + 1))
+        if self.monitored_handoff:
+            # Integrated entry includes binder, worker loader recheck and five
+            # roster reads through setup. Reserve 24 metadata reads for binder
+            # authority, head, model and slot proofs. Tail reads charge separately.
+            reads = 38 if self.integrated_plan else 6
+            self.charge_ra_original_read(reads, reads * (b.MAX_METADATA + 1))
         self.ra_coordinator = None
         self.records = RuntimeRecords(absolute(r["records_root"]), self)
         self.authority = Authority(
             self.records, r["authority_sha256"], config, self.clock
         )
         self.authority.port = self
+        if self.integrated_plan:
+            self.authority.registered_plan_processes = integrated.process_context(config)
         self.ra_binding_sha256 = None
         self.ra_binding = None
         self.ra_selection = None
@@ -1022,7 +1039,7 @@ class RuntimePort:
         self.ra_original_read_bytes+=b.uint(size)
         binding=getattr(self,"ra_binding",None)
         if binding is not None:
-            if self.catalog_only and self.ra_selection is not None:
+            if self.monitored_handoff and self.ra_selection is not None:
                 stages = self.ra_selection["limits"]["stages"]
                 setup = getattr(self, "catalog_setup_counts", {})
                 calls0, bytes0 = setup.get("source_read_calls", 0), setup.get("source_read_bytes", 0)
@@ -1221,9 +1238,16 @@ class RuntimePort:
                 else ()
             ),
         )
+        if self.integrated_plan:
+            from . import s12b_integrated_plan as integrated
+            _, opener, usage = integrated.layout(config)
+            roots = (self.output, self.scratch, temporary,
+                     under(opener, self.settings["scratch_parent"]),
+                     under(usage, self.settings["scratch_parent"]))
+            integrated.namespace(config, empty=True)
         b.require(
             all(not p.exists() and not p.is_symlink() for p in roots
-                if not self.catalog_only or p != temporary)
+                if not self.monitored_handoff or p != temporary)
             and len(set(roots)) == len(roots),
             "B2_RUNTIME_GENERATION_EXISTS",
         )
@@ -1239,7 +1263,7 @@ class RuntimePort:
         self.verify_sampling_assurance()
         self._bind_resource_command()
         self._generation_roots = roots
-        if self.catalog_only:
+        if self.monitored_handoff:
             from .s12b_verify_contract import check_temp
             b.require(self._generation_paths() == [temporary], "B2_RUNTIME_GENERATION_EXISTS")
             check_temp(config)
@@ -2249,7 +2273,9 @@ class RuntimePort:
                 ):
                     self.resource_ledger.prepare_finish()
                 if self.allocation_limits is not None:
+                    from . import s12b_integrated_plan as integrated
                     self.allocation_limits.persist_usage(
+                        integrated.layout(self.config)[2] if self.integrated_plan else
                         self.scratch if self.catalog_only else
                         Path(self.settings["temporary_root"]) / "allocation_usage.json"
                     )
@@ -2266,7 +2292,7 @@ class RuntimePort:
                     # Closing an SQLite connection can flush a journal. Account
                     # once more after all writers/readers and temp users close.
                     self.reconcile_generation()
-                    if self.catalog_only:
+                    if self.monitored_handoff:
                         from .s12b_verify_contract import check_temp
                         check_temp(self.config)
             except BaseException as error:

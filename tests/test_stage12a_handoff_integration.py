@@ -27,7 +27,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only=False):
+def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only=False, integrated=None):
     with closing(sqlite3.connect(world.catalog.path)) as db:
         db.execute("create table padding(value)")
         db.execute("insert into padding values (zeroblob(131072))")
@@ -39,11 +39,21 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
     maximum_hashes = 4 if catalog_only else 8 if graph_kind is None else 9
     maxima = proposed_limits(world) | {"generated_roots": [str(native)],
                                        "maximum_hash_passes": maximum_hashes, "maximum_native_opens": 4}
+    if integrated is not None:
+        roots = (world.root / "plan_db", world.root / "plan_db_opener", native)
+        for directory in roots[:2]:
+            io.reserve(directory)
+        integrated["roots"] = roots
+        maxima.update(generated_roots=list(map(str, roots)), maximum_hash_passes=2048,
+                      maximum_native_opens=2048, maximum_metadata_calls=65536,
+                      maximum_metadata_bytes=128*2**20)
     path, fields, grants = stage_fixture(world, case, maxima)
     old = fields["catalog_source"]["grant_sha256"]
     permission = io.metadata(world.records.raw(old))
     registration_id = permission["registration_sha256"]
     registration = io.metadata(world.records.raw(registration_id))
+    if integrated is not None:
+        integrated.update(path=path, identity=registration["identity"])
     guarded = {permission[key] for key in ("originals_sha256", "acceptance_sha256", "registration_sha256")}
 
     def configure(config, binding, model):
@@ -70,6 +80,10 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
         }
         if catalog_only:
             role["generated_paths"] = []
+        if integrated is not None:
+            role.update(generated_roots=maxima["generated_roots"],
+                        generated_paths=[str(p / "selection.sqlite")+s
+                                         for p in roots[:2] for s in ("","-journal","-wal","-shm")])
         if case == "role_registration_mismatch":
             role["registration_sha256"] = H
         role_id = world.put(role)
@@ -82,6 +96,8 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
             "monitor_role_sha256": role_id, "output_parent": str(world.root), "limits": limits,
             "slots": [limits, *[dict.fromkeys(handoff.METERS, 0) for _ in model["slots"][1:]]],
         }
+        if integrated is not None:
+            plan.update({k: model["original_plan"][k] for k in ("limits", "slots")})
         plan_id = world.put(plan)
         reference = {"release_sha256": release_id, "monitor_role_sha256": role_id,
                      "budget_sha256": plan_id}
@@ -98,8 +114,8 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
                       catalog_file_sha256=world.catalog.file_sha256,
                       catalog_source={"family": "STAGE12A", "grant_sha256": grant_id},
                       handoff=reference | {"policy_sha256": handoff.POLICY})
-        if catalog_only:
-            config.update(schema_version=handoff.CATALOG_CONFIG,
+        if catalog_only or integrated is not None:
+            config.update(schema_version=handoff.CATALOG_CONFIG if catalog_only else handoff.PLAN_CONFIG,
                           temporary_identity=list(assurance.private_root_identity(native)[0][1:]))
             config["runtime"]["temporary_root"] = str(native)
         if graph_kind is not None:
@@ -115,7 +131,14 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
             config["bootstrap"] = {"plan_sha256": world.put(workload_plan), "profile_sha256": world.put(profile)}
             config["bootstrap_work_file"] = {"path": str(work), "sha256": b.sha(raw).hex()}
         exact = [grant for grant in grants if grant["evidence_sha256"] != old]
-        if catalog_only:
+        if integrated is not None:
+            cap = config["capability_evidence_sha256"]
+            if case != "no_cap":
+                exact.append(dict(purpose="supported_size", evidence_sha256=cap, context_sha256=cap))
+            if case != "no_depth":
+                exact.append(dict(purpose="calibration_depths", evidence_sha256=config["depth_decision_sha256"],
+                    context_sha256=b.digest(dict(C=config["C"],T=config["T"],supported=40,binding=world.catalog.binding))))
+        if catalog_only or integrated is not None:
             digest = config["input_binding_sha256"]
             exact.append({"purpose": "protected_input", "evidence_sha256": digest, "context_sha256": digest})
         for record in (design, release, role, plan, revised):
@@ -127,7 +150,7 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
         return exact, guarded
 
     return path, native, ra_lp_runtime(world, monkeypatch, configure_handoff=configure,
-                                      sqlite_main_bytes=65536, catalog_only=catalog_only, catalog_case=case)
+                                      sqlite_main_bytes=65536, catalog_only=catalog_only, catalog_case=case, integrated=integrated)
 
 
 def test_integrated_planning_attachment_phase_reopen_and_occupation(world, monkeypatch):

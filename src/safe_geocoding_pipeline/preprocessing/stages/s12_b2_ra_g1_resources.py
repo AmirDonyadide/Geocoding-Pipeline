@@ -60,7 +60,10 @@ def command_scope_record(config, *, plan_binding=None):
     value["configuration"]["resource_paths"] = config.get("resource_paths")
     from . import s12a_handoff_v1 as handoff
 
-    if config.get("schema_version") == handoff.CATALOG_CONFIG:
+    if config.get("schema_version") == handoff.PLAN_CONFIG:
+        for key in ("native_identities", "amendment_sha256"):
+            value["configuration"][key] = config[key]
+    if config.get("schema_version") in (handoff.CATALOG_CONFIG, handoff.PLAN_CONFIG):
         value["configuration"]["temporary_identity"] = config["temporary_identity"]
         value["configuration"]["runtime_port_sha256"] = config["runtime_port_sha256"]
     if config.get("schema_version") in handoff.SUCCESSORS:
@@ -766,7 +769,7 @@ def prepare_runtime(port):
         <= runtime["phase_logical_write_ceiling_bytes"],
         "B2_RA_SELECTION_BINDING",
     )
-    if getattr(port, "catalog_only", False):
+    if getattr(port, "monitored_handoff", False):
         from . import s12b_verify_contract as verify
         verify.resource_selection(port.config, selected)
     port.ra_selection = selected
@@ -840,7 +843,7 @@ def monitor_charge(port, size, creations):
         and next_creations <= port.ra_selection["limits"]["monitor_creations"],
         "B2_RA_MONITOR_PRECHARGE",
     )
-    if getattr(port, "catalog_only", False):
+    if getattr(port, "monitored_handoff", False):
         setup = getattr(port, "catalog_setup_counts", {})
         stage = port.ra_selection["limits"]["stages"][int(bool(setup))]
         b.require(next_bytes - setup.get("application_write_reserved_bytes", 0)
@@ -866,16 +869,21 @@ def start_protected_setup(port):
         b.validate_type(prefix, "D")
         value = io.metadata(port.records.raw(prefix))
         assurance.shape(value, SETUP_COUNTER_PREFIX_SCHEMA)
+        prior_id = pointer["command_id"] - 1
+        if getattr(port, "integrated_plan", False):
+            prior_id = value["prior_slot_id"]
+            b.require(1 <= prior_id < pointer["command_id"], "S12B_PLAN_PREFIX")
+            port.prior_success_slot = prior_id
         prior = io.metadata(
             io.read(
                 completion_root(port.settings["output_parent"], pointer["model_sha256"])
-                / f"{pointer['command_id'] - 1:06d}.success.json",
+                / f"{prior_id:06d}.success.json",
                 limit=8192,
             )
         )
         b.require(
             value["model_sha256"] == pointer["model_sha256"]
-            and value["prior_slot_id"] == pointer["command_id"] - 1
+            and value["prior_slot_id"] == prior_id
             and value["source_success_sha256"] == b.digest(prior),
             "B2_RA_SETUP_COUNTER_PREFIX_REQUIRED",
         )
@@ -908,7 +916,7 @@ def start_protected_setup(port):
     root = Path(port.config["resource_paths"]["resource_evidence_root"])
     setup_root = root.with_name(root.name + "_setup")
     deadline = min(port.deadline, port.started_ns + stages[0]["deadline_ms"] * 1000000)
-    if getattr(port, "catalog_only", False):
+    if getattr(port, "monitored_handoff", False):
         from .s12b_verify_contract import deadline as scope_deadline
         deadline = min(deadline, scope_deadline(port.invocation_ns, stages[0]))
     port.ra_active_scope_deadline = deadline
@@ -1084,6 +1092,7 @@ def prior_root_attempts(port):
     total_records = model["ledger_record_limits"]["max_entries"]
     previous = None
     current_binding = None
+    terminals = {}
     counts = {}
     for index in range(1, total_records + 1):
         path = root / f"{index:06d}.json"
@@ -1101,7 +1110,8 @@ def prior_root_attempts(port):
         if row["schema_version"] == graph.BINDING:
             current_binding = row
         elif row["schema_version"] == graph.FINISH:
-            require_worker_success(port, row["slot_id"])
+            terminals[row["slot_id"]] = {"schema_version": graph.FINISH, "slot_id": row["slot_id"]}
+            require_worker_success(port, row["slot_id"], current_binding)
             slot = model["slots"][row["slot_id"] - 1]
             if slot["phase"] in ("run-campaign", "run-direct-n"):
                 b.require(
@@ -1133,7 +1143,13 @@ def prior_root_attempts(port):
                     "B2_RA_COUNTER_ORIGINAL_REQUIRED",
                 )
                 counts[member] = attempts
+        elif row["schema_version"] == graph.SKIP:
+            terminals[row["slot_id"]] = row
         previous = graph._raw_hash(raw)
+    if getattr(port, "integrated_plan", False) and pointer["command_id"] > 1:
+        from .s12b_integrated_plan import previous_success
+        b.require(previous_success(model, terminals, pointer["command_id"]) == port.prior_success_slot,
+                  "S12B_PLAN_PREFIX")
     b.require(previous == pointer["slot_binding_sha256"], "B2_GRAPH_HEAD_CHANGED")
     slot = model["slots"][pointer["command_id"] - 1]
     port.ra_current_member_id = slot["member_id"]
@@ -1356,6 +1372,10 @@ def actual_phase_opener(phase, session, result):
     if phase == "verify-catalog":
         from . import s12b_catalog_readiness
         return s12b_catalog_readiness.reopen(session, result)
+    from . import s12b_integrated_plan as integrated
+    if integrated.selected(config):
+        b.require(phase == integrated.PHASE, "S12B_PLAN_SCOPE")
+        return integrated.run(session, expected=result)
     reader_parent = session.scratch.with_name(session.scratch.name + "_readers")
     if not reader_parent.exists():
         io.reserve(reader_parent)
@@ -1710,7 +1730,7 @@ def begin_worker_pending(port):
     return row
 
 
-def require_worker_success(port, slot_id):
+def require_worker_success(port, slot_id, binding=None, *, historical_model=None):
     """FINISH alone is never RA closure or permission for the next command."""
     from . import s12_b2_ra_g1_graph as graph
     from . import s12_ra_g1_monitor as monitor
@@ -1723,10 +1743,36 @@ def require_worker_success(port, slot_id):
     validate_pending(pending)
     graph.shape(value, SUCCESS_SCHEMA)
     reference = port.config.get("handoff") if hasattr(port, "config") else None
+    roster = None
+    if historical_model is not None:
+        require_pending_configuration(pending,port.config,test_only=port.test_only)
+        require_pending_resource_binding(pending,port.config,port.charge_ra_original_read)
+        from . import s12_b2_ra_g1_allocation as allocation
+        selection = allocation.parse(port.records.raw(binding["allocation_limits_sha256"]))
+        b.require(selection["resource_assurance_binding_sha256"] == pending["binding_sha256"]
+                  and Path(value["phase_terminal_path"]) == Path(pending["resource_evidence_root"])/"phase_terminal.record"
+                  and Path(value["child_result_path"]) == Path(pending["resource_evidence_root"])/"child_return.record"
+                  and Path(value["supervisor_return_path"]) == Path(pending["resource_evidence_root"])/"supervisor_return.record",
+                  "S12B_PLAN_PREFIX")
     if reference is not None:
         from .s12a_handoff_v1 import METERS, plan_shape
 
-        plan = io.metadata(port.records.raw(reference["budget_sha256"]))
+        if historical_model is not None or getattr(port, "integrated_plan", False):
+            from . import s12b_integrated_plan as integrated
+            from .s12a_handoff_v1 import MonitorRole
+            b.require(binding and binding["slot_id"] == slot_id
+                      and pending["slot_binding_sha256"] == b.digest(binding), "S12B_PLAN_PREFIX")
+            projection = io.metadata(port.records.raw(binding["configuration_scope_sha256"]))
+            reference = projection["handoff"]
+            role_id = reference["monitor_role_sha256"]
+            role = MonitorRole(role_id, io.metadata(port.records.raw(role_id)))
+            plan = io.metadata(port.records.raw(reference["budget_sha256"]))
+            integrated.check_slot(historical_model or graph.runtime_model(port), slot_id, plan, role, projection)
+            if integrated.selected(projection):
+                port.charge_ra_original_read(1,b.MAX_METADATA+1)
+                roster = integrated.process_context(projection)
+        else:
+            plan = io.metadata(port.records.raw(reference["budget_sha256"]))
         plan_shape(plan)
         b.require(1 <= slot_id <= len(plan["slots"]), "S12A_ORIGINAL_BUDGET_SCOPE")
         reservation = plan["slots"][slot_id - 1]
@@ -1757,6 +1803,7 @@ def require_worker_success(port, slot_id):
     graph.shape(returned, SUPERVISOR_RETURN_SCHEMA)
     b.require(
         b.digest(terminal) == value["phase_terminal_sha256"]
+        and (roster is None or returned["pid"] == roster["supervisor"])
         and b.digest(child)
         == value["child_result_sha256"]
         == terminal["child_result_original_sha256"]
@@ -1774,7 +1821,7 @@ def require_worker_success(port, slot_id):
         < pending["phase_deadline_ns"],
         "B2_RA_RESOURCE_TERMINAL_BINDING",
     )
-    reopen_prior_resource_stream(port, pending, terminal, child, returned)
+    reopen_prior_resource_stream(port, pending, terminal, child, returned, process_roster=roster)
     setup_pending = dict(
         pending,
         binding_sha256=pending["setup_binding_sha256"],
@@ -1791,7 +1838,7 @@ def require_worker_success(port, slot_id):
         "B2_RA_SETUP_TERMINAL_REQUIRED",
     )
     reopen_prior_resource_stream(
-        port, setup_pending, setup_terminal, child, returned, administrative=True
+        port, setup_pending, setup_terminal, child, returned, administrative=True, process_roster=roster
     )
     port.authority.require("resource_phase_terminal", b.digest(value), pending)
     return value
@@ -1979,10 +2026,18 @@ def finalize_worker_pending(
         b.require(role.record["scope"] == plan["scope"] ==
                   (b.SYNTHETIC if test_only else b.DEVELOPMENT), "S12A_HANDOFF_SCOPE")
         role.observe_identity()
+        from . import s12b_integrated_plan as integrated
+        process_roster = None
+        if integrated.selected(expected_configuration):
+            read_charge(1,b.MAX_METADATA+1)
+            process_roster = integrated.process_context(expected_configuration)
+            b.require(process_roster["parent"] == os.getpid()
+                      and process_roster["supervisor"] == expected_supervisor_pid, "S12B_PLAN_PARENT")
         with HistoryLease(4 * 2**20):
             replay_resource_stream(
                 phase_root, pending_record, terminal, child, returned, selected,
                 original_role=role, check=check, charge_read=read_charge, test_only=test_only,
+                process_roster=process_roster,
             )
         role.observe_identity()
     row = dict(
@@ -2066,6 +2121,10 @@ def registered_paths(port):
         if port.config["schema_version"] == handoff.CATALOG_CONFIG:
             from .s12b_verify_contract import check_temp
             b.require(roots == (check_temp(port.config),) and not paths, "S12B_TEMP_ROLE")
+        if port.config["schema_version"] == handoff.PLAN_CONFIG:
+            from . import s12b_integrated_plan as integrated
+            b.require((roots, paths) == integrated.namespace(port.config, empty=True),
+                      "S12B_PLAN_NAMESPACE")
         port.ra_original_invocation = handoff.bind_runtime(port, reference, roots, paths)
     return roots, paths
 
@@ -2078,7 +2137,7 @@ def execute_phase(phase, session):
     from . import s12_ra_g1_execution as execution
 
     p = session.port
-    if getattr(p, "catalog_only", False):
+    if getattr(p, "monitored_handoff", False):
         p.check_resource_deadline()
         p.catalog_setup_counts = p.resource_monitor_counters()
     p.ra_command_entry_ns = command_entry_ns
@@ -2087,7 +2146,7 @@ def execute_phase(phase, session):
         command_entry_ns
         + p.ra_selection["limits"]["stages"][1]["deadline_ms"] * 1000000,
     )
-    if getattr(p, "catalog_only", False):
+    if getattr(p, "monitored_handoff", False):
         from .s12b_verify_contract import deadline as scope_deadline
         p.ra_active_scope_deadline = min(
             p.deadline, scope_deadline(command_entry_ns, p.ra_selection["limits"]["stages"][1])
@@ -2376,7 +2435,7 @@ def _monitor_history(function):
 
 @_monitor_history
 def reopen_prior_resource_stream(
-    port, pending, phase_terminal, child, returned, administrative=False
+    port, pending, phase_terminal, child, returned, administrative=False, *, process_roster=None
 ):
     """Fresh historical originals, charged to this entry's current deadline.
 
@@ -2390,7 +2449,10 @@ def reopen_prior_resource_stream(
         binding = io.metadata(io.read(root / "binding.record", limit=8192))
         assurance.shape(binding, execution.ADMIN_BINDING_SCHEMA)
         b.require(
-            b.digest(binding) == pending["binding_sha256"],
+            b.digest(binding) == pending["binding_sha256"]
+            and (process_roster is None or (
+                binding["process_uid"] == process_roster["uid"] and binding["process_pid"] == child["pid"]
+                and binding["process_start_ticks"] == process_roster["starts"][0])),
             "B2_RA_SETUP_TERMINAL_REQUIRED",
         )
     else:
@@ -2417,7 +2479,7 @@ def reopen_prior_resource_stream(
     result = replay_resource_stream(
         root, pending, phase_terminal, child, returned, selected,
         original_role=original_role, check=port.check_deadline,
-        charge_read=port.charge_ra_original_read, test_only=port.test_only,
+        charge_read=port.charge_ra_original_read, test_only=port.test_only, process_roster=process_roster,
     )
     if original_role is not None and not getattr(port, "ra_setup_running", False):
         original_role.observe_identity()
@@ -2426,7 +2488,7 @@ def reopen_prior_resource_stream(
 
 def replay_resource_stream(
     root, pending, phase_terminal, child, returned, selected, *,
-    original_role, check, charge_read, test_only,
+    original_role, check, charge_read, test_only, process_roster=None,
 ):
     from . import s12_ra_g1_execution as execution
     from . import s12_ra_g1_monitor as monitor
@@ -2531,6 +2593,9 @@ def replay_resource_stream(
         monitor.validate_original_observation(
             original, observation=row, allow_synthetic=test_only, original_role=original_role,
         )
+        if process_roster is not None:
+            from .s12b_integrated_plan import verify_processes
+            verify_processes(process_roster, original.get("generated", original), child["pid"])
         coverage.add(row)
         if original_role is not None:
             stream_hash.update(monitor.pack_observation(row))

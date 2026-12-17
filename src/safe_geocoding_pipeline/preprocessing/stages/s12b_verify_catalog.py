@@ -19,6 +19,7 @@ from . import s12_ra_g1_execution as execution
 from . import s12_ra_g1_monitor as monitor
 from . import s12_storage as io
 from . import s12b_verify_contract as contract
+from . import s12b_integrated_plan as integrated
 
 
 def _wait(role, argv, deadline, context):
@@ -41,6 +42,9 @@ def _wait(role, argv, deadline, context):
         return left / 1e9
 
     remaining()
+    parked = context.get("parked") if supervisor else None
+    if parked is not None:
+        control, release = os.pipe()
     reader, writer = os.pipe()
     pid = None
     finished = reaped = False
@@ -51,11 +55,21 @@ def _wait(role, argv, deadline, context):
                 executable,
                 command,
                 {"PATH": os.defpath},
-                file_actions=[(os.POSIX_SPAWN_DUP2, writer, 1)],
+                file_actions=[(os.POSIX_SPAWN_DUP2, writer, 1)] + (
+                    [(os.POSIX_SPAWN_DUP2, control, 0)] if parked is not None else []),
                 **({"setpgroup": 0} if supervisor else {}),
             )
         finally:
             os.close(writer)
+            if parked is not None:
+                os.close(control)
+        if parked is not None:
+            payload = b.canonical(parked(pid, deadline))
+            remaining()
+            b.require(len(payload) <= 4096 and os.write(release, payload) == len(payload),
+                      "S12B_PLAN_HANDOFF")
+            os.close(release)
+            release = None
         raw = bytearray()
         while True:
             b.require(select.select([reader], [], [], remaining())[0], "S12B_PROCESS_TIMEOUT")
@@ -80,6 +94,8 @@ def _wait(role, argv, deadline, context):
         return actual, status, result
     finally:
         os.close(reader)
+        if parked is not None and release is not None:
+            os.close(release)
         if pid is not None and not finished:
             try:
                 if supervisor:
@@ -99,11 +115,18 @@ def completion_path(config):
 
 def _worker(args, config, context):
     start = context["entry_ns"]
+    if integrated.selected(config):
+        # Pin the same installed loader and execute exactly its checked bytes.
+        raw = args.runtime_port.read_bytes()
+        b.require(b.sha(raw).hex() == args.runtime_port_sha256, "S12B_PRELAUNCH_CHANGED")
+        namespace = {}
+        exec(compile(raw, str(args.runtime_port), "exec"), namespace)
+        b.require(namespace["create_port"] is runtime.create_port, "S12B_PLAN_LOADER")
     port = runtime.RuntimePort(config, _test=context, resource_role_entry_ns=start)
     setup = port.resource_monitor_counters()
     contract.phase_usage({}, setup, port.ra_selection["limits"]["stages"][0])
     result = cli.execute(
-        contract.PHASE,
+        args.phase,
         cli.Session(
             port,
             config,
@@ -124,12 +147,13 @@ def _worker(args, config, context):
             port.ra_selection["limits"]["monitor_rows"],
             port.resource_model["limits"]["monitor_rows"],
         )
-        and counters["SQLITE"] == 3
+        and counters["SQLITE"] == (7 if integrated.selected(config) else 3)
         and not counters["DUCKDB"],
         "S12B_WORKER_INCOMPLETE",
     )
     contract.phase_usage(setup, counters, port.ra_selection["limits"]["stages"][1])
     return dict(
+        **({"finish":port.resource_ledger.head} if integrated.selected(config) else {}),
         counters=counters,
         monitor_creations=port.ra_monitor_creations,
         result=b.digest(result),
@@ -259,7 +283,7 @@ class Tail:
         b.require(_configuration(args) == self.config, "S12B_PRELAUNCH_CHANGED")
         contract.check_temp(self.config)
         self.authority.require(
-            "phase_" + contract.PHASE,
+            "phase_" + args.phase,
             args.authorization_sha256,
             {
                 "configuration_sha256": b.digest(self.config),
@@ -269,7 +293,8 @@ class Tail:
         digest = self.settings["local_preparation_authority_sha256"]
         authority = io.metadata(self.records.raw(digest))
         current = self.read(Path(self.settings["local_preparation_current_path"]))
-        b.validate_type(current, contract.asset()["current_schema"])
+        asset = local.ASSET if integrated.selected(self.config) else contract.asset()
+        b.validate_type(current, asset["current_schema"])
         b.require(
             current["state"] == "CURRENT"
             and current["authority_sha256"] == digest
@@ -293,15 +318,20 @@ class Tail:
         b.require(
             b.sha(raw).hex() == self.worker["result"]
             and raw == b.canonical(report)
-            and report["scope"] == b.SYNTHETIC,
+            and (report["aggregate"] if integrated.selected(self.config) else report)["scope"] == b.SYNTHETIC,
             "S12B_REPORT_CHANGED",
         )
+        if integrated.selected(self.config):
+            try:
+                integrated.recheck_finish(self, report)
+            except OSError:
+                b.require(False, "S12B_PLAN_FINISH")
         opener = self.read(self.root / "opener_return.record")
         session = SimpleNamespace(port=self, output=args.output, configuration=self.config)
         b.require(not os.path.lexists(str(args.output) + ".identity.json"), "S12B_REPORT_CHANGED")
         self.charge_ra_original_read(2, 131072)
         b.require(
-            ra.phase_source_inventory(contract.PHASE, session, report)
+            ra.phase_source_inventory(args.phase, session, report)
             == opener["frozen_data_inventory_sha256"],
             "S12B_REPORT_CHANGED",
         )
@@ -341,13 +371,18 @@ def _configuration(args):
     for digest in (args.configuration_sha256, args.runtime_port_sha256, args.authorization_sha256):
         b.validate_type(digest, "D")
     config = runtime.object_at(args.configuration, args.configuration_sha256)
-    contract.configuration(config)
+    if args.phase == integrated.PHASE:
+        integrated.configuration(config)
+        loader = integrated.loader()
+    else:
+        contract.configuration(config)
+        loader = Path(runtime.__file__).resolve()
     b.require(
         config["runtime"]["population_scope"] == b.SYNTHETIC
         and config["command_paths"]
         == {"output_path": str(args.output), "scratch_path": str(args.scratch)}
         and config["runtime_port_sha256"] == args.runtime_port_sha256
-        and Path(runtime.__file__).resolve() == args.runtime_port
+        and loader == args.runtime_port
         and args.runtime_port.stat(follow_symlinks=False).st_size <= b.MAX_METADATA
         and b.sha(args.runtime_port.read_bytes()).hex() == args.runtime_port_sha256,
         "S12B_PRELAUNCH_CHANGED",
@@ -357,7 +392,7 @@ def _configuration(args):
 
 def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("phase", choices=(contract.PHASE,))
+    parser.add_argument("phase", choices=(contract.PHASE, integrated.PHASE))
     for name in ("configuration", "runtime-port", "output", "scratch"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("configuration", "runtime-port", "authorization"):
@@ -370,7 +405,10 @@ def main(argv=None, *, _test=None):
     entry = _test["clock"].now_ns() if _test is not None else None
     args = arguments(argv)
     if _test is None:
+        if args.phase == integrated.PHASE:
+            integrated.require_release()
         contract.require_release()
+    b.require(args.phase == contract.PHASE, "S12B_PLAN_PARK_REQUIRED")
     config = _configuration(args)
     contract.check_temp(config)
     root = Path(config["resource_paths"]["resource_evidence_root"])
@@ -384,6 +422,51 @@ def main(argv=None, *, _test=None):
     clock = _test["clock"]
     deadline = entry + config["runtime"]["phase_duration_ms"] * 1_000_000
     pid, status, result = _wait("supervisor", argv, deadline, dict(_test, invocation_ns=entry))
+    return _finish(args, config, clock, deadline, pid, status, result)
+
+
+def rehearse_plan(*, clock, process_args, bind):
+    """Inactive process exercise. Only synthetic controls can enter _configuration."""
+    entry = clock.now_ns()
+    seen = set()
+    def fixture(role):
+        args = process_args(role)
+        child = Path(__file__).resolve().parents[4] / "tests/stage12b_verify_process.py"
+        b.require(role in ("collector", "binder", "supervisor") and role not in seen
+                  and len(args) == 4 and args[:3] == [str(child), role, str(clock.zero)],
+                  "S12B_PLAN_PROCESS_SCOPE")
+        seen.add(role)
+        return args
+    context = dict(clock=clock, invocation_ns=entry, process_args=fixture)
+    pinned = []
+
+    def authorize(pid, deadline):
+        collector, _, facts = _wait("collector", [str(pid)], deadline, context)
+        b.require(facts["collector"] == collector and facts["supervisor"] == pid
+                  and facts["parent"] == os.getpid(), "S12B_PLAN_PARENT")
+        argv = bind(facts)
+        args = arguments(argv)
+        cfg = _configuration(args)
+        b.require(integrated.selected(cfg) and integrated.process_context(cfg) == facts,
+                  "S12B_PLAN_HANDOFF")
+        integrated.namespace(cfg, empty=True)
+        for directory in (Path(cfg["resource_paths"]["resource_evidence_root"]), completion_path(cfg)):
+            b.require(not os.path.lexists(directory), "S12B_ALREADY_ATTEMPTED")
+        issuer, _, checked = _wait("binder", argv, deadline, context)
+        b.require(issuer == checked["binder"] and issuer not in (pid, collector, os.getpid())
+                  and checked["config"] == b.digest(cfg) and checked["facts"] == b.digest(facts),
+                  "S12B_PLAN_HANDOFF")
+        pinned.extend((args, cfg))
+        return {"argv": argv, "binding": checked}
+
+    # Synthetic prologue is bounded before any work by the fixed 120 s fixture.
+    deadline = entry + 120_000_000_000
+    pid, status, result = _wait("supervisor", [], deadline, dict(context, parked=authorize))
+    args, config = pinned
+    return _finish(args, config, clock, deadline, pid, status, result)
+
+
+def _finish(args, config, clock, deadline, pid, status, result):
     returned = clock.now_ns()
     child = result["child"]
     tail = Tail(config, clock, result["worker"], child["acquired_mono_ns"], spent=result["spent"])
@@ -411,6 +494,9 @@ def main(argv=None, *, _test=None):
         ),
     )
     setup = Path(tail.pending["setup_evidence_root"])
+    if integrated.selected(config):
+        tail.charge_ra_original_read(1,b.MAX_METADATA+1)
+    roster = integrated.process_context(config) if integrated.selected(config) else None
     setup_terminal = tail.read(setup / "phase_terminal.record")
     monitor.validate(setup_terminal, monitor.PHASE_TERMINAL)
     with ra.HistoryLease(4 * 2**20):
@@ -422,6 +508,7 @@ def main(argv=None, *, _test=None):
             tail.read(receipt),
             tail.selection,
             original_role=None,
+            process_roster=roster,
             check=tail.check_deadline,
             charge_read=tail.charge_ra_original_read,
             test_only=True,
@@ -436,6 +523,8 @@ def main(argv=None, *, _test=None):
             and administrative["role"] == "PROTECTED_SETUP"
             and administrative["phase_id"] == 1
             and administrative["process_pid"] == child["pid"]
+            and (roster is None or (administrative["process_uid"] == roster["uid"]
+                 and administrative["process_start_ticks"] == roster["starts"][0]))
             and administrative["scope"] == tail.selection["scope"]
             and administrative["selection_sha256"] == tail.pending["selection_sha256"]
             and administrative["supervisor_context_sha256"]

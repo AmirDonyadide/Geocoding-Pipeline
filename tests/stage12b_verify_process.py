@@ -56,10 +56,44 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 clock = RealClock()
 clock.zero = int(zero)
+if role == "collector":
+    facts = dict(version="FICTIONAL_PLAN_PROCESS_ROSTER_V1", parent=os.getppid(),
+                 supervisor=int(argv[0]), collector=os.getpid(), uid=os.getuid(),
+                 domain="0::/selected", starts=[11, 12, 13])
+    os.write(1, b.canonical(facts))
+    raise SystemExit(0)
+if role == "supervisor" and not argv:
+    frame = io.metadata(sys.stdin.buffer.read(4097))
+    argv = frame["argv"]
 args = command.arguments(argv)
 cfg = command._configuration(args)
 r = cfg["runtime"]
 assert r["population_scope"] == b.SYNTHETIC
+if command.integrated.selected(cfg):
+    facts = command.integrated.process_context(cfg)
+    if role == "binder":
+        assert facts["parent"] == os.getppid() and facts["collector"] != os.getpid()
+        from safe_geocoding_pipeline.preprocessing.stages import s12_b2_ra_g1_graph as graph, s12_b2_runtime
+        records = evidence.Records(Path(r["records_root"]))
+        trust = s12_b2_runtime.Authority(records, r["authority_sha256"], cfg, clock)
+        trust.require("phase_"+args.phase, args.authorization_sha256,
+                      dict(configuration_sha256=b.digest(cfg),population_scope=b.SYNTHETIC))
+        pointer = r["resource_retention"]
+        model = io.metadata(records.raw(pointer["model_sha256"]))
+        graph.validate_model(model)
+        command.integrated.slot_evidence(model,1,cfg,records)
+        root_dir = Path(r["output_parent"])/("ra_g1_acceptance_"+pointer["model_sha256"])
+        head = io.metadata(io.read(root_dir/"000001.json",limit=65536))
+        assert b.digest(head) == pointer["slot_binding_sha256"]
+        assert head["configuration_scope_sha256"] == graph.configuration_scope(cfg)
+        command.integrated.namespace(cfg,empty=True)
+        os.write(1,b.canonical(dict(binder=os.getpid(), config=b.digest(cfg), facts=b.digest(facts))))
+        raise SystemExit(0)
+    if role == "supervisor":
+        assert (os.getpid(),os.getppid()) == (facts["supervisor"], facts["parent"])
+        assert frame["binding"]["config"] == b.digest(cfg) and frame["binding"]["facts"] == b.digest(facts)
+    else:
+        assert os.getppid() == facts["supervisor"]
 import stage12b_verify_fixture as fixture
 
 ctx = {
@@ -79,6 +113,16 @@ if role == "supervisor":
         (output.with_name(output.name + "_setup") / "binding.record").unlink()
     if fault == "lost_terminal":
         (Path(cfg["resource_paths"]["resource_evidence_root"]) / "phase_terminal.record").unlink()
+    if fault == "changed_counter":
+        (Path(cfg["resource_paths"]["resource_evidence_root"]) / "worker_counters.record").write_bytes(b"{}")
+    if fault == "lost_finish":
+        ledger = Path(r["output_parent"]) / ("ra_g1_acceptance_"+r["resource_retention"]["model_sha256"])
+        max(ledger.glob("[0-9]*.json")).unlink()
+    if fault == "lost_inventory":
+        digest = io.metadata(args.output.read_bytes())["calibration_plan_sha256"]
+        records = evidence.Records(Path(r["records_root"]))
+        inv = records.get(digest,"calibration_plan")["tail_inventory_sha256"]
+        (records.root / (inv+".json")).unlink()
     if fault == "changed_report":
         args.output.write_bytes(b.canonical({"different": True}))
 else:

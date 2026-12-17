@@ -9,7 +9,8 @@ from . import s12_storage as io
 
 CONFIG = "stage12_development_handoff_ra_g1_configuration_v1"
 CATALOG_CONFIG = "stage12b_verify_catalog_ra_g1_configuration_v1"
-SUCCESSORS = (CONFIG, CATALOG_CONFIG)
+PLAN_CONFIG = "stage12b_registered_plan_configuration_v1"
+SUCCESSORS = (CONFIG, CATALOG_CONFIG, PLAN_CONFIG)
 POLICY = "1b31384d5f440bd4eb06eaf934b061c4ca33ef99db8484a8fe6e678255235a80"
 DECISION = "adfdaf6e335274518733767325d668cd651d0b9c0151ca6b61edc4b1552dd16a"
 PATCH = "8a69e4900a1755147c6bb7fe45d3c5ba80a4d2725201385bd745c5017eca8089"
@@ -108,6 +109,8 @@ class MonitorRole:
 
         for root in self.roots:
             before = private_root_identity(root)
+            if hasattr(self, "native_identities"):
+                b.require(list(before[0][1:]) == self.native_identities[root], "S12B_PLAN_NAMESPACE")
             if hasattr(self, "temporary_identity"):
                 b.require(list(before[0][1:]) == self.temporary_identity, "S12B_TEMP_IDENTITY")
             with os.scandir(root) as entries:
@@ -217,6 +220,11 @@ def bind_runtime(port, reference, roots, paths):
         b.require(Path(port.settings["source_root"]) == Path(__file__).resolve().parents[4],
                   "S12A_HANDOFF_RELEASE_BINDING")
         validate_source_closure(port.settings["source_files"])
+        if port.config.get("schema_version") == PLAN_CONFIG:
+            from .s12b_integrated_plan import loader
+            relative = str(loader().relative_to(Path(port.settings["source_root"])))
+            b.require(any(item["path"] == relative and item["sha256"] == port.config["runtime_port_sha256"]
+                          for item in port.settings["source_files"]), "S12B_PLAN_LOADER")
         port._source_check()
         b.require(release["adoption_sha256"] == ADOPTION, "S12A_HANDOFF_ADOPTION")
         monitor_digest = bounded_source_digest(port, Path(monitor.__file__), port.check_resource_deadline)
@@ -248,6 +256,11 @@ def bind_runtime(port, reference, roots, paths):
     if port.config.get("schema_version") == CATALOG_CONFIG:
         role.temporary_identity = port.config["temporary_identity"]
         b.require(role.temporary_identity[0] == role.identity[0], "RA_G1_NATIVE_FILESYSTEM_SCOPE")
+    if port.config.get("schema_version") == PLAN_CONFIG:
+        role.native_identities = dict(zip(roots, (*port.config["native_identities"],
+                                                 port.config["temporary_identity"]), strict=True))
+        b.require(all(item[0] == role.identity[0] for item in role.native_identities.values()),
+                  "RA_G1_NATIVE_FILESYSTEM_SCOPE")
     capacity_root = private_root_identity(Path(port.settings["output_parent"]))
     b.require(capacity_root[0][1] == role.identity[0], "RA_G1_NATIVE_FILESYSTEM_SCOPE")
     raw = port.records.raw(reference["budget_sha256"])
@@ -258,6 +271,9 @@ def bind_runtime(port, reference, roots, paths):
     from .s12_b2_ra_g1_graph import runtime_model
 
     model = runtime_model(port)
+    if port.config.get("schema_version") == PLAN_CONFIG:
+        from .s12b_integrated_plan import check_slot
+        check_slot(model, port.resource_binding["command_id"], plan, role, port.config)
     if port.config.get("schema_version") == CATALOG_CONFIG:
         b.require(plan["slots"][0]["hashes"] == 4 and plan["slots"][0]["opens"] == 2,
                   "S12B_CATALOG_RESERVATION")

@@ -438,6 +438,16 @@ def runtime_model(port):
     from . import s12b_verify_contract as verify
 
     raw = port.records.raw(port.resource_binding["model_sha256"])
+    from . import s12b_integrated_plan as integrated
+    if integrated.selected(port.config):
+        model = io.metadata(raw)
+        b.require(b.canonical(model) == raw and model.get("schema_version") == integrated.MODEL
+                  and model["population_scope"] == port.population_scope
+                  and model["resource_assurance_selection_sha256"] == port.ra_binding["selection_sha256"]
+                  and model["initial_capacity_observation_sha256"] == port.settings["phase_capacity_observation_sha256"],
+                  "S12B_PLAN_GRAPH")
+        validate_model(model)
+        return model
     if not verify.selected(port.config):
         return parse(raw, MODEL)
     model = io.metadata(raw)
@@ -456,7 +466,13 @@ def validate_model(model):
     if isinstance(model, dict) and model.get("schema_version") == verify.MODEL:
         verify.roster(model)
         return _accounting(model, catalog_only=True)
-    shape(model, MODEL_SCHEMA)
+    from . import s12b_integrated_plan as integrated
+    required = rs.MANDATORY_COMMAND_PHASES
+    if model.get("schema_version") == integrated.MODEL:
+        integrated.validate_graph(model, MODEL_SCHEMA)
+        required = required - {"build-catalog"}
+    else:
+        shape(model, MODEL_SCHEMA)
     b.require(
         model["parent_descriptor_sha256"] == strict_resources.DESCRIPTOR_SHA256
         and model["successor_descriptor_sha256"] == DESCRIPTOR_SHA256
@@ -520,7 +536,7 @@ def validate_model(model):
         "B2_GRAPH_SLOTS",
     )
     b.require(
-        rs.MANDATORY_COMMAND_PHASES <= {x["phase"] for x in slots},
+        required <= {x["phase"] for x in slots},
         "B2_RS1_COMMAND_GRAPH",
     )
     b.require(
@@ -1578,8 +1594,10 @@ class AcceptanceLedger:
         check,
         now,
         expected_head=None,
+        history_charge=None,
     ):
         validate_model(model)
+        self.history_charge = history_charge or getattr(getattr(originals,"port",None), "charge_ra_original_read",None)
         self.root, self.model = Path(root), model
         self.records, self.authority, self.originals = records, authority, originals
         b.require(
@@ -1732,6 +1750,9 @@ class AcceptanceLedger:
 
     def _validate_binding(self, row, slot, members, branch, config=None):
         member = self._member_for(slot, members, branch)
+        from .s12b_integrated_plan import MODEL as planning_model
+        if self.model["schema_version"] == planning_model and slot["member_role"] == "FIXED_MEMBER":
+            b.require(member is not None, "B2_GRAPH_SLOT_MEMBER")
         b.require(
             row["member_binding_sha256"]
             == (None if member is None else digest(member)),
@@ -2101,6 +2122,8 @@ class AcceptanceLedger:
                         "B2_GRAPH_N_UNSELECTED",
                     )
                 self._validate_binding(row, slot, members, branch)
+                from .s12b_integrated_plan import check_history
+                check_history(self,row,bindings,terminals)
                 bindings[slot_id] = row
             elif version == SKIP:
                 shape(row, SKIP_SCHEMA)
@@ -2407,6 +2430,8 @@ class AcceptanceLedger:
             self.branch,
             config,
         )
+        from .s12b_integrated_plan import check_history
+        check_history(self,row,self.bindings,self.terminals)
         return self._append(row)
 
     def append_branch(self, row):
@@ -3005,14 +3030,14 @@ def bind_runtime(port):
         slot,
     )
     aggregate = port.ra_selection["limits"]
-    if getattr(port, "catalog_only", False):
+    if getattr(port, "monitored_handoff", False):
         stage = aggregate["stages"][1]
         b.require(
-            selected["invocations"]["SQLITE"] == 3
+            selected["invocations"]["SQLITE"] == (7 if port.integrated_plan else 3)
             and selected["max_python_write_bytes"] + aggregate["monitor_bytes"] <= stage["logical_write_bytes"]
             and sum(selected["invocations"][key] for key in rs.APPLICATION_FILES)
             + aggregate["monitor_creations"] <= stage["creations"]
-            and aggregate["monitor_rows"] <= model["limits"]["monitor_rows"],
+            and aggregate["monitor_rows"] <= slot["allocations"]["MONITOR_EVIDENCE"],
             "S12B_PHASE_BUDGET",
         )
     b.require(

@@ -198,11 +198,57 @@ def observe_worker(patch, config, fault):
         if sql.lower().strip().startswith("create temp table expected_"):
             metrics["native_temp_tables"] += 1
 
+    integrated = bool(config.get("amendment_sha256"))
+    if integrated:
+        from safe_geocoding_pipeline.preprocessing.stages import (
+            s12_b2_ra_g1_allocation as allocation, s12_b2_catalog as catalog,
+            s12_b2_calibration as calibration)
+        import stage12b_plan_fixture as roster
+        observe = roster.observe
+        def changed(*args):
+            observe(*args)
+            if fault == "parent_missing":
+                args[-1]["registered_process_start_ticks"].pop()
+            if fault == "stale_parent":
+                args[-1]["registered_process_start_ticks"][-1][1] += 1
+        patch.setattr(roster, "observe", changed)
+        def timed(obj, name):
+            fn = getattr(obj, name)
+            def capture(*args, **kwargs):
+                t = time.monotonic_ns()
+                result = fn(*args, **kwargs)
+                metrics.setdefault(name, []).append(time.monotonic_ns()-t)
+                return result
+            patch.setattr(obj, name, capture)
+        timed(catalog.Catalog, "validate_relations")
+        timed(calibration, "select")
+        timed(catalog.s11, "sha256_file")
+        reserve = allocation.Controls.reserve_remaining
+        def before_reserve(self, **kwargs):
+            metrics["sqlite_claims"] = self.counts["SQLITE"]
+            return reserve(self, **kwargs)
+        patch.setattr(allocation.Controls, "reserve_remaining", before_reserve)
+
+    class Probe(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            result = super().execute(sql, *args, **kwargs)
+            if sql.startswith("attach database"):
+                assert args[0] == (catalog_path.as_uri()+"?mode=ro",)
+                with pytest.raises(sqlite3.OperationalError,match="readonly"):
+                    super().execute("create table input.prohibited(x)")
+                metrics["attach_ro"] = metrics.get("attach_ro",0)+1
+            return result
+
     def open_db(name, **kwargs):
+        if integrated:
+            kwargs["factory"] = Probe
         db = connect(name, **kwargs)
         if str(name).startswith(catalog_path.as_uri()):
             assert name == catalog_path.as_uri() + "?mode=ro" and kwargs["uri"]
             assert db not in opened
+            if integrated:
+                with pytest.raises(sqlite3.OperationalError,match="readonly"):
+                    db.execute("create table main.prohibited(x)")
             opened.append(db)
             db.set_trace_callback(trace)
             metrics["opens_ns"].append(time.monotonic_ns() - start)
@@ -219,7 +265,11 @@ def observe_worker(patch, config, fault):
 
     def validate():
         metrics["full_hashes"] = len(hashes)
-        assert len(hashes) == 4
+        if integrated:
+            metrics["fixture_bytes"] = catalog_path.stat().st_size
+            assert metrics["attach_ro"] == 2 and metrics["sqlite_claims"] == 7, metrics
+            assert len(metrics["validate_relations"]) == len(metrics["select"]) == 2
+        assert len(hashes) == (9 if config.get("amendment_sha256") else 4)
         assert metrics["native_temp_tables"] == 6 and metrics["ro"] == 2
         assert metrics["report_writes"] == 1 and not list(temporary.iterdir())
         assert len(frozen) == 1 and frozen[0] == inventory_names()
@@ -243,11 +293,19 @@ def observe_worker(patch, config, fault):
 
     def observed_freeze(self, **kwargs):
         if self.phase == 2:
+            if integrated:
+                metrics["first_half_hashes"] = len(hashes)
+                assert len(hashes) == 4
             if fault == "worker_error":
                 raise RuntimeError("INTERRUPTED_BEFORE_OPEN")
             if fault == "temp_substitution":
                 temporary.rename(temporary.with_name("preserved_temp"))
                 temporary.mkdir(mode=0o700)
+            if fault == "input_identity":
+                import os
+                os.utime(catalog_path, None)
+            if fault == "spill":
+                io.write(temporary/"unregistered",b"x")
             frozen.append(inventory_names())
         return freeze(self, **kwargs)
 

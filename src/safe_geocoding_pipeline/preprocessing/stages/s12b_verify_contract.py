@@ -145,13 +145,14 @@ def phase_usage(previous, current, stage):
 
 
 def resource_selection(config, selection):
+    charges = 7 if config.get("schema_version") == handoff.PLAN_CONFIG else 3
     limits = selection["limits"]
     stages = limits["stages"]
     b.require(
         selection["scope"] == "DEVELOPMENT_LOCAL_PREPARATION"
         and limits["attempts"] == 0
-        and limits["native_invocations"] == 3
-        and limits["application_counters"]["SQLITE"] == 3
+        and limits["native_invocations"] == charges
+        and limits["application_counters"]["SQLITE"] == charges
         and limits["application_counters"]["DUCKDB"] == 0
         and [x["phase"] for x in stages] == [1, 2, 3]
         and all(x["attempts"] == x["events"] == 0 for x in stages)

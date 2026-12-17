@@ -717,6 +717,9 @@ def validate_runtime_configuration(config):
 
     from . import s12b_verify_contract as verify
 
+    from . import s12b_integrated_plan as integrated
+    if integrated.selected(config):
+        return integrated.configuration(config)
     if verify.selected(config):
         verify.configuration(config)
         return

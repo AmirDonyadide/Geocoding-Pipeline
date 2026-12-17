@@ -290,6 +290,10 @@ def _execute(phase: str, session: Session, resources):
         return s12b_catalog_readiness.verify(session)
     port = session.port
     config = session.configuration
+    from .stages import s12b_integrated_plan as integrated
+    if integrated.selected(config):
+        b.require(phase == integrated.PHASE, "S12B_PLAN_SCOPE")
+        return integrated.run(session)
     if getattr(port, "local_only", False) and phase in {
         "prepare-bootstrap",
         "build-workload",
@@ -585,6 +589,9 @@ def main(argv=None):
             config["runtime_port_sha256"] == args.runtime_port_sha256,
             "B2_RUNTIME_INPUT_CHANGED",
         )
+        from .stages import s12b_integrated_plan as integrated
+        if integrated.selected(config):
+            integrated.require_release()
         spec = importlib.util.spec_from_file_location(
             "_stage12_explicit_reviewed_port", args.runtime_port
         )

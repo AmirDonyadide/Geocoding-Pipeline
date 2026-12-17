@@ -58,17 +58,22 @@ def _inspect(session, original):
         catalog = admitted_catalog_for(session, readers)
         if session.port.phase == CATALOG_PHASE:
             check_temp(session.configuration, db=catalog.db)
-        counts = catalog.validate_relations()
+        report = inspect_open(catalog, original)
         if session.port.phase == CATALOG_PHASE:
             check_temp(session.configuration, db=catalog.db)
-        return {
-            "schema_version": "stage12b_catalog_verification_v1",
-            "scope": catalog.binding["population_scope"],
-            "catalogue_sha256": catalog.file_sha256,
-            "stage11_input_binding_sha256": b.digest(catalog.binding),
-            "published_original_registration_sha256": original.role.record["registration_sha256"],
-            "counts": counts,
-        }
+        return report
+
+
+def inspect_open(catalog, original):
+    counts = catalog.validate_relations()
+    return {
+        "schema_version": "stage12b_catalog_verification_v1",
+        "scope": catalog.binding["population_scope"],
+        "catalogue_sha256": catalog.file_sha256,
+        "stage11_input_binding_sha256": b.digest(catalog.binding),
+        "published_original_registration_sha256": original.role.record["registration_sha256"],
+        "counts": counts,
+    }
 
 
 def verify(session):

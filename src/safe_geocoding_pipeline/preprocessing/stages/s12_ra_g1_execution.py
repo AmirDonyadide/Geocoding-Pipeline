@@ -345,7 +345,19 @@ class PhaseSession:
                 )
             )
 
+            process_roster = getattr(authority, "registered_plan_processes", None)
+            if process_roster is not None and phase_id == 1:
+                c.require(binding["process_pid"] == os.getpid()
+                          and binding["process_uid"] == process_roster["uid"]
+                          and binding["process_start_ticks"] == process_roster["starts"][0],
+                          "S12B_PLAN_SETUP_IDENTITY")
+
             def retain(original: Any) -> str:
+                if process_roster is not None:
+                    from . import s12b_integrated_plan as integrated
+                    c.require(tuple(pids) == (os.getpid(), os.getppid(), process_roster["parent"])
+                              and os.getppid() == process_roster["supervisor"], "S12B_PLAN_PARENT")
+                    integrated.verify_processes(process_roster, original, os.getpid())
                 if original_role is not None:
                     original = m.registered_original_observation(
                         original, original_role, self.clock, self.check,
