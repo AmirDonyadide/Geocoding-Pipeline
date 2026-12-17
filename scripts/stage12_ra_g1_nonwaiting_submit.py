@@ -223,6 +223,14 @@ def validate_first_terminal_original(op, bound, *, job_id, nonce, source_sha,
     This validator establishes its semantic role only; driver closure and
     scientific acceptance are separate requirements.
     """
+    return _validate_query_original(op, bound, job_id=job_id, nonce=nonce,
+        source_sha=source_sha, selection_sha256=selection_sha256, uid=uid)
+
+
+def _validate_query_original(op, bound, *, job_id, nonce, source_sha, selection_sha256,
+                             uid, prefix=False, deferred_limits=None):
+    # Only the versioned B return verifier supplies alternative query limits.
+    # Preserve the original watch and bank in the actual observer binding.
     operation_keys = frozenset(('actual_client_exit', 'cleanup_deadline_mono_ns',
         'cleanup_entry_mono_ns', 'cleanup_uncertain', 'completed_epoch_ns',
         'completed_mono_ns', 'deadline_mono_ns', 'entered_epoch_ns',
@@ -294,14 +302,18 @@ def validate_first_terminal_original(op, bound, *, job_id, nonce, source_sha,
                 'cleanup_entry_mono_ns', 'cleanup_deadline_mono_ns', 'entered_epoch_ns',
                 'completed_epoch_ns', 'read_calls', 'stdout_bytes', 'stderr_bytes'):
         need(type(op[key]) is int and op[key] >= 0, 'QUERY_TIME')
+    mono_end, utc_end = schedule['deadline_mono_ns'], schedule['deadline_epoch_ns']
+    if deferred_limits is not None:
+        need(not prefix and op['operation'] == 'TERMINAL_QUERY_16', 'QUERY_CONFIG')
+        mono_end, utc_end = deferred_limits
     need(schedule['entry_mono_ns'] <= op['entered_mono_ns'] <= op['spawn_entered_mono_ns']
          <= op['spawn_returned_mono_ns'] <= op['cleanup_entry_mono_ns']
          <= op['observed_join_mono_ns'] <= op['completed_mono_ns']
          <= op['cleanup_deadline_mono_ns'] <= op['deadline_mono_ns']
-         and op['completed_mono_ns'] < schedule['deadline_mono_ns']
+         and op['completed_mono_ns'] < mono_end
          and 0 < op['deadline_mono_ns'] - op['entered_mono_ns'] <= 15 * 10**9
          and schedule['entry_epoch_ns'] <= op['entered_epoch_ns'] <= op['completed_epoch_ns']
-         < schedule['deadline_epoch_ns']
+         < utc_end
          and op['read_calls'] <= QUERY_READ_ATTEMPTS, 'QUERY_TIME')
     reservation = op['reservation']
     need(type(reservation) is dict and set(reservation) == {
@@ -321,7 +333,7 @@ def validate_first_terminal_original(op, bound, *, job_id, nonce, source_sha,
     parser = QueryParser(job_id, nonce, uid)
     parser.feed(raw)
     facts = parser.finish(op['actual_client_exit'])
-    need(facts['status'] == 'AUTHORITATIVE_TERMINAL' and type(op['facts']) is dict,
+    need((prefix or facts['status'] == 'AUTHORITATIVE_TERMINAL') and type(op['facts']) is dict,
          'NONTERMINAL')
     for key in ('version', 'status', 'job_id', 'nonce', 'native_query_start_epoch_ns',
                 'observation_clock_scope', 'query_client_exit', 'rows', 'terminal',
@@ -332,6 +344,8 @@ def validate_first_terminal_original(op, bound, *, job_id, nonce, source_sha,
          <= op['cleanup_entry_mono_ns']
          and op['entered_epoch_ns'] <= op['facts']['observed_epoch_ns']
          <= op['completed_epoch_ns'], 'QUERY_TIME')
+    if prefix:
+        return op['facts']
     return dict(semantic_role=QUALIFYING_TERMINAL_ROLE, policy=FIRST_TERMINAL_POLICY,
         operation=op['operation'], facts=op['facts'], driver_closure='SEPARATELY_REQUIRED',
         scientific_acceptance=False)
