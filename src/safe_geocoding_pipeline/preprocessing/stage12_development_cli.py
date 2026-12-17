@@ -120,9 +120,14 @@ def execute(phase: str, session: Session):
 
 
 def catalog_for(session, resources):
+    if session.port.test_only:
+        return session.port.open_catalog()  # Explicit invented-fixture adapter only.
+    return admitted_catalog_for(session, resources)
+
+
+def admitted_catalog_for(session, resources):
+    """Open and verify a fresh catalog through the shared admission path."""
     port, config = session.port, session.configuration
-    if port.test_only:
-        return port.open_catalog()  # Explicit invented-fixture adapter only.
     port.gate.check()
     binding = port.records.get(config["input_binding_sha256"], "stage11_input_binding")
     port.authority.require("protected_input", b.digest(binding), binding)
