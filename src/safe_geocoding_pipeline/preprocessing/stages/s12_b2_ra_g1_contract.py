@@ -715,6 +715,11 @@ FIXTURE_HANDOFF_CONFIG = "synthetic_stage12_ra_g1_handoff_configuration_proposed
 def validate_runtime_configuration(config):
     from . import s12a_handoff_v1 as handoff
 
+    from . import s12b_verify_contract as verify
+
+    if verify.selected(config):
+        verify.configuration(config)
+        return
     if config.get("schema_version") == handoff.CONFIG:
         handoff.config_shape(config)
         approved_shape = {

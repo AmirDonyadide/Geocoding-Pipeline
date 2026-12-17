@@ -117,11 +117,13 @@ def validate_config(config):
     from . import s12_b2_ra_g1_contract as contract
 
     contract.validate_runtime_configuration(config)
+    from . import s12b_verify_contract as verify
+    phases = verify.PHASES if verify.selected(config) else PHASES
     r = config["runtime"]
     b.require(
         r["version"] == RUNTIME_VERSION
         and r["mode"] == "OFFLINE_ONLY"
-        and r["phase"] in PHASES
+        and r["phase"] in phases
         and all(r[k] is None for k in SERVICE_FIELDS),
         "LP1_LOCAL_ONLY",
     )
@@ -242,7 +244,9 @@ class Gate:
         p._source_check()
         h = r["local_preparation_authority_sha256"]
         a = io.metadata(self.records.raw(h))
-        b.validate_type(a, ASSET["authority_schema"])
+        from . import s12b_verify_contract as verify
+        asset = verify.asset() if verify.selected(config) else ASSET
+        b.validate_type(a, asset["authority_schema"])
         b.require(
             a["population_scope"] == self.scope
             and a["configuration_scope_sha256"] == scope_hash(config)
@@ -250,7 +254,7 @@ class Gate:
             and a["stage11_input_binding_sha256"] == config["input_binding_sha256"]
             and a["workload_sha256"] == config["local_workload_sha256"]
             and a["accepted_roots"] == config["local_accepted_roots"]
-            and a["phase"] == PHASES[p.phase]
+            and a["phase"] == asset["phases"][p.phase]
             and a["output_parent"] == r["output_parent"]
             and a["scratch_parent"] == r["scratch_parent"]
             and a["bounds"] == {k: r[k] for k in BOUNDS}
@@ -274,7 +278,7 @@ class Gate:
         )
         self.authority.require("local_preparation", h, a)
         current = io.metadata(io.read(Path(r["local_preparation_current_path"])))
-        b.validate_type(current, ASSET["current_schema"])
+        b.validate_type(current, asset["current_schema"])
         b.require(
             current["authority_sha256"] == h
             and current["state"] == "CURRENT"
@@ -327,10 +331,13 @@ class Gate:
                 "LP1_EXECUTABLE_BINDING",
             )
             validate_source_closure(r["source_files"])
+            if verify.selected(config):
+                b.require(any(x["path"] == "src/safe_geocoding_pipeline/preprocessing/stages/s12b_verify_catalog.py"
+                              for x in r["source_files"]), "LP1_EXECUTABLE_BINDING")
         workload = io.metadata(self.records.raw(config["local_workload_sha256"]))
-        b.validate_type(workload, ASSET["workload_schema"])
+        b.validate_type(workload, asset["workload_schema"])
         b.require(
-            workload["phase"] == PHASES[p.phase]
+            workload["phase"] == asset["phases"][p.phase]
             and workload["input_binding_sha256"] == config["input_binding_sha256"]
             and workload["parameters_sha256"] == workload_parameters_hash(config),
             "LP1_WORKLOAD_SCOPE",

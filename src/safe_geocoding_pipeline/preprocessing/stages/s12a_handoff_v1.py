@@ -8,6 +8,8 @@ from . import s12_b2_contract as b
 from . import s12_storage as io
 
 CONFIG = "stage12_development_handoff_ra_g1_configuration_v1"
+CATALOG_CONFIG = "stage12b_verify_catalog_ra_g1_configuration_v1"
+SUCCESSORS = (CONFIG, CATALOG_CONFIG)
 POLICY = "1b31384d5f440bd4eb06eaf934b061c4ca33ef99db8484a8fe6e678255235a80"
 DECISION = "adfdaf6e335274518733767325d668cd651d0b9c0151ca6b61edc4b1552dd16a"
 PATCH = "8a69e4900a1755147c6bb7fe45d3c5ba80a4d2725201385bd745c5017eca8089"
@@ -106,6 +108,8 @@ class MonitorRole:
 
         for root in self.roots:
             before = private_root_identity(root)
+            if hasattr(self, "temporary_identity"):
+                b.require(list(before[0][1:]) == self.temporary_identity, "S12B_TEMP_IDENTITY")
             with os.scandir(root) as entries:
                 for entry in entries:
                     check()
@@ -241,6 +245,9 @@ def bind_runtime(port, reference, roots, paths):
     )
     from .s12_ra_g1_assurance import private_root_identity
 
+    if port.config.get("schema_version") == CATALOG_CONFIG:
+        role.temporary_identity = port.config["temporary_identity"]
+        b.require(role.temporary_identity[0] == role.identity[0], "RA_G1_NATIVE_FILESYSTEM_SCOPE")
     capacity_root = private_root_identity(Path(port.settings["output_parent"]))
     b.require(capacity_root[0][1] == role.identity[0], "RA_G1_NATIVE_FILESYSTEM_SCOPE")
     raw = port.records.raw(reference["budget_sha256"])
@@ -248,9 +255,12 @@ def bind_runtime(port, reference, roots, paths):
     plan_shape(plan)
     b.require(raw == b.canonical(plan), "S12A_ADMISSION_RECORD")
     port.authority.require("protected_input", reference["budget_sha256"], plan)
-    from .s12_b2_ra_g1_graph import MODEL, parse
+    from .s12_b2_ra_g1_graph import runtime_model
 
-    model = parse(port.records.raw(port.resource_binding["model_sha256"]), MODEL)
+    model = runtime_model(port)
+    if port.config.get("schema_version") == CATALOG_CONFIG:
+        b.require(plan["slots"][0]["hashes"] == 4 and plan["slots"][0]["opens"] == 2,
+                  "S12B_CATALOG_RESERVATION")
     b.require(len(model["slots"]) == len(plan["slots"]), "S12A_ORIGINAL_BUDGET_SCOPE")
     return Invocation(port, role, reference["budget_sha256"], plan)
 

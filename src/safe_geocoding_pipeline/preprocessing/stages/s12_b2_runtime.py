@@ -361,6 +361,9 @@ class Authority:
             and set(root["dynamic_purposes"]) <= {"dispatch", "nonsecret_record"},
             "B2_RUNTIME_AUTHORITY_SCOPE",
         )
+        if self.config["runtime"]["phase"] == "verify-catalog":
+            b.require(root["phase_names"] == ["verify-catalog"]
+                      and "dispatch" not in root["dynamic_purposes"], "S12B_PHASE_SCOPE")
         return root
 
     def require(self, purpose, digest, context):
@@ -524,6 +527,11 @@ class Authority:
     def charge_identity_check(self,record):
         with self._enforcement_lock:
             self._ra_identity_checks += 1
+            if getattr(self.port, "catalog_only", False) and self.port.ra_selection:
+                baseline = getattr(self.port, "catalog_setup_counts", {})
+                stage = self.port.ra_selection["limits"]["stages"][int(bool(baseline))]
+                b.require(self._ra_identity_checks - baseline.get("identity_checks", 0)
+                          <= stage["check_calls"], "S12B_PHASE_BUDGET")
             b.require(self._ra_identity_checks <= record["maximum_identity_checks"],"B2_RA_IDENTITY_BUDGET")
 
     def initial_resource_facts(self,record):
@@ -807,6 +815,12 @@ class RuntimePort:
         self.config, self.settings = config, config["runtime"]
         r = self.settings
         self.ra_enabled = r.get("version") in (RA_VERSION,"stage12_development_runtime_lp1_ra_g1_v1")
+        from . import s12b_verify_contract as verify
+        self.catalog_only = verify.selected(config)
+        if self.catalog_only:
+            b.require(self.ra_enabled, "S12B_CATALOG_CONFIGURATION")
+            if _test is None:
+                verify.require_release()
         if self.ra_enabled:
             b.require(type(direct_entry_ns) is int and 0 <= direct_entry_ns <= (_test["clock"].now_ns() if _test is not None else time.monotonic_ns()),
                       "B2_RA_ROLE_ENTRY_REQUIRED")
@@ -865,7 +879,7 @@ class RuntimePort:
         from ..stage12_development_cli import PHASES
 
         b.require(
-            self.phase in PHASES
+            self.phase in (verify.PHASES if self.catalog_only else PHASES)
             and (
                 self.local_only
                 or self.phase not in ("build-workload", "offline-preflight")
@@ -923,10 +937,18 @@ class RuntimePort:
                   "B2_RA_ROLE_ENTRY_REQUIRED")
         self._last_generation_check = self.started_ns
         self.deadline = self.started_ns + r["phase_duration_ms"] * 1000000
+        if self.catalog_only:
+            self.invocation_ns = _test["invocation_ns"]
+            b.require(type(self.invocation_ns) is int and 0 <= self.invocation_ns <= self.started_ns,
+                      "B2_RA_ROLE_ENTRY_REQUIRED")
+            self.deadline = self.invocation_ns + r["phase_duration_ms"] * 1000000
         b.validate_type(r["phase_until"], "Z")
         self.phase_until = r["phase_until"]
         b.require(self.clock.utc() < self.phase_until, "B2_RUNTIME_DEADLINE")
         self.ra_original_read_calls = self.ra_original_read_bytes = 0
+        if self.catalog_only:
+            # Configuration and runtime port in each of the three fresh processes.
+            self.charge_ra_original_read(6, 6 * (b.MAX_METADATA + 1))
         self.ra_coordinator = None
         self.records = RuntimeRecords(absolute(r["records_root"]), self)
         self.authority = Authority(
@@ -1000,6 +1022,14 @@ class RuntimePort:
         self.ra_original_read_bytes+=b.uint(size)
         binding=getattr(self,"ra_binding",None)
         if binding is not None:
+            if self.catalog_only and self.ra_selection is not None:
+                stages = self.ra_selection["limits"]["stages"]
+                setup = getattr(self, "catalog_setup_counts", {})
+                calls0, bytes0 = setup.get("source_read_calls", 0), setup.get("source_read_bytes", 0)
+                stage = stages[int(bool(setup))]
+                b.require(self.ra_original_read_calls - calls0 <= stage["source_read_calls"]
+                          and self.ra_original_read_bytes - bytes0 <= stage["source_read_bytes"],
+                          "S12B_PHASE_BUDGET")
             b.require(self.ra_original_read_calls <= binding["maximum_original_read_calls"] and
                       self.ra_original_read_bytes <= binding["maximum_original_read_bytes"],"B2_RA_ORIGINAL_READ_BUDGET")
 
@@ -1192,7 +1222,8 @@ class RuntimePort:
             ),
         )
         b.require(
-            all(not p.exists() and not p.is_symlink() for p in roots)
+            all(not p.exists() and not p.is_symlink() for p in roots
+                if not self.catalog_only or p != temporary)
             and len(set(roots)) == len(roots),
             "B2_RUNTIME_GENERATION_EXISTS",
         )
@@ -1208,8 +1239,13 @@ class RuntimePort:
         self.verify_sampling_assurance()
         self._bind_resource_command()
         self._generation_roots = roots
-        b.require(not self._generation_paths(), "B2_RUNTIME_GENERATION_EXISTS")
-        io.reserve(temporary)
+        if self.catalog_only:
+            from .s12b_verify_contract import check_temp
+            b.require(self._generation_paths() == [temporary], "B2_RUNTIME_GENERATION_EXISTS")
+            check_temp(config)
+        else:
+            b.require(not self._generation_paths(), "B2_RUNTIME_GENERATION_EXISTS")
+            io.reserve(temporary)
         # SQLite temp files and Python temp files stay in the same accounted
         # private namespace. One CLI phase owns this process and global setting.
         if self.allocation_limits is not None:
@@ -2214,6 +2250,7 @@ class RuntimePort:
                     self.resource_ledger.prepare_finish()
                 if self.allocation_limits is not None:
                     self.allocation_limits.persist_usage(
+                        self.scratch if self.catalog_only else
                         Path(self.settings["temporary_root"]) / "allocation_usage.json"
                     )
             except BaseException as error:
@@ -2229,6 +2266,9 @@ class RuntimePort:
                     # Closing an SQLite connection can flush a journal. Account
                     # once more after all writers/readers and temp users close.
                     self.reconcile_generation()
+                    if self.catalog_only:
+                        from .s12b_verify_contract import check_temp
+                        check_temp(self.config)
             except BaseException as error:
                 if primary is None:
                     primary = error

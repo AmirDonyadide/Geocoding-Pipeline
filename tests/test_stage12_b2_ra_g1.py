@@ -965,7 +965,7 @@ def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     assert (world.root / "segment_telemetry").exists()
 
 
-def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_bytes=8 * 2**20):
+def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_bytes=8 * 2**20, catalog_only=False, catalog_case=None):
     """Real RuntimePort/Gate/ledger, synthetic issuers and kernel originals only."""
     import stat
     from types import SimpleNamespace
@@ -975,18 +975,17 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
         binding as sample_binding,
         selection as sample_selection,
         facts as sample_facts,
-        observation,
-        original_observation,
     )
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_assurance as assurance,
     )
-    from safe_geocoding_pipeline.preprocessing.stages import (
-        s12_ra_g1_execution as execution,
-    )
 
-    config, out, scratch, old_authority = lp1_configuration(world)
+    if catalog_only:
+        import stage12b_verify_fixture as fixture
+        config, out, scratch, old_authority = fixture.configuration(world)
+    else:
+        config, out, scratch, old_authority = lp1_configuration(world)
     world.clock = RealClock()
     r = config["runtime"]
     config.update(
@@ -1019,6 +1018,8 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     for key in runtime.RA_REPLACED:
         r.pop(key)
     value, allocation = model(world, first_duration_ms=120000, inventory_rows=64)
+    if catalog_only:
+        fixture.roster(value, allocation)
     allocation.update(sqlite_main_bytes=sqlite_main_bytes, max_python_write_bytes=8 * 2**20)
     allocation["invocations"].update(EXCLUSIVE_FILE=200, PREFIX_FILE=20)
     next(x for x in value["components"] if x["component_id"] == "SQLITE_INDEX")[
@@ -1090,6 +1091,17 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     stage["logical_write_bytes"] -= 10 * 2**20
     stage["creations"] -= 300
     selected["limits"]["stages"] = [setup_stage, stage, terminal_stage]
+    if catalog_only:
+        stage["events"] = 0
+        selected["limits"]["native_invocations"] = 3
+        if catalog_case == "tight_terminal":
+            terminal_stage["source_read_calls"] = 1
+        if catalog_case == "tight_setup":
+            setup_stage["source_read_calls"] = 1
+        if catalog_case == "tight_worker":
+            stage["source_read_calls"] = 1
+        if catalog_case == "tight_reserve":
+            stage["reserve_ms"] = stage["deadline_ms"] - 1
     selected_hash = world.put(selected)
     r["phase_monitor_selection_sha256"] = selected_hash
     cap, originals = assurance.observe_capacity(
@@ -1201,7 +1213,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     r["resource_retention"]["allocation_limits_sha256"] = world.put(allocation)
     authority = {
         **old_authority,
-        "schema_version": local.DESCRIPTOR,
+        "schema_version": fixture.verify.AUTHORITY if catalog_only else local.DESCRIPTOR,
         "local_controller_scope_sha256": world.put(
             {"schema_version": "SYNTHETIC_ONLY_LOCAL_CONTROLLER_REFERENCE"}
         ),
@@ -1214,7 +1226,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     current_path = Path(r["local_preparation_current_path"])
     current = io.metadata(io.read(current_path))
     current.update(
-        schema_version="stage12_local_preparation_current_b2_ra_g1_v1",
+        schema_version=fixture.verify.CURRENT if catalog_only else "stage12_local_preparation_current_b2_ra_g1_v1",
         authority_sha256=r["local_preparation_authority_sha256"],
     )
     current_path.unlink()
@@ -1269,11 +1281,25 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
         "dynamic_purposes": ["nonsecret_record"],
     }
     r["authority_sha256"] = world.put(trust)
+    if catalog_only:
+        return {"clock": world.clock}, config, out, scratch
+    test_context = fictional_context(monkeypatch, world.clock, config, selected, facts, exact_handoff_records)
+    return runtime.RuntimePort(config, _test=test_context), config, out, scratch
+
+
+def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff_records):
+    """Existing isolated kernel/issuer boundary, also usable by a fresh interpreter."""
+    from test_s12_ra_g1_core import observation, original_observation
+    from safe_geocoding_pipeline.preprocessing.stages import (
+        s12_b2_runtime as runtime, s12_ra_g1_assurance as assurance, s12_ra_g1_execution as execution,
+    )
+
     original_require = runtime.Authority.require
 
     def provision(self, purpose, digest, context):
         assert self.config["runtime"]["population_scope"] == b.SYNTHETIC
-        if digest in exact_handoff_records:
+        if digest in exact_handoff_records or (config["runtime"]["phase"] == "verify-catalog"
+                                               and purpose == "protected_input"):
             return original_require(self, purpose, digest, context)
         subject = {
             "purpose": purpose,
@@ -1397,18 +1423,14 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
             else _SECRET_METHODS[name]
         )
         monkeypatch.setattr(_transport.Secret, name, method)
-    port = runtime.RuntimePort(
-        config,
-        _test={
-            "clock": world.clock,
-            "resource_facts": lambda record: deepcopy(facts),
-            "resource_session_factory": factory,
-            "resource_setup_factory": setup_factory,
-            "key_provider": lambda: pytest.fail("LP provider called"),
-            "send": lambda *args, **kwargs: pytest.fail("LP service called"),
-        },
-    )
-    return port, config, out, scratch
+    return {
+        "clock": clock,
+        "resource_facts": lambda record: deepcopy(facts),
+        "resource_session_factory": factory,
+        "resource_setup_factory": setup_factory,
+        "key_provider": lambda: pytest.fail("LP provider called"),
+        "send": lambda *args, **kwargs: pytest.fail("LP service called"),
+    }
 
 
 def test_actual_ra_local_cli_opener_final_monitor_and_pending_no_refund(

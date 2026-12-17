@@ -72,7 +72,9 @@ class Session:
                 self.scratch,
                 self.authorization_sha256,
             )
-        b.require(phase in PHASES, "B2_PHASE_INVALID")
+        from .stages import s12b_verify_contract as verify
+        allowed = verify.PHASES if verify.selected(self.configuration) else PHASES
+        b.require(phase in allowed, "B2_PHASE_INVALID")
         b.validate_type(self.authorization_sha256, "D")
         b.require(
             self.port.population_scope in (b.DEVELOPMENT, b.SYNTHETIC),
@@ -283,6 +285,9 @@ def calibration_checks(session, catalog, resources, plan):
 def _execute(phase: str, session: Session, resources):
     """Return metadata only; source fields and exception bodies never go to CLI."""
     session.require(phase)
+    if phase == "verify-catalog":
+        from .stages import s12b_catalog_readiness
+        return s12b_catalog_readiness.verify(session)
     port = session.port
     config = session.configuration
     if getattr(port, "local_only", False) and phase in {

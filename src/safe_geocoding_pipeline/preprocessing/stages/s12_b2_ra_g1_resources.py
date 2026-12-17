@@ -60,7 +60,10 @@ def command_scope_record(config, *, plan_binding=None):
     value["configuration"]["resource_paths"] = config.get("resource_paths")
     from . import s12a_handoff_v1 as handoff
 
-    if config.get("schema_version") == handoff.CONFIG:
+    if config.get("schema_version") == handoff.CATALOG_CONFIG:
+        value["configuration"]["temporary_identity"] = config["temporary_identity"]
+        value["configuration"]["runtime_port_sha256"] = config["runtime_port_sha256"]
+    if config.get("schema_version") in handoff.SUCCESSORS:
         value["configuration"]["catalog_source"] = config["catalog_source"]
         value["configuration"]["handoff"] = config.get("handoff")
     return value
@@ -763,6 +766,9 @@ def prepare_runtime(port):
         <= runtime["phase_logical_write_ceiling_bytes"],
         "B2_RA_SELECTION_BINDING",
     )
+    if getattr(port, "catalog_only", False):
+        from . import s12b_verify_contract as verify
+        verify.resource_selection(port.config, selected)
     port.ra_selection = selected
     port.ra_monitor_write_bytes = port.ra_monitor_creations = 0
     port.ra_monitor_rows_prior = 0
@@ -834,6 +840,13 @@ def monitor_charge(port, size, creations):
         and next_creations <= port.ra_selection["limits"]["monitor_creations"],
         "B2_RA_MONITOR_PRECHARGE",
     )
+    if getattr(port, "catalog_only", False):
+        setup = getattr(port, "catalog_setup_counts", {})
+        stage = port.ra_selection["limits"]["stages"][int(bool(setup))]
+        b.require(next_bytes - setup.get("application_write_reserved_bytes", 0)
+                  <= stage["logical_write_bytes"]
+                  and next_creations - setup.get("application_creations_charged", 0)
+                  <= stage["creations"], "S12B_PHASE_BUDGET")
     port.ra_monitor_write_bytes, port.ra_monitor_creations = next_bytes, next_creations
     current_capacity(port, next_write_bytes=size, next_creations=creations)
 
@@ -895,6 +908,9 @@ def start_protected_setup(port):
     root = Path(port.config["resource_paths"]["resource_evidence_root"])
     setup_root = root.with_name(root.name + "_setup")
     deadline = min(port.deadline, port.started_ns + stages[0]["deadline_ms"] * 1000000)
+    if getattr(port, "catalog_only", False):
+        from .s12b_verify_contract import deadline as scope_deadline
+        deadline = min(deadline, scope_deadline(port.invocation_ns, stages[0]))
     port.ra_active_scope_deadline = deadline
     factory = (
         port._test.get("resource_setup_factory")
@@ -1056,7 +1072,7 @@ def prior_root_attempts(port):
 
     pointer = port.resource_binding
     b.require(type(pointer) is dict, "B2_RA_GRAPH_REQUIRED")
-    model = graph.parse(port.records.raw(pointer["model_sha256"]), graph.MODEL)
+    model = graph.runtime_model(port)
     root = Path(port.settings["output_parent"]) / (
         "ra_g1_acceptance_" + pointer["model_sha256"]
     )
@@ -1125,6 +1141,17 @@ def prior_root_attempts(port):
     return add(*counts.values())
 
 
+APPLICATION_FILES = (
+    "PARQUET_FILE",
+    "RAW_PACK_FILE",
+    "EXCLUSIVE_FILE",
+    "EVENT_FILE",
+    "PREFIX_FILE",
+    "COMPARISON_FILE",
+    "ADMIN_FILE",
+)
+
+
 def monitor_counters(port):
     """Real immutable scheduler tuple; no sampler/writer safety lock or I/O."""
     from . import s12_ra_g1_monitor as monitor
@@ -1167,22 +1194,13 @@ def monitor_counters(port):
         b.require(current >= entry >= current_prior, "B2_RA_COUNTER_ORIGINAL_REQUIRED")
         segment = current - entry
     counts = dict(usage["invocations"])
-    files = (
-        "PARQUET_FILE",
-        "RAW_PACK_FILE",
-        "EXCLUSIVE_FILE",
-        "EVENT_FILE",
-        "PREFIX_FILE",
-        "COMPARISON_FILE",
-        "ADMIN_FILE",
-    )
     writer = getattr(getattr(port, "ra_monitor", None), "writer", None)
     counts.update(
         application_write_reserved_bytes=add(
             usage["python_reserved_bytes"], getattr(port, "ra_monitor_write_bytes", 0)
         ),
         application_creations_charged=add(
-            sum(usage["invocations"][key] for key in files),
+            sum(usage["invocations"][key] for key in APPLICATION_FILES),
             getattr(port, "ra_monitor_creations", 0),
         ),
         monitor_observations_charged=add(
@@ -1335,6 +1353,9 @@ def actual_phase_opener(phase, session, result):
     p.check_deadline()
     p.gate.check()
     p._source_check()
+    if phase == "verify-catalog":
+        from . import s12b_catalog_readiness
+        return s12b_catalog_readiness.reopen(session, result)
     reader_parent = session.scratch.with_name(session.scratch.name + "_readers")
     if not reader_parent.exists():
         io.reserve(reader_parent)
@@ -1792,7 +1813,7 @@ def require_pending_configuration(pending_record, expected_configuration, *, tes
             evidence_root = Path(expected_configuration["resource_paths"]["resource_evidence_root"])
             selection = runtime["phase_monitor_selection_sha256"]
             b.require(
-                expected_configuration["schema_version"] == handoff.CONFIG
+                expected_configuration["schema_version"] in handoff.SUCCESSORS
                 and runtime["population_scope"] == (b.SYNTHETIC if test_only else b.DEVELOPMENT)
                 and pending_record["slot_id"] == slot["command_id"]
                 and pending_record["model_sha256"] == slot["model_sha256"]
@@ -2018,7 +2039,7 @@ def registered_paths(port):
 
     spec = port.config["resource_paths"]
     row = io.metadata(port.records.raw(spec["registered_paths_record_sha256"]))
-    reference = port.config.get("handoff") if port.config.get("schema_version") == handoff.CONFIG else None
+    reference = port.config.get("handoff") if port.config.get("schema_version") in handoff.SUCCESSORS else None
     graph.shape(row, REGISTERED_PATHS_SCHEMA if reference is None else REGISTERED_ORIGINAL_PATHS_SCHEMA)
     if reference is not None:
         b.require(all(row[key] == reference[key] for key in ("monitor_role_sha256", "budget_sha256")),
@@ -2042,6 +2063,9 @@ def registered_paths(port):
     roots = tuple(Path(x) for x in row["native_roots"])
     paths = tuple(Path(x) for x in row["native_paths"])
     if reference is not None:
+        if port.config["schema_version"] == handoff.CATALOG_CONFIG:
+            from .s12b_verify_contract import check_temp
+            b.require(roots == (check_temp(port.config),) and not paths, "S12B_TEMP_ROLE")
         port.ra_original_invocation = handoff.bind_runtime(port, reference, roots, paths)
     return roots, paths
 
@@ -2054,12 +2078,20 @@ def execute_phase(phase, session):
     from . import s12_ra_g1_execution as execution
 
     p = session.port
+    if getattr(p, "catalog_only", False):
+        p.check_resource_deadline()
+        p.catalog_setup_counts = p.resource_monitor_counters()
     p.ra_command_entry_ns = command_entry_ns
     p.ra_active_scope_deadline = min(
         p.deadline,
         command_entry_ns
         + p.ra_selection["limits"]["stages"][1]["deadline_ms"] * 1000000,
     )
+    if getattr(p, "catalog_only", False):
+        from .s12b_verify_contract import deadline as scope_deadline
+        p.ra_active_scope_deadline = min(
+            p.deadline, scope_deadline(command_entry_ns, p.ra_selection["limits"]["stages"][1])
+        )
     p.check_resource_deadline()
     b.require(
         p.ra_binding is not None and p.ra_selection is not None,

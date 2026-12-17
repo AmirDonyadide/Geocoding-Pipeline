@@ -434,7 +434,28 @@ def envelope_workload_hash(model):
     )
 
 
+def runtime_model(port):
+    from . import s12b_verify_contract as verify
+
+    raw = port.records.raw(port.resource_binding["model_sha256"])
+    if not verify.selected(port.config):
+        return parse(raw, MODEL)
+    model = io.metadata(raw)
+    b.require(model.get("schema_version") == verify.MODEL and raw == b.canonical(model)
+              and model["population_scope"] == port.population_scope
+              and model["resource_assurance_selection_sha256"] == port.ra_binding["selection_sha256"]
+              and model["initial_capacity_observation_sha256"] == port.settings["phase_capacity_observation_sha256"],
+              "S12B_CATALOG_ROSTER")
+    validate_model(model)
+    return model
+
+
 def validate_model(model):
+    from . import s12b_verify_contract as verify
+
+    if isinstance(model, dict) and model.get("schema_version") == verify.MODEL:
+        verify.roster(model)
+        return _accounting(model, catalog_only=True)
     shape(model, MODEL_SCHEMA)
     b.require(
         model["parent_descriptor_sha256"] == strict_resources.DESCRIPTOR_SHA256
@@ -618,13 +639,18 @@ def validate_model(model):
                 >= 2,
                 "B2_GRAPH_FIRST_REVIEW_REQUIRED",
             )
+    return _accounting(model, catalog_only=False)
+
+
+def _accounting(model, *, catalog_only):
+    members, slots, budget = model["member_envelopes"], model["slots"], model["limits"]
     ll = model["ledger_record_limits"]
     expected = {
         "max_member_bindings": len(members),
         "max_slot_bindings": len(slots),
         "max_begins": len(slots),
         "max_terminals": len(slots),
-        "max_branch_records": 1,
+        "max_branch_records": 0 if catalog_only else 1,
     }
     b.require(
         all(ll[k] == n for k, n in expected.items())
@@ -794,7 +820,7 @@ def validate_model(model):
         == budget["sqlite_invocations"] + budget["duckdb_invocations"],
         "B2_RA_NATIVE_COUNT",
     )
-    if model["population_scope"] == b.DEVELOPMENT:
+    if not catalog_only and model["population_scope"] == b.DEVELOPMENT:
         full = [x for x in members if x["workload_kind"] == "FULL_C"]
         direct = [x for x in members if x["workload_kind"] == "DIRECT_N"]
         b.require(
@@ -1142,7 +1168,9 @@ class ScientificOriginals:
         ):
             from . import s12_b2_ra_g1_local as local
 
-            b.validate_type(value, local.ASSET["authority_schema"])
+            from . import s12b_verify_contract as verify
+            asset = verify.asset() if verify.selected(config) else local.ASSET
+            b.validate_type(value, asset["authority_schema"])
             b.require(
                 digest == config["runtime"]["local_preparation_authority_sha256"],
                 "B2_RA_LOCAL_AUTHORITY_BINDING",
@@ -2946,7 +2974,7 @@ def bind_runtime(port):
             "slot_binding_sha256": "D",
         },
     )
-    model = parse(port.records.raw(pointer["model_sha256"]), MODEL)
+    model = runtime_model(port)
     authority_check(
         model,
         port.records,
@@ -2977,6 +3005,16 @@ def bind_runtime(port):
         slot,
     )
     aggregate = port.ra_selection["limits"]
+    if getattr(port, "catalog_only", False):
+        stage = aggregate["stages"][1]
+        b.require(
+            selected["invocations"]["SQLITE"] == 3
+            and selected["max_python_write_bytes"] + aggregate["monitor_bytes"] <= stage["logical_write_bytes"]
+            and sum(selected["invocations"][key] for key in rs.APPLICATION_FILES)
+            + aggregate["monitor_creations"] <= stage["creations"]
+            and aggregate["monitor_rows"] <= model["limits"]["monitor_rows"],
+            "S12B_PHASE_BUDGET",
+        )
     b.require(
         all(
             selected["invocations"][role] <= aggregate["application_counters"][role]

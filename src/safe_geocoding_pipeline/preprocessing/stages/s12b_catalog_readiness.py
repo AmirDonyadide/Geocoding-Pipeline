@@ -1,6 +1,6 @@
-"""Catalogue-only verifier and opener for a future, explicitly selected phase.
+"""Catalogue-only verifier and opener for a separately selected phase.
 
-The existing RA-G1 phase roster does not select this operation. An invoker
+The legacy RA-G1 phase roster does not select this operation. An invoker
 must already hold a bound, offline-only session with the 12A original role.
 """
 
@@ -23,6 +23,8 @@ def _check_bound_session(session):
         and bool(port.test_only) == (scope == b.SYNTHETIC),
         "B2_POPULATION_SCOPE",
     )
+    if port.phase == CATALOG_PHASE:
+        b.require(port.config["schema_version"] == handoff.CATALOG_CONFIG, "S12B_CATALOG_SESSION")
     if scope == b.DEVELOPMENT:
         from ...execution_policy import require_goethe_nhr_slurm
 
@@ -32,7 +34,7 @@ def _check_bound_session(session):
     original = getattr(port, "ra_original_invocation", None)
     b.require(
         port.local_only and port.mode == "OFFLINE_ONLY"
-        and config == port.config and config["schema_version"] == handoff.CONFIG
+        and config == port.config and config["schema_version"] in handoff.SUCCESSORS
         and config["catalog_source"]["family"] == "STAGE12A"
         and port.output == session.output and port.scratch == session.scratch
         and port.phase == config["runtime"]["phase"] and port.offline_guard is not None
@@ -49,9 +51,16 @@ def _check_bound_session(session):
 
 
 def _inspect(session, original):
+    if session.port.phase == CATALOG_PHASE:
+        from .s12b_verify_contract import check_temp
+        check_temp(session.configuration)
     with ExitStack() as readers:
         catalog = admitted_catalog_for(session, readers)
+        if session.port.phase == CATALOG_PHASE:
+            check_temp(session.configuration, db=catalog.db)
         counts = catalog.validate_relations()
+        if session.port.phase == CATALOG_PHASE:
+            check_temp(session.configuration, db=catalog.db)
         return {
             "schema_version": "stage12b_catalog_verification_v1",
             "scope": catalog.binding["population_scope"],

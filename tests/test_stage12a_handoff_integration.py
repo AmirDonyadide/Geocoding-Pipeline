@@ -27,7 +27,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def successor(world, monkeypatch, case="valid", *, graph_kind=None):
+def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only=False):
     with closing(sqlite3.connect(world.catalog.path)) as db:
         db.execute("create table padding(value)")
         db.execute("insert into padding values (zeroblob(131072))")
@@ -36,7 +36,7 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None):
     world.catalog.file_sha256 = s11.sha256_file(world.catalog.path)
     native = world.root / "fictional_generated_native"
     io.reserve(native)
-    maximum_hashes = 8 if graph_kind is None else 9
+    maximum_hashes = 4 if catalog_only else 8 if graph_kind is None else 9
     maxima = proposed_limits(world) | {"generated_roots": [str(native)],
                                        "maximum_hash_passes": maximum_hashes, "maximum_native_opens": 4}
     path, fields, grants = stage_fixture(world, case, maxima)
@@ -68,11 +68,15 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None):
             "filesystem_identity": list(assurance.private_root_identity(root)[0][1:]),
             "generated_roots": [str(native)], "generated_paths": [str(native / "main.sqlite")],
         }
+        if catalog_only:
+            role["generated_paths"] = []
         if case == "role_registration_mismatch":
             role["registration_sha256"] = H
         role_id = world.put(role)
         limits = {"hashes": 1 if case == "budget_exhausted" else maximum_hashes,
                   "metadata_calls": 128, "metadata_bytes": 1_000_000, "opens": 4}
+        if catalog_only:
+            limits.update(opens=2)
         plan = {
             "schema_version": "stage12a_invocation_budget_ra_g1_v1", "scope": b.SYNTHETIC,
             "monitor_role_sha256": role_id, "output_parent": str(world.root), "limits": limits,
@@ -87,11 +91,17 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None):
         resource.update(schema_version="stage12_registered_native_and_original_paths_ra_g1_v1",
                         native_roots=role["generated_roots"], native_paths=role["generated_paths"],
                         monitor_role_sha256=role_id, budget_sha256=plan_id)
+        if catalog_only and case == "namespace_mismatch":
+            resource["native_roots"] = [str(world.root)]
         config["resource_paths"]["registered_paths_record_sha256"] = world.put(resource)
         config.update(fields, schema_version=handoff.CONFIG,
                       catalog_file_sha256=world.catalog.file_sha256,
                       catalog_source={"family": "STAGE12A", "grant_sha256": grant_id},
                       handoff=reference | {"policy_sha256": handoff.POLICY})
+        if catalog_only:
+            config.update(schema_version=handoff.CATALOG_CONFIG,
+                          temporary_identity=list(assurance.private_root_identity(native)[0][1:]))
+            config["runtime"]["temporary_root"] = str(native)
         if graph_kind is not None:
             from test_stage12_b2_sampling_composition import ap_inputs
             from test_stage12_b2_ra_g1 import ra_pipeline_inputs
@@ -105,6 +115,9 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None):
             config["bootstrap"] = {"plan_sha256": world.put(workload_plan), "profile_sha256": world.put(profile)}
             config["bootstrap_work_file"] = {"path": str(work), "sha256": b.sha(raw).hex()}
         exact = [grant for grant in grants if grant["evidence_sha256"] != old]
+        if catalog_only:
+            digest = config["input_binding_sha256"]
+            exact.append({"purpose": "protected_input", "evidence_sha256": digest, "context_sha256": digest})
         for record in (design, release, role, plan, revised):
             digest = b.digest(record)
             guarded.add(digest)
@@ -114,7 +127,7 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None):
         return exact, guarded
 
     return path, native, ra_lp_runtime(world, monkeypatch, configure_handoff=configure,
-                                      sqlite_main_bytes=65536)
+                                      sqlite_main_bytes=65536, catalog_only=catalog_only, catalog_case=case)
 
 
 def test_integrated_planning_attachment_phase_reopen_and_occupation(world, monkeypatch):

@@ -178,7 +178,7 @@ def authorized_stage12a(path, config, binding, records, authority, digest, *, in
 
     scope = binding["population_scope"]
     fixture = scope == b.SYNTHETIC and config["runtime"]["population_scope"] == b.SYNTHETIC
-    successor = config.get("schema_version") == handoff.CONFIG
+    successor = config.get("schema_version") in handoff.SUCCESSORS
     if successor:
         handoff.config_shape(config)
         b.require(invocation is not None, "S12A_ORIGINAL_PRECHARGE_REQUIRED")
