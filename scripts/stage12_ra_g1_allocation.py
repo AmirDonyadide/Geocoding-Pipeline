@@ -310,6 +310,12 @@ def _validate_legacy_selection(s, *, expected_limits=LIMITS):
 
 
 def validate_selection(value):
+    return _validate_selection(value, batch_template=False)
+
+
+def _validate_selection(value, *, batch_template):
+    if batch_template:
+        need(value["version"] == REP_COVERAGE_VERSION, "BATCH_VERSION")
     if value.get("version") not in (BOOTSTRAP_VERSION, SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS):
         return _validate_legacy_selection(value)
     extra = {"bootstrap_prefix_adoption", "bootstrap_prefix_adoption_sha256"}
@@ -344,10 +350,13 @@ def validate_selection(value):
         from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
         if windows.is_window_adoption(value["rep_admin_budget_adoption"]):
             need(value["version"] in REP512_VERSIONS, "RA_G1_AUTHORITY_REQUIRED")
-        assurance.validate_rep_admin_adoption(value["rep_admin_budget_adoption"], {
-            "rep_admin_budget_adoption_sha256": value["rep_admin_budget_adoption_sha256"],
-            "rep_admin_budget_policy_sha256": digest(assurance.rep_admin_policy_descriptor()),
-            "valid_until": value["valid_until"], "valid_from": value["valid_from"], "scope": value["scope"]})
+        if batch_template:
+            validate_batch_terms(value, value)
+        else:
+            assurance.validate_rep_admin_adoption(value["rep_admin_budget_adoption"], {
+                "rep_admin_budget_adoption_sha256": value["rep_admin_budget_adoption_sha256"],
+                "rep_admin_budget_policy_sha256": digest(assurance.rep_admin_policy_descriptor()),
+                "valid_until": value["valid_until"], "valid_from": value["valid_from"], "scope": value["scope"]})
     if value["version"] in REP512_VERSIONS:
         assurance.validate_rep512_adoption(value["rep_first64_512_adoption"], {
             "rep_first64_512_adoption_sha256":value["rep_first64_512_adoption_sha256"],
@@ -372,8 +381,9 @@ def validate_selection(value):
         assurance.validate_rep_coverage_adoption(value["rep_coverage_policy_adoption"],{
             "rep_coverage_policy_sha256":contract.POLICY_SHA,
             "rep_coverage_policy_adoption_sha256":value["rep_coverage_policy_adoption_sha256"]})
-        need(windows.is_window_adoption(value["rep_admin_budget_adoption"])
-            and value["rep_coverage_policy_adoption"]["decision_delta_sha256"]==value["rep_admin_budget_adoption"]["window"]["owner_authority_sha256"],"RA_G1_SELECTION_BINDING")
+        if not batch_template:
+            need(windows.is_window_adoption(value["rep_admin_budget_adoption"])
+                and value["rep_coverage_policy_adoption"]["decision_delta_sha256"]==value["rep_admin_budget_adoption"]["window"]["owner_authority_sha256"],"RA_G1_SELECTION_BINDING")
     return value
 
 
@@ -3187,6 +3197,58 @@ def descriptor(version=VERSION):
             required_resource_selection="stage12_resource_selection_rep_coverage_ra_g1_v1",
             additional_original_fields=[*value["additional_original_fields"],"rep_coverage_policy_adoption","rep_coverage_policy_adoption_sha256"])
     return value
+
+
+def bind_batch(batch):
+    """One offline binder process. Both vetoes precede supervisor release."""
+    import stage12_ra_g1_batch_rules as rules
+    from stage12_ra_g1_batch import put, record
+
+    batch.spend("binder", batch.review.package)
+    batch.receipt()
+    record(batch.root / "factual", rules.factual(batch))
+    data, objects = rules.rebuild(batch)
+    folder = batch.root / "prepared"
+    for path in (folder, folder / "binding", folder / "binding/resource_evidence"):
+        path.mkdir(mode=0o700)
+    for name, raw in rules.members(data, objects):
+        put(folder / name, raw)
+    record(batch.root / "exact", rules.exact(batch))
+    return record(batch.root / "handoff", rules.replay(batch))
+
+
+def supervise_batch(batch):
+    from stage12_ra_g1_batch_rules import replay
+    from stage12_ra_g1_batch import get, same
+
+    same(batch.spent("binder"), batch.review.package, "BINDER")
+    verified = replay(batch)
+    same(get(batch.root / "handoff"), verified, "HANDOFF")
+    return batch.spend("supervisor", verified)
+
+
+def validate_batch_terms(selection, resource):
+    """Reuse the original budget adoption, with no inherited calendar or grant."""
+    from stage12_ra_g1_batch import MEMO, VERSION, same
+    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
+    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as w
+
+    terms = selection["rep_admin_budget_adoption"]
+    original = terms["original_adoption"]
+    need(selection["version"] == REP_COVERAGE_VERSION and not w.is_window_adoption(original))
+    a.validate_rep_admin_adoption(original, {
+        "rep_admin_budget_adoption_sha256": digest(original),
+        "rep_admin_budget_policy_sha256": digest(a.rep_admin_policy_descriptor()),
+        "valid_until": w.PUBLIC_WINDOW_END,
+    })
+    same(terms, dict(schema_version=VERSION, original_adoption=original, memo=MEMO,
+         valid_from=selection["valid_from"], valid_until=selection["valid_until"],
+         grant="UNISSUED", maximum_submissions=1, scope=SCOPE,
+         coverage_delta=selection["rep_coverage_policy_adoption"]["decision_delta_sha256"]),
+         "OPERATING_TERMS")
+    need(resource["rep_admin_budget_adoption_sha256"] == digest(terms)
+         == selection["rep_admin_budget_adoption_sha256"])
+    return terms
 
 
 if __name__ == "__main__":

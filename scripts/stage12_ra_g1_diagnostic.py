@@ -2313,5 +2313,22 @@ def cli_entry():
     return exit_code
 
 
+def enter_batch_worker(batch):
+    """No executable authority is accepted or returned here."""
+    from stage12_ra_g1_batch_rules import replay
+    from stage12_ra_g1_batch import get, same
+
+    verified = replay(batch)
+    same(get(batch.root / "handoff"), verified, "HANDOFF")
+    same(batch.spent("supervisor"), verified, "SUPERVISOR")
+    from stage12_ra_g1_batch_rules import reserve
+    data = get(batch.root / "prepared/input.json")
+    resource = get(batch.root / "prepared/binding/resource_evidence" /
+                   (batch.selected["resource_selection_sha256"] + ".record"))
+    batch.spend("reserve", reserve(data, resource))
+    batch.spend("worker", verified)
+    return data
+
+
 if __name__ == "__main__":
     raise SystemExit(cli_entry())

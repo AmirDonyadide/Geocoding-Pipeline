@@ -852,3 +852,58 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
         for row in consumers:
             need([r for r in selected["source_files"]if r["path"]==row["path"]]==[row],"RA_G1_SOURCE_CHANGED")
     return dict(status=("DIRECT_RECOVERY_REVIEWED_REP_COVERAGE_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED" if coverage else "DIRECT_RECOVERY_REVIEWED_REP_FAIR_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED" if fair else "DIRECT_RECOVERY_REVIEWED_REP_ACK_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED"),        gate_sha256=digest(gate),selection_sha256=actual,resource_selection_sha256=selected["resource_selection_sha256"],        policy_sha256=binding["policy_sha256"],grant_nonce=binding["grant_nonce"],        qualification_bundle_sha256=binding["qualification_bundle_sha256"],        direct_recovery_result_sha256=binding["direct_recovery_result_sha256"],        checked_epoch_ns=now_epoch_ns,remaining_ns=epoch_ns(gate["valid_until"])-now_epoch_ns,        required_remaining_ns=DIRECT_REMAINING*10**9,native_timing_PASS=False,service_or_protected_authority=False)
+
+
+def validate_batch_package(package, selected, review):
+    """Separate, unissued B selector. No registration in validate_gate or the CLI."""
+    from stage12_ra_g1_batch import MEMO, VERSION, same, uint
+    import stage12_ra_g1_allocation as allocation
+    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as w
+
+    need(package["version"] == VERSION and package["memo"] == MEMO, "BATCH_VERSION")
+    need(set(package) == set("version memo selection window nonce uid boot rules "
+         "operators constraints compatibility review inputs".split()), "BATCH_FIELDS")
+    same(package["constraints"], dict(service=False, protected=False, retry=False,
+         separate_principals=False, live=False, policy="FICTIONAL_ONLY"), "SCOPE")
+    same(package["operators"], ["TEST_SUBMITTER", "TEST_BINDER", "TEST_SUPERVISOR",
+         "TEST_WORKER", "TEST_OUTCOME"], "OPERATORS")
+    need(review.principal == "TEST_NONAUTHOR" and review.custodian == "TEST_CUSTODIAN"
+         and package["review"] == review.principal, "BATCH_REVIEW")
+    need(is_hash(package["boot"], 32) and is_hash(package["nonce"], 32)
+         and is_hash(package["rules"]) and package["rules"] == review.rules,
+         "BATCH_IDENTITY")
+    uint(package["uid"])
+    need(package["uid"] > 0 and selected["version"] == allocation.REP_COVERAGE_VERSION
+         and selected["scope"] == allocation.SCOPE and digest(selected) == package["selection"],
+         "BATCH_TEMPLATE")
+    # Validate the unissued diagnostic template in its original grammar only.
+    # No legacy gate, calendar, job or grant is valid for this selector.
+    allocation._validate_selection(selected, batch_template=True)
+    need(package["window"]["start"] == epoch_ns(selected["valid_from"])
+         and package["window"]["end"] == epoch_ns(selected["valid_until"])
+         and selected["paths"]["allocation_root"] == review.root[0]
+         and selected["intent_id"] == digest([VERSION, package["nonce"]]), "BATCH_TEMPLATE")
+    rows = {r["path"]: r for r in selected["source_files"]}
+    same(package["compatibility"], dict(
+        inventory=selected["accounting_inventory"]["source_inventory_sha256"],
+        consumers=[rows[name] for name in sorted(DIRECT_CONSUMER_PATHS)],
+        historical_q2=w.Q2_BUNDLE, historical_review=w.Q2_REVIEW,
+        live_requalification="UNISSUED"), "COMPATIBILITY")
+    root = Path(__file__).resolve().parents[1]
+    # Resolve from the executing source, never from a path in the input.
+    approved = {"pyproject.toml", *DIRECT_CONSUMER_PATHS,
+                "cluster/goethe_nhr/stage12_ra_g1_allocation.sbatch"}
+    for folder in ("src", "tests", "scripts"):
+        approved.update(str(p.relative_to(root)) for p in (root / folder).rglob("*.py"))
+    approved.update(str(p.relative_to(root)) for p in
+                    (root / "docs/scientific_assets").glob("*.json"))
+    need(set(rows) == approved and len(rows) == len(selected["source_files"]), "BATCH_INVENTORY")
+    for name in sorted(approved):
+        path = root / name
+        need(path.resolve(strict=True) == path and path.is_file(), "BATCH_PATH")
+        raw = path.read_bytes()
+        same(rows[name], dict(path=name, bytes=len(raw),
+             sha256=hashlib.sha256(raw).hexdigest()), "SOURCE")
+    need(rows["scripts/stage12_ra_g1_batch_rules.py"]["sha256"] == review.rules,
+         "BATCH_RULES")
+    return package

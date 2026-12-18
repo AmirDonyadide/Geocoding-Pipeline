@@ -497,7 +497,11 @@ def resource_selection(allocation, **kwargs):
     record = _strict_resource_selection(allocation, **kwargs)
     if allocation.get("version") in REP_ADMIN_ALLOCATION_VERSIONS:
         m.validate_bootstrap_adoption(allocation["bootstrap_prefix_adoption"], record)
-        m.validate_rep_admin_adoption(allocation["rep_admin_budget_adoption"], record)
+        if allocation["rep_admin_budget_adoption"]["schema_version"] == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+            from stage12_ra_g1_allocation import validate_batch_terms
+            validate_batch_terms(allocation, record)
+        else:
+            m.validate_rep_admin_adoption(allocation["rep_admin_budget_adoption"], record)
         if allocation.get("version") in REP512_ALLOCATION_VERSIONS:
             m.validate_rep512_adoption(allocation["rep_first64_512_adoption"], record)
         if allocation.get("version")==REP_ACK_ALLOCATION_VERSION:
@@ -544,13 +548,24 @@ def build(
         or (not issued and actual["origin"] == "SYNTHETIC_TEST_ONLY"),
         "RA_G1_ACTUAL_BOOTSTRAP_REQUIRED",
     )
-    c.require(
-        independent_bootstrap_review["disposition"] == "PASS"
-        and independent_bootstrap_review["bootstrap_manifest_sha256"]
-        == bootstrap["manifest_sha256"]
-        and independent_bootstrap_review["source_sha"] == allocation["source_sha"],
-        "RA_G1_BOOTSTRAP_REVIEW_REQUIRED",
-    )
+    if allocation.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+        c.require(independent_bootstrap_review.get("schema_version") == "stage12_b_delegated_factual_v1"
+                  and issued is False, "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+        # The delegated result cannot mint an issued input or impersonate a reviewer.
+        c.require(issued is False and actual["origin"] == "SYNTHETIC_TEST_ONLY"
+                  and independent_bootstrap_review["decision"] == "ALLOW_OFFLINE_BUILD"
+                  and independent_bootstrap_review["selection"] == digest(allocation)
+                  and independent_bootstrap_review["bootstrap"] == digest(bootstrap)
+                  and allocation["version"] == REP_COVERAGE_ALLOCATION_VERSION,
+                  "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+    else:
+        c.require(
+            independent_bootstrap_review["disposition"] == "PASS"
+            and independent_bootstrap_review["bootstrap_manifest_sha256"]
+            == bootstrap["manifest_sha256"]
+            and independent_bootstrap_review["source_sha"] == allocation["source_sha"],
+            "RA_G1_BOOTSTRAP_REVIEW_REQUIRED",
+        )
     report_sha = c.sha(implementation_report).hex()
     c.require(
         resource_review["source_sha"] == allocation["source_sha"]

@@ -347,8 +347,17 @@ def _workload(plan,role,prepared):
         role.budget.read_calls+=1
     def charge_read(amount): role.budget.claim("read_bytes",amount)
     try:
-        actual=verifier.verify_original_workload(original,check=role.check,
-            charge_read=charge_read,check_read=check_read)
+        # Select by the authenticated operating terms. Renaming a file never
+        # changes the evidence grammar or grants entry to a historical reader.
+        terms = original.get("rep_admin_budget_adoption", {})
+        if terms.get("schema_version") == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+            need(plan["test_only"] is True and plan["purpose"] == "POST_B" and coverage
+                 and Path(work["selection_path"]).name == "selection", "DIRECT_COHORT")
+            actual = verifier.verify_batch_archive(original, Path(work["selection_path"]).parent,
+                check=role.check, charge_read=charge_read, check_read=check_read)
+        else:
+            actual=verifier.verify_original_workload(original,check=role.check,
+                charge_read=charge_read,check_read=check_read)
         need(type(actual) is dict and type(actual.get("complete")) is bool
              and actual.get("source_sha")==original["source_sha"]
              and actual.get("allocation_selection_sha256")==work["selection_sha256"],"DIRECT_PROOF")
