@@ -1,0 +1,416 @@
+"""Native POST_B joins. Inspection only, without transport, grant or outcome writer."""
+
+import hashlib
+import base64
+from pathlib import Path
+import stage12_ra_g1_direct_recovery as direct
+from stage12_ra_g1_native import check_terms
+from stage12_ra_g1_native import M, NATIVE, S, allocation, can, digest, interval, joined, need, wire
+
+
+def terminal_rows(stream, *, job, uid, nonce, observed, earliest, first, last, scheduler_s):
+    """Require the actual job, batch and extern originals. Preserve one-second cells."""
+    parser = wire.QueryParser(job, nonce, uid)
+    parser.feed(joined(stream))
+    result = parser.finish(stream["exit"])
+    need(
+        result["status"] == "AUTHORITATIVE_TERMINAL" and result["all_completed_zero"] is True,
+        "NATIVE_ACCOUNTING",
+    )
+    at = result["native_query_start_epoch_ns"]
+    start = result["terminal"]["start_epoch_ns"]
+    end = result["terminal"]["end_epoch_ns"]
+    need(
+        all(type(v) is int and v >= 0 for v in (earliest, *first, *last, *observed))
+        and scheduler_s in (8400, 1800)
+        and earliest <= start
+        and end + S - start <= scheduler_s * S
+        and end + S <= at
+        and observed[0] <= at
+        and at + 999 <= observed[1],
+        "NATIVE_ACCOUNTING_TIME",
+    )
+    for row in result["rows"]:
+        need(start <= row["start_epoch_ns"] <= row["end_epoch_ns"] <= end, "NATIVE_STEP_TIME")
+        if row["job_id_raw"] == str(job) + ".batch":
+            need(
+                row["start_epoch_ns"] + S
+                <= first[0]
+                <= first[1]
+                <= last[0]
+                <= last[1]
+                <= row["end_epoch_ns"],
+                "NATIVE_STEP_TIME",
+            )
+    return result["rows"]
+
+
+def observation_due(origin, previous, start, persisted, index):
+    """Absolute watch. No fresh 1,800 s horizon at submit, export or return."""
+    need(
+        all(type(n) is int and n >= 0 for n in (origin, start, persisted, index))
+        and 0 <= index < 15
+        and (
+            (previous is None and index == 0)
+            or (type(previous) is int and index > 0 and origin + 120 * (index - 1) * S <= previous)
+        ),
+        "POST_BANK",
+    )
+    due = origin if previous is None else previous + 120 * S
+    need(
+        due <= start
+        and start + 15 * S < origin + 1800 * S
+        and start <= persisted < start + 15 * S
+        and persisted < origin + 1800 * S,
+        "POST_WATCH",
+    )
+
+
+def watch_offsets(first):
+    """Earliest possible starts under exact cadence. Does not schedule reads."""
+    need(type(first) is int and first >= 0, "POST_WATCH")
+    return [t for i in range(16) if (t := first + i * 120 * S) + 15 * S < 1800 * S]
+
+
+def post_join(plan, selected, *, source, job, terminal_sha256, validity, now):
+    """Shared constructor and transaction veto. Caller must separately reopen custody.
+
+    Bind a proposed plan to exact B and all seven direct readers. No plan is issued.
+    """
+    check_terms(selected, validity)
+    interval(now, validity, 2820)
+    need(
+        selected["version"] == allocation.REP_COVERAGE_VERSION
+        and selected["scope"] == allocation.SCOPE
+        and selected["rep_admin_budget_adoption"]["schema_version"] == NATIVE
+        and selected["source_sha"] == source
+        and allocation.h(source, 40)
+        and allocation.h(terminal_sha256)
+        and type(job) is int
+        and job > 0
+        and plan["purpose"] == "POST_B"
+        and plan["test_only"] is False
+        and plan["window_end_epoch_ns"] == validity[1],
+        "NATIVE_POST",
+    )
+    direct.validate_plan(plan)
+    paths = selected["paths"]
+    from stage12_ra_g1_task_assets.b_nonwaiting_commands import selected_native_layout
+
+    selected_native_layout(paths)
+    catalog = Path(paths["records"]).parent.parent / ("stage12_direct_catalog_" + plan["nonce"])
+    need(
+        all(
+            not a.is_relative_to(b) and not b.is_relative_to(a)
+            for a in (catalog,)
+            for b in (Path(paths["allocation_root"]), Path(paths["records"]).parent)
+        )
+        and plan["export_logs"]
+        == [
+            dict(label="export_" + k, path=str(catalog / "logs" / ("export." + k)))
+            for k in ("stdout", "stderr")
+        ],
+        "NATIVE_EXPORT_PATH",
+    )
+    original = dict(
+        role="B",
+        job_id=job,
+        source_git_sha=source,
+        identity_kind="ALLOCATION_SELECTION",
+        identity_sha256=digest(selected),
+        terminal_sha256=terminal_sha256,
+    )
+    inventory = [r for r in selected["source_files"] if r["path"] in direct.DIRECT_CONSUMER_PATHS]
+    template = plan["selection_template"]
+    fifo = ["allocation/supervisor_wait.fifo"]
+    need(
+        plan["originals"] == [original]
+        and plan["software"]
+        == dict(
+            source_git_sha=source,
+            consumer_inventory=inventory,
+            inventory_sha256=direct.consumer_digest(inventory),
+        )
+        and template["roots"]
+        == [
+            dict(label="allocation", path=paths["allocation_root"]),
+            dict(label="records", path=paths["records"]),
+        ]
+        and template["external_files"] == []
+        and template["required_logs"] == ["records/slurm.log", "records/slurm.err"]
+        and plan["required_inert_fifos"] == plan["allowed_inert_fifos"] == fifo
+        and plan["original_workload"]["selection_path"]
+        == str(Path(paths["records"]) / "FINAL_SELECTION.record")
+        and 0 < len(can(plan)) <= 65536,
+        "NATIVE_COHORT",
+    )
+
+
+def check_publications(
+    plan,
+    proof,
+    *,
+    export_job,
+    source,
+    selection_sha256,
+    input_sha256,
+    report,
+    manifest,
+    outcome,
+    review,
+    review_sha256,
+):
+    """Necessary final joins, not a substitute for direct.reopen_recovery or review."""
+    need(
+        all(type(blob) is bytes and 0 < len(blob) <= 4 * M for blob in (report, manifest)),
+        "NATIVE_PUBLICATION_SIZE",
+    )
+    need(
+        plan.get("test_only") is False
+        and plan.get("purpose") == "POST_B"
+        and type(export_job) is int
+        and export_job > 0
+        and export_job != plan["originals"][0]["job_id"]
+        and allocation.h(input_sha256)
+        and allocation.h(selection_sha256)
+        and allocation.h(source, 40),
+        "NATIVE_EXPORT",
+    )
+    direct.validate_plan(plan)
+    direct.validate_recovery_proof(
+        proof,
+        review=review,
+        expected_plan_sha256=digest(plan),
+        expected_software_source_sha=source,
+        expected_software_inventory_sha256=plan["software"]["inventory_sha256"],
+        expected_review_sha256=review_sha256,
+    )
+    work = proof["workload_verification"]
+    need(
+        proof["plan_sha256"] == digest(plan)
+        and proof["originals"] == plan["originals"]
+        and proof["export_terminal"]["job_id"] == export_job
+        and proof["software_source_sha"] == source == plan["software"]["source_git_sha"]
+        and proof["recovery_consumer_inventory"] == plan["software"]["consumer_inventory"]
+        and work["version"] == direct.WORKLOAD_COVERAGE_VERSION
+        and work["complete"] is True
+        and work["required_for_B_acceptance"] is True
+        and work["first_failure"] is None,
+        "NATIVE_PROOF",
+    )
+    actual = work["proof"]
+    direct._coverage_workload_shape(actual)
+    check_phase_evidence(actual)
+    need(
+        actual["complete"] is True
+        and actual["status"] == "FRESH_ORIGINAL_CONTENT_AND_TIMED_RECORDS_VERIFIED"
+        and actual["source_sha"] == source
+        and actual["allocation_selection_sha256"] == selection_sha256
+        and actual["input_sha256"] == input_sha256,
+        "NATIVE_WORKLOAD",
+    )
+    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
+
+    assurance.validate_rep_coverage_outcome(outcome)
+    need(
+        outcome["independent_report_sha256"] == hashlib.sha256(report).hexdigest()
+        and outcome["artifact_manifest_sha256"] == hashlib.sha256(manifest).hexdigest()
+        and outcome["source_git_sha"] == source
+        and outcome["selection_sha256"] == selection_sha256
+        and outcome["input_sha256"] == input_sha256
+        and outcome["ap_coverage_status"]
+        == ("COMPLETE" if actual["ap_coverage_complete"] else "INCOMPLETE"),
+        "NATIVE_OUTCOME",
+    )
+
+
+def check_observations(
+    operations,
+    *,
+    job,
+    nonce,
+    uid,
+    entry,
+    closed,
+    b_job,
+    charges,
+    role,
+    earliest,
+    joined_by,
+    first,
+    last,
+):
+    """Replay the existing run_query originals and separately recorded persistence.
+
+    Entry and closure are independent ledger anchors in (monotonic, UTC) ns.
+    This checks the connected controller's record, never creates a new bank.
+    """
+    origin, epoch = entry
+    close_m, close_e = closed
+    capture = role == "B"
+    need(
+        role in ("B", "POST_B")
+        and capture == (job == b_job)
+        and (last[1] <= epoch if capture else epoch <= earliest),
+        "NATIVE_JOB",
+    )
+    horizon = (20 if capture else 1800) * S
+    need(
+        all(type(v) is int and v > 0 for v in (origin, epoch, close_m, close_e, job, b_job, uid))
+        and origin <= close_m < origin + horizon
+        and epoch <= close_e < epoch + horizon
+        and 1 <= len(operations) == len(charges) <= (1 if capture else 15),
+        "NATIVE_CLOSURE",
+    )
+    schedule = dict(
+        entry_mono_ns=origin,
+        entry_epoch_ns=epoch,
+        deadline_mono_ns=origin + horizon,
+        deadline_epoch_ns=epoch + horizon,
+    )
+    previous = previous_wall = None
+    need(
+        type(joined_by) is int
+        and type(earliest) is int
+        and earliest <= joined_by
+        and (joined_by <= first[0] if capture else joined_by < epoch + 1800 * S),
+        "NATIVE_JOIN",
+    )
+    last_m, last_e = origin, max(epoch, joined_by)
+    for i, ((op, persisted, wall), debit) in enumerate(zip(operations, charges, strict=True)):
+        label = f"TERMINAL_QUERY_{i + 1:02d}"
+        need(
+            can(debit) == can([label, wire.QUERY_PROCESS_UNITS])
+            and op["operation"] == label
+            and 0 < len(can(op)) <= wire.QUERY_RECORD_BYTES,
+            "NATIVE_DEBIT",
+        )
+        final = i == len(operations) - 1
+        wire._check_query_record(op, schedule, job_id=job, nonce=nonce, uid=uid, prefix=not final)
+        start = op["entered_mono_ns"]
+        now = op["entered_epoch_ns"]
+        need(
+            type(persisted) is int
+            and type(wall) is int
+            and last_m <= start
+            and last_e <= now
+            and op["completed_mono_ns"] <= persisted < op["deadline_mono_ns"]
+            and persisted <= close_m
+            and op["completed_epoch_ns"] <= wall <= close_e
+            and wall < now + 15 * S
+            and op["stderr_bytes"] == 0,
+            "NATIVE_PERSISTENCE",
+        )
+        facts = op["facts"]
+        at = facts["native_query_start_epoch_ns"]
+        need(
+            type(op["local_pid"]) is int
+            and op["local_pid"] > 0
+            and op["read_calls"] >= 3
+            and op["cleanup_deadline_mono_ns"]
+            == min(op["deadline_mono_ns"], op["cleanup_entry_mono_ns"] + wire.QUERY_CLEANUP_NS)
+            and op["spawn_entered_mono_ns"] < op["deadline_mono_ns"] - wire.QUERY_CLEANUP_NS
+            and op["spawn_returned_mono_ns"] <= facts["query_completed_mono_ns"]
+            and now <= at
+            and at + 999 <= facts["observed_epoch_ns"]
+            and (previous_wall is None or now >= previous_wall + 120 * S),
+            "NATIVE_QUERY_CLOCK",
+        )
+        if final:
+            need(
+                facts["all_completed_zero"] is True and facts["status"] == "AUTHORITATIVE_TERMINAL",
+                "NATIVE_ACCOUNTING",
+            )
+            # Reuse exactly the charged stream. No substitute terminal summary.
+            raw = base64.b64decode(op["stdout_b64"], validate=True)
+            terminal_rows(
+                dict(
+                    exit=op["actual_client_exit"],
+                    joined=op["joined"],
+                    stdout_eof=op["stdout_eof"],
+                    stderr_eof=op["stderr_eof"],
+                    stderr="",
+                    truncated=False,
+                    cleanup_uncertain=op["cleanup_uncertain"],
+                    stdout=raw.decode("ascii"),
+                ),
+                job=job,
+                nonce=nonce,
+                uid=uid,
+                observed=(now, facts["observed_epoch_ns"]),
+                earliest=earliest,
+                first=first,
+                last=last,
+                scheduler_s=8400 if capture else 1800,
+            )
+        else:
+            need(
+                facts["status"] in ("ACCOUNTING_PENDING", "NONTERMINAL")
+                and all(
+                    r["state"] in wire.ACTIVE
+                    or (r["state"] == "COMPLETED" and r["exit_code"] == "0:0")
+                    for r in facts["rows"]
+                ),
+                "POST_FIRST_TERMINAL",
+            )
+        if capture:
+            need(
+                persisted + wire.QUERY_CLEANUP_NS < origin + 15 * S
+                and wall + wire.QUERY_CLEANUP_NS < epoch + 15 * S
+                and close_m - persisted < 5 * S
+                and close_e - wall < 5 * S,
+                "NATIVE_CAPTURE",
+            )
+        else:
+            observation_due(origin, previous, start, persisted, i)
+            need(now + 15 * S < epoch + 1800 * S, "POST_WATCH")
+        previous, previous_wall = start, now
+        last_m, last_e = persisted, wall
+
+
+def check_phase_evidence(actual):
+    """Check the native terminal verifier's own row grammar, never offline rows."""
+    import stage12_ra_g1_diagnostic as diagnostic
+
+    phases = actual["data_phases"]
+    resources = actual["resource_phases"]
+    expected = [p[0] for p in diagnostic.phases_for(diagnostic.REP_COVERAGE_VERSION)]
+    need(
+        actual["scope"] == allocation.SCOPE
+        and actual["original_timed_acceptance_repaired"] is False
+        and actual["current_environment_or_old_clock_equivalence_asserted"] is False
+        and actual["administrative_monitor_coverage_complete"] is True
+        and [row["label"] for row in phases] == expected
+        and all(
+            set(row) == {"label", "original_data_reopened", "report_sha256"}
+            and row["original_data_reopened"] is True
+            and (
+                row["report_sha256"] is None
+                if row["label"] == "malformed"
+                else allocation.h(row["report_sha256"])
+            )
+            for row in phases
+        )
+        and can([row["phase_id"] for row in resources]) == can(list(range(1, 9)))
+        and all(
+            set(r)
+            == {
+                "phase_id",
+                "rows",
+                "head_sha256",
+                "maximum_gap_ns",
+                "current_content_revalidated",
+                "historical_identity_not_a_current_environment_claim",
+            }
+            and r["current_content_revalidated"] is True
+            and r["historical_identity_not_a_current_environment_claim"] is True
+            and type(r["rows"]) is int
+            and r["rows"] >= 2
+            and allocation.h(r["head_sha256"])
+            and type(r["maximum_gap_ns"]) is int
+            and 0 <= r["maximum_gap_ns"] <= S
+            for r in resources
+        )
+        and sum(r["rows"] for r in resources) <= 16342,
+        "NATIVE_PHASES",
+    )

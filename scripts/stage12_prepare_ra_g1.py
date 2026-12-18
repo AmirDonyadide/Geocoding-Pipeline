@@ -541,6 +541,8 @@ def build(
         and bootstrap["scope"] == SCOPE,
         "RA_G1_BOOTSTRAP_BINDING",
     )
+    c.require(allocation.get("rep_admin_budget_adoption", {}).get("schema_version")
+              != "stage12_b_disconnected_native_v1", "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
     actual = bootstrap["facts"]
     m.shape(actual, m.FACTS)
     c.require(

@@ -85,6 +85,10 @@ def validate_plan(plan, *, offline=False, test_root=None):
         need(row["identity_kind"] == ("ALLOCATION_SELECTION" if row["role"] == "B" else "COLLECTION_BINDING"))
         parent.hash_string(row["identity_sha256"]);parent.hash_string(row["terminal_sha256"])
     need(len({row["job_id"] for row in originals}) == len(originals))
+    if plan["purpose"] == "POST_B" and not offline:
+        # The disconnected successor has one source across B and its export.
+        # OLD_B_F_RECOVERY retains its historical software contract.
+        need(software["source_git_sha"] == originals[0]["source_git_sha"], "DIRECT_SOURCE")
     value = deepcopy(plan["selection_template"])
     need(value["version"] == tc.FIFO_VERSION and value["state"] == "TEMPLATE"
          and value["approval_sha256"] is None and value["inert_fifos"] == [])
@@ -350,6 +354,7 @@ def _workload(plan,role,prepared):
         # Select by the authenticated operating terms. Renaming a file never
         # changes the evidence grammar or grants entry to a historical reader.
         terms = original.get("rep_admin_budget_adoption", {})
+        need(terms.get("schema_version") != "stage12_b_disconnected_native_v1", "DIRECT_UNISSUED")
         if terms.get("schema_version") == "stage12_b_disconnected_v1_OFFLINE_ONLY":
             need(plan["test_only"] is True and plan["purpose"] == "POST_B" and coverage
                  and Path(work["selection_path"]).name == "selection", "DIRECT_COHORT")
@@ -388,6 +393,8 @@ def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_roo
         need(os.environ.get("STAGE12_DR_SHA") == plan["software"]["source_git_sha"]
              and os.environ.get("STAGE12_DR_SOURCE") == str(Path(__file__).absolute().parent.parent),
              "DIRECT_SOURCE")
+        # No enrolled POST_B. A syntactically valid template is not an activation.
+        need(plan["purpose"] != "POST_B", "DIRECT_UNISSUED")
     role = Role(selected, ENTRY_MONO_NS, min(plan["window_end_epoch_ns"], export_end_epoch_ns),
                 native_export=True,initial_control=initial_control)
     prepared = diagnostics.FirstFailureDescriptor();operation = "VERIFY_SOFTWARE"
@@ -469,6 +476,7 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
                     offline=False, test_root=None, testing_batch_factory=None, entry=None, initial_control=None):
     entered, epoch = (time.monotonic_ns(),time.time_ns()) if entry is None else entry
     base_selected = validate_plan(plan, offline=offline, test_root=test_root)
+    need(offline or plan["purpose"] != "POST_B", "DIRECT_UNISSUED")
     role = Role(base_selected, entered, plan["window_end_epoch_ns"],initial_control=initial_control)
     prepared = diagnostics.FirstFailureDescriptor();operation = "VERIFY_SOFTWARE"
     output = tc.absolute(str(local_output))

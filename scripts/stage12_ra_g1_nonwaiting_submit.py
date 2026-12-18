@@ -231,22 +231,12 @@ def _validate_query_original(op, bound, *, job_id, nonce, source_sha, selection_
                              uid, prefix=False, deferred_limits=None):
     # Only the versioned B return verifier supplies alternative query limits.
     # Preserve the original watch and bank in the actual observer binding.
-    operation_keys = frozenset(('actual_client_exit', 'cleanup_deadline_mono_ns',
-        'cleanup_entry_mono_ns', 'cleanup_uncertain', 'completed_epoch_ns',
-        'completed_mono_ns', 'deadline_mono_ns', 'entered_epoch_ns',
-        'entered_mono_ns', 'facts', 'first_safe_error', 'joined', 'local_pid',
-        'observed_join_mono_ns', 'operation', 'persisted_timestamp_scope',
-        'read_calls', 'remote_endpoint_termination', 'reservation', 'signals',
-        'spawn_entered_mono_ns', 'spawn_returned_mono_ns', 'stderr_b64',
-        'stderr_bytes', 'stderr_eof', 'stderr_truncated', 'stdout_b64',
-        'stdout_bytes', 'stdout_eof', 'stdout_truncated', 'version',
-        'workload_or_scientific_acceptance'))
     owner_keys = frozenset(('invocation_scope', 'job_id', 'logical_buffer_quote',
         'maximum_read_bytes', 'maximum_read_calls', 'maximum_record_bytes',
         'maximum_record_count', 'maximum_write_bytes', 'no_job_or_scientific_acceptance',
         'nonce', 'query_bank', 'schedule', 'selection_sha256', 'source_sha',
         'version', 'terminal_observation_policy', 'qualifying_operation_role'))
-    need(type(op) is dict and set(op) == operation_keys
+    need(type(op) is dict and set(op) == _OPERATION_KEYS
          and type(bound) is dict and set(bound) == owner_keys, "QUERY_CONFIG")
     need(bound['version'] == 'stage12_b_terminal_observer_owner_v2'
          and bound['terminal_observation_policy'] == FIRST_TERMINAL_POLICY
@@ -287,6 +277,29 @@ def _validate_query_original(op, bound, *, job_id, nonce, source_sha, selection_
          and schedule['deadline_mono_ns'] - schedule['entry_mono_ns'] == 8400 * 10**9
          and schedule['deadline_epoch_ns'] - schedule['entry_epoch_ns'] == 8400 * 10**9,
          "QUERY_CONFIG")
+    _check_query_record(op, schedule, job_id=job_id, nonce=nonce, uid=uid,
+                        prefix=prefix, deferred_limits=deferred_limits)
+    if prefix:
+        return op['facts']
+    return dict(semantic_role=QUALIFYING_TERMINAL_ROLE, policy=FIRST_TERMINAL_POLICY,
+        operation=op['operation'], facts=op['facts'], driver_closure='SEPARATELY_REQUIRED',
+        scientific_acceptance=False)
+
+_OPERATION_KEYS = frozenset(('actual_client_exit', 'cleanup_deadline_mono_ns',
+        'cleanup_entry_mono_ns', 'cleanup_uncertain', 'completed_epoch_ns',
+        'completed_mono_ns', 'deadline_mono_ns', 'entered_epoch_ns',
+        'entered_mono_ns', 'facts', 'first_safe_error', 'joined', 'local_pid',
+        'observed_join_mono_ns', 'operation', 'persisted_timestamp_scope',
+        'read_calls', 'remote_endpoint_termination', 'reservation', 'signals',
+        'spawn_entered_mono_ns', 'spawn_returned_mono_ns', 'stderr_b64',
+        'stderr_bytes', 'stderr_eof', 'stderr_truncated', 'stdout_b64',
+        'stdout_bytes', 'stdout_eof', 'stdout_truncated', 'version',
+        'workload_or_scientific_acceptance'))
+
+
+def _check_query_record(op, schedule, *, job_id, nonce, uid, prefix, deferred_limits=None):
+    """Shared byte and child checks only. Each caller owns its policy and watch."""
+    need(type(op) is dict and set(op) == _OPERATION_KEYS, "QUERY_CONFIG")
     need(op['version'] == QUERY_VERSION
          and type(op['operation']) is str
          and re.fullmatch(r'TERMINAL_QUERY_(?:0[1-9]|1[0-6])', op['operation'])
@@ -344,11 +357,7 @@ def _validate_query_original(op, bound, *, job_id, nonce, source_sha, selection_
          <= op['cleanup_entry_mono_ns']
          and op['entered_epoch_ns'] <= op['facts']['observed_epoch_ns']
          <= op['completed_epoch_ns'], 'QUERY_TIME')
-    if prefix:
-        return op['facts']
-    return dict(semantic_role=QUALIFYING_TERMINAL_ROLE, policy=FIRST_TERMINAL_POLICY,
-        operation=op['operation'], facts=op['facts'], driver_closure='SEPARATELY_REQUIRED',
-        scientific_acceptance=False)
+
 
 BANK_VERSION = "stage12_selected_terminal_query_bank_v1"
 BANK_KEYS = frozenset(("version", "maximum", "normal_slots", "cancellation_slots",

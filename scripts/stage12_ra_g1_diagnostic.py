@@ -1130,8 +1130,15 @@ def install_denials(source, output, input_path, evidence):
 def validate_grants(data, bundle):
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
+    _check_grant_bytes(data, bundle, io.read)
+
+
+def _check_grant_bytes(data, bundle, read_original):
+    """Same no-service grant predicates on the binder's charged original reads."""
+    from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
+
     for role, identity in data["configuration"]["sources"].items():
-        raw = io.read(bundle / (role + ".record"), limit=32768)
+        raw = read_original(bundle / (role + ".record"), limit=32768)
         require(hashlib.sha256(raw).hexdigest() == identity)
         require(
             io.metadata(raw)
@@ -1143,7 +1150,7 @@ def validate_grants(data, bundle):
             },
             "RA_G1_DIAGNOSTIC_AUTHORITY_SCOPE",
         )
-    selected = io.metadata(io.read(bundle / "diagnostic_selection.record", limit=32768))
+    selected = io.metadata(read_original(bundle / "diagnostic_selection.record", limit=32768))
     require(digest(selected) == data["selection"]["authority_sha256"])
     require(
         selected
@@ -1158,7 +1165,7 @@ def validate_grants(data, bundle):
         },
         "RA_G1_DIAGNOSTIC_SELECTION_UNISSUED",
     )
-    review = io.metadata(io.read(bundle / "diagnostic_resources.record", limit=32768))
+    review = io.metadata(read_original(bundle / "diagnostic_resources.record", limit=32768))
     require(digest(review) == data["selection"]["resource_review_sha256"])
     require(
         review
@@ -1301,6 +1308,9 @@ def execute(args, *, started_ns, cpu_started_ns):
     )
     data = json.loads(raw)
     require(canonical(data) == raw)
+    # This candidate has no enrolled native coverage worker. An input alone
+    # cannot authorize entry, even with an older valid-looking review.
+    require(data.get("version") != REP_COVERAGE_VERSION, "RA_G1_NATIVE_RELEASE_UNISSUED")
     require(data.get("version") in (SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS), "RA_G1_DIAGNOSTIC_RESOURCE_FAMILY")
     validate_envelope(
         data,
