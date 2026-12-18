@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from contextlib import contextmanager
 
 import duckdb
 import pytest
@@ -15,6 +16,12 @@ from safe_geocoding_pipeline.preprocessing.stages import s09_reference_questions
 
 @pytest.fixture
 def reference_view():
+    with invented_reference() as view:
+        yield view
+
+
+@contextmanager
+def invented_reference():
     countries = ["DE", "US", "JP", "CA", "BR", "CN", "BH", "GB", "AF"]
     registry = []
     for i, family in enumerate(c.FAMILIES):

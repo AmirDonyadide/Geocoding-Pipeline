@@ -56,6 +56,10 @@ def complete(schema: Any, provided: Any) -> Any:
 
 @pytest.fixture
 def synthetic_inputs(reference_view: Any, tmp_path: Any, request: Any) -> Any:
+    return invented_inputs(reference_view, tmp_path, getattr(request, "param", False))
+
+
+def invented_inputs(reference_view: Any, tmp_path: Any, settings: Any) -> Any:
     root = tmp_path / "invented-upstream"
     root.mkdir(mode=0o700)
     text = "12 α road unit 5"
@@ -68,7 +72,10 @@ def synthetic_inputs(reference_view: Any, tmp_path: Any, request: Any) -> Any:
             ("unit", "unit 5"),
         )
     ]
-    settings = getattr(request, "param", False)
+    count = settings.get("offline_rows") if isinstance(settings, dict) else None
+    size = 3 if count is None else count
+    # In the scaled fixture every third source has no representation.
+    active = size - size // 3
     same_country = (
         settings.get("same_country", False) if isinstance(settings, dict) else settings
     )
@@ -77,9 +84,9 @@ def synthetic_inputs(reference_view: Any, tmp_path: Any, request: Any) -> Any:
         {
             "stage06_exact_candidate_id": candidate_id,
             "stage06_candidate_lower": text,
-            "stage06_occurrence_count": 4,
-            "stage06_standard_occurrence_count": 2,
-            "stage06_native_occurrence_count": 2,
+            "stage06_occurrence_count": 2 * active,
+            "stage06_standard_occurrence_count": active,
+            "stage06_native_occurrence_count": active,
             "stage07_trusted_country_iso_code": "US" if same_country else None,
             "stage07_country_provenance_status": "COUNTRY_UNANIMOUS_VALID"
             if same_country
@@ -93,25 +100,36 @@ def synthetic_inputs(reference_view: Any, tmp_path: Any, request: Any) -> Any:
     sources, lines, evidence_rows = [], [], []
     objects = dict(reference_view.objects)
     members = {}
-    for index, country in enumerate(("US", "US" if same_country else "DE", "US")):
-        present = index < 2
+    for index in range(size):
+        variant = index % 3
+        country = "DE" if variant == 1 and not same_country else "US"
+        present = variant < 2
         row = {
             **source(),
             "stable_source_row_id_v1": settings["source_ids"][index]
             if isinstance(settings, dict) and "source_ids" in settings
-            else bytes([index + 1]) * 32,
+            else bytes([variant + 1]) * 32,
             "stage03_clean_country_iso_code": country,
             "stage08_source_row_ordinal": index,
         }
         if isinstance(settings, dict) and settings.get("complete_source_identity"):
-            from safe_geocoding_pipeline.preprocessing.stages.s01_identity import stable_source_row_id_v1
+            from safe_geocoding_pipeline.preprocessing.stages.s01_identity import (
+                stable_source_row_id_v1,
+            )
 
             digest = hashlib.sha256(b"synthetic Stage 13 source identity").digest()
+            filename = "synthetic_stage13_source.csv"
+            number = index + 1
+            if count is not None:
+                filename = f"invented_{index % 2}.csv"
+                number = index // 2 + 1
+                digest = hashlib.sha256(f"{filename}/{size}".encode()).digest()
+                row["id"] = f"invented-{index}"
             row.update(
-                source_file="synthetic_stage13_source.csv",
-                source_logical_record_number=index + 1,
+                source_file=filename,
+                source_logical_record_number=number,
                 source_file_sha256=digest,
-                stable_source_row_id_v1=stable_source_row_id_v1(digest, index + 1),
+                stable_source_row_id_v1=stable_source_row_id_v1(digest, number),
             )
         for role in c.ROLES:
             row[f"stage06_{role.lower()}_exact_candidate_id"] = (
@@ -126,7 +144,7 @@ def synthetic_inputs(reference_view: Any, tmp_path: Any, request: Any) -> Any:
         sources.append(row)
         source_lines = (
             ("12 α road", "unit 5", "", "")
-            if index == 0
+            if variant == 0
             else ("12 α", "road", "unit 5", "")
             if present
             else ("", "", "", "")

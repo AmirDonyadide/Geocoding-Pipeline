@@ -965,7 +965,7 @@ def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     assert (world.root / "segment_telemetry").exists()
 
 
-def ra_lp_runtime(world, monkeypatch):
+def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_bytes=8 * 2**20, catalog_only=False, catalog_case=None, integrated=None):
     """Real RuntimePort/Gate/ledger, synthetic issuers and kernel originals only."""
     import stat
     from types import SimpleNamespace
@@ -975,25 +975,29 @@ def ra_lp_runtime(world, monkeypatch):
         binding as sample_binding,
         selection as sample_selection,
         facts as sample_facts,
-        observation,
-        original_observation,
     )
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_assurance as assurance,
     )
-    from safe_geocoding_pipeline.preprocessing.stages import (
-        s12_ra_g1_execution as execution,
-    )
 
-    config, out, scratch, old_authority = lp1_configuration(world)
+    if catalog_only:
+        import stage12b_verify_fixture as fixture
+        config, out, scratch, old_authority = fixture.configuration(world)
+    else:
+        config, out, scratch, old_authority = lp1_configuration(world)
+    if integrated is not None:
+        import stage12b_plan_fixture as integrated_fixture
+        scratch = integrated_fixture.setup(world, config, scratch, integrated)
     world.clock = RealClock()
     r = config["runtime"]
     config.update(
-        schema_version=contract.CONFIG,
+        schema_version=contract.FIXTURE_HANDOFF_CONFIG,
         command_paths={"output_path": str(out), "scratch_path": str(scratch)},
     )
     context = world.put({"schema_version": "SYNTHETIC_TEST_ONLY_NOT_A_LIVE_SUPERVISOR"})
+    if integrated is not None:
+        context = world.put(integrated["processes"])
     config["resource_execution"] = {
         "schema_version": "stage12_resource_execution_request_ra_g1_v1",
         "supervisor_context_path": str(world.records.root / (context + ".json")),
@@ -1019,7 +1023,11 @@ def ra_lp_runtime(world, monkeypatch):
     for key in runtime.RA_REPLACED:
         r.pop(key)
     value, allocation = model(world, first_duration_ms=120000, inventory_rows=64)
-    allocation.update(sqlite_main_bytes=8 * 2**20, max_python_write_bytes=8 * 2**20)
+    if catalog_only:
+        fixture.roster(value, allocation)
+    if integrated is not None:
+        integrated_fixture.roster(value, allocation, config, world, integrated)
+    allocation.update(sqlite_main_bytes=sqlite_main_bytes, max_python_write_bytes=8 * 2**20)
     allocation["invocations"].update(EXCLUSIVE_FILE=200, PREFIX_FILE=20)
     next(x for x in value["components"] if x["component_id"] == "SQLITE_INDEX")[
         "logical_prewrite_limit"
@@ -1031,6 +1039,9 @@ def ra_lp_runtime(world, monkeypatch):
     }
     ceiling["schema_version"] = g.CEILING
     value["slots"][0]["allocation_limit_ceiling_sha256"] = world.put(ceiling)
+    if integrated is not None:
+        value["slots"][1]["allocation_limit_ceiling_sha256"] = world.put(
+            ceiling | {"invocations":ceiling["invocations"]|{"SQLITE":20}})
     r.update(
         phase_monitor_selection_sha256=H,
         phase_capacity_observation_sha256=H,
@@ -1090,6 +1101,17 @@ def ra_lp_runtime(world, monkeypatch):
     stage["logical_write_bytes"] -= 10 * 2**20
     stage["creations"] -= 300
     selected["limits"]["stages"] = [setup_stage, stage, terminal_stage]
+    if catalog_only or integrated is not None:
+        stage["events"] = 0
+        selected["limits"]["native_invocations"] = 3 if catalog_only else 7
+        if catalog_case == "tight_terminal":
+            terminal_stage["source_read_calls"] = 1
+        if catalog_case == "tight_setup":
+            setup_stage["source_read_calls"] = 1
+        if catalog_case == "tight_worker":
+            stage["source_read_calls"] = 1
+        if catalog_case == "tight_reserve":
+            stage["reserve_ms"] = stage["deadline_ms"] - 1
     selected_hash = world.put(selected)
     r["phase_monitor_selection_sha256"] = selected_hash
     cap, originals = assurance.observe_capacity(
@@ -1186,6 +1208,9 @@ def ra_lp_runtime(world, monkeypatch):
         "command_id": 1,
         "allocation_limits_sha256": world.put(allocation),
     }
+    handoff_grants, exact_handoff_records = (
+        configure_handoff(config, bound, value) if configure_handoff is not None else ([], set())
+    )
     # LP authority self pointers and later SlotBinding are the only scope holes.
     workload = io.metadata(world.records.raw(config["local_workload_sha256"]))
     workload["parameters_sha256"] = local.workload_parameters_hash(config)
@@ -1198,7 +1223,7 @@ def ra_lp_runtime(world, monkeypatch):
     r["resource_retention"]["allocation_limits_sha256"] = world.put(allocation)
     authority = {
         **old_authority,
-        "schema_version": local.DESCRIPTOR,
+        "schema_version": fixture.verify.AUTHORITY if catalog_only else local.DESCRIPTOR,
         "local_controller_scope_sha256": world.put(
             {"schema_version": "SYNTHETIC_ONLY_LOCAL_CONTROLLER_REFERENCE"}
         ),
@@ -1211,7 +1236,7 @@ def ra_lp_runtime(world, monkeypatch):
     current_path = Path(r["local_preparation_current_path"])
     current = io.metadata(io.read(current_path))
     current.update(
-        schema_version="stage12_local_preparation_current_b2_ra_g1_v1",
+        schema_version=fixture.verify.CURRENT if catalog_only else "stage12_local_preparation_current_b2_ra_g1_v1",
         authority_sha256=r["local_preparation_authority_sha256"],
     )
     current_path.unlink()
@@ -1261,15 +1286,35 @@ def ra_lp_runtime(world, monkeypatch):
         "valid_until": "2027-01-01T00:00:00.000000Z",
         "phase_authority_sha256": H,
         "phase_names": [r["phase"]],
-        "grants": [],
+        "grants": handoff_grants,
         "grant_directory": str(world.root / ("grants_" + r["phase"])),
         "dynamic_purposes": ["nonsecret_record"],
     }
+    if integrated is not None:
+        integrated_fixture.preauthorize(world,config,trust,bound,value,bind,authority,current,allocation)
+        if integrated.get("case") == "expired":
+            trust["valid_until"] = "2025-01-02T00:00:00.000000Z"
     r["authority_sha256"] = world.put(trust)
+    if catalog_only or integrated is not None:
+        return {"clock": world.clock}, config, out, scratch
+    test_context = fictional_context(monkeypatch, world.clock, config, selected, facts, exact_handoff_records)
+    return runtime.RuntimePort(config, _test=test_context), config, out, scratch
+
+
+def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff_records):
+    """Existing isolated kernel/issuer boundary, also usable by a fresh interpreter."""
+    from test_s12_ra_g1_core import observation, original_observation
+    from safe_geocoding_pipeline.preprocessing.stages import (
+        s12_b2_runtime as runtime, s12_ra_g1_assurance as assurance, s12_ra_g1_execution as execution,
+    )
+
     original_require = runtime.Authority.require
 
     def provision(self, purpose, digest, context):
         assert self.config["runtime"]["population_scope"] == b.SYNTHETIC
+        if digest in exact_handoff_records or (config["runtime"]["phase"] == "verify-catalog"
+                                               and purpose == "protected_input"):
+            return original_require(self, purpose, digest, context)
         subject = {
             "purpose": purpose,
             "evidence_sha256": digest,
@@ -1291,15 +1336,28 @@ def ra_lp_runtime(world, monkeypatch):
             )
         return original_require(self, purpose, digest, context)
 
-    monkeypatch.setattr(runtime.Authority, "require", provision)
+    if not config.get("amendment_sha256"):
+        monkeypatch.setattr(runtime.Authority, "require", provision)
 
     def resource_session(port, charge, root, deadline, phase, binding, cls):
+        invocation = getattr(port, "ra_original_invocation", None)
+        role = invocation.role if phase == 2 and invocation is not None else None
+
         def observer_factory(retain):
             def acquire(kind):
                 at = port.clock.now_ns()
                 row = observation(selected, enter=at, kind=kind)
                 row["counters"] = port.resource_monitor_counters()
                 original = original_observation(row)
+                if config.get("amendment_sha256"):
+                    import stage12b_plan_fixture
+                    stage12b_plan_fixture.observe(port, role, row, original)
+                elif role is not None:
+                    for index, path in enumerate(role.paths, 1):
+                        original["native"].append({"role_id": index, "status": "ABSENT"})
+                        assert not path.exists()
+                    row["native_visibility"]["registered_paths_checked"] = len(role.paths)
+                    row["native_visibility"]["discovered_names"] = len(role.paths)
                 return {
                     "readings": row["readings"],
                     "counters": row["counters"],
@@ -1309,21 +1367,25 @@ def ra_lp_runtime(world, monkeypatch):
 
             return acquire
 
+        pids = (os.getpid(),)
+        if config.get("amendment_sha256"):
+            pids += (os.getppid(), port.authority.registered_plan_processes["parent"])
         return cls(
             authority=port.authority,
             binding=binding,
             selection=port.ra_selection,
             resource_evidence_root=root,
-            pids=(os.getpid(),),
+            pids=pids,
             counter_provider=port.resource_monitor_counters,
             charge=charge,
             check=port.check_resource_deadline,
             deadline_ns=deadline,
             phase_id=phase,
-            admitted_process_provider=lambda: (os.getpid(),),
+            admitted_process_provider=lambda: pids,
             read_charge=port.charge_ra_original_read,
             clock_ns=port.clock.now_ns,
             observer_factory=observer_factory,
+            original_role=role,
             scope_start_ns=port.started_ns if phase == 1 else port.ra_command_entry_ns,
         )
 
@@ -1354,7 +1416,8 @@ def ra_lp_runtime(world, monkeypatch):
             ],
             risk_inventory_sha256=bound["risk_inventory_sha256"],
             process_pid=os.getpid(),
-            process_start_ticks=0,
+            process_start_ticks=(port.authority.registered_plan_processes["starts"][0]
+                                 if config.get("amendment_sha256") else 0),
             process_uid=os.getuid(),
             scope_start_mono_ns=port.started_ns,
             deadline_mono_ns=deadline,
@@ -1382,18 +1445,14 @@ def ra_lp_runtime(world, monkeypatch):
             else _SECRET_METHODS[name]
         )
         monkeypatch.setattr(_transport.Secret, name, method)
-    port = runtime.RuntimePort(
-        config,
-        _test={
-            "clock": world.clock,
-            "resource_facts": lambda record: deepcopy(facts),
-            "resource_session_factory": factory,
-            "resource_setup_factory": setup_factory,
-            "key_provider": lambda: pytest.fail("LP provider called"),
-            "send": lambda *args, **kwargs: pytest.fail("LP service called"),
-        },
-    )
-    return port, config, out, scratch
+    return {
+        "clock": clock,
+        "resource_facts": lambda record: deepcopy(facts),
+        "resource_session_factory": factory,
+        "resource_setup_factory": setup_factory,
+        "key_provider": lambda: pytest.fail("LP provider called"),
+        "send": lambda *args, **kwargs: pytest.fail("LP service called"),
+    }
 
 
 def test_actual_ra_local_cli_opener_final_monitor_and_pending_no_refund(

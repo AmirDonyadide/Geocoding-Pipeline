@@ -794,8 +794,20 @@ def validate_binding(binding,selected):
          and selected.get("scope")==SCOPE,"RA_G1_AUTHORITY_REQUIRED")
     need(binding["policy_sha256"]==digest(direct_collection_descriptor(fair_service_successor=fair,coverage_successor=coverage))        and binding["remote_directory_scope"]==REMOTE_DIRECTORY_SCOPE        and binding["transport_evidence_version"]==REMOTE_TRANSPORT_VERSION        and is_hash(binding["remote_directory_adoption_sha256"]),"RA_G1_SELECTION_BINDING")
     windows=window_module();adoption=selected.get("rep_admin_budget_adoption")
-    need(windows.is_window_adoption(adoption),"RA_G1_AUTHORITY_REQUIRED")
-    need(binding["window_policy_sha256"]==windows.digest(windows.selected_descriptor(adoption["window"]))        and adoption["window"]["grant_nonce"]==binding["grant_nonce"]        and adoption["window"]["owner_authority_sha256"]==binding["owner_authority_sha256"]        and adoption["qualification_bundle_sha256"]==binding["qualification_bundle_sha256"]==windows.Q2_BUNDLE        and adoption["qualification_review_sha256"]==binding["qualification_review_sha256"]==windows.Q2_REVIEW,"RA_G1_SELECTION_BINDING")
+    if isinstance(adoption, dict) and adoption.get("schema_version") == "stage12_b_disconnected_native_v2":
+        from stage12_ra_g1_bounded import terms, n
+        terms(selected)
+        need({r["path"] for r in selected["source_files"]} >= set(n.ROLES) | {n.B_SHELL},
+             "RA_G1_SOURCE_INVENTORY")
+        need(coverage and binding["qualification_bundle_sha256"] == windows.Q2_BUNDLE
+             and binding["qualification_review_sha256"] == windows.Q2_REVIEW, "RA_G1_SELECTION_BINDING")
+    else:
+        need(windows.is_window_adoption(adoption),"RA_G1_AUTHORITY_REQUIRED")
+        need(binding["window_policy_sha256"]==windows.digest(windows.selected_descriptor(adoption["window"]))
+             and adoption["window"]["grant_nonce"]==binding["grant_nonce"]
+             and adoption["window"]["owner_authority_sha256"]==binding["owner_authority_sha256"]
+             and adoption["qualification_bundle_sha256"]==binding["qualification_bundle_sha256"]==windows.Q2_BUNDLE
+             and adoption["qualification_review_sha256"]==binding["qualification_review_sha256"]==windows.Q2_REVIEW,"RA_G1_SELECTION_BINDING")
     rows=selected.get("source_files");need(type(rows)is list and 1<=len(rows)<=2048,"RA_G1_SOURCE_INVENTORY")
     for name in (*REQUIRED_SOURCE,COLLECTION_DOCUMENT,*DIRECT_CONSUMER_PATHS,
             "src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_coverage_contract.py" if coverage else
@@ -818,6 +830,12 @@ def allowed_original_paths(selected,binding,identity):
     return(gate_path(selected,identity),qualification_path(selected,binding),*direct_recovery_paths(selected,binding))
 
 def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualification_validator=None,        direct_recovery=None,direct_review=None,direct_validator=None):
+    terms = selected.get("rep_admin_budget_adoption", {})
+    if isinstance(terms, dict) and terms.get("schema_version") in (
+        "stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"
+    ):
+        from stage12_ra_g1_native import require_native_release
+        require_native_release(terms["schema_version"], selection=selected, gate=gate)
     if not direct_binding(binding):
         need(direct_recovery is None and direct_review is None and direct_validator is None,"RA_G1_AUTHORITY_REQUIRED")
         return _prior_direct_validate_gate(gate,selected,binding,now_epoch_ns=now_epoch_ns,qualification=qualification,qualification_validator=qualification_validator)
@@ -831,15 +849,22 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
     need(all(gate[k]==binding[k]for k in(*DIRECT_BINDING_HASHES,*REMOTE_COLLECTION_FIELDS,DIRECT_SOFTWARE_FIELD,"source_tree",*(FAIR_COMPATIBILITY_FIELDS if fair else ()))))
     actual=selection_digest(selected)
     need(gate["source_git_sha"]==selected["source_sha"]and gate["selection_sha256"]==actual        and gate["resource_selection_sha256"]==selected["resource_selection_sha256"]        and gate["software_review_sha256"]==selected["records"]["software_review"]        and gate["resource_review_sha256"]==selected["records"]["resource_review"]        and gate["source_inventory_sha256"]==selected["accounting_inventory"]["source_inventory_sha256"],"RA_G1_SELECTION_BINDING")
-    windows=window_module();window=gate["window"];policy=windows.selected_descriptor(window)
+    windows=window_module()
+    window=gate["window"]
+    bounded = terms.get("schema_version") == "stage12_b_disconnected_native_v2"
     need(gate["grant_kind"]==windows.REP_GRANT and type(gate["maximum_submissions"])is int        and gate["maximum_submissions"]==1 and gate["task_profiling"]=="DISABLED","RA_G1_AUTHORITY_REQUIRED")
     need(gate["budget"]==(COVERAGE_DIRECT_BUDGET if coverage else DIRECT_BUDGET) and canonical(gate["history"])==canonical(DIRECT_HISTORY),"RA_G1_LIMITS")
-    need(window==selected["rep_admin_budget_adoption"]["window"]        and gate["valid_from"]==selected["valid_from"]==policy["valid_from"]        and gate["valid_until"]==selected["valid_until"]==gate["outer_window_end"]==policy["valid_until"],"RA_G1_WINDOW")
-    remaining=policy.get("complete_admission_reserve_seconds",policy.get("representative_remaining_seconds",10320))
-    # Validate the unchanged selected window's own declared family first; the
-    # explicit direct graph additionally needs11220s and grants no extension.
-    windows.validate_window(window,scope=SCOPE,now_epoch_ns=now_epoch_ns,required_remaining_seconds=remaining)
-    need(now_epoch_ns+DIRECT_REMAINING*10**9<=epoch_ns(gate["valid_until"]),"RA_G1_DEADLINE")
+    if bounded:
+        from stage12_ra_g1_bounded import gate_clock, n
+        scoped = gate_clock(selected, gate, binding, now_epoch_ns)
+        error = scoped["uncertainty_ns"]
+        n.interval([now_epoch_ns-error, now_epoch_ns+error], scoped["valid"], DIRECT_REMAINING)
+    else:
+        policy=windows.selected_descriptor(window)
+        need(window==selected["rep_admin_budget_adoption"]["window"] and gate["valid_from"]==selected["valid_from"]==policy["valid_from"] and gate["valid_until"]==selected["valid_until"]==gate["outer_window_end"]==policy["valid_until"],"RA_G1_WINDOW")
+        remaining=policy.get("complete_admission_reserve_seconds",policy.get("representative_remaining_seconds",10320))
+        windows.validate_window(window,scope=SCOPE,now_epoch_ns=now_epoch_ns,required_remaining_seconds=remaining)
+        need(now_epoch_ns+DIRECT_REMAINING*10**9<=epoch_ns(gate["valid_until"]),"RA_G1_DEADLINE")
     need(type(qualification)is dict and digest(qualification)==windows.Q2_BUNDLE        and callable(qualification_validator),"RA_G1_COLLECTION_QUALIFICATION_REQUIRED")
     qualification_validator(qualification,expected_window=qualification["window"],        expected_original_source_git_sha=windows.ORIGINAL_SOURCE,expected_original_job_id=int(windows.ORIGINAL_JOB),        expected_original_selection_sha256=windows.ORIGINAL_SELECTION,expected_collector_source_git_sha=windows.Q2_SOURCE,        expected_qualification_review_sha256=binding["qualification_review_sha256"],expected_remote_directory_scope=REMOTE_DIRECTORY_SCOPE)
     need(type(direct_recovery)is dict and digest(direct_recovery)==binding["direct_recovery_result_sha256"]        and type(direct_review)is dict and digest(direct_review)==binding["direct_recovery_review_sha256"]        and callable(direct_validator),"RA_G1_COLLECTION_QUALIFICATION_REQUIRED")
@@ -852,3 +877,58 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
         for row in consumers:
             need([r for r in selected["source_files"]if r["path"]==row["path"]]==[row],"RA_G1_SOURCE_CHANGED")
     return dict(status=("DIRECT_RECOVERY_REVIEWED_REP_COVERAGE_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED" if coverage else "DIRECT_RECOVERY_REVIEWED_REP_FAIR_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED" if fair else "DIRECT_RECOVERY_REVIEWED_REP_ACK_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED"),        gate_sha256=digest(gate),selection_sha256=actual,resource_selection_sha256=selected["resource_selection_sha256"],        policy_sha256=binding["policy_sha256"],grant_nonce=binding["grant_nonce"],        qualification_bundle_sha256=binding["qualification_bundle_sha256"],        direct_recovery_result_sha256=binding["direct_recovery_result_sha256"],        checked_epoch_ns=now_epoch_ns,remaining_ns=epoch_ns(gate["valid_until"])-now_epoch_ns,        required_remaining_ns=DIRECT_REMAINING*10**9,native_timing_PASS=False,service_or_protected_authority=False)
+
+
+def validate_batch_package(package, selected, review):
+    """Separate, unissued B selector. No registration in validate_gate or the CLI."""
+    from stage12_ra_g1_batch import MEMO, VERSION, same, uint
+    import stage12_ra_g1_allocation as allocation
+    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as w
+
+    need(package["version"] == VERSION and package["memo"] == MEMO, "BATCH_VERSION")
+    need(set(package) == set("version memo selection window nonce uid boot rules "
+         "operators constraints compatibility review inputs".split()), "BATCH_FIELDS")
+    same(package["constraints"], dict(service=False, protected=False, retry=False,
+         separate_principals=False, live=False, policy="FICTIONAL_ONLY"), "SCOPE")
+    same(package["operators"], ["TEST_SUBMITTER", "TEST_BINDER", "TEST_SUPERVISOR",
+         "TEST_WORKER", "TEST_OUTCOME"], "OPERATORS")
+    need(review.principal == "TEST_NONAUTHOR" and review.custodian == "TEST_CUSTODIAN"
+         and package["review"] == review.principal, "BATCH_REVIEW")
+    need(is_hash(package["boot"], 32) and is_hash(package["nonce"], 32)
+         and is_hash(package["rules"]) and package["rules"] == review.rules,
+         "BATCH_IDENTITY")
+    uint(package["uid"])
+    need(package["uid"] > 0 and selected["version"] == allocation.REP_COVERAGE_VERSION
+         and selected["scope"] == allocation.SCOPE and digest(selected) == package["selection"],
+         "BATCH_TEMPLATE")
+    # Validate the unissued diagnostic template in its original grammar only.
+    # No legacy gate, calendar, job or grant is valid for this selector.
+    allocation._validate_selection(selected, batch_template=True)
+    need(package["window"]["start"] == epoch_ns(selected["valid_from"])
+         and package["window"]["end"] == epoch_ns(selected["valid_until"])
+         and selected["paths"]["allocation_root"] == review.root[0]
+         and selected["intent_id"] == digest([VERSION, package["nonce"]]), "BATCH_TEMPLATE")
+    rows = {r["path"]: r for r in selected["source_files"]}
+    same(package["compatibility"], dict(
+        inventory=selected["accounting_inventory"]["source_inventory_sha256"],
+        consumers=[rows[name] for name in sorted(DIRECT_CONSUMER_PATHS)],
+        historical_q2=w.Q2_BUNDLE, historical_review=w.Q2_REVIEW,
+        live_requalification="UNISSUED"), "COMPATIBILITY")
+    root = Path(__file__).resolve().parents[1]
+    # Resolve from the executing source, never from a path in the input.
+    approved = {"pyproject.toml", *DIRECT_CONSUMER_PATHS,
+                "cluster/goethe_nhr/stage12_ra_g1_allocation.sbatch"}
+    for folder in ("src", "tests", "scripts"):
+        approved.update(str(p.relative_to(root)) for p in (root / folder).rglob("*.py"))
+    approved.update(str(p.relative_to(root)) for p in
+                    (root / "docs/scientific_assets").glob("*.json"))
+    need(set(rows) == approved and len(rows) == len(selected["source_files"]), "BATCH_INVENTORY")
+    for name in sorted(approved):
+        path = root / name
+        need(path.resolve(strict=True) == path and path.is_file(), "BATCH_PATH")
+        raw = path.read_bytes()
+        same(rows[name], dict(path=name, bytes=len(raw),
+             sha256=hashlib.sha256(raw).hexdigest()), "SOURCE")
+    need(rows["scripts/stage12_ra_g1_batch_rules.py"]["sha256"] == review.rules,
+         "BATCH_RULES")
+    return package

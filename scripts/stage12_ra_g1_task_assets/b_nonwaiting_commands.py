@@ -80,12 +80,19 @@ def selected_native_layout(paths):
         allocation_creation_owner="NATIVE_COLLECTOR_EXCLUSIVE")
 
 
-def render_submission(*,allocation,selection_sha256,gate_sha256,helper_sha256,nonce,shared,deadline_epoch_ns):
+def render_submission(*,allocation,selection_sha256,gate_sha256,helper_sha256,nonce,shared,deadline_epoch_ns, handoff_stop_ns=None):
     # The caller has already run current canonical producer/selection/resource/gate validators.
     need(type(allocation)is dict and allocation.get("scope")=="REPRESENTATIVE_NO_SERVICE")
     need(type(nonce)is str and re.fullmatch("[0-9a-f]{32}",nonce))
     need(all(type(x)is str and re.fullmatch("[0-9a-f]{64}",x) for x in (selection_sha256,gate_sha256,helper_sha256)))
-    need(type(deadline_epoch_ns)is int and 0<deadline_epoch_ns<=WINDOW_END_NS)
+    bounded = allocation.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_native_v2"
+    if bounded:
+        from stage12_ra_g1_bounded import terms, digest, S
+        start, end = terms(allocation)
+        need(type(deadline_epoch_ns) is int and start < deadline_epoch_ns <= end-11220*S
+             and selection_sha256 == digest(allocation), "V2_INTENT")
+    else:
+        need(type(deadline_epoch_ns)is int and 0<deadline_epoch_ns<=WINDOW_END_NS)
     source=allocation["source_sha"];need(re.fullmatch("[0-9a-f]{40}",source))
     p=allocation["paths"];layout=selected_native_layout(p);ns=project_path(p["source"]);records=project_path(p["records"])
     for key in ("allocation_root","input","binding","output","supervisor_state","worker_return"):project_path(p[key])
@@ -95,12 +102,21 @@ def render_submission(*,allocation,selection_sha256,gate_sha256,helper_sha256,no
          "STAGE12_RA_ROOT":p["allocation_root"],"STAGE12_RA_INPUT":p["input"],"STAGE12_RA_BINDING":p["binding"],
          "STAGE12_RA_OUTPUT":p["output"],"STAGE12_RA_STATE":p["supervisor_state"],"STAGE12_RA_RETURN":p["worker_return"],
          "STAGE12_RA_HELPER_SHA":helper_sha256,"STAGE12_RA_ENVIRONMENT_GATE_SHA":gate_sha256}
+    if bounded:
+        need(p["release"] == str(project_path(p["allocation_root"])/"exact_release.record")
+             and p["review"] == str(project_path(p["allocation_root"])/"bootstrap_review.record"))
+        need(type(handoff_stop_ns) is int and deadline_epoch_ns < handoff_stop_ns < end)
+        env.update(STAGE12_RA_V2="1", STAGE12_RA_HANDOFF_STOP_NS=str(handoff_stop_ns))
     prefix="\n".join(("test ! -e "+shlex.quote(p["allocation_root"]),"test ! -L "+shlex.quote(p["allocation_root"]),
         "test -d "+shlex.quote(str(records)),"test ! -L "+shlex.quote(str(records))))+"\n"
     prefix+="\n".join("export "+key+"="+shlex.quote(value) for key,value in sorted(env.items()))+"\ncd -- "+shlex.quote(str(ns))+"\n"
     tag="stage12-rep:"+nonce+":"+selection_sha256
     argv=["sbatch","--parsable","--nodes=1","--ntasks=1","--cpus-per-task=2","--mem=6G","--time=02:20:00","--partition=general1","--account=footprint","--no-requeue",
           "--chdir="+str(ns),"--comment="+tag,"--output="+str(records/"slurm.log"),"--error="+str(records/"slurm.err"),str(ns/"cluster/goethe_nhr/stage12_ra_g1_allocation.sbatch")]
+    if bounded:
+        from stage12_ra_g1_native import V2_SHELL
+        need(V2_SHELL in {r["path"] for r in allocation["source_files"]}, "V2_SOURCE")
+        argv[-1] = str(ns/V2_SHELL)
     ordinary=shared.ordinary_sbatch_argv(argv)
     need(ordinary[:3]==["env","-u","SBATCH_WAIT"] and "--wait" not in ordinary and "-W" not in ordinary)
     command=shared.submission_argv(prefix,argv,nonce,deadline_epoch_ns,NATIVE_SCHEDULER_SECONDS)

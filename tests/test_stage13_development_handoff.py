@@ -328,6 +328,76 @@ def _export(tmp_path, rows, report):
     path.chmod(0o600)
 
 
+def synthetic_world(path, stage10, stage11, lineage):
+    records = {record["name"]: record for record in stage11.manifest["relations"]}
+    paths = {
+        name: tuple(s11io.verify_file(stage11.path, item) for item in record["files"])
+        for name, record in records.items()
+    }
+    binding = {
+        "schema_version": "stage12_stage11_input_binding_b2_v1",
+        "population_scope": b2.SYNTHETIC,
+        "manifest_sha256": stage11.manifest_sha256,
+        "dataset_sha256": stage11.manifest["logical_sha256"],
+        "semantic_sha256": records["semantic_request"]["logical_sha256"],
+        "map_sha256": records["hypothesis_request_map"]["logical_sha256"],
+        "semantic_count": records["semantic_request"]["row_count"],
+        "map_count": records["hypothesis_request_map"]["row_count"],
+        "source_count": sum(1 for _ in lineage.source_rows()),
+        "upstream_acceptance_sha256": H,
+    }
+
+    def make_catalog(location, authority):
+        return catalogs.Catalog.build(
+            location,
+            binding,
+            semantics=lambda: s11io.parquet_rows(paths["semantic_request"]),
+            mapping=lambda: s11io.parquet_rows(paths["hypothesis_request_map"]),
+            hypotheses=lambda: s11io.parquet_rows(stage10.hypotheses),
+            families=lambda: s11io.parquet_rows(stage10.decisions),
+            contexts=lineage.rows,
+            sources=lineage.source_rows,
+            authority=authority,
+        )
+
+    world = World(
+        path, catalog_factory=make_catalog, lineage_hash=lineage.binding_sha256
+    )
+
+    b2.require(world.put(lineage.binding) == lineage.binding_sha256, "FIXTURE_LINEAGE")
+    return world
+
+
+def install_responses(world):
+    empty_query = min(
+        row["query_semantic_id"].hex() for row in world.catalog.semantics()
+    )
+    capture = world.dispatch
+
+    def fixture_dispatch(work, target, hooks):
+        candidates = []
+        country = world.catalog.core(work["query_semantic_id"])["boundary_country"]
+        if work["query_semantic_id"] != empty_query:
+            for site, postcode in (
+                ("invented-other", "00999"),
+                ("invented-site", "00123"),
+            ):
+                hit = feature()
+                hit["properties"].update(
+                    source_id=site,
+                    gid=f"synthetic:address:{site}",
+                    postalcode=postcode,
+                    country_a="DE" if country == "DE" else "DEU",
+                    label=f"Invented Café {site}",
+                )
+                candidates.append(hit)
+        return capture(
+            work, target, hooks, raw=body(candidates[: work["result_limit"]])
+        )
+
+    world.dispatch = fixture_dispatch
+
+
 @pytest.mark.parametrize(
     "synthetic_inputs", [{"complete_source_identity": True}], indirect=True
 )
@@ -352,71 +422,8 @@ def test_checked_stage12_projection_to_stage13(
     with closing(
         project(workspace.accepted, tmp_path, namespace="ISO_ALPHA2")
     ) as lineage:
-        records = {record["name"]: record for record in stage11.manifest["relations"]}
-        paths = {
-            name: tuple(
-                s11io.verify_file(stage11.path, item) for item in record["files"]
-            )
-            for name, record in records.items()
-        }
-        binding = {
-            "schema_version": "stage12_stage11_input_binding_b2_v1",
-            "population_scope": b2.SYNTHETIC,
-            "manifest_sha256": stage11.manifest_sha256,
-            "dataset_sha256": stage11.manifest["logical_sha256"],
-            "semantic_sha256": records["semantic_request"]["logical_sha256"],
-            "map_sha256": records["hypothesis_request_map"]["logical_sha256"],
-            "semantic_count": records["semantic_request"]["row_count"],
-            "map_count": records["hypothesis_request_map"]["row_count"],
-            "source_count": len(list(lineage.source_rows())),
-            "upstream_acceptance_sha256": H,
-        }
-
-        def make_catalog(location, authority):
-            return catalogs.Catalog.build(
-                location,
-                binding,
-                semantics=lambda: s11io.parquet_rows(paths["semantic_request"]),
-                mapping=lambda: s11io.parquet_rows(paths["hypothesis_request_map"]),
-                hypotheses=lambda: s11io.parquet_rows(stage10.hypotheses),
-                families=lambda: s11io.parquet_rows(stage10.decisions),
-                contexts=lineage.rows,
-                sources=lineage.source_rows,
-                authority=authority,
-            )
-
-        world = World(
-            path, catalog_factory=make_catalog, lineage_hash=lineage.binding_sha256
-        )
-
-        assert world.put(lineage.binding) == lineage.binding_sha256
-        empty_query = min(
-            row["query_semantic_id"].hex() for row in world.catalog.semantics()
-        )
-        capture = world.dispatch
-
-        def fixture_dispatch(work, target, hooks):
-            candidates = []
-            country = world.catalog.core(work["query_semantic_id"])["boundary_country"]
-            if work["query_semantic_id"] != empty_query:
-                for site, postcode in (
-                    ("invented-other", "00999"),
-                    ("invented-site", "00123"),
-                ):
-                    hit = feature()
-                    hit["properties"].update(
-                        source_id=site,
-                        gid=f"synthetic:address:{site}",
-                        postalcode=postcode,
-                        country_a="DE" if country == "DE" else "DEU",
-                        label=f"Invented Café {site}",
-                    )
-                    candidates.append(hit)
-            return capture(
-                work, target, hooks, raw=body(candidates[: work["result_limit"]])
-            )
-
-        world.dispatch = fixture_dispatch
+        world = synthetic_world(path, stage10, stage11, lineage)
+        install_responses(world)
 
         verified = []
 
@@ -541,7 +548,7 @@ def test_checked_stage12_projection_to_stage13(
                 (r["request_execution_id"], r["rank"]): r
                 for r in pub.relation_rows(reader.root, "request_candidate")
             }
-            assert len(rows) == binding["source_count"] == 3
+            assert len(rows) == world.catalog.binding["source_count"] == 3
             assert len([r for r in rows if not r.links]) == 1
             assert (
                 sum(len(row.links) for row in rows) == stage10.population["decisions"]

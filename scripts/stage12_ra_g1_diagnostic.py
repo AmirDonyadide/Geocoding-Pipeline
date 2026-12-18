@@ -1130,8 +1130,15 @@ def install_denials(source, output, input_path, evidence):
 def validate_grants(data, bundle):
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
+    _check_grant_bytes(data, bundle, io.read)
+
+
+def _check_grant_bytes(data, bundle, read_original):
+    """Same no-service grant predicates on the binder's charged original reads."""
+    from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
+
     for role, identity in data["configuration"]["sources"].items():
-        raw = io.read(bundle / (role + ".record"), limit=32768)
+        raw = read_original(bundle / (role + ".record"), limit=32768)
         require(hashlib.sha256(raw).hexdigest() == identity)
         require(
             io.metadata(raw)
@@ -1143,7 +1150,7 @@ def validate_grants(data, bundle):
             },
             "RA_G1_DIAGNOSTIC_AUTHORITY_SCOPE",
         )
-    selected = io.metadata(io.read(bundle / "diagnostic_selection.record", limit=32768))
+    selected = io.metadata(read_original(bundle / "diagnostic_selection.record", limit=32768))
     require(digest(selected) == data["selection"]["authority_sha256"])
     require(
         selected
@@ -1158,7 +1165,7 @@ def validate_grants(data, bundle):
         },
         "RA_G1_DIAGNOSTIC_SELECTION_UNISSUED",
     )
-    review = io.metadata(io.read(bundle / "diagnostic_resources.record", limit=32768))
+    review = io.metadata(read_original(bundle / "diagnostic_resources.record", limit=32768))
     require(digest(review) == data["selection"]["resource_review_sha256"])
     require(
         review
@@ -1287,6 +1294,13 @@ def execute(args, *, started_ns, cpu_started_ns):
         not output.exists()
         and Path(__file__).resolve() == source / "scripts/stage12_ra_g1_diagnostic.py"
     )
+    bounded = os.environ.get("STAGE12_RA_V2") == "1"
+    if bounded:
+        import stage12_ra_g1_bounded as v2
+        # Load the public release metadata before installing the worker audit hook.
+        worker = (args.source_sha, os.environ["STAGE12_RA_SELECTION_SHA"],
+                  os.environ["STAGE12_RA_ENVIRONMENT_GATE_SHA"])
+        v2.n.require_native_release(v2.BOUNDED, worker=worker)
     guard, network_guard, creations, creation_limit, charge_entries, denied = (
         install_denials(source, output, input_path, bundle)
     )
@@ -1301,6 +1315,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     )
     data = json.loads(raw)
     require(canonical(data) == raw)
+    require(bounded == (data.get("version") == REP_COVERAGE_VERSION), "RA_G1_NATIVE_RELEASE_UNISSUED")
     require(data.get("version") in (SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS), "RA_G1_DIAGNOSTIC_RESOURCE_FAMILY")
     validate_envelope(
         data,
@@ -1373,6 +1388,9 @@ def execute(args, *, started_ns, cpu_started_ns):
         args.source_sha,
         clock,
     )
+    if bounded:
+        from stage12_ra_g1_enrollment import HEAD_READ
+        original.charge_original(1, HEAD_READ)
     authority = original
     actual_runtime = data["runtime_inventory"]
     record = original.sampling_bound(
@@ -1410,6 +1428,12 @@ def execute(args, *, started_ns, cpu_started_ns):
         write_record=lambda path, value: storage.write(path, canonical(value)),
         counter_digest=lambda: ap.digest(original.counters()),
     )
+    if bounded:
+        v2.n.require_native_release(v2.BOUNDED, resource=selected, worker=worker)
+        v2.supervisor_input(raw, job=int(os.environ["SLURM_JOB_ID"]), source=args.source_sha,
+                            selection=os.environ["STAGE12_RA_SELECTION_SHA"],
+                            review=args.evidence_review_sha256, context=context,
+                            resource=selected, handoff=handoff)
     original.add_source_counter_prefix(handoff["source_counter_prefix"])
     budget.charge(handoff["initial_usage"]["bytes"])
     guard.install_artifact_accounting(storage, journal, budget)
@@ -1419,6 +1443,8 @@ def execute(args, *, started_ns, cpu_started_ns):
     deadline = started_ns + limits["seconds"] * 10**9
 
     def check():
+        if bounded:
+            v2.worker_time(time.time_ns())
         require(clock.now_ns() < deadline, "RA_G1_DIAGNOSTIC_DEADLINE")
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         require(
@@ -1517,6 +1543,8 @@ def execute(args, *, started_ns, cpu_started_ns):
 
     def dispatch(work, target, hooks):
         nonlocal attempts, negative_starts
+        if bounded:
+            v2.n.require_native_release(v2.BOUNDED, worker=worker)
         check()
         with attempts_lock:
             attempts += 1
@@ -2311,6 +2339,36 @@ def cli_entry():
             exit_code = 1
     signal.alarm(0)
     return exit_code
+
+
+def enter_batch_worker(batch):
+    """In-process simulator. Only the controller handles the receipt and ledger."""
+    from stage12_ra_g1_batch_rules import dispatch_input
+    order, raw = dispatch_input(batch)
+    from stage12_ra_g1_batch import digest
+    return offline_worker_input(order, raw, job=order["job"], order_sha256=digest(order))
+
+
+def offline_worker_input(order, raw, *, job, order_sha256):
+    """Read only the bytes passed by the controller. No filesystem or dispatch authority."""
+    import stage12_ra_g1_allocation as allocation
+    allocation.need(
+        type(order) is dict
+        and set(order) == {"scope", "job", "handoff", "source", "input"}
+        and order["scope"] == "SYNTHETIC_OFFLINE_ONLY"
+        and type(job) is int and type(order["job"]) is int and job == order["job"] > 0
+        and allocation.h(order["handoff"]) and allocation.digest(order) == order_sha256
+        and allocation.h(order["source"], 40)
+        and type(raw) is bytes and 0 < len(raw) <= 4 * 2**20
+        and hashlib.sha256(raw).hexdigest() == order["input"],
+        "BATCH_WORKER_INPUT",
+    )
+    data = allocation.parse(raw)
+    validate_envelope(data, order["source"], for_execution=False)
+    allocation.need(data["version"] == REP_COVERAGE_VERSION
+                    and data["selection"]["status"] == "UNISSUED", "BATCH_WORKER_SCOPE")
+    validate_workloads(data)
+    return data
 
 
 if __name__ == "__main__":

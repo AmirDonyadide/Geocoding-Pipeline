@@ -311,6 +311,7 @@ def test_active_command_deadline_memory_and_generation_envelopes(tmp_path):
             "max_generated_inodes": 0,
         },
         local_only=False,
+        ra_enabled=False,  # This is the original RS1 command envelope.
         phase="run-campaign",
         _generation_roots=None,
         _checking_generation=False,

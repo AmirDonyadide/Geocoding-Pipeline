@@ -104,7 +104,9 @@ class GrowingPrefix:
         charge_read: Any,
         clock_ns: Any = time.monotonic_ns,
         test_only: Any = False,
+        original_role: Any = None,
     ) -> None:
+        self.original_role = original_role
         (
             self.path,
             self.selection,
@@ -158,7 +160,8 @@ class GrowingPrefix:
             row = m.unpack_observation(raw)
             original = self.original_reader(row["visible_identity_inventory_sha256"])
             m.validate_original_observation(
-                original, observation=row, allow_synthetic=self.test_only
+                original, observation=row, allow_synthetic=self.test_only,
+                original_role=self.original_role,
             )
             self.coverage.add(row)
             self.digest.update(raw)
@@ -265,7 +268,9 @@ class PhaseSession:
         bootstrap_adoption_reader: Any = None,
         start_to_start: bool = False,
         observer_stages: Any = None,
+        original_role: Any = None,
     ) -> None:
+        self.original_role = original_role
         if startup_trace is not None:
             m.emit_startup_trace(startup_trace, "SESSION_SETUP_ENTER")
         self.authority, self.binding, self.selection = (
@@ -340,9 +345,25 @@ class PhaseSession:
                 )
             )
 
+            process_roster = getattr(authority, "registered_plan_processes", None)
+            if process_roster is not None and phase_id == 1:
+                c.require(binding["process_pid"] == os.getpid()
+                          and binding["process_uid"] == process_roster["uid"]
+                          and binding["process_start_ticks"] == process_roster["starts"][0],
+                          "S12B_PLAN_SETUP_IDENTITY")
+
             def retain(original: Any) -> str:
+                if process_roster is not None:
+                    from . import s12b_integrated_plan as integrated
+                    c.require(tuple(pids) == (os.getpid(), os.getppid(), process_roster["parent"])
+                              and os.getppid() == process_roster["supervisor"], "S12B_PLAN_PARENT")
+                    integrated.verify_processes(process_roster, original, os.getpid())
+                if original_role is not None:
+                    original = m.registered_original_observation(
+                        original, original_role, self.clock, self.check,
+                    )
                 raw = m.export_original_observation(
-                    original, allow_synthetic=self.test_only
+                    original, allow_synthetic=self.test_only, original_role=original_role,
                 )
                 return self.writer.stage_original(raw)
 
@@ -360,6 +381,7 @@ class PhaseSession:
                     read_charge=read_charge,
                     check=self.check,
                     clock_ns=clock_ns,
+                    original_role=original_role,
                     **({"observer_stages": observer_stages, "observer_phase_id": phase_id}
                        if observer_stages is not None else {}),
                 )
@@ -518,6 +540,7 @@ class PhaseSession:
             check=self.check,
             charge_read=self.read_charge,
             test_only=self.test_only,
+            original_role=self.original_role,
         )
 
     def abort(self) -> None:
@@ -617,6 +640,17 @@ class PhaseSession:
             value = json.loads(raw)
             c.require(c.canonical(value) == raw, "RA_G1_SELECTION_BINDING")
         c.require(len(c.canonical(value)) <= 8192, "RA_G1_RECORD_LIMIT")
+        if value.get("schema_version") == "stage12_b_disconnected_native_v2":
+            # Resource descriptor only. A descriptor cannot enroll a release.
+            from stage12_ra_g1_native import BOUNDED, queue_terms, require_native_release
+            c.require(self.selection["schema_version"] == a.REP_COVERAGE_SELECTION
+                      and self.selection["scope"] == "REPRESENTATIVE_NO_SERVICE"
+                      and value == queue_terms()
+                      and o.digest(value) == self.selection["rep_admin_budget_adoption_sha256"]
+                      and o.digest(a.rep_admin_policy_descriptor()) == self.selection["rep_admin_budget_policy_sha256"],
+                      "RA_G1_SELECTION_BINDING")
+            require_native_release(BOUNDED, resource=self.selection)
+            return value
         return a.validate_rep_admin_adoption(value, self.selection)
 
     def _bootstrap_adoption(self) -> Any:
@@ -802,6 +836,7 @@ class PhaseSession:
                 charge_read=self.read_charge,
                 clock_ns=self.clock,
                 test_only=self.test_only,
+                original_role=self.original_role,
             )
             c.require(
                 self.cursor.consume(prefix["last_seq"]) == prefix["inventory_sha256"]
@@ -1324,6 +1359,7 @@ def start_session(
     startup_trace: Any = None,
     start_to_start: bool = False,
     observer_stages: Any = None,
+    original_role: Any = None,
 ) -> PhaseSession:
     """Actual CLI entry: exact original context, genuine Linux roles, real monitor."""
     request = validate_execution_request(config.get("resource_execution"))
@@ -1400,6 +1436,7 @@ def start_session(
         cgroup_path=actual["cgroup_path"],
         native_paths=native_paths,
         native_roots=native_roots,
+        original_role=original_role,
         admitted_process_provider=register,
         read_charge=read_charge,
         clock_ns=clock_ns,

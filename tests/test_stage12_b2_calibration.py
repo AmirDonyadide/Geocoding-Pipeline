@@ -12,6 +12,54 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
+def fixture_decision(world, observations, report, fixture_n):
+    inventory = sorted(
+        [
+            {
+                "workload_kind": x.kind,
+                "publication_sha256": x.publication_sha256,
+                "campaign_closure_sha256": x.campaign_closure_sha256,
+                "window_plan_sha256": x.window_plan_sha256,
+                "workload_sha256": x.workload_sha256,
+            }
+            for x in observations
+        ],
+        key=lambda x: (x["workload_kind"], x["publication_sha256"]),
+    )
+    decision = {
+        "schema_version": "stage12_n_decision_b2_v1",
+        "window_plan_sha256": world.window_hash,
+        "calibration_inventory_sha256": b.digest(inventory),
+        "adequacy_report_sha256": b.digest(report),
+        "owner_delegation_sha256": H,
+        "result_limit": fixture_n,
+        "retrieval_policy_id": c.policy(fixture_n)["retrieval_policy_id"].hex(),
+        "decision": "SELECTED",
+        "decided_utc": world.clock.utc(),
+    }
+    # This record is tied only to the synthetic window; no actual N is selected.
+    return inventory, decision
+
+
+def close_window(world, campaigns, reuse, closure):
+    window = world.put(
+        {
+            "schema_version": "stage12_window_closure_b2_v1",
+            "window_plan_sha256": world.window_hash,
+            "ordered_campaign_closure_hashes": campaigns
+            if reuse
+            else campaigns + [closure],
+            "operator_campaign_account_sha256": H,
+            "account_status": "NO_KNOWN_INTERVENTION",
+            "disposition": "CLOSED_OBSERVATIONAL",
+            "reviewed_utc": world.clock.utc(),
+            "review_decision_sha256": H,
+        }
+    )
+
+    return window
+
+
 def synthetic_final_publication(
     tmp_path, world, *, check_final=None, fixture_n=1, check_depth=None
 ):
@@ -87,31 +135,7 @@ def synthetic_final_publication(
     )
     if fixture_n == 1:
         assert report["eligible_limits"] == [1, 3, 5] and report["proposed_limit"] == 1
-    inventory = sorted(
-        [
-            {
-                "workload_kind": x.kind,
-                "publication_sha256": x.publication_sha256,
-                "campaign_closure_sha256": x.campaign_closure_sha256,
-                "window_plan_sha256": x.window_plan_sha256,
-                "workload_sha256": x.workload_sha256,
-            }
-            for x in observations
-        ],
-        key=lambda x: (x["workload_kind"], x["publication_sha256"]),
-    )
-    decision = {
-        "schema_version": "stage12_n_decision_b2_v1",
-        "window_plan_sha256": world.window_hash,
-        "calibration_inventory_sha256": b.digest(inventory),
-        "adequacy_report_sha256": b.digest(report),
-        "owner_delegation_sha256": H,
-        "result_limit": fixture_n,
-        "retrieval_policy_id": c.policy(fixture_n)["retrieval_policy_id"].hex(),
-        "decision": "SELECTED",
-        "decided_utc": world.clock.utc(),
-    }
-    # This record is tied only to the synthetic window; no actual N is selected.
+    inventory, decision = fixture_decision(world, observations, report, fixture_n)
     reuse = fixture_n == selection["C"]
     assert full_inputs is not None
     if reuse:
@@ -138,20 +162,7 @@ def synthetic_final_publication(
                 "review_decision_sha256": H,
             }
         )
-    window = world.put(
-        {
-            "schema_version": "stage12_window_closure_b2_v1",
-            "window_plan_sha256": world.window_hash,
-            "ordered_campaign_closure_hashes": campaigns
-            if reuse
-            else campaigns + [closure],
-            "operator_campaign_account_sha256": H,
-            "account_status": "NO_KNOWN_INTERVENTION",
-            "disposition": "CLOSED_OBSERVATIONAL",
-            "reviewed_utc": world.clock.utc(),
-            "review_decision_sha256": H,
-        }
-    )
+    window = close_window(world, campaigns, reuse, closure)
 
     def verify():
         def receipt(work, event):

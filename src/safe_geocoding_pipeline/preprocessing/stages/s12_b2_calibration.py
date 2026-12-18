@@ -59,8 +59,12 @@ def select(
         decision_hash,
         {"C": C, "T": T, "supported": supported, "binding": catalog.binding},
     )
-    db = catalogs.connect(scratch)
-    db.execute("attach database ? as input", (str(catalog.path),))
+    db = catalogs.connect(scratch, uri=True)
+    try:
+        catalog.attach_input(db)
+    except BaseException:
+        db.close()
+        raise
     db.executescript(
         """create table chosen(q blob primary key,ordinal integer);create table covered(cell blob,source blob,primary key(cell,source));create table quota(cell blob primary key,n integer);create table ordering(q blob primary key,tie blob,pair blob);"""
     )
@@ -456,6 +460,17 @@ def evaluate(
     for semantic in catalog.semantics():
         q = semantic["query_semantic_id"]
         cp, cr = full.read(q)
+        # Repeated links share the same sealed synthetic observation. Limit the
+        # cache to one semantic request. All before/after reopens still run.
+        repeated = {}
+
+        def read_repeat(key):
+            if selection["population_scope"] != b.SYNTHETIC:
+                return table[key].read(q)
+            if key not in repeated:
+                repeated[key] = table[key].read(q)
+            return repeated[key]
+
         for context in catalog.contexts(q):
             all_c = witness(cp, cr, context, C)
             base = {
@@ -481,8 +496,8 @@ def evaluate(
                 )
                 comparisons += 1
             if q.hex() in tail:
-                p0, r0 = table[("TAIL", T, 0)].read(q)
-                p1, r1 = table[("TAIL", T, 1)].read(q)
+                p0, r0 = read_repeat(("TAIL", T, 0))
+                p1, r1 = read_repeat(("TAIL", T, 1))
                 same = p0.feature_structures == p1.feature_structures
                 stable &= same
                 t0, t1 = witness(p0, r0, context, T), witness(p1, r1, context, T)
@@ -534,8 +549,8 @@ def evaluate(
                 comparisons += 1
             if q.hex() in paired:
                 for n in selection["grid"]:
-                    p0, r0 = (cp, cr) if n == C else table[("PAIRED", n, 0)].read(q)
-                    p1, r1 = table[("PAIRED", n, 1)].read(q)
+                    p0, r0 = (cp, cr) if n == C else read_repeat(("PAIRED", n, 0))
+                    p1, r1 = read_repeat(("PAIRED", n, 1))
                     same = p0.feature_structures == p1.feature_structures
                     stable &= same
                     for repeat, p, r in ((0, p0, r0), (1, p1, r1)):

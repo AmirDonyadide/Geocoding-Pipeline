@@ -434,8 +434,45 @@ def envelope_workload_hash(model):
     )
 
 
+def runtime_model(port):
+    from . import s12b_verify_contract as verify
+
+    raw = port.records.raw(port.resource_binding["model_sha256"])
+    from . import s12b_integrated_plan as integrated
+    if integrated.selected(port.config):
+        model = io.metadata(raw)
+        b.require(b.canonical(model) == raw and model.get("schema_version") == integrated.MODEL
+                  and model["population_scope"] == port.population_scope
+                  and model["resource_assurance_selection_sha256"] == port.ra_binding["selection_sha256"]
+                  and model["initial_capacity_observation_sha256"] == port.settings["phase_capacity_observation_sha256"],
+                  "S12B_PLAN_GRAPH")
+        validate_model(model)
+        return model
+    if not verify.selected(port.config):
+        return parse(raw, MODEL)
+    model = io.metadata(raw)
+    b.require(model.get("schema_version") == verify.MODEL and raw == b.canonical(model)
+              and model["population_scope"] == port.population_scope
+              and model["resource_assurance_selection_sha256"] == port.ra_binding["selection_sha256"]
+              and model["initial_capacity_observation_sha256"] == port.settings["phase_capacity_observation_sha256"],
+              "S12B_CATALOG_ROSTER")
+    validate_model(model)
+    return model
+
+
 def validate_model(model):
-    shape(model, MODEL_SCHEMA)
+    from . import s12b_verify_contract as verify
+
+    if isinstance(model, dict) and model.get("schema_version") == verify.MODEL:
+        verify.roster(model)
+        return _accounting(model, catalog_only=True)
+    from . import s12b_integrated_plan as integrated
+    required = rs.MANDATORY_COMMAND_PHASES
+    if model.get("schema_version") == integrated.MODEL:
+        integrated.validate_graph(model, MODEL_SCHEMA)
+        required = required - {"build-catalog"}
+    else:
+        shape(model, MODEL_SCHEMA)
     b.require(
         model["parent_descriptor_sha256"] == strict_resources.DESCRIPTOR_SHA256
         and model["successor_descriptor_sha256"] == DESCRIPTOR_SHA256
@@ -499,7 +536,7 @@ def validate_model(model):
         "B2_GRAPH_SLOTS",
     )
     b.require(
-        rs.MANDATORY_COMMAND_PHASES <= {x["phase"] for x in slots},
+        required <= {x["phase"] for x in slots},
         "B2_RS1_COMMAND_GRAPH",
     )
     b.require(
@@ -618,13 +655,18 @@ def validate_model(model):
                 >= 2,
                 "B2_GRAPH_FIRST_REVIEW_REQUIRED",
             )
+    return _accounting(model, catalog_only=False)
+
+
+def _accounting(model, *, catalog_only):
+    members, slots, budget = model["member_envelopes"], model["slots"], model["limits"]
     ll = model["ledger_record_limits"]
     expected = {
         "max_member_bindings": len(members),
         "max_slot_bindings": len(slots),
         "max_begins": len(slots),
         "max_terminals": len(slots),
-        "max_branch_records": 1,
+        "max_branch_records": 0 if catalog_only else 1,
     }
     b.require(
         all(ll[k] == n for k, n in expected.items())
@@ -794,7 +836,7 @@ def validate_model(model):
         == budget["sqlite_invocations"] + budget["duckdb_invocations"],
         "B2_RA_NATIVE_COUNT",
     )
-    if model["population_scope"] == b.DEVELOPMENT:
+    if not catalog_only and model["population_scope"] == b.DEVELOPMENT:
         full = [x for x in members if x["workload_kind"] == "FULL_C"]
         direct = [x for x in members if x["workload_kind"] == "DIRECT_N"]
         b.require(
@@ -1142,7 +1184,9 @@ class ScientificOriginals:
         ):
             from . import s12_b2_ra_g1_local as local
 
-            b.validate_type(value, local.ASSET["authority_schema"])
+            from . import s12b_verify_contract as verify
+            asset = verify.asset() if verify.selected(config) else local.ASSET
+            b.validate_type(value, asset["authority_schema"])
             b.require(
                 digest == config["runtime"]["local_preparation_authority_sha256"],
                 "B2_RA_LOCAL_AUTHORITY_BINDING",
@@ -1550,8 +1594,10 @@ class AcceptanceLedger:
         check,
         now,
         expected_head=None,
+        history_charge=None,
     ):
         validate_model(model)
+        self.history_charge = history_charge or getattr(getattr(originals,"port",None), "charge_ra_original_read",None)
         self.root, self.model = Path(root), model
         self.records, self.authority, self.originals = records, authority, originals
         b.require(
@@ -1704,6 +1750,9 @@ class AcceptanceLedger:
 
     def _validate_binding(self, row, slot, members, branch, config=None):
         member = self._member_for(slot, members, branch)
+        from .s12b_integrated_plan import MODEL as planning_model
+        if self.model["schema_version"] == planning_model and slot["member_role"] == "FIXED_MEMBER":
+            b.require(member is not None, "B2_GRAPH_SLOT_MEMBER")
         b.require(
             row["member_binding_sha256"]
             == (None if member is None else digest(member)),
@@ -2073,6 +2122,8 @@ class AcceptanceLedger:
                         "B2_GRAPH_N_UNSELECTED",
                     )
                 self._validate_binding(row, slot, members, branch)
+                from .s12b_integrated_plan import check_history
+                check_history(self,row,bindings,terminals)
                 bindings[slot_id] = row
             elif version == SKIP:
                 shape(row, SKIP_SCHEMA)
@@ -2379,6 +2430,8 @@ class AcceptanceLedger:
             self.branch,
             config,
         )
+        from .s12b_integrated_plan import check_history
+        check_history(self,row,self.bindings,self.terminals)
         return self._append(row)
 
     def append_branch(self, row):
@@ -2719,20 +2772,11 @@ class RuntimeOriginals(ScientificOriginals):
             and plan["window_plan_sha256"] == row["window_plan_sha256"],
             "B2_GRAPH_MEMBER_BINDING",
         )
-        work = runtime.WorkFile(
-            Path(
-                spec["work_path"]
-                if campaign is not None
-                else cfg["bootstrap_work_file"]["path"]
-            ),
-            row["work_file_sha256"],
-            plan,
-            self.check,
-        )
-        work.verify()
         bound = self.records.get(
             row["calibration_selection_sha256"], "calibration_selection"
         )
+        b.require(bound["lineage_binding_sha256"] == cfg["lineage_binding_sha256"],
+                  "S12A_LINEAGE_BINDING")
         core = self.records.get(bound["calibration_plan_sha256"], "calibration_plan")
         b.require(
             {
@@ -2777,15 +2821,23 @@ class RuntimeOriginals(ScientificOriginals):
                 for x in intents
             ],
         }
-        from . import s12_b2_catalog as catalogs
+        from . import s12a_catalog_admission as catalog_admission
 
         binding = self.records.get(cfg["input_binding_sha256"], "stage11_input_binding")
         self.authority.require("protected_input", digest(binding), binding)
-        catalog = catalogs.Catalog(
-            Path(cfg["catalog_path"]),
-            binding,
-            expected_file_sha256=cfg["catalog_file_sha256"],
+        open_original = catalog_admission.prepare_catalog(cfg, binding, self.records, self.authority)
+        work = runtime.WorkFile(
+            Path(
+                spec["work_path"]
+                if campaign is not None
+                else cfg["bootstrap_work_file"]["path"]
+            ),
+            row["work_file_sha256"],
+            plan,
+            self.check,
         )
+        work.verify()
+        catalog = open_original()
         admission = (
             self.records.get(spec["admission_sha256"], "segment_admission")
             if campaign is not None
@@ -2947,7 +2999,7 @@ def bind_runtime(port):
             "slot_binding_sha256": "D",
         },
     )
-    model = parse(port.records.raw(pointer["model_sha256"]), MODEL)
+    model = runtime_model(port)
     authority_check(
         model,
         port.records,
@@ -2978,6 +3030,16 @@ def bind_runtime(port):
         slot,
     )
     aggregate = port.ra_selection["limits"]
+    if getattr(port, "monitored_handoff", False):
+        stage = aggregate["stages"][1]
+        b.require(
+            selected["invocations"]["SQLITE"] == (7 if port.integrated_plan else 3)
+            and selected["max_python_write_bytes"] + aggregate["monitor_bytes"] <= stage["logical_write_bytes"]
+            and sum(selected["invocations"][key] for key in rs.APPLICATION_FILES)
+            + aggregate["monitor_creations"] <= stage["creations"]
+            and aggregate["monitor_rows"] <= slot["allocations"]["MONITOR_EVIDENCE"],
+            "S12B_PHASE_BUDGET",
+        )
     b.require(
         all(
             selected["invocations"][role] <= aggregate["application_counters"][role]

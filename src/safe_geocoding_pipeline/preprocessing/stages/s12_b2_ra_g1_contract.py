@@ -709,6 +709,35 @@ RESOURCE_PATHS_SCHEMA = {
 }
 
 
+FIXTURE_HANDOFF_CONFIG = "synthetic_stage12_ra_g1_handoff_configuration_proposed_v1"
+
+
+def validate_runtime_configuration(config):
+    from . import s12a_handoff_v1 as handoff
+
+    from . import s12b_verify_contract as verify
+
+    from . import s12b_integrated_plan as integrated
+    if integrated.selected(config):
+        return integrated.configuration(config)
+    if verify.selected(config):
+        verify.configuration(config)
+        return
+    if config.get("schema_version") == handoff.CONFIG:
+        handoff.config_shape(config)
+        approved_shape = {
+            k: v for k, v in config.items() if k not in {"catalog_source", "handoff"}
+        }
+        validate_configuration(approved_shape | {"schema_version": CONFIG})
+    elif config.get("schema_version") == FIXTURE_HANDOFF_CONFIG:
+        require(config["runtime"]["population_scope"] == "SYNTHETIC_TEST_ONLY"
+                and "catalog_source" in config, "B2_RA_CONFIGURATION_FIELDS")
+        approved_shape = {k: v for k, v in config.items() if k != "catalog_source"}
+        validate_configuration(approved_shape | {"schema_version": CONFIG})
+    else:
+        validate_configuration(config)
+
+
 def validate_configuration(config):
     from pathlib import Path
 

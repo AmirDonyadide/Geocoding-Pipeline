@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -27,6 +28,7 @@ from . import s12_storage as io
 
 VERSION = "stage12a_catalog_lineage_local_v1"
 OPERATION = "BUILD_VALIDATE_REOPEN"
+RETAINED_OPERATION = "RECONCILE_RETAINED_PUBLISH_REOPEN"
 CONTROLLED_ROOT = Path(
     "/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/derived/controlled/stage12/12a"
 )
@@ -35,6 +37,9 @@ OWNER_INSTRUCTION_SHA256 = (
 )
 VALIDATED_PAYLOAD_BYTES = 1500838085
 OPERATING_POLICY = "stage12a_operating_43200_v1"
+RETAINED_OPERATING_POLICY = "stage12a_retained_operating_169200_v1"
+RETAINED_APPLICATION_SECONDS = 47 * 3600
+RETAINED_SCHEDULER_SECONDS = 48 * 3600
 CATALOG_LAYOUT = "stage12a_sqlite_8192_v1"
 REFERENCE_LOOKUP = "stage12a_frozen_object_lookup_v1"
 PUBLIC_OBJECT_VALIDATION = "stage12a_public_object_logical_reuse_v1"
@@ -118,11 +123,29 @@ def selected_operating_policy(config):
             "decision_record_path",
             "decision_record_sha256",
         }
-        and value["schema_version"] == OPERATING_POLICY
         and type(value["application_seconds"]) is int
-        and value["application_seconds"] == 43200
         and type(value["scheduler_seconds"]) is int
-        and value["scheduler_seconds"] == 44100
+        and (
+            (
+                value["schema_version"],
+                value["application_seconds"],
+                value["scheduler_seconds"],
+            )
+            == (OPERATING_POLICY, 43200, 44100)
+            or (
+                config.get("operation") == RETAINED_OPERATION
+                and (
+                    value["schema_version"],
+                    value["application_seconds"],
+                    value["scheduler_seconds"],
+                )
+                == (
+                    RETAINED_OPERATING_POLICY,
+                    RETAINED_APPLICATION_SECONDS,
+                    RETAINED_SCHEDULER_SECONDS,
+                )
+            )
+        )
         and value["progress_policy"] == PROGRESS_VERSION
         and value["decision_record_sha256"] == OPERATING_DECISION_SHA256
         and type(value["decision_record_path"]) is str,
@@ -138,11 +161,19 @@ def validate_operating_entry(config, environment):
             policy is None
             and "STAGE12A_OPERATING_POLICY" not in environment
             and "STAGE12A_SCHEDULER_SECONDS" not in environment
+            and "STAGE12A_APPLICATION_SECONDS" not in environment
         )
         or (
             policy is not None
-            and environment.get("STAGE12A_OPERATING_POLICY") == OPERATING_POLICY
-            and environment.get("STAGE12A_SCHEDULER_SECONDS") == "44100"
+            and environment.get("STAGE12A_OPERATING_POLICY") == policy["schema_version"]
+            and environment.get("STAGE12A_SCHEDULER_SECONDS")
+            == str(policy["scheduler_seconds"])
+            and (
+                environment.get("STAGE12A_APPLICATION_SECONDS")
+                == str(policy["application_seconds"])
+                if policy["schema_version"] == RETAINED_OPERATING_POLICY
+                else "STAGE12A_APPLICATION_SECONDS" not in environment
+            )
         ),
         "S12A_OPERATING_ENTRY",
     )
@@ -173,13 +204,19 @@ def validate_config(value):
         | ({"catalog_layout"} if "catalog_layout" in value else set())
         | ({"reference_lookup"} if "reference_lookup" in value else set())
         | ({"hot_path"} if "hot_path" in value else set())
+        | ({"retained_evidence"} if "retained_evidence" in value else set())
         | (
             {"public_object_validation"}
             if "public_object_validation" in value
             else set()
         )
         and value["schema_version"] == VERSION
-        and value["operation"] == OPERATION
+        and (
+            value["operation"] == OPERATION
+            and "retained_evidence" not in value
+            or value["operation"] == RETAINED_OPERATION
+            and "retained_evidence" in value
+        )
         and value["population_scope"] == b.DEVELOPMENT
         and value["network"] == "DENY_ALL"
         and value["holdout"] == "EXCLUDED",
@@ -315,7 +352,7 @@ def validate_config(value):
         and (
             resources["max_duration_seconds"] <= 7200
             if policy is None
-            else resources["max_duration_seconds"] == 43200
+            else resources["max_duration_seconds"] == policy["application_seconds"]
         )
         and resources["max_generated_disk_bytes"]
         >= max(64 * 2**30, 32 * VALIDATED_PAYLOAD_BYTES)
@@ -723,59 +760,96 @@ def input_graph(provenance):
     return result
 
 
-def reopen_artifact(
-    root, config, *, expected_counts=EXPECTED_COUNTS, check=lambda: None
-):
-    """Read-only complete artifact opener, including original seal and binding."""
-    root = Path(root)
-    io.private_directory(root)
-    names = {"catalog.sqlite", "binding.json", "accepted_inputs.json", "_COMMITTED"}
+class ArtifactEnvelope:
+    """Bound metadata and file identities for one immutable 12A publication."""
 
-    def identities():
-        b.require({p.name for p in root.iterdir()} == names, "S12A_ARTIFACT_MEMBERSHIP")
+    MEMBERS = {"catalog.sqlite", "binding.json", "accepted_inputs.json", "_COMMITTED"}
+
+    def __init__(self, root, config, *, expected_catalog_sha256=None,
+                 expected_provenance=None, charge=lambda size: None):
+        self.root = Path(root)
+        self.charge = charge
+        self.before = self.identities()
+        self.originals = {
+            name: self.metadata_bytes(name, limit)
+            for name, limit in (
+                ("binding.json", b.MAX_METADATA), ("_COMMITTED", b.MAX_METADATA),
+                ("accepted_inputs.json", 16 * 2**20),
+            )
+        }
+        provenance = io.metadata(self.originals["accepted_inputs.json"])
+        if expected_provenance is not None:
+            b.require(self.originals["accepted_inputs.json"] == b.canonical(expected_provenance),
+                      "S12A_PROVENANCE")
+        if expected_provenance is None or config["input_binding"]["population_scope"] != b.SYNTHETIC:
+            validate_provenance(provenance, config)
+        b.require(
+            self.originals["binding.json"] == b.canonical(config["input_binding"]),
+            "S12A_ARTIFACT_BINDING",
+        )
+        self.seal = io.metadata(self.originals["_COMMITTED"])
+        self.catalog_sha256 = self.seal.get("catalog_sha256")
+        b.validate_type(self.catalog_sha256, "D")
+        if expected_catalog_sha256 is not None:
+            b.require(self.catalog_sha256 == expected_catalog_sha256, "S12A_ARTIFACT_SEAL")
+        b.require(
+            self.originals["_COMMITTED"] == b.canonical(artifact_seal(
+                config, self.catalog_sha256, b.sha(self.originals["accepted_inputs.json"]).hex()
+            )),
+            "S12A_ARTIFACT_SEAL",
+        )
+
+    def identities(self):
+        root = self.root
+        io.private_directory(root)
+        b.require({p.name for p in root.iterdir()} == self.MEMBERS, "S12A_ARTIFACT_MEMBERSHIP")
         result = {}
-        for path in (root, *(root / name for name in sorted(names))):
+        for path in (root, *(root / name for name in sorted(self.MEMBERS))):
             info = path.lstat()
             b.require(
                 not path.is_symlink()
+                and info.st_uid == os.geteuid()
                 and (info.st_mode & 0o777) == (0o700 if path == root else 0o600)
-                and (path == root or info.st_nlink == 1),
+                and (path == root or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)),
                 "S12A_ARTIFACT_IDENTITY",
             )
             result[path.name] = (
-                info.st_dev,
-                info.st_ino,
-                info.st_size,
-                info.st_mode,
-                info.st_uid,
-                info.st_nlink,
-                info.st_mtime_ns,
-                info.st_ctime_ns,
+                info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_uid,
+                info.st_nlink, info.st_mtime_ns, info.st_ctime_ns,
             )
         return result
 
-    before = identities()
-    binding_raw = io.read(root / "binding.json", limit=b.MAX_METADATA)
-    seal_raw = io.read(root / "_COMMITTED", limit=b.MAX_METADATA)
-    provenance_raw = io.read(root / "accepted_inputs.json", limit=16 * 2**20)
-    provenance = io.metadata(provenance_raw)
-    validate_provenance(provenance, config)
-    b.require(
-        binding_raw == b.canonical(config["input_binding"]), "S12A_ARTIFACT_BINDING"
-    )
-    seal = io.metadata(seal_raw)
-    b.validate_type(seal.get("catalog_sha256"), "D")
-    b.require(
-        seal_raw
-        == b.canonical(
-            artifact_seal(config, seal["catalog_sha256"], b.sha(provenance_raw).hex())
-        ),
-        "S12A_ARTIFACT_SEAL",
-    )
+    def metadata_bytes(self, name, limit):
+        size = self.before[name][2]
+        b.require(size <= limit, "S12A_ARTIFACT_METADATA_SIZE")
+        self.charge(size + 1)
+        return io.read(self.root / name, limit=size)
+
+    def verify_identity(self):
+        b.require(
+            self.before == self.identities()
+            and all(self.metadata_bytes(name, len(raw)) == raw
+                    for name, raw in self.originals.items()),
+            "S12A_ARTIFACT_CHANGED",
+        )
+
+
+def reopen_artifact(
+    root,
+    config,
+    *,
+    expected_counts=EXPECTED_COUNTS,
+    check=lambda: None,
+    expected_catalog_sha256=None,
+    configure_connection=None,
+):
+    """Read-only complete artifact opener, including original seal and binding."""
+    root = Path(root)
+    envelope = ArtifactEnvelope(root, config, expected_catalog_sha256=expected_catalog_sha256)
     opened = catalog.Catalog(
         root / "catalog.sqlite",
         config["input_binding"],
-        expected_file_sha256=seal["catalog_sha256"],
+        expected_file_sha256=envelope.catalog_sha256,
         read_only=True,
     )
     try:
@@ -786,20 +860,19 @@ def reopen_artifact(
                 "S12A_CATALOG_LAYOUT",
             )
         opened.verify()
+        if configure_connection is not None:
+            configure_connection(opened.db)
         counts = opened.validate_relations(expected_counts)
         check()
         opened.verify()
     finally:
         opened.close()
+    envelope.verify_identity()
     b.require(
-        before == identities()
-        and io.read(root / "binding.json", limit=b.MAX_METADATA) == binding_raw
-        and io.read(root / "_COMMITTED", limit=b.MAX_METADATA) == seal_raw
-        and io.read(root / "accepted_inputs.json", limit=16 * 2**20) == provenance_raw
-        and catalog.s11.sha256_file(root / "catalog.sqlite") == seal["catalog_sha256"],
+        catalog.s11.sha256_file(root / "catalog.sqlite") == envelope.catalog_sha256,
         "S12A_ARTIFACT_CHANGED",
     )
-    return {"catalog_sha256": seal["catalog_sha256"], "counts": counts}
+    return {"catalog_sha256": envelope.catalog_sha256, "counts": counts}
 
 
 def run(config, *, repository, profiling=None):
@@ -809,6 +882,7 @@ def run(config, *, repository, profiling=None):
     _STAGE = "SITE_SOURCE_VALIDATE"
     require_goethe_nhr_slurm("scientific Stage12A catalog/lineage")
     config = validate_config(config)
+    b.require(config["operation"] == OPERATION, "S12A_LOCAL_SCOPE")
     policy = selected_operating_policy(config)
     repository = Path(repository)
     # Git is local/read-only and completes before process-wide process denial.

@@ -497,7 +497,14 @@ def resource_selection(allocation, **kwargs):
     record = _strict_resource_selection(allocation, **kwargs)
     if allocation.get("version") in REP_ADMIN_ALLOCATION_VERSIONS:
         m.validate_bootstrap_adoption(allocation["bootstrap_prefix_adoption"], record)
-        m.validate_rep_admin_adoption(allocation["rep_admin_budget_adoption"], record)
+        if allocation["rep_admin_budget_adoption"]["schema_version"] == "stage12_b_disconnected_native_v2":
+            from stage12_ra_g1_bounded import terms
+            terms(allocation, record)
+        elif allocation["rep_admin_budget_adoption"]["schema_version"] == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+            from stage12_ra_g1_allocation import validate_batch_terms
+            validate_batch_terms(allocation, record)
+        else:
+            m.validate_rep_admin_adoption(allocation["rep_admin_budget_adoption"], record)
         if allocation.get("version") in REP512_ALLOCATION_VERSIONS:
             m.validate_rep512_adoption(allocation["rep_first64_512_adoption"], record)
         if allocation.get("version")==REP_ACK_ALLOCATION_VERSION:
@@ -537,6 +544,16 @@ def build(
         and bootstrap["scope"] == SCOPE,
         "RA_G1_BOOTSTRAP_BINDING",
     )
+    family = allocation.get("rep_admin_budget_adoption", {}).get("schema_version")
+    bounded = family == "stage12_b_disconnected_native_v2"
+    c.require(family != "stage12_b_disconnected_native_v1" and (not bounded or
+              independent_bootstrap_review.get("schema") == "stage12_b_v2_factual"),
+              "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+    if bounded:
+        import stage12_ra_g1_bounded as v2
+        v2.terms(allocation)
+        if issued:
+            v2.n.require_native_release(family, selection=allocation)
     actual = bootstrap["facts"]
     m.shape(actual, m.FACTS)
     c.require(
@@ -544,13 +561,35 @@ def build(
         or (not issued and actual["origin"] == "SYNTHETIC_TEST_ONLY"),
         "RA_G1_ACTUAL_BOOTSTRAP_REQUIRED",
     )
-    c.require(
-        independent_bootstrap_review["disposition"] == "PASS"
-        and independent_bootstrap_review["bootstrap_manifest_sha256"]
-        == bootstrap["manifest_sha256"]
-        and independent_bootstrap_review["source_sha"] == allocation["source_sha"],
-        "RA_G1_BOOTSTRAP_REVIEW_REQUIRED",
-    )
+    if bounded:
+        review = independent_bootstrap_review
+        c.require(actual["origin"] == ("LIVE_KERNEL_OBSERVATION" if issued else "SYNTHETIC_TEST_ONLY")
+                  and type(review.get("job")) is int and review["job"] > 0
+                  and v2.a.h(review.get("ack"))
+                  and review == dict(schema=v2.FACT, decision="DELEGATED_FACTS_CHECKED",
+                      job=review["job"], selection=digest(allocation), source=allocation["source_sha"],
+                      bootstrap=digest(bootstrap), ack=review["ack"],
+                      context=bootstrap["resource_execution"]["supervisor_context_sha256"],
+                      resource=allocation["resource_selection_sha256"])
+                  and str(review["job"]) == bootstrap["job_id"], "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+    elif family == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+        c.require(independent_bootstrap_review.get("schema_version") == "stage12_b_delegated_factual_v1"
+                  and issued is False, "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+        # The delegated result cannot mint an issued input or impersonate a reviewer.
+        c.require(issued is False and actual["origin"] == "SYNTHETIC_TEST_ONLY"
+                  and independent_bootstrap_review["decision"] == "ALLOW_OFFLINE_BUILD"
+                  and independent_bootstrap_review["selection"] == digest(allocation)
+                  and independent_bootstrap_review["bootstrap"] == digest(bootstrap)
+                  and allocation["version"] == REP_COVERAGE_ALLOCATION_VERSION,
+                  "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+    else:
+        c.require(
+            independent_bootstrap_review["disposition"] == "PASS"
+            and independent_bootstrap_review["bootstrap_manifest_sha256"]
+            == bootstrap["manifest_sha256"]
+            and independent_bootstrap_review["source_sha"] == allocation["source_sha"],
+            "RA_G1_BOOTSTRAP_REVIEW_REQUIRED",
+        )
     report_sha = c.sha(implementation_report).hex()
     c.require(
         resource_review["source_sha"] == allocation["source_sha"]

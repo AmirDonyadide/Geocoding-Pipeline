@@ -75,7 +75,9 @@ class Session:
                 self.scratch,
                 self.authorization_sha256,
             )
-        b.require(phase in PHASES, "B2_PHASE_INVALID")
+        from .stages import s12b_verify_contract as verify
+        allowed = verify.PHASES if verify.selected(self.configuration) else PHASES
+        b.require(phase in allowed, "B2_PHASE_INVALID")
         b.validate_type(self.authorization_sha256, "D")
         b.require(
             self.port.population_scope in (b.DEVELOPMENT, b.SYNTHETIC),
@@ -123,23 +125,32 @@ def execute(phase: str, session: Session):
 
 
 def catalog_for(session, resources):
+    if session.port.test_only:
+        return session.port.open_catalog()  # Explicit invented-fixture adapter only.
+    return admitted_catalog_for(session, resources)
+
+
+def admitted_catalog_for(session, resources):
+    """Open and verify a fresh catalog through the shared admission path."""
     port, config = session.port, session.configuration
-    if port.test_only:
-        return port.open_catalog()  # Explicit invented-fixture adapter only.
     port.gate.check()
     binding = port.records.get(config["input_binding_sha256"], "stage11_input_binding")
     port.authority.require("protected_input", b.digest(binding), binding)
-    catalog = catalogs.Catalog(
-        Path(config["catalog_path"]),
-        binding,
-        expected_file_sha256=config["catalog_file_sha256"],
-    )
+    from .stages import s12a_catalog_admission as admission
+
+    catalog = admission.open_catalog(config, binding, port.records, port.authority)
     resources.callback(catalog.close)
     catalog.verify()
     return catalog
 
 
 def open_observations(session, catalog, resources):
+    return tuple(
+        reader.observation for reader in open_readers(session, catalog, resources)
+    )
+
+
+def open_readers(session, catalog, resources):
     port = session.port
     result = []
     specs = session.configuration["calibration_publications"]
@@ -200,7 +211,7 @@ def open_observations(session, catalog, resources):
             validate_artifact=validate,
         )
         resources.callback(reader.close)
-        result.append(reader.observation)
+        result.append(reader)
     return tuple(result)
 
 
@@ -283,8 +294,15 @@ def calibration_checks(session, catalog, resources, plan):
 def _execute(phase: str, session: Session, resources):
     """Return metadata only; source fields and exception bodies never go to CLI."""
     session.require(phase)
+    if phase == "verify-catalog":
+        from .stages import s12b_catalog_readiness
+        return s12b_catalog_readiness.verify(session)
     port = session.port
     config = session.configuration
+    from .stages import s12b_integrated_plan as integrated
+    if integrated.selected(config):
+        b.require(phase == integrated.PHASE, "S12B_PLAN_SCOPE")
+        return integrated.run(session)
     if getattr(port, "local_only", False) and phase in {
         "prepare-bootstrap",
         "build-workload",
@@ -586,6 +604,10 @@ def main(argv=None):
             config["runtime_port_sha256"] == args.runtime_port_sha256,
             "B2_RUNTIME_INPUT_CHANGED",
         )
+        from .stages import s12b_integrated_plan as integrated
+
+        if integrated.selected(config):
+            integrated.require_release()
         if args.phase in (*v01.PHASES, observational.PREFLIGHT):
             installed = Path(__file__).with_name("stage12_development_runtime_port.py")
             b.require(code == installed.read_bytes(), "V01_INSTALLED_PORT_REQUIRED")
@@ -602,7 +624,10 @@ def main(argv=None):
         module = importlib.util.module_from_spec(spec)
         # Execute the exact verified bytes, avoiding a path reread/import race.
         exec(compile(code, str(args.runtime_port), "exec"), module.__dict__)
-        if config.get("schema_version") == "stage12_development_sampling_configuration_b2_ap_ra_g1_v1":
+        from .stages import s12_b2_ra_g1_contract as ra_contract
+        from .stages import s12a_handoff_v1 as handoff
+
+        if config.get("schema_version") in (ra_contract.CONFIG, handoff.CONFIG):
             port = module.create_port(config,resource_role_entry_ns=_RESOURCE_ROLE_ENTRY_NS)
         else:
             port = module.create_port(config)

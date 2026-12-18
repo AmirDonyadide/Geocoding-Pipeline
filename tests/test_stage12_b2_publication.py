@@ -1,6 +1,5 @@
-from pathlib import Path
 import pytest
-from stage12_b2_synthetic import World, H, offline
+from stage12_b2_synthetic import World, H, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_publication as pub
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_recovery as recovery
@@ -10,10 +9,9 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def publish_world(world, inputs, segment, root):
-    profile, plan, start, science, admission, rows = inputs
+def close_campaign(world, segment, plan, science):
     snap = b.parse(io.read(segment / "snapshot.json"), o.SNAPSHOT)
-    closure = world.put(
+    return world.put(
         {
             "schema_version": "stage12_campaign_closure_b2_v1",
             "window_plan_sha256": world.window_hash,
@@ -28,6 +26,11 @@ def publish_world(world, inputs, segment, root):
             "review_decision_sha256": H,
         }
     )
+
+
+def publish_world(world, inputs, segment, root):
+    profile, plan, start, science, admission, rows = inputs
+    closure = close_campaign(world, segment, plan, science)
 
     def verify():
         def receipt(work, event):
