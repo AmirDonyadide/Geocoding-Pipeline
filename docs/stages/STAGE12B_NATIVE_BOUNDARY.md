@@ -45,3 +45,52 @@ can supply real platform facts, both binding vetoes, native isolation and
 coverage through FINAL, durable closure and subsequent terminal evidence.
 The export needs its own activation and continuously connected controller.
 An interrupted transaction stays incomplete. Integrity alone cannot qualify B.
+
+## Prompt 12 · Native resource decision
+
+**Specific bound unproved.** Keep both live vetoes. No cost projection
+below enrolls a release or changes an adopted reservation.
+
+The numerical worksheet is P2 (continuation plan lines 26–36). P3.2
+requires actual source and operation compilation. R5 requires the full
+union including failure, with no reset. The 512 s successor retains
+stage caps 77,767 / 44,478 / 24,369 / 23,293 / 30,177 / 760 / 2,008 /
+2,008. Stage 5 includes the remainder. The permanent worker debit
+replaces 679 in the conservative comparison. Its second call site is
+guarded by absent controls. It cannot be added twice or reduced to 679.
+
+The sample and ACK are separate event writes through Journal.event,
+s12_storage.write and exclusive. Each incurs one EVENT_FILE claim and
+one independent audit-hook observation. A failed create still counts.
+The eight inventory versions per phase have their own pre-open counter.
+The sampling file-entry reservation and event reservation are additive
+in P2 even though their actual paths intersect. No blanket deduction
+from the 93,856 entries or 57,237 tokens is authorized. No transfer from
+the separate 240 MiB / 1,544 administration partition is available.
+
+The native binding comparison now caps each original at its independently
+expected length within 4 MiB each and 16 MiB total. Including all seven
+grant rereads, one comparison needs at most 16 MiB + 128 + 7×32,769
+original calls and the same conservative byte quote. Keep the two
+collector wait opens. Reject invalid raw collector prefixes and metadata
+partition overruns after the handoff suffix. Bound coverage writer rereads
+by the original length plus the EOF probe, even on substitution. Retain
+legacy writer behavior. The compiler lacks a selected native replay row
+and the sandbox excludes the private receipt. No new path is authorized.
+
+Direct counters precede their own final write. The inactive publication
+reader checks the exact cohort, sort generations, creation and write
+prefixes, transport joins and necessary room for that write, EOF
+and minimum operations for each role. The direct codec retains two
+creations and 32 KiB per role. This is a rejection check. Actual final
+usage, interrupted suffixes and the complete mirror read count still
+need independent evidence. A 65,536-file nonempty mirror alone could
+consume all 131,072 review reads, even before the archive.
+
+A future proof needs the exact delivery, decision, replay and failure
+operations mapped to each existing stage and counter. Preserve independent
+custody, permanent precharges and the one-shot clocks. Keep the receipt
+outside worker reach unless a separately authorized exact interface exists.
+Use tests/test_stage12_ra_g1_native_costs.py and
+tests/test_stage12_native_post_costs.py in a private network-denied
+source export with the existing environment. No live command is supplied.

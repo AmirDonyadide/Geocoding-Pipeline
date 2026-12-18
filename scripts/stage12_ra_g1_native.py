@@ -443,6 +443,55 @@ def resource_original(s, raw):
     return resource
 
 
+def check_collector_costs(carried, totals, limits):
+    """Check original signs before relying on the handoff's fixed suffix."""
+    prefix = carried["counter_prefix"]
+    usage = prefix["monitor_usage"]
+    metadata = prefix["metadata"]
+    need(
+        carried["stage"] == "collect"
+        and type(metadata) is dict
+        and type(usage) is dict
+        and set(metadata) == {"collect"}
+        and type(metadata["collect"]) is dict
+        and set(metadata["collect"]) == {"creations", "file_attempts", "write_bytes"}
+        and set(usage) == {"bytes", "creations", "directories", "rows"},
+        "NATIVE_PREFIX",
+    )
+    row = metadata["collect"]
+    need(
+        all(
+            type(v) is int and v >= 0
+            for v in (
+                prefix["source_read_calls"],
+                prefix["source_read_bytes"],
+                prefix["checks"],
+                *row.values(),
+                *usage.values(),
+            )
+        ),
+        "NATIVE_PREFIX",
+    )
+    # Use the actual serialized length, never an externally estimated suffix.
+    size = len(can(carried))
+    need(
+        0 < size <= 65536 and totals == allocation.handoff_counters(carried, size), "NATIVE_PREFIX"
+    )
+    phase = limits["stages"][5]
+    final = totals["metadata"]["collect"]
+    need(
+        phase["id"] == 6
+        and final["file_attempts"] <= final["creations"] <= 256
+        and final["write_bytes"] <= 32 * M
+        and usage["directories"] <= usage["creations"] <= phase["creations"]
+        and usage["rows"]
+        <= usage["creations"] - usage["directories"]
+        <= limits["application_counters"]["ADMIN_FILE"]
+        and 15360 * usage["rows"] <= usage["bytes"] <= phase["logical_write_bytes"],
+        "NATIVE_PARTITION",
+    )
+
+
 def reopen_collector(
     run, *, job, uid, intent, stream, valid, finished, operation, receipt_sha256, resource_raw
 ):
@@ -610,6 +659,7 @@ def reopen_collector(
     carried, totals, _, reopened = allocation.load_handoff_prefix(
         context, resource, stage="collect", check=run.check, read_charge=run.read_charge
     )
+    check_collector_costs(carried, totals, resource["limits"])
     need(
         can(reopened) == can(wait)
         and carried["allocation_selection_sha256"] == digest(s)
@@ -666,6 +716,7 @@ def reopen_materialization(run, data, objects, report):
     add("integration_review.md", report)
     need(
         0 < len(expected) <= 128
+        and all(type(raw) is bytes and len(raw) <= 4 * M for raw in expected.values())
         and sum(map(len, expected.values())) <= 16 * M
         and digest(objects["resource_selection"]) == selected["resource_selection_sha256"],
         "NATIVE_MATERIALIZATION",
@@ -682,7 +733,9 @@ def reopen_materialization(run, data, objects, report):
             members.remove(path)
         need(not members, "NATIVE_MISSING")
     for path, raw in expected.items():
-        need(run.original(path) == raw, "NATIVE_SUBSTITUTION")
+        # Even a stale last member must stay inside the reconstructed read quote.
+        # Run.original checks size before open and charges every read, including EOF.
+        need(run.original(path, limit=len(raw)) == raw, "NATIVE_SUBSTITUTION")
     diagnostic.validate_envelope(data, selected["source_sha"], for_execution=True)
     diagnostic.validate_workloads(data)
     diagnostic.validate_resource_family(data["version"], objects["resource_selection"])

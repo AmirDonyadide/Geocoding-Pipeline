@@ -1078,8 +1078,10 @@ class Run:
                 os.fsync(parent)
             finally:
                 os.close(parent)
+            # Bound a changed coverage original by its own size plus the EOF probe.
+            limit = len(raw) if self.s.get("version") == REP_COVERAGE_VERSION else 4 * 2**20
             need(
-                read(path, check=self.check, read_charge=self.read_charge) == raw,
+                read(path, limit=limit, check=self.check, read_charge=self.read_charge) == raw,
                 "RA_G1_WRITE_UNCERTAIN",
             )
 

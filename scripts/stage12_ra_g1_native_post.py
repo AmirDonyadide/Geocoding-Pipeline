@@ -146,6 +146,196 @@ def post_join(plan, selected, *, source, job, terminal_sha256, validity, now):
     )
 
 
+def _direct_prefixes(proof, review, files, cap, summary):
+    """Reconcile the direct writers up to their immutable counter snapshots."""
+    members = summary["members"]
+    manifest = summary["manifest_bytes"]
+    archive = files["archive"]
+    runs = (members + cap["sort_records"] - 1) // cap["sort_records"]
+    fan = cap["merge_fan_in"]
+    need(fan > 1, "NATIVE_POST_SORT")
+    spills, levels = runs, 1
+    while runs > 1:
+        runs = (runs + fan - 1) // fan
+        spills += runs
+        levels += 1
+
+    # Each sorted generation carries exactly the same rows. The verified mirror
+    # and independent opener both sort the shorter content-only projection.
+    inert = proof["selection"]["inert_fifos"]
+    fifo_bytes = sum(
+        len(direct.tc.canonical(dict(**row, kind="FIFO_INERT", size=0, sha256=None)))
+        for row in inert
+    )
+    published = review["reopen"]["counters"]["write_bytes"]
+    need(
+        type(published) is int and 0 < published <= levels * manifest and published % levels == 0,
+        "NATIVE_POST_SPILLS",
+    )
+    # Discovery and log transfers precharge four 64 KiB maxima. Other originals
+    # have exact precharges. receive also creates a fresh archive and both lists.
+    control = files["selection"] + files["workload"]
+    export_bytes = archive + (3 * levels + 2) * manifest + control
+    recovery_bytes = (
+        4 * 65536
+        + control
+        + files["export"]
+        + 2 * archive
+        + 4 * manifest
+        + summary["payload_bytes"]
+        + fifo_bytes
+        + published
+    )
+    labels = len(proof["selection"]["roots"]) + len(proof["selection"]["external_files"])
+    expected = (
+        (3 * spills + 6, export_bytes, archive, 3 * (members - labels)),
+        (members + spills + 19 + int(bool(inert)), recovery_bytes, archive, members),
+        (spills + 1, published, 0, members),
+    )
+    transferred = proof["transport_wire_bytes"]
+    need(
+        type(transferred) is int
+        and sum(files.values()) + files["selection"] + files["export"]
+        < transferred
+        <= cap["wire_bytes"],
+        "NATIVE_POST_TRANSFER",
+    )
+    return expected
+
+
+def publication_costs(proof, review):
+    """Necessary costs only. Prefix counters cannot attest actual final closure.
+
+    The direct writers serialize their counters BEFORE _write and read_original.
+    All three use ordinary Budget.claim, never the paired status_write allowance.
+    Keep the final two entries and 32 KiB unavailable in each role.
+    """
+    cap = proof["selection"]["limits"]
+    need(
+        set(cap) == set(direct.parent.PRACTICAL)
+        and all(type(v) is int and 0 < v <= direct.parent.PRACTICAL[k] for k, v in cap.items()),
+        "NATIVE_POST_LIMITS",
+    )
+    opened = proof["archive_open"]
+    summary = opened["summary"]
+    files = {f["label"]: f["bytes"] for f in proof["transport"]["complete"]["files"]}
+    need(all(type(v) is int and v >= 0 for v in files.values()), "NATIVE_POST_SIZE")
+    archive = files["archive"]
+    manifest = summary["manifest_bytes"]
+    payload = summary["payload_bytes"]
+    for key in ("members", "payload_bytes", "manifest_bytes"):
+        value = summary[key]
+        need(type(value) is int and 0 < value <= cap[key], "NATIVE_POST_SIZE")
+    need(type(archive) is int and payload <= archive <= cap["wire_bytes"], "NATIVE_POST_SIZE")
+
+    # open_retained_archive has four distinct buffered readers, each with EOF.
+    # It reads before twice and after once. The mirror then rehashes its files
+    # and compares against another before.original. No credit for buffering.
+    def reads(size):
+        return (size + 65535) // 65536 + 1
+
+    archive_calls = reads(archive) + 3 * reads(manifest)
+    archive_bytes = archive + 3 * manifest
+    need(
+        type(proof["role_counters"]["read_bytes"]) is int
+        and type(opened["actual_read_bytes"]) is int
+        and archive_bytes <= opened["actual_read_bytes"] == proof["role_counters"]["read_bytes"],
+        "NATIVE_POST_READS",
+    )
+    rows = (
+        (proof["export"], "counters", proof["export"]["read_calls"], None, 65536),
+        (proof, "role_counters", opened["actual_read_calls"], 262144, M),
+        (review["reopen"], "counters", review["reopen"]["read_calls"], 131072, 65536),
+    )
+    prefixes = _direct_prefixes(proof, review, files, cap, summary)
+    source_sizes = [r["bytes"] for r in proof["recovery_consumer_inventory"]]
+    source_calls = sum(map(reads, source_sizes))
+    source_size = sum(source_sizes)
+    costs = []
+    for index, (record, key, calls, call_cap, maximum) in enumerate(rows):
+        counts = record[key]
+        size = len(direct.tc.canonical(record))
+        need(
+            0 < size <= maximum
+            and type(calls) is int
+            and calls > 0
+            and type(counts) is dict
+            and set(counts)
+            == {
+                "read_bytes",
+                "write_bytes",
+                "operations",
+                "scanned_entries",
+                "creations",
+                "wire_bytes",
+            }
+            and all(type(value) is int and 0 <= value <= cap[k] for k, value in counts.items()),
+            "NATIVE_POST_COUNTERS",
+        )
+        need(
+            (
+                counts["creations"],
+                counts["write_bytes"],
+                counts["wire_bytes"],
+                counts["scanned_entries"],
+            )
+            == prefixes[index],
+            "NATIVE_POST_PREFIX",
+        )
+        if call_cap is not None:
+            need(
+                source_calls + archive_calls <= calls and calls + reads(size) <= call_cap,
+                "NATIVE_POST_READS",
+            )
+        else:
+            need(
+                calls >= source_calls + sum(reads(files[k]) for k, _, _ in direct.ARTIFACTS)
+                and counts["read_bytes"]
+                >= source_size + sum(files[k] for k, _, _ in direct.ARTIFACTS) + 4 * payload,
+                "NATIVE_POST_EXPORT",
+            )
+        if index == 1:
+            # FreshReader and WireIn both debit decode. The archive is then
+            # hashed and independently reopened. Preserve all those charges.
+            need(
+                counts["read_bytes"]
+                >= source_size
+                + archive_bytes
+                + 3 * archive
+                + proof["transport_wire_bytes"]
+                + payload,
+                "NATIVE_POST_TRANSFER",
+            )
+        if index == 2:
+            need(
+                counts["read_bytes"]
+                >= source_size + archive_bytes + payload + manifest + counts["write_bytes"]
+                and calls >= source_calls + archive_calls + reads(payload) + reads(manifest),
+                "NATIVE_POST_MIRROR",
+            )
+        # At minimum two claims, one write iteration, one post-write check,
+        # two checks per read and one final check. Export checks once more.
+        read_cap = min(4 * 2**30, cap["read_bytes"]) if index == 2 else cap["read_bytes"]
+        extra = int(index == 0)
+        need(
+            counts["creations"] + 1 <= cap["creations"] - 2
+            and counts["write_bytes"] + size <= cap["write_bytes"] - 32768
+            and counts["operations"] + 5 + extra + 2 * reads(size) <= cap["operations"]
+            and counts["read_bytes"] + size + 1 <= read_cap,
+            "NATIVE_POST_SUFFIX",
+        )
+        costs.append(
+            dict(
+                record_bytes=size,
+                minimum_reads=reads(size),
+                maximum_success_reads=size + 1,
+                maximum_success_operations=4 + extra + size + 2 * (size + 1),
+                substituted_read_ceiling=maximum + 1,
+            )
+        )
+    return costs
+
+
 def check_publications(
     plan,
     proof,
@@ -185,6 +375,8 @@ def check_publications(
         expected_software_inventory_sha256=plan["software"]["inventory_sha256"],
         expected_review_sha256=review_sha256,
     )
+    direct._selected_cohort(plan, proof["selection"], offline=False, test_root=None)
+    publication_costs(proof, review)
     work = proof["workload_verification"]
     need(
         proof["plan_sha256"] == digest(plan)
