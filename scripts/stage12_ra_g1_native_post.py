@@ -4,7 +4,7 @@ import hashlib
 import base64
 from pathlib import Path
 import stage12_ra_g1_direct_recovery as direct
-from stage12_ra_g1_native import check_terms
+from stage12_ra_g1_native import BOUNDED, check_terms
 from stage12_ra_g1_native import M, NATIVE, S, allocation, can, digest, interval, joined, need, wire
 
 
@@ -82,7 +82,7 @@ def post_join(plan, selected, *, source, job, terminal_sha256, validity, now):
     need(
         selected["version"] == allocation.REP_COVERAGE_VERSION
         and selected["scope"] == allocation.SCOPE
-        and selected["rep_admin_budget_adoption"]["schema_version"] == NATIVE
+        and selected["rep_admin_budget_adoption"]["schema_version"] in (NATIVE, BOUNDED)
         and selected["source_sha"] == source
         and allocation.h(source, 40)
         and allocation.h(terminal_sha256)

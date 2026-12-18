@@ -354,7 +354,9 @@ def _workload(plan,role,prepared):
         # Select by the authenticated operating terms. Renaming a file never
         # changes the evidence grammar or grants entry to a historical reader.
         terms = original.get("rep_admin_budget_adoption", {})
-        need(terms.get("schema_version") != "stage12_b_disconnected_native_v1", "DIRECT_UNISSUED")
+        need(terms.get("schema_version") not in (
+            "stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"
+        ), "DIRECT_UNISSUED")
         if terms.get("schema_version") == "stage12_b_disconnected_v1_OFFLINE_ONLY":
             need(plan["test_only"] is True and plan["purpose"] == "POST_B" and coverage
                  and Path(work["selection_path"]).name == "selection", "DIRECT_COHORT")

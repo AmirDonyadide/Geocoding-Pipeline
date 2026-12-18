@@ -355,6 +355,30 @@ def replay(batch):
     )
 
 
+def dispatch_input(batch):
+    """Controller only. Bind the exact admitted bytes before the one-shot handoff."""
+    verified = replay(batch)
+    same(get(batch.root / "handoff"), verified, "HANDOFF")
+    same(batch.spent("supervisor"), verified, "SUPERVISOR")
+    exact_record = get(batch.root / "exact")
+    same(digest(exact_record), verified["exact"], "EXACT")
+    raw = read(batch.root / "prepared/input.json")
+    same(sha(raw), exact_record["input"], "INPUT")
+    resource_id = batch.selected["resource_selection_sha256"]
+    resource = get(batch.root / "prepared/binding/resource_evidence" / (resource_id + ".record"))
+    same(digest(resource), resource_id, "RESOURCE")
+    order = dict(
+        scope="SYNTHETIC_OFFLINE_ONLY",
+        job=verified["job"],
+        handoff=digest(verified),
+        source=batch.selected["source_sha"],
+        input=exact_record["input"],
+    )
+    batch.spend("reserve", reserve(allocation.parse(raw), resource))
+    batch.spend("worker", verified)
+    return order, raw
+
+
 def reserve(data, resource):
     """Charge the full selected campaign budgets once, before the first attempt."""
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import ApplicationControls

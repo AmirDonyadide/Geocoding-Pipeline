@@ -29,7 +29,7 @@ need = native.need
 REMEDY = "d4fc5b4305af6baf7c605854e47400d6969ea26e16c995d29c0215aad5c79af2"
 # This experiment is outside the 571-member native projection. Changes to
 # that projection invalidate the arithmetic, even if an input self-rehashes.
-PROJECTION = "87b4e1d0037191c15814b0e15723754c513d5a6163a380c22bb30d727ab1b787"
+PROJECTION = "2dacba9df5d06f8bde507b88cd84a6f85009585bb7a2793271b864a4c8be747e"
 PAIR = ("RESOURCE_SAMPLE", "SAMPLE_ACK")
 TERMINALS = ("SAMPLING_OPEN", "SAMPLING_FAULT", "SAMPLING_CLOSE")
 M = 2**20

@@ -17,6 +17,7 @@ import stage12_ra_g1_nonwaiting_submit as wire
 S = 10**9
 M = 2**20
 NATIVE = "stage12_b_disconnected_native_v1"
+BOUNDED = "stage12_b_disconnected_native_v2"
 B_SHELL = "cluster/goethe_nhr/stage12_ra_g1_allocation.sbatch"
 POST_SHELL = "cluster/goethe_nhr/stage12_ra_g1_direct_export.sbatch"
 DOCS = (
@@ -91,11 +92,27 @@ def liabilities():
     )
 
 
-def require_native_release():
+def require_native_release(version=NATIVE):
     """All live coverage entry points stop before writes or workload entry."""
-    need(liabilities()["margin"] >= 0, "RA_G1_NATIVE_CREATION_PLAN_UNPROVEN")
+    if version == NATIVE:
+        need(liabilities()["margin"] >= 0, "RA_G1_NATIVE_CREATION_PLAN_UNPROVEN")
     # Removing a planning discrepancy cannot enroll a release or supply site facts.
     raise RuntimeError("RA_G1_NATIVE_RELEASE_UNISSUED")
+
+
+def bounded_terms():
+    """Unissued no-service diagnostic. No external custody or capacity guarantee."""
+    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as policy
+
+    return dict(
+        schema_version=BOUNDED,
+        state="UNISSUED",
+        sampling_policy_sha256=policy.POLICY_SHA,
+        receipt="CONTROLLER_ORIGINAL_ONLY",
+        resources="ENFORCE_CAPS_STOP_ON_EXHAUSTION",
+        unanchored_logs="INTEGRITY_FROM_FIRST_CAPTURE",
+        use="SYNTHETIC_DIAGNOSTIC_ONLY",
+    )
 
 
 def check_layout(source, inventory):
@@ -217,8 +234,11 @@ def check_terms(selected, valid):
         memo_sha256="84d6d14fe1f0aa0911d9d5bc513b388d0bdc4a807d17c5910c0f5a93b6a44e82",
         sampling_policy_sha256=policy.POLICY_SHA,
     )
+    terms = selected.get("rep_admin_budget_adoption")
+    if isinstance(terms, dict) and terms.get("schema_version") == BOUNDED:
+        expected = bounded_terms()
     need(
-        selected.get("rep_admin_budget_adoption") == expected
+        terms == expected
         and selected.get("rep_admin_budget_adoption_sha256") == digest(expected)
         and selected.get("version") == allocation.REP_COVERAGE_VERSION
         and selected.get("scope") == allocation.SCOPE
@@ -247,7 +267,7 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
         and job > 0
         and selected["version"] == allocation.REP_COVERAGE_VERSION
         and selected["scope"] == allocation.SCOPE
-        and selected["rep_admin_budget_adoption"]["schema_version"] == NATIVE,
+        and selected["rep_admin_budget_adoption"]["schema_version"] in (NATIVE, BOUNDED),
         "NATIVE_FAMILY",
     )
     need(
@@ -329,7 +349,7 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
     need(actual["submission"]["job_id"] == job, "NATIVE_JOB")
     return can(
         dict(
-            version=NATIVE,
+            version=selected["rep_admin_budget_adoption"]["schema_version"],
             intent=intent,
             stream=stream,
             finished=finished,
@@ -339,12 +359,17 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
     )
 
 
-def check_delivery(run, expected, receipt_sha256):
-    """Private original only. Missing, changed or early arrival is a terminal veto."""
+def check_delivery(run, expected, receipt_sha256, *, controller_original=None):
+    """Compare the original retained by the submitting controller, never a worker copy."""
     need(
         0 < len(expected) <= M and hashlib.sha256(expected).hexdigest() == receipt_sha256,
         "NATIVE_RECEIPT",
     )
+    if run.s["rep_admin_budget_adoption"] == bounded_terms():
+        # The controller already has the wire bytes. No receipt in the job tree.
+        need(type(controller_original) is bytes and controller_original == expected, "NATIVE_RECEIPT")
+        return
+    need(controller_original is None, "NATIVE_RECEIPT")
     path = Path(run.s["paths"]["records"]) / "B_SUBMISSION.record"
     need(run.original(path, limit=M) == expected, "NATIVE_RECEIPT")
 
@@ -493,7 +518,8 @@ def check_collector_costs(carried, totals, limits):
 
 
 def reopen_collector(
-    run, *, job, uid, intent, stream, valid, finished, operation, receipt_sha256, resource_raw
+    run, *, job, uid, intent, stream, valid, finished, operation, receipt_sha256, resource_raw,
+    controller_original=None,
 ):
     """Necessary same-job vetoes on the original collector prefix, before a build.
 
@@ -510,7 +536,7 @@ def reopen_collector(
     expected = receipt_bytes(
         s, intent, stream, job=job, valid=valid, finished=finished, operation=operation
     )
-    check_delivery(run, expected, receipt_sha256)
+    check_delivery(run, expected, receipt_sha256, controller_original=controller_original)
     paths = s["paths"]
     root = Path(paths["allocation_root"])
     boot = Path(paths["bootstrap"])

@@ -819,9 +819,11 @@ def allowed_original_paths(selected,binding,identity):
 
 def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualification_validator=None,        direct_recovery=None,direct_review=None,direct_validator=None):
     terms = selected.get("rep_admin_budget_adoption", {})
-    if isinstance(terms, dict) and terms.get("schema_version") == "stage12_b_disconnected_native_v1":
+    if isinstance(terms, dict) and terms.get("schema_version") in (
+        "stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"
+    ):
         from stage12_ra_g1_native import require_native_release
-        require_native_release()
+        require_native_release(terms["schema_version"])
     if not direct_binding(binding):
         need(direct_recovery is None and direct_review is None and direct_validator is None,"RA_G1_AUTHORITY_REQUIRED")
         return _prior_direct_validate_gate(gate,selected,binding,now_epoch_ns=now_epoch_ns,qualification=qualification,qualification_validator=qualification_validator)

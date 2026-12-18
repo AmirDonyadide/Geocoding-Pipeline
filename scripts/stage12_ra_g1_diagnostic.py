@@ -2324,19 +2324,32 @@ def cli_entry():
 
 
 def enter_batch_worker(batch):
-    """No executable authority is accepted or returned here."""
-    from stage12_ra_g1_batch_rules import replay
-    from stage12_ra_g1_batch import get, same
+    """In-process simulator. Only the controller handles the receipt and ledger."""
+    from stage12_ra_g1_batch_rules import dispatch_input
+    order, raw = dispatch_input(batch)
+    from stage12_ra_g1_batch import digest
+    return offline_worker_input(order, raw, job=order["job"], order_sha256=digest(order))
 
-    verified = replay(batch)
-    same(get(batch.root / "handoff"), verified, "HANDOFF")
-    same(batch.spent("supervisor"), verified, "SUPERVISOR")
-    from stage12_ra_g1_batch_rules import reserve
-    data = get(batch.root / "prepared/input.json")
-    resource = get(batch.root / "prepared/binding/resource_evidence" /
-                   (batch.selected["resource_selection_sha256"] + ".record"))
-    batch.spend("reserve", reserve(data, resource))
-    batch.spend("worker", verified)
+
+def offline_worker_input(order, raw, *, job, order_sha256):
+    """Read only the bytes passed by the controller. No filesystem or dispatch authority."""
+    import stage12_ra_g1_allocation as allocation
+    allocation.need(
+        type(order) is dict
+        and set(order) == {"scope", "job", "handoff", "source", "input"}
+        and order["scope"] == "SYNTHETIC_OFFLINE_ONLY"
+        and type(job) is int and type(order["job"]) is int and job == order["job"] > 0
+        and allocation.h(order["handoff"]) and allocation.digest(order) == order_sha256
+        and allocation.h(order["source"], 40)
+        and type(raw) is bytes and 0 < len(raw) <= 4 * 2**20
+        and hashlib.sha256(raw).hexdigest() == order["input"],
+        "BATCH_WORKER_INPUT",
+    )
+    data = allocation.parse(raw)
+    validate_envelope(data, order["source"], for_execution=False)
+    allocation.need(data["version"] == REP_COVERAGE_VERSION
+                    and data["selection"]["status"] == "UNISSUED", "BATCH_WORKER_SCOPE")
+    validate_workloads(data)
     return data
 
 

@@ -1,4 +1,59 @@
-# Stage 12B native boundary · inactive
+# Stage 12B synthetic diagnostic
+
+## Current local route
+
+Use the controller handoff and bounded inspection for local synthetic work.
+This keeps the four scenarios, two independent admission checks, the 100 ms
+sampling rule, archive and mirror comparison, and terminal review. The
+legacy proof below describes v1. A universal completion guarantee for all
+possible short reads is unnecessary for this diagnostic. Never promote
+the result to a public, protected or scientific approval.
+
+1. The controller checks the original submission against the intent, job,
+   source and independently retained digest. It verifies the factual and
+   exact decisions, reserves the existing budget and passes only the bound
+   work order and input bytes to the worker. The worker checks its job,
+   controller pin, input hash, source and synthetic scope. The controller
+   checks current rights before each simulated attempt. The worker needs
+   no permission to read the private receipt or ledger.
+2. Keep the existing per-stage and aggregate caps. The 205,018 worksheet
+   is a warning for the bounded route. No additional slots are granted
+   and no hypothetical overlap is credited. Exhaustion stops work.
+3. Use the actual inventory and lengths at first capture. Compare the
+   export, retained archive and mirror. A log without a writer-time anchor
+   is verified only from capture onward. Earlier modification of that log
+   may go undetected. Continue checking original workload, selection, input,
+   receipt and closure against their independent bindings.
+4. The inspector meters reads across verification, archive and mirror,
+   content checks and the final ledger readback under one 131,072-call,
+   4 GiB, 120-second limit. The report snapshots usage before its own
+   ledger marker. Reserve that marker's readback including EOF before
+   writing. A failed or interrupted inspection cannot be retried under
+   the same debit. Incomplete sampling stays visible.
+
+Run the local check with network disabled, repository dependencies installed,
+and a private temporary directory. No cluster login or service is needed.
+
+```sh
+umask 077
+PYTHONPATH=scripts:tests:src python -B -m pytest -q -p no:cacheprovider \
+  tests/test_stage12_ra_g1_batch.py::test_chain \
+  tests/test_stage12_ra_g1_batch.py::test_worker_uses_only_bound_bytes \
+  tests/test_stage12_bounded_inspection.py \
+  tests/test_stage12_ra_g1_native.py::test_controller_keeps_private_receipt
+```
+
+The local scenario uses invented roles, clocks and scheduler observations.
+The simulated submission retains a fixture receipt inside its test archive.
+The separate unissued native proposal `stage12_b_disconnected_native_v2`
+checks original controller bytes without opening a receipt on the worker
+filesystem. A caller-supplied digest alone never establishes custody.
+No authenticated live handoff, filesystem isolation, site fit or authority
+is demonstrated. A real release still needs a reviewed native adapter and
+site-specific permissions. This change issues no grant or job, modifies no
+archived evidence and leaves the public outcome contract unchanged.
+
+## Historical native v1 boundary
 
 Scope is the disconnected no-service B and one dependent POST_B in
 [the adopted scope](STAGE12B_DISCONNECTED_B_OFFLINE.md). No window, issuer,

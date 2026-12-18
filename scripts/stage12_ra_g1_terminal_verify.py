@@ -33,11 +33,6 @@ def need(value):
 def bounded_reads(check, charge_read, *, check_read=None):
     counts = dict(read_calls=0, returned_bytes=0, opens=0)
     active = [True]
-    originals = {
-        name: getattr(os, name)
-        for name in ("read", "pread", "readv", "preadv")
-        if hasattr(os, name)
-    }
 
     def audit(event, args):
         if not active[0]:
@@ -65,6 +60,26 @@ def bounded_reads(check, charge_read, *, check_read=None):
             "os.utime",
         }:
             raise RuntimeError("TERMINAL_PROOF_WRITE_OR_EXTERNAL_DENIED")
+
+    sys.addaudithook(audit)
+    try:
+        with metered_reads(counts, check, charge_read, check_read):
+            yield counts
+    finally:
+        active[0] = False
+
+
+@contextmanager
+def metered_reads(counts, check, charge_read, check_read):
+    """Count reads across a private process, including its own publication readback.
+
+    This meter does not restrict writes. Keep bounded_reads around read-only proof work.
+    """
+    originals = {
+        name: getattr(os, name)
+        for name in ("read", "pread", "readv", "preadv")
+        if hasattr(os, name)
+    }
 
     def wrap(name, original):
         def called(*args):
@@ -104,13 +119,11 @@ def bounded_reads(check, charge_read, *, check_read=None):
 
         return called
 
-    sys.addaudithook(audit)
     for name, original in originals.items():
         setattr(os, name, wrap(name, original))
     try:
         yield counts
     finally:
-        active[0] = False
         for name, original in originals.items():
             setattr(os, name, original)
 

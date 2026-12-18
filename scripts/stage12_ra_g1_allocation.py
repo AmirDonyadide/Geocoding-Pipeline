@@ -311,10 +311,12 @@ def _validate_legacy_selection(s, *, expected_limits=LIMITS):
 
 def validate_selection(value):
     terms = value.get("rep_admin_budget_adoption", {})
-    if isinstance(terms, dict) and terms.get("schema_version") == "stage12_b_disconnected_native_v1":
+    if isinstance(terms, dict) and terms.get("schema_version") in (
+        "stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"
+    ):
         # No fallback to a historical window, live review or offline builder.
         from stage12_ra_g1_native import require_native_release
-        require_native_release()
+        require_native_release(terms["schema_version"])
     return _validate_selection(value, batch_template=False)
 
 

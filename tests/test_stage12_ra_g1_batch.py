@@ -375,6 +375,32 @@ def test_vetoes(prepared):
         diagnostic.enter_batch_worker(x)
 
 
+def test_worker_uses_only_bound_bytes(prepared, monkeypatch):
+    x = prepared
+    submit(x)
+    collector(x)
+    allocation.bind_batch(x)
+    allocation.supervise_batch(x)
+    order, raw = rules.dispatch_input(x)
+    anchor = digest(order)
+    assert set(order) == {"scope", "job", "handoff", "source", "input"}
+    with pytest.raises(FileExistsError):
+        rules.dispatch_input(x)
+    with monkeypatch.context() as denial:
+        denial.setattr(os, "open", lambda *a, **k: pytest.fail("worker tried to open a file"))
+        for header, body, job in (
+            (order, raw, JOB + 1),
+            (dict(order, source="1" * 40), raw, JOB),
+            (dict(order, input=sha(raw + b" ")), raw + b" ", JOB),
+            (dict(order, scope="LIVE"), raw, JOB),
+            (order, raw[:-1], JOB),
+        ):
+            with pytest.raises(RuntimeError, match="BATCH_WORKER_INPUT"):
+                diagnostic.offline_worker_input(header, body, job=job, order_sha256=anchor)
+        data = diagnostic.offline_worker_input(order, raw, job=JOB, order_sha256=anchor)
+        assert data["selection"]["status"] == "UNISSUED"
+
+
 def ap_stream(item, phase, first, last, gap):
     """Deterministic raw AP records, with a single optional late acquisition."""
     start = phase["start"]
@@ -550,8 +576,7 @@ def resource_trace(x):
     put(work / "resource.bin", zlib.compress(b"".join(out), 1))
 
 
-def worker(x, gap):
-    data = diagnostic.enter_batch_worker(x)
+def worker(x, gap, data):
     out = x.root / "work"
     out.mkdir(mode=0o700)
     native = get(x.root / "collector")["times"]["start"]
@@ -564,7 +589,10 @@ def worker(x, gap):
         attempts = []
         for j, work in enumerate(item["work"][: 2 if i == 3 else None]):
             at = first + j * S
-            x.active([edge + at - native["ns"] for edge in native["utc"]], 2840)
+            # Ask the controller to check the fictional scope before every attempt.
+            sys.stdout.buffer.write(CAN([edge + at - native["ns"] for edge in native["utc"]]))
+            sys.stdout.buffer.flush()
+            assert sys.stdin.buffer.read(1) == b"Y"
             raw = (
                 b"{broken"
                 if i == 3
@@ -605,19 +633,47 @@ def worker(x, gap):
     resource_trace(x)
     result = ev.inspect(x.root, publishing=True)
     record(out / "release", result)
-    x.spend("workload", result)
 
 
 def child(x, role, expected=0):
     import time
+    import select
 
+    args = [sys.executable, "-IB", str(Path(__file__).resolve()), str(x.root), role]
+    packet = None
+    if role in ("worker", "gap"):
+        order, raw = rules.dispatch_input(x)
+        args.extend([digest(order), str(len(raw))])
+        packet = CAN(order) + raw
     start = time.monotonic_ns()
     with subprocess.Popen(
-        [sys.executable, "-IB", str(Path(__file__).resolve()), str(x.root), role],
+        args,
+        stdin=subprocess.PIPE if packet else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as proc:
-        stdout, stderr = proc.communicate(timeout=120)
+        if packet:
+            transcript = bytearray()
+            try:
+                proc.stdin.write(packet)
+                proc.stdin.flush()
+                for _ in range(106):
+                    left = 120 - (time.monotonic_ns() - start) / S
+                    assert left > 0 and select.select([proc.stdout], [], [], left)[0]
+                    request = proc.stdout.readline(128)
+                    assert request, proc.stderr.read()[-1500:]
+                    instant = b.parse(request)
+                    x.active(instant, 2840)
+                    transcript.extend(request)
+                    proc.stdin.write(b"Y")
+                    proc.stdin.flush()
+                tail, stderr = proc.communicate(timeout=120 - (time.monotonic_ns() - start) / S)
+                stdout = bytes(transcript) + tail
+            except BaseException:
+                proc.kill()
+                raise
+        else:
+            stdout, stderr = proc.communicate(timeout=120)
     stop = time.monotonic_ns()
     put(x.root.parent / (role + ".out"), stdout)
     put(x.root.parent / (role + ".err"), stderr)
@@ -626,6 +682,8 @@ def child(x, role, expected=0):
         dict(pid=proc.pid, exit=proc.returncode, entered=start, joined=stop),
     )
     assert proc.returncode == expected, stderr.decode()[-1500:]
+    if packet:
+        x.spend("workload", get(x.root / "work/release"))
 
 
 def disconnected(x, gap):
@@ -772,11 +830,15 @@ def test_interrupted_export(prepared, monkeypatch):
 
 
 def main():
+    checking_worker = False
+
     def deny(event, args):
         if event.startswith("socket.") or event in ("os.system", "os.exec"):
             raise AssertionError("OFFLINE")
         if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
             path = os.fsdecode(args[0]).lower()
+            if checking_worker and ("/custodian/" in path or path.endswith(("/receipt", "/custodian"))):
+                raise AssertionError("WORKER_READ_PRIVATE_RECORD")
             if sys.argv[2] == "damaged" and "/local/mirror/originals/allocation/" in path:
                 os._exit(52)
             if any(
@@ -794,14 +856,26 @@ def main():
     sys.addaudithook(deny)
     root = Path(sys.argv[1])
     role = sys.argv[2]
+    if role in ("worker", "gap"):
+        from types import SimpleNamespace
+
+        checking_worker = True
+        size = int(sys.argv[4])
+        assert 0 < size <= 4 * M
+        data = diagnostic.offline_worker_input(
+            b.parse(sys.stdin.buffer.readline(2048)),
+            sys.stdin.buffer.read(size),
+            job=JOB,
+            order_sha256=sys.argv[3],
+        )
+        worker(SimpleNamespace(root=root, selected=get(root / "selection")), role == "gap", data)
+        return
     x = b.Batch(root, root.parent / "custodian", b.Review(**get(root.parent / "review")))
     if role == "submit":
         submit(x)
     elif role == "binder":
         collector(x)
         allocation.bind_batch(x)
-    elif role in ("worker", "gap"):
-        worker(x, role == "gap")
     elif role in ("post", "lost"):
         export(x, role == "lost")
     elif role in ("independent", "damaged"):
@@ -1020,6 +1094,12 @@ def test_chain(prepared, gap, monkeypatch):
         return
     child(x, "independent")
     summary = get(base / "inspected")
+    assert summary["evidence_scope"] == "SYNTHETIC_DIAGNOSTIC_ONLY"
+    assert summary["unanchored_logs"] == "INTEGRITY_FROM_FIRST_CAPTURE"
+    assert summary["receipt"] == sha(read(x.root / "receipt"))
+    assert summary["content"]["attempts"] == 106
+    assert 0 < summary["review_reads"] <= 131072
+    assert 0 < summary["review_bytes"] <= 4 * 2**30
     assert summary["content"]["ap"] == ("INCOMPLETE" if gap else "COMPLETE")
     readers(x, summary, read(base / "manifest"))
     with pytest.raises(FileExistsError):

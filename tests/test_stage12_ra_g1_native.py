@@ -519,8 +519,59 @@ def post_inputs():
     )
 
 
-def test_direct_parser_and_no_activation(tmp_path):
+def test_controller_keeps_private_receipt(tmp_path):
+    s = selected(tmp_path)
+    s["rep_admin_budget_adoption"] = n.bounded_terms()
+    s["rep_admin_budget_adoption_sha256"] = digest(s["rep_admin_budget_adoption"])
+    kwargs = delivery(s)
+    raw = n.receipt_bytes(s, **kwargs)
+    assert allocation.parse(raw)["version"] == n.BOUNDED
+    reads = []
+
+    def first_read(path, **kw):
+        reads.append(path)
+        raise FileNotFoundError(path)
+
+    run = SimpleNamespace(s=s, original=first_read)
+    pin = hashlib.sha256(raw).hexdigest()
+    for changed, original in ((pin, None), (pin, raw[:-1] + b" "), ("0" * 64, raw)):
+        with pytest.raises(RuntimeError, match="NATIVE_RECEIPT"):
+            n.reopen_collector(run, resource_raw=b"", uid=UID, receipt_sha256=changed,
+                               controller_original=original, **kwargs)
+    assert not reads
+    with pytest.raises(FileNotFoundError):
+        n.reopen_collector(run, resource_raw=b"", uid=UID, receipt_sha256=pin,
+                           controller_original=raw, **kwargs)
+    assert reads == [tmp_path / "bootstrap" / "bootstrap.record"]
+    with pytest.raises(RuntimeError, match="NATIVE_JOB"):
+        n.receipt_bytes(s, **dict(kwargs, job=JOB + 1))
+    with pytest.raises(RuntimeError, match="NATIVE_RELEASE_UNISSUED"):
+        allocation.validate_selection(s)
+    with pytest.raises(RuntimeError, match="NATIVE_RELEASE_UNISSUED"):
+        launch.validate_gate({}, s, {}, now_epoch_ns=0)
+    import stage12_prepare_ra_g1 as builder
+    from safe_geocoding_pipeline.preprocessing.stages.s12_retrieval_contract import Stage12Error
+    with pytest.raises(Stage12Error, match="RA_G1_BOOTSTRAP_REVIEW_REQUIRED"):
+        builder.build(s, dict(source_sha=SOURCE, scope=allocation.SCOPE),
+                      implementation_report="", source_files=[], adoption={}, project_approval={},
+                      resource_review={}, independent_bootstrap_review={}, issued=True)
+    s["rep_admin_budget_adoption"]["state"] = "ISSUED"
+    s["rep_admin_budget_adoption_sha256"] = digest(s["rep_admin_budget_adoption"])
+    with pytest.raises(RuntimeError, match="NATIVE_TERMS"):
+        n.check_terms(s, VALID)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+def test_direct_parser_and_no_activation(tmp_path, bounded):
     plan, s, kw = post_inputs()
+    if bounded:
+        s["rep_admin_budget_adoption"] = n.bounded_terms()
+        s["rep_admin_budget_adoption_sha256"] = digest(s["rep_admin_budget_adoption"])
+        with pytest.raises(RuntimeError):
+            post.post_join(plan, s, **kw)
+        plan["originals"][0]["identity_sha256"] = digest(s)
+        plan["original_workload"]["selection_sha256"] = digest(s)
     post.post_join(plan, s, **kw)
     with pytest.raises(RuntimeError, match="DIRECT_UNISSUED"):
         post.direct.recover_archive(

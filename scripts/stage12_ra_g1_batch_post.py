@@ -431,12 +431,53 @@ def custody(batch, closed, after=False):
     return {name: sha(read(batch.ledger / name)) for name in sorted(keys)}
 
 
+def inspection_reads(usage, check):
+    """Continue the same read budget after archive publication and readback."""
+    from contextlib import contextmanager
+    from stage12_ra_g1_terminal_verify import metered_reads
+
+    need(
+        type(usage) is dict
+        and set(usage) == {"read_calls", "read_bytes"}
+        and all(type(value) is int and value >= 0 for value in usage.values())
+        and usage["read_calls"] <= 131072
+        and usage["read_bytes"] <= 4 * 2**30,
+        "READ_BUDGET",
+    )
+
+    @contextmanager
+    def remaining():
+        def before_read(requested):
+            need(
+                usage["read_calls"] + counts["read_calls"] <= 131072
+                and usage["read_bytes"] + counts["returned_bytes"] + requested <= 4 * 2**30,
+                "READ_BUDGET",
+            )
+
+        counts = dict(read_calls=0, returned_bytes=0)
+        with metered_reads(counts, check, lambda n: None, before_read):
+            yield counts
+
+    return remaining()
+
+
 def independent(batch, plan, proof, start, finish):
     """Read-only originals, independent archive + mirror, no outcome issuance."""
+    origin = time.monotonic_ns()
+
+    def check():
+        need(time.monotonic_ns() - origin < 120 * S, "INSPECT")
+
+    with inspection_reads(dict(read_calls=0, read_bytes=0), check) as counts:
+        result = _inspect(batch, plan, proof, start, finish, counts, check)
+        check()
+        return result
+
+
+def _inspect(batch, plan, proof, start, finish, counts, check):
     from stage12_ra_g1_batch_evidence import inspect
     from stage12_ra_g1_terminal_verify import bounded_reads
 
-    origin = time.monotonic_ns()
     batch.active(start, 120)
     closed = verify_transaction(batch, plan)
     same(digest(proof["export"]), batch.spent("export_job")["original"], "EXPORT_REPLAY")
@@ -456,10 +497,7 @@ def independent(batch, plan, proof, start, finish):
     need(reopened["complete_mirror_rehashed"] is True, "MIRROR")
     folder = base / "local/mirror/originals/allocation"
 
-    def check():
-        need(time.monotonic_ns() - origin < 120 * S, "INSPECT")
-
-    with bounded_reads(check, lambda n: None) as counts:
+    with bounded_reads(check, lambda n: None):
         actual = inspect(folder)
         same(actual, batch.spent("workload"), "WORKLOAD")
         same(get(folder / "work/release"), actual, "RELEASE")
@@ -482,28 +520,40 @@ def independent(batch, plan, proof, start, finish):
             and 0 < len(manifest) <= 4 * M,
             "ORIGINAL",
         )
+        retained_authorization(batch, plan, closed, finish)
+        check()
+        need(finish[1] - start[0] < 120 * S, "INSPECT")
+        summary = dict(
+            offline=VERSION,
+            evidence_scope="SYNTHETIC_DIAGNOSTIC_ONLY",
+            unanchored_logs="INTEGRITY_FROM_FIRST_CAPTURE",
+            content=actual,
+            manifest=sha(manifest),
+            archive=reopened["archive_sha256"],
+            receipt=batch.spent("delivered"),
+            closure=digest(closed),
+            custody=custody(batch, closed),
+            finished=finish,
+            # Snapshot before the final ledger marker. Its readback is metered too.
+            review_reads=counts["read_calls"],
+            review_bytes=counts["returned_bytes"],
+        )
+    publish_inspection(batch, summary, counts)
+    return summary, manifest
+
+
+def publish_inspection(batch, summary, counts):
+    """Allow every positive short read and EOF for the small final marker."""
+    from stage12_ra_g1_batch import CAN
+
+    pin = digest(summary)
+    size = len(CAN(dict(package=batch.review.package, role="inspected", value=pin)))
     need(
-        reopened["read_calls"] + counts["read_calls"] <= 131072
-        and reopened["counters"]["read_bytes"] + counts["returned_bytes"] <= 4 * 2**30,
+        counts["read_calls"] + size + 1 <= 131072
+        and counts["returned_bytes"] + size + 4096 <= 4 * 2**30,
         "READ_BUDGET",
     )
-    retained_authorization(batch, plan, closed, finish)
-    check()
-    need(finish[1] - start[0] < 120 * S, "INSPECT")
-    summary = dict(
-        offline=VERSION,
-        content=actual,
-        manifest=sha(manifest),
-        archive=reopened["archive_sha256"],
-        receipt=digest(batch.spent("delivered")),
-        closure=digest(closed),
-        custody=custody(batch, closed),
-        finished=finish,
-        review_reads=counts["read_calls"] + reopened["read_calls"],
-        review_bytes=counts["returned_bytes"] + reopened["counters"]["read_bytes"],
-    )
-    batch.spend("inspected", digest(summary))
-    return summary, manifest
+    batch.spend("inspected", pin)
 
 
 def verify_outcome(batch, outcome, report, manifest, observed):
@@ -524,6 +574,9 @@ def verify_outcome(batch, outcome, report, manifest, observed):
     same(result, batch.spent("workload"), "RESULT")
     need(
         summary["offline"] == VERSION
+        and summary["evidence_scope"] == "SYNTHETIC_DIAGNOSTIC_ONLY"
+        and summary["unanchored_logs"] == "INTEGRITY_FROM_FIRST_CAPTURE"
+        and summary["receipt"] == batch.spent("delivered")
         and summary["manifest"] == sha(manifest)
         and summary["closure"] == digest(batch.spent("post_closed"))
         and result["selection"]
