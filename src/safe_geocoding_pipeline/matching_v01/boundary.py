@@ -94,8 +94,23 @@ def b2_packets(
     """Drain the actual DEVELOPMENT-shaped synthetic reader, including its epilogue.
 
     The pinned bridge supplies no Stage 14 identity, method or control certificates.
-    Prompt 23 replaces this adapter and supplies its independently expected seal.
+    The integrated reader also checks the sealed Stage 13 occurrence stream.
     """
+    check(reader.manifest["population_scope"] == b2.SYNTHETIC, "SYNTHETIC_ONLY")
+    rows = development.score_development_fixture(reader, lineage=lineage, **arguments)
+    for _, packet in attach_b2(
+        reader, rows, lineage, arguments["expected_n_decision_sha256"]
+    ):
+        yield packet
+
+
+def attach_b2(
+    reader: pub.ArtifactReader,
+    rows: Iterator[development.DevelopmentRow],
+    lineage: Any,
+    expected_n: str,
+) -> Iterator[tuple[development.DevelopmentRow, Packet]]:
+    """Attach the verified raw responses and anchors without changing scorer rows."""
     check(reader.manifest["population_scope"] == b2.SYNTHETIC, "SYNTHETIC_ONLY")
     stored = reader.manifest["publication_bindings"]
     materialization = None
@@ -104,9 +119,7 @@ def b2_packets(
     def read(q: bytes) -> bytes:
         return bytes(reader.read(q)[1])  # type: ignore[no-untyped-call]
 
-    for row in development.score_development_fixture(
-        reader, lineage=lineage, **arguments
-    ):
+    for row in rows:
         # Wait for the upstream synthetic reader to check every lexical
         # and resolved input root before opening any additional evidence.
         if materialization is None:
@@ -128,12 +141,13 @@ def b2_packets(
             "window_plan_sha256": stored["window_plan_sha256"],
             "materialization_contract_sha256": materialization,
             "campaign_manifest_sha256": stored["campaign_manifest_sha256"],
-            "expected_n_decision_sha256": arguments["expected_n_decision_sha256"],
+            "expected_n_decision_sha256": expected_n,
             "scorer": SCORER,
             "score_version": policy.VERSION,
         }
-        yield bind(
-            replace(row, links=links, binding=binding), raw, anchors, Authority()
+        yield (
+            row,
+            bind(replace(row, links=links, binding=binding), raw, anchors, Authority()),
         )
 
 

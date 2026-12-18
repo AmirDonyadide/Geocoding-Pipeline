@@ -420,6 +420,14 @@ def publish(root: Path, feed: Feed) -> str:
         "PRESEAL",
     )
     replay(root, feed, raw, sealed=False)
+    seal(root)
+    checksum = sha(raw).hex()
+    reopen(root, feed, checksum)
+    return checksum
+
+
+def seal(root: Path) -> None:
+    """Commit a completely checked private directory by exclusive marker."""
     run_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         atomic.create_seal(root, run_fd)
@@ -432,6 +440,3 @@ def publish(root: Path, feed: Feed) -> str:
     finally:
         os.close(run_fd)
     storage.fsync_directory(root.parent)
-    checksum = sha(raw).hex()
-    reopen(root, feed, checksum)
-    return checksum

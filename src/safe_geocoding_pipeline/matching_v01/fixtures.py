@@ -243,7 +243,7 @@ def make(
     features = {}
     origins = []
     for req in requests:
-        q = req.number.to_bytes(4, "big") + digest((tag, req.number))[4:]
+        q = request_id(tag, req.number)
         status = req.status or (
             Status.CANDIDATES_RETURNED if req.features else Status.NO_RETURNED_RESULT
         )
@@ -662,3 +662,69 @@ def example(number: int, variant: str = "", **kwargs: Any) -> list[Packet]:
             replace(f, record="FALLBACK" if variant else "UNKNOWN", exact="unit1")
         )
     raise ValueError("NO_SUCH_EXAMPLE")
+
+
+def walkthrough_registry() -> dict[tuple[bytes, int], Geography]:
+    """Independent fictional survey for the integrated walkthrough only.
+
+    Addresses, parent keys and survey locations precede the scoring stream.
+    The key is a fixture semantic request and original feature ordinal.
+    No provider output, company information or scoring result supplies a fact.
+    """
+
+    def scope(level: str, parts: tuple[str, ...], components: tuple[str, ...]) -> Scope:
+        path = code("DE", *parts)
+        return Scope(level, path, path, ("DE", *components))
+
+    def hierarchy(town: str) -> tuple[Scope, ...]:
+        return (
+            scope(A, (town, "street-1", "civic-1"), ("Luma", "Lumen Way", "07A")),
+            scope(S, (town, "street-1"), ("Luma", "Lumen Way")),
+            scope(L, (town,), ("Luma",)),
+        )
+
+    address, street, locality = hierarchy("town-1")
+    postal = scope(P, ("01234",), ("01234",))
+    admin = scope(R, ("region-1",), ("Delta",))
+    civic = Geography(
+        (address, street, postal, locality),
+        "OBSERVED",
+        postal_assignment=postal.source_code,
+    )
+    first, second = (address.source_code + "#unit" + n for n in ("1", "2"))
+    # Deliberately offset from the response. A changed coordinate must be
+    # tested against this same survey location, never against itself.
+    survey = Control(
+        first,
+        (10.12501, 50.25),
+        "VERIFIED_BUILDING",
+        "survey",
+        EPOCH,
+        4.0,
+        pair_allowance_m=8.0,
+    )
+    facts = {
+        (1, 1): replace(
+            civic,
+            exact_key=first,
+            reuse_target=first,
+            controls=(survey,),
+            uncertainty=Uncertainty(4.0, first, "survey"),
+        ),
+        (3, 1): replace(civic, exact_key=second, reuse_target=second),
+        (4, 1): civic,
+        (5, 1): Geography((street, locality), "OBSERVED"),
+        (6, 1): Geography((postal,), "OBSERVED", postal_assignment=postal.source_code),
+        (7, 1): Geography((locality,), "OBSERVED"),
+        (8, 1): Geography((admin,), "OBSERVED"),
+        (10, 1): civic,
+        (10, 2): Geography(hierarchy("other"), "OBSERVED"),
+        (13, 1): replace(civic, record="INTERPOLATED"),
+    }
+    return {
+        (request_id("walkthrough", n), rank): fact for (n, rank), fact in facts.items()
+    }
+
+
+def request_id(tag: str, number: int) -> bytes:
+    return number.to_bytes(4, "big") + digest((tag, number))[4:]
