@@ -497,7 +497,10 @@ def resource_selection(allocation, **kwargs):
     record = _strict_resource_selection(allocation, **kwargs)
     if allocation.get("version") in REP_ADMIN_ALLOCATION_VERSIONS:
         m.validate_bootstrap_adoption(allocation["bootstrap_prefix_adoption"], record)
-        if allocation["rep_admin_budget_adoption"]["schema_version"] == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+        if allocation["rep_admin_budget_adoption"]["schema_version"] == "stage12_b_disconnected_native_v2":
+            from stage12_ra_g1_bounded import terms
+            terms(allocation, record)
+        elif allocation["rep_admin_budget_adoption"]["schema_version"] == "stage12_b_disconnected_v1_OFFLINE_ONLY":
             from stage12_ra_g1_allocation import validate_batch_terms
             validate_batch_terms(allocation, record)
         else:
@@ -541,9 +544,16 @@ def build(
         and bootstrap["scope"] == SCOPE,
         "RA_G1_BOOTSTRAP_BINDING",
     )
-    c.require(allocation.get("rep_admin_budget_adoption", {}).get("schema_version")
-              not in ("stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"),
+    family = allocation.get("rep_admin_budget_adoption", {}).get("schema_version")
+    bounded = family == "stage12_b_disconnected_native_v2"
+    c.require(family != "stage12_b_disconnected_native_v1" and (not bounded or
+              independent_bootstrap_review.get("schema") == "stage12_b_v2_factual"),
               "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+    if bounded:
+        import stage12_ra_g1_bounded as v2
+        v2.terms(allocation)
+        if issued:
+            v2.n.require_native_release(family)
     actual = bootstrap["facts"]
     m.shape(actual, m.FACTS)
     c.require(
@@ -551,7 +561,18 @@ def build(
         or (not issued and actual["origin"] == "SYNTHETIC_TEST_ONLY"),
         "RA_G1_ACTUAL_BOOTSTRAP_REQUIRED",
     )
-    if allocation.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_v1_OFFLINE_ONLY":
+    if bounded:
+        review = independent_bootstrap_review
+        c.require(actual["origin"] == ("LIVE_KERNEL_OBSERVATION" if issued else "SYNTHETIC_TEST_ONLY")
+                  and type(review.get("job")) is int and review["job"] > 0
+                  and v2.a.h(review.get("ack"))
+                  and review == dict(schema=v2.FACT, decision="DELEGATED_FACTS_CHECKED",
+                      job=review["job"], selection=digest(allocation), source=allocation["source_sha"],
+                      bootstrap=digest(bootstrap), ack=review["ack"],
+                      context=bootstrap["resource_execution"]["supervisor_context_sha256"],
+                      resource=allocation["resource_selection_sha256"])
+                  and str(review["job"]) == bootstrap["job_id"], "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
+    elif family == "stage12_b_disconnected_v1_OFFLINE_ONLY":
         c.require(independent_bootstrap_review.get("schema_version") == "stage12_b_delegated_factual_v1"
                   and issued is False, "RA_G1_BOOTSTRAP_REVIEW_REQUIRED")
         # The delegated result cannot mint an issued input or impersonate a reviewer.

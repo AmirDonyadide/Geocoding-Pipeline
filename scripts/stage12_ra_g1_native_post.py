@@ -77,8 +77,13 @@ def post_join(plan, selected, *, source, job, terminal_sha256, validity, now):
 
     Bind a proposed plan to exact B and all seven direct readers. No plan is issued.
     """
-    check_terms(selected, validity)
     interval(now, validity, 2820)
+    cohort(plan, selected, source=source, job=job, terminal_sha256=terminal_sha256, validity=validity)
+
+
+def cohort(plan, selected, *, source, job, terminal_sha256, validity):
+    """Repeat the same immutable join at actual export, without a new transaction clock."""
+    check_terms(selected, validity)
     need(
         selected["version"] == allocation.REP_COVERAGE_VERSION
         and selected["scope"] == allocation.SCOPE
@@ -167,7 +172,9 @@ def _direct_prefixes(proof, review, files, cap, summary):
         len(direct.tc.canonical(dict(**row, kind="FIFO_INERT", size=0, sha256=None)))
         for row in inert
     )
-    published = review["reopen"]["counters"]["write_bytes"]
+    v2 = proof["selection"]["scope"] != "TEST_ONLY_INVENTED" and len(proof["originals"]) == 1
+    debit = direct.ledger_bytes() if v2 else 0
+    published = review["reopen"]["counters"]["write_bytes"] - debit
     need(
         type(published) is int and 0 < published <= levels * manifest and published % levels == 0,
         "NATIVE_POST_SPILLS",
@@ -189,8 +196,8 @@ def _direct_prefixes(proof, review, files, cap, summary):
     labels = len(proof["selection"]["roots"]) + len(proof["selection"]["external_files"])
     expected = (
         (3 * spills + 6, export_bytes, archive, 3 * (members - labels)),
-        (members + spills + 19 + int(bool(inert)), recovery_bytes, archive, members),
-        (spills + 1, published, 0, members),
+        (members + spills + 19 + int(bool(inert)) + 2 * v2, recovery_bytes + debit, archive, members),
+        (spills + 1 + 2 * v2, published + debit, 0, members),
     )
     transferred = proof["transport_wire_bytes"]
     need(
@@ -317,11 +324,15 @@ def publication_costs(proof, review):
         # two checks per read and one final check. Export checks once more.
         read_cap = min(4 * 2**30, cap["read_bytes"]) if index == 2 else cap["read_bytes"]
         extra = int(index == 0)
+        sealed = index > 0 and proof["selection"]["scope"] != "TEST_ONLY_INVENTED" and len(proof["originals"]) == 1
+        marker = direct.ledger_bytes() if sealed else 0
+        if sealed:
+            need(calls + reads(size) + reads(marker) <= call_cap, "NATIVE_POST_SUFFIX")
         need(
-            counts["creations"] + 1 <= cap["creations"] - 2
-            and counts["write_bytes"] + size <= cap["write_bytes"] - 32768
+            counts["creations"] + 1 + 2*sealed <= cap["creations"] - 2
+            and counts["write_bytes"] + size + marker <= cap["write_bytes"] - 32768
             and counts["operations"] + 5 + extra + 2 * reads(size) <= cap["operations"]
-            and counts["read_bytes"] + size + 1 <= read_cap,
+            and counts["read_bytes"] + size + marker + 1 <= read_cap,
             "NATIVE_POST_SUFFIX",
         )
         costs.append(
@@ -416,7 +427,19 @@ def check_publications(
     )
 
 
-def check_observations(
+def check_observations(operations, **params):
+    """Complete join requires independent, in-step producer anchors."""
+    need(params["first"] is not None and params["last"] is not None,"NATIVE_STEP_TIME")
+    _observations(operations, **params)
+
+
+def check_export_accounting(operations, **params):
+    """Transaction only. Exporter observations arrive with the original at discovery."""
+    need(params["role"]=="POST_B" and params["first"] is params["last"] is None, "NATIVE_JOB")
+    _observations(operations, **params)
+
+
+def _observations(
     operations,
     *,
     job,
@@ -513,6 +536,14 @@ def check_observations(
                 facts["all_completed_zero"] is True and facts["status"] == "AUTHORITATIVE_TERMINAL",
                 "NATIVE_ACCOUNTING",
             )
+            if not capture and first is last is None:
+                # The shared parser has checked every byte and step. Do not
+                # attest an in-step clock before receiving the exporter record.
+                need(facts["terminal"]["end_epoch_ns"]+S <= at
+                     and earliest <= facts["terminal"]["start_epoch_ns"],"NATIVE_ACCOUNTING_TIME")
+                observation_due(origin,previous,start,persisted,i)
+                need(now+15*S < epoch+1800*S,"POST_WATCH")
+                continue
             # Reuse exactly the charged stream. No substitute terminal summary.
             raw = base64.b64decode(op["stdout_b64"], validate=True)
             terminal_rows(

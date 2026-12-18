@@ -1076,6 +1076,7 @@ def test_startup_trace_keeps_primary_separate_from_cleanup_and_actual_writer(wor
     instances = []
     class FailedSession(execution.PhaseSession):
         def __init__(self, **kwargs):
+            self.selection = kwargs["selection"]
             self.check = lambda: None
             self.authority = NS()
             self.aborts = 0
@@ -1089,7 +1090,7 @@ def test_startup_trace_keeps_primary_separate_from_cleanup_and_actual_writer(wor
     monkeypatch.setattr(execution, "AdministrativePhaseSession", FailedSession)
     with pytest.raises(contract.Stage12Error) as observed:
         execution.start_administrative_session(binding=dict(scope_start_mono_ns=100,deadline_mono_ns=1000,phase_id=6),
-            selection={},evidence_root=None,pids=(123,),cgroup_path=None,counters=None,charge=None,
+            selection=world.selected,evidence_root=None,pids=(123,),cgroup_path=None,counters=None,charge=None,
             check=None,read_charge=None,scope_start_ns=100,deadline_ns=1000,startup_trace=cleanup_trace)
     assert observed.value is first
     assert len(instances) == 1 and instances[0].aborts == 1
@@ -1201,6 +1202,7 @@ def test_trace_real_start_preserves_primary_across_actual_abort_failure(world):
         raise cleanup
 
     value = execution.PhaseSession.__new__(execution.PhaseSession)
+    value.selection = world.selected
     value.check = lambda: None
     value.clock = lambda: 100
     value.deadline = 10**10

@@ -566,6 +566,11 @@ def verify_original_workload(selection, *, check, charge_read, check_read=None):
         # Full validation is read-only here: no source or authority record is
         # repaired, no native eligibility clock is restarted.
         controller.validate_selection(selection)
+        if selection.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_native_v2":
+            import stage12_ra_g1_bounded as v2
+            ack = _object(io, contract, Path(paths["records"]) / v2.ACK, 4096)
+            need(ack["job"] == context["slurm_job_id"])
+            v2.reopen_chain(selection, io.original_read, data, context, ack, state=state)
         diagnostic.validate_workloads(data)
         originals = tail["counter_originals"]
         need(type(originals) is dict and len(originals) <= 32)

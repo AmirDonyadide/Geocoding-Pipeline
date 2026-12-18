@@ -24,7 +24,9 @@ DOCS = (
     "docs/stages/STAGE12_ENVIRONMENT_DIAGNOSTIC_GATE_SUCCESSOR.md",
     "docs/stages/STAGE12_COLLECTION_FIRST_SUCCESSOR.md",
 )
+V2_SHELL = "cluster/goethe_nhr/stage12_ra_g1_bounded.sbatch"
 ROLES = (
+    V2_SHELL,
     "scripts/stage12_ra_g1_task_assets/b_nonwaiting_commands.py",
     "scripts/stage12_ra_g1_one_shot_controls.py",
     "scripts/stage12_ra_g1_collection_driver.py",
@@ -36,6 +38,7 @@ ROLES = (
     "scripts/stage12_ra_g1_nonwaiting_submit.py",
     "scripts/stage12_ra_g1_native.py",
     "scripts/stage12_ra_g1_native_post.py",
+    "scripts/stage12_ra_g1_bounded.py",
 )
 need = allocation.need
 digest = allocation.digest
@@ -298,6 +301,21 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
     # separate SECONDS guard is the scheduler shape, never a reserve.
     stop = intent["submit_stop_ns"]
     need(type(stop) is int and finished[1] < stop <= valid[1] - valid[2] - 11220 * S, "NATIVE_STOP")
+    actual = submission_original(stream, operation, intent["argv_sha256"], intent["nonce"], stop, 8400, job)
+    return can(
+        dict(
+            version=selected["rep_admin_budget_adoption"]["schema_version"],
+            intent=intent,
+            stream=stream,
+            finished=finished,
+            submission=actual,
+            operation_sha256=digest(operation),
+        )
+    )
+
+
+def submission_original(stream, operation, argv_sha256, nonce, stop, seconds, job):
+    """Same joined, within-cap client proof for both one-shot submissions."""
     raw = joined(stream)
     need(
         type(operation) is dict
@@ -316,8 +334,8 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
             "complete_mono_ns",
             "deadline_mono_ns",
         }
-        and operation["argv_sha256"] == intent["argv_sha256"]
-        and allocation.h(intent["argv_sha256"])
+        and operation["argv_sha256"] == argv_sha256
+        and allocation.h(argv_sha256)
         and operation["joined"] is True
         and operation["eof"] == ["stderr", "stdout"]
         and operation["signals"] == []
@@ -343,20 +361,11 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
         <= operation["entry_mono_ns"] + 15 * S,
         "NATIVE_CLIENT",
     )
-    parser = wire.SubmitParser(intent["nonce"], stop, 8400)
+    parser = wire.SubmitParser(nonce, stop, seconds)
     parser.feed(raw)
     actual = parser.finish(stream["exit"])
     need(actual["submission"]["job_id"] == job, "NATIVE_JOB")
-    return can(
-        dict(
-            version=selected["rep_admin_budget_adoption"]["schema_version"],
-            intent=intent,
-            stream=stream,
-            finished=finished,
-            submission=actual,
-            operation_sha256=digest(operation),
-        )
-    )
+    return actual
 
 
 def check_delivery(run, expected, receipt_sha256, *, controller_original=None):
@@ -527,16 +536,24 @@ def reopen_collector(
     live REVIEW session and the monitored tail. An untrusted receipt cannot
     provide the expected intent or digest.
     """
+    s = run.s
+    expected = receipt_bytes(
+        s, intent, stream, job=job, valid=valid, finished=finished, operation=operation
+    )
+    check_delivery(run, expected, receipt_sha256, controller_original=controller_original)
+    return verify_collector_prefix(run, job=job, uid=uid, valid=valid, finished=finished,
+                                   resource_raw=resource_raw)
+
+
+def verify_collector_prefix(run, *, job, uid, valid, finished, resource_raw):
+    """Node-side originals only. Receipt bytes stay with the submission controller."""
+    from stage12_ra_g1_environment_launch import epoch_ns
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_assurance as assurance,
         s12_ra_g1_execution as execution,
     )
 
     s = run.s
-    expected = receipt_bytes(
-        s, intent, stream, job=job, valid=valid, finished=finished, operation=operation
-    )
-    check_delivery(run, expected, receipt_sha256, controller_original=controller_original)
     paths = s["paths"]
     root = Path(paths["allocation_root"])
     boot = Path(paths["bootstrap"])
@@ -551,8 +568,6 @@ def reopen_collector(
         ),
         "NATIVE_COLLECTOR",
     )
-    from stage12_ra_g1_environment_launch import epoch_ns
-
     created = epoch_ns(b["created_utc"])
     interval((created, created + 999), valid)
     need(
@@ -705,9 +720,10 @@ def reopen_collector(
         "NATIVE_HANDOFF",
     )
     run.check()
+    return dict(b, manifest_sha256=hashlib.sha256(manifest).hexdigest())
 
 
-def reopen_materialization(run, data, objects, report):
+def reopen_materialization(run, data, objects, report, *, issued=True):
     """Compare every original with *independently* reconstructed bytes.
 
     Does not delegate decisions to the builder or accept a digest as a review.
@@ -762,7 +778,8 @@ def reopen_materialization(run, data, objects, report):
         # Even a stale last member must stay inside the reconstructed read quote.
         # Run.original checks size before open and charges every read, including EOF.
         need(run.original(path, limit=len(raw)) == raw, "NATIVE_SUBSTITUTION")
-    diagnostic.validate_envelope(data, selected["source_sha"], for_execution=True)
+    need(data["selection"]["status"] == ("ISSUED" if issued else "UNISSUED"), "NATIVE_INPUT")
+    diagnostic.validate_envelope(data, selected["source_sha"], for_execution=issued)
     diagnostic.validate_workloads(data)
     diagnostic.validate_resource_family(data["version"], objects["resource_selection"])
     # The bundle's diagnostic TEST_ONLY_NO_SERVICE controls confer no operating rights.

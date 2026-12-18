@@ -794,8 +794,20 @@ def validate_binding(binding,selected):
          and selected.get("scope")==SCOPE,"RA_G1_AUTHORITY_REQUIRED")
     need(binding["policy_sha256"]==digest(direct_collection_descriptor(fair_service_successor=fair,coverage_successor=coverage))        and binding["remote_directory_scope"]==REMOTE_DIRECTORY_SCOPE        and binding["transport_evidence_version"]==REMOTE_TRANSPORT_VERSION        and is_hash(binding["remote_directory_adoption_sha256"]),"RA_G1_SELECTION_BINDING")
     windows=window_module();adoption=selected.get("rep_admin_budget_adoption")
-    need(windows.is_window_adoption(adoption),"RA_G1_AUTHORITY_REQUIRED")
-    need(binding["window_policy_sha256"]==windows.digest(windows.selected_descriptor(adoption["window"]))        and adoption["window"]["grant_nonce"]==binding["grant_nonce"]        and adoption["window"]["owner_authority_sha256"]==binding["owner_authority_sha256"]        and adoption["qualification_bundle_sha256"]==binding["qualification_bundle_sha256"]==windows.Q2_BUNDLE        and adoption["qualification_review_sha256"]==binding["qualification_review_sha256"]==windows.Q2_REVIEW,"RA_G1_SELECTION_BINDING")
+    if isinstance(adoption, dict) and adoption.get("schema_version") == "stage12_b_disconnected_native_v2":
+        from stage12_ra_g1_bounded import terms, n
+        terms(selected)
+        need({r["path"] for r in selected["source_files"]} >= set(n.ROLES) | {n.B_SHELL},
+             "RA_G1_SOURCE_INVENTORY")
+        need(coverage and binding["qualification_bundle_sha256"] == windows.Q2_BUNDLE
+             and binding["qualification_review_sha256"] == windows.Q2_REVIEW, "RA_G1_SELECTION_BINDING")
+    else:
+        need(windows.is_window_adoption(adoption),"RA_G1_AUTHORITY_REQUIRED")
+        need(binding["window_policy_sha256"]==windows.digest(windows.selected_descriptor(adoption["window"]))
+             and adoption["window"]["grant_nonce"]==binding["grant_nonce"]
+             and adoption["window"]["owner_authority_sha256"]==binding["owner_authority_sha256"]
+             and adoption["qualification_bundle_sha256"]==binding["qualification_bundle_sha256"]==windows.Q2_BUNDLE
+             and adoption["qualification_review_sha256"]==binding["qualification_review_sha256"]==windows.Q2_REVIEW,"RA_G1_SELECTION_BINDING")
     rows=selected.get("source_files");need(type(rows)is list and 1<=len(rows)<=2048,"RA_G1_SOURCE_INVENTORY")
     for name in (*REQUIRED_SOURCE,COLLECTION_DOCUMENT,*DIRECT_CONSUMER_PATHS,
             "src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_coverage_contract.py" if coverage else
@@ -837,15 +849,22 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
     need(all(gate[k]==binding[k]for k in(*DIRECT_BINDING_HASHES,*REMOTE_COLLECTION_FIELDS,DIRECT_SOFTWARE_FIELD,"source_tree",*(FAIR_COMPATIBILITY_FIELDS if fair else ()))))
     actual=selection_digest(selected)
     need(gate["source_git_sha"]==selected["source_sha"]and gate["selection_sha256"]==actual        and gate["resource_selection_sha256"]==selected["resource_selection_sha256"]        and gate["software_review_sha256"]==selected["records"]["software_review"]        and gate["resource_review_sha256"]==selected["records"]["resource_review"]        and gate["source_inventory_sha256"]==selected["accounting_inventory"]["source_inventory_sha256"],"RA_G1_SELECTION_BINDING")
-    windows=window_module();window=gate["window"];policy=windows.selected_descriptor(window)
+    windows=window_module()
+    window=gate["window"]
+    bounded = terms.get("schema_version") == "stage12_b_disconnected_native_v2"
     need(gate["grant_kind"]==windows.REP_GRANT and type(gate["maximum_submissions"])is int        and gate["maximum_submissions"]==1 and gate["task_profiling"]=="DISABLED","RA_G1_AUTHORITY_REQUIRED")
     need(gate["budget"]==(COVERAGE_DIRECT_BUDGET if coverage else DIRECT_BUDGET) and canonical(gate["history"])==canonical(DIRECT_HISTORY),"RA_G1_LIMITS")
-    need(window==selected["rep_admin_budget_adoption"]["window"]        and gate["valid_from"]==selected["valid_from"]==policy["valid_from"]        and gate["valid_until"]==selected["valid_until"]==gate["outer_window_end"]==policy["valid_until"],"RA_G1_WINDOW")
-    remaining=policy.get("complete_admission_reserve_seconds",policy.get("representative_remaining_seconds",10320))
-    # Validate the unchanged selected window's own declared family first; the
-    # explicit direct graph additionally needs11220s and grants no extension.
-    windows.validate_window(window,scope=SCOPE,now_epoch_ns=now_epoch_ns,required_remaining_seconds=remaining)
-    need(now_epoch_ns+DIRECT_REMAINING*10**9<=epoch_ns(gate["valid_until"]),"RA_G1_DEADLINE")
+    if bounded:
+        from stage12_ra_g1_bounded import gate_clock, n
+        scoped = gate_clock(selected, gate, binding, now_epoch_ns)
+        error = scoped["uncertainty_ns"]
+        n.interval([now_epoch_ns-error, now_epoch_ns+error], scoped["valid"], DIRECT_REMAINING)
+    else:
+        policy=windows.selected_descriptor(window)
+        need(window==selected["rep_admin_budget_adoption"]["window"] and gate["valid_from"]==selected["valid_from"]==policy["valid_from"] and gate["valid_until"]==selected["valid_until"]==gate["outer_window_end"]==policy["valid_until"],"RA_G1_WINDOW")
+        remaining=policy.get("complete_admission_reserve_seconds",policy.get("representative_remaining_seconds",10320))
+        windows.validate_window(window,scope=SCOPE,now_epoch_ns=now_epoch_ns,required_remaining_seconds=remaining)
+        need(now_epoch_ns+DIRECT_REMAINING*10**9<=epoch_ns(gate["valid_until"]),"RA_G1_DEADLINE")
     need(type(qualification)is dict and digest(qualification)==windows.Q2_BUNDLE        and callable(qualification_validator),"RA_G1_COLLECTION_QUALIFICATION_REQUIRED")
     qualification_validator(qualification,expected_window=qualification["window"],        expected_original_source_git_sha=windows.ORIGINAL_SOURCE,expected_original_job_id=int(windows.ORIGINAL_JOB),        expected_original_selection_sha256=windows.ORIGINAL_SELECTION,expected_collector_source_git_sha=windows.Q2_SOURCE,        expected_qualification_review_sha256=binding["qualification_review_sha256"],expected_remote_directory_scope=REMOTE_DIRECTORY_SCOPE)
     need(type(direct_recovery)is dict and digest(direct_recovery)==binding["direct_recovery_result_sha256"]        and type(direct_review)is dict and digest(direct_review)==binding["direct_recovery_review_sha256"]        and callable(direct_validator),"RA_G1_COLLECTION_QUALIFICATION_REQUIRED")

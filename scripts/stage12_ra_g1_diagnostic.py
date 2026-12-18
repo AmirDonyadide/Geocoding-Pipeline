@@ -1308,9 +1308,11 @@ def execute(args, *, started_ns, cpu_started_ns):
     )
     data = json.loads(raw)
     require(canonical(data) == raw)
-    # This candidate has no enrolled native coverage worker. An input alone
-    # cannot authorize entry, even with an older valid-looking review.
-    require(data.get("version") != REP_COVERAGE_VERSION, "RA_G1_NATIVE_RELEASE_UNISSUED")
+    bounded = os.environ.get("STAGE12_RA_V2") == "1"
+    require(bounded == (data.get("version") == REP_COVERAGE_VERSION), "RA_G1_NATIVE_RELEASE_UNISSUED")
+    if bounded:
+        import stage12_ra_g1_bounded as v2
+        v2.n.require_native_release(v2.BOUNDED)
     require(data.get("version") in (SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS), "RA_G1_DIAGNOSTIC_RESOURCE_FAMILY")
     validate_envelope(
         data,
@@ -1420,6 +1422,11 @@ def execute(args, *, started_ns, cpu_started_ns):
         write_record=lambda path, value: storage.write(path, canonical(value)),
         counter_digest=lambda: ap.digest(original.counters()),
     )
+    if bounded:
+        v2.supervisor_input(raw, job=int(os.environ["SLURM_JOB_ID"]), source=args.source_sha,
+                            selection=os.environ["STAGE12_RA_SELECTION_SHA"],
+                            review=args.evidence_review_sha256, context=context,
+                            resource=selected, handoff=handoff)
     original.add_source_counter_prefix(handoff["source_counter_prefix"])
     budget.charge(handoff["initial_usage"]["bytes"])
     guard.install_artifact_accounting(storage, journal, budget)
@@ -1429,6 +1436,8 @@ def execute(args, *, started_ns, cpu_started_ns):
     deadline = started_ns + limits["seconds"] * 10**9
 
     def check():
+        if bounded:
+            v2.worker_time(time.time_ns())
         require(clock.now_ns() < deadline, "RA_G1_DIAGNOSTIC_DEADLINE")
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         require(

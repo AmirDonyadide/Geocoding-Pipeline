@@ -357,7 +357,11 @@ def _validate_selection(value, *, batch_template):
         from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
         if windows.is_window_adoption(value["rep_admin_budget_adoption"]):
             need(value["version"] in REP512_VERSIONS, "RA_G1_AUTHORITY_REQUIRED")
-        if batch_template:
+        if value["rep_admin_budget_adoption"].get("schema_version") == "stage12_b_disconnected_native_v2":
+            from stage12_ra_g1_bounded import terms
+            need(not batch_template, "RA_G1_SELECTION_BINDING")
+            terms(value)
+        elif batch_template:
             validate_batch_terms(value, value)
         else:
             assurance.validate_rep_admin_adoption(value["rep_admin_budget_adoption"], {
@@ -388,7 +392,7 @@ def _validate_selection(value, *, batch_template):
         assurance.validate_rep_coverage_adoption(value["rep_coverage_policy_adoption"],{
             "rep_coverage_policy_sha256":contract.POLICY_SHA,
             "rep_coverage_policy_adoption_sha256":value["rep_coverage_policy_adoption_sha256"]})
-        if not batch_template:
+        if not batch_template and value["rep_admin_budget_adoption"].get("schema_version") != "stage12_b_disconnected_native_v2":
             need(windows.is_window_adoption(value["rep_admin_budget_adoption"])
                 and value["rep_coverage_policy_adoption"]["decision_delta_sha256"]==value["rep_admin_budget_adoption"]["window"]["owner_authority_sha256"],"RA_G1_SELECTION_BINDING")
     return value
@@ -988,6 +992,8 @@ class Run:
     def check(self):
         self.checks += 1
         need(not self.poisoned, "RA_G1_WRITE_UNCERTAIN")
+        if getattr(self, "v2_gate", None) is not None:
+            self.v2_check()
         need(
             time.monotonic_ns() < self.end
             and (
@@ -1665,7 +1671,7 @@ def collect(run):
         check=run.check, read_charge=run.read_charge
     )
     a.validate_environment_originals(facts, originals)
-    selected = module(s["paths"]["source"], "stage12_prepare_ra_g1").resource_selection(
+    selected = resource_selection(run) if getattr(run, "v2_gate", None) else module(s["paths"]["source"], "stage12_prepare_ra_g1").resource_selection(
         s,
         policy_sha256=a.old.digest(
             __import__(
@@ -1887,15 +1893,20 @@ def bind(run):
     b["manifest_sha256"] = hashlib.sha256(manifest).hexdigest()
     end = min(run.end, review_session.deadline) if s["version"] in REP_ADMIN_VERSIONS else min(run.end, time.monotonic_ns() + 600 * 10**9)
     binder_operation(run, "WAIT_REVIEW")
-    review = wait_record(run, s["paths"]["review"], deadline_ns=end)
-    binder_operation(run, "VERIFY_REVIEW")
-    need(
-        review.get("disposition") == "PASS"
-        and review.get("source_sha") == s["source_sha"]
-        and review.get("bootstrap_manifest_sha256") == b["manifest_sha256"]
-        and review.get("selection_sha256") == digest(s),
-        "RA_G1_BOOTSTRAP_REVIEW_REQUIRED",
-    )
+    bounded = s.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_native_v2"
+    if bounded:
+        import stage12_ra_g1_bounded as v2
+        review = v2.node_facts(run, b, end)
+    else:
+        review = wait_record(run, s["paths"]["review"], deadline_ns=end)
+        binder_operation(run, "VERIFY_REVIEW")
+        need(
+            review.get("disposition") == "PASS"
+            and review.get("source_sha") == s["source_sha"]
+            and review.get("bootstrap_manifest_sha256") == b["manifest_sha256"]
+            and review.get("selection_sha256") == digest(s),
+            "RA_G1_BOOTSTRAP_REVIEW_REQUIRED",
+        )
     binder_operation(run, "CLOSE_REVIEW")
     finish_admin(
         run,
@@ -1963,10 +1974,12 @@ def bind(run):
     )
     diagnostic.validate_workloads(data)
     binder_operation(run, "WAIT_RELEASE")
-    release = wait_record(run, s["paths"]["release"], deadline_ns=end)
+    release = (v2.exact(run, data, report, end, issued=True) if bounded else
+               wait_record(run, s["paths"]["release"], deadline_ns=end))
     binder_operation(run, "VERIFY_RELEASE")
     need(
-        set(release)
+        (canonical(release) == canonical(v2.order(s, review, data, digest(objects["integration_review"])))
+         if bounded else set(release)
         == {
             "schema_version",
             "disposition",
@@ -1984,7 +1997,7 @@ def bind(run):
         and release["input_sha256"] == digest(data)
         and release["review_binding_sha256"] == digest(objects["integration_review"])
         and release["bootstrap_review_sha256"] == digest(review)
-        and release["resource_selection_sha256"] == s["resource_selection_sha256"],
+        and release["resource_selection_sha256"] == s["resource_selection_sha256"]),
         "RA_G1_EXACT_INPUT_REVIEW_REQUIRED",
     )
     binder_operation(run, "SOURCE_POSTCHECK")
@@ -2111,6 +2124,9 @@ def verify(run):
         supervisor_pid=context["supervisor"]["pid"],
     )
     data = parse(run.original(s["paths"]["input"]))
+    if getattr(run, "v2_gate", None):
+        import stage12_ra_g1_bounded as v2
+        order_sha = v2.reopen_chain(s, run.original, data, context, run.v2_ack)
     summary = parse(run.original(Path(s["paths"]["output"]) / "summary.json"))
     need(
         summary["complete"]
@@ -2284,7 +2300,11 @@ def verify(run):
         deadline_mono_ns=run.end,
         coverage="SCOPED_MONITORING_PLUS_GUARDED_SUFFIX_NOT_CONTAINMENT",
     )
+    if getattr(run, "v2_gate", None):
+        result["handoff"] = v2.closure(run,order_sha,context)
     run.write(s["paths"]["tail"], result)
+    if getattr(run, "v2_gate", None):
+        need(run.original(s["paths"]["tail"]) == canonical(result), "RA_G1_EVIDENCE_CHANGED")
     run.check()
     return result
 
@@ -2521,12 +2541,15 @@ def install_denials(s, *, check=lambda: None, read_charge=lambda calls, size: No
     need(h(review.get("report_sha256")), "RA_G1_REVIEW_REQUIRED")
     report = record_root / (review["report_sha256"] + ".md")
     environment_gate_reads = ()
+    if s.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_native_v2":
+        from stage12_ra_g1_bounded import ACK, pin_path
+        environment_gate_reads = (pin_path(s,environment_gate_sha256), record_root / ACK, record_root / (s["resource_selection_sha256"] + ".record"))
     if environment_gate_sha256 is not None:
         need(review.get("disposition") == "PASS" and review.get("source_sha") == s["source_sha"],
              "RA_G1_REVIEW_REQUIRED")
         gate = module(source, "stage12_ra_g1_environment_launch")
         binding = gate.validate_binding(review.get("environment_gate_binding"), s)
-        environment_gate_reads = gate.allowed_original_paths(s, binding, environment_gate_sha256)
+        environment_gate_reads += gate.allowed_original_paths(s, binding, environment_gate_sha256)
 
     fd = os.open(f"/proc/{os.getpid()}/cgroup", os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -2836,6 +2859,12 @@ def main():
     need(args.environment_gate_sha256 is None or (
         args.command in ("ready", "collect") and s["version"] in REP512_VERSIONS
         and h(args.environment_gate_sha256)), "RA_G1_AUTHORITY_REQUIRED")
+    bounded = s.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_native_v2"
+    need(bounded == (os.environ.get("STAGE12_RA_V2") == "1"), "RA_G1_AUTHORITY_REQUIRED")
+    if bounded:
+        identity = os.environ.get("STAGE12_RA_ENVIRONMENT_GATE_SHA")
+        need(h(identity) and args.environment_gate_sha256 in (None, identity), "RA_G1_AUTHORITY_REQUIRED")
+        args.environment_gate_sha256 = identity
     PROCESS_TRACE.first_descriptor.configure(s)
     epoch = os.environ.get("STAGE12_RA_EPOCH_NS")
     need(epoch is not None and epoch.isdigit(), "RA_G1_EPOCH_REQUIRED")
@@ -2885,7 +2914,11 @@ def main():
             run.environment_gate_sha256 = args.environment_gate_sha256
             run.environment_gate_module = gate
             run.environment_gate_parser = parse
-            gate.precheck(run)  # Original role/global origins; queue time is not refunded.
+            if bounded:
+                import stage12_ra_g1_bounded as v2
+                v2.attach_gate(run, gate)
+            if args.command in ("ready", "collect"):
+                gate.precheck(run)  # Original origins. Queue time is never refunded.
         result = {"ready": ready, "collect": collect, "bind": bind, "verify": verify}[
             args.command
         ](run)

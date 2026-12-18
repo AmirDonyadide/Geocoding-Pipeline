@@ -49,9 +49,72 @@ The separate unissued native proposal `stage12_b_disconnected_native_v2`
 checks original controller bytes without opening a receipt on the worker
 filesystem. A caller-supplied digest alone never establishes custody.
 No authenticated live handoff, filesystem isolation, site fit or authority
-is demonstrated. A real release still needs a reviewed native adapter and
-site-specific permissions. This change issues no grant or job, modifies no
-archived evidence and leaves the public outcome contract unchanged.
+is demonstrated. The native v2 adapter is described below.
+The public outcome contract stays unchanged.
+
+## Native v2 operator procedure · inactive
+
+**Stop at release enrollment.** The package contains no release authority.
+`stage12_ra_g1_native.require_native_release` refuses entry including POST_B.
+A reviewed installation must supply an independent release binding for the
+exact code, approved grant and expiry, including current status at each use.
+There is no operator override. Keep the existing Q2 and direct-recovery
+checks, exact compatibility review, controller trust, owner authority and
+site-approved clock mappings. A stronger applicable isolation rule vetoes
+this shared-principal evaluator. A role label or hash alone supplies no rights.
+
+Use the same reviewed pushed revision for both jobs. Require the exact clean
+checkout and source inventory, both launchers, private exclusive ledger,
+reviewed role inputs, mapped clock uncertainty and policy bindings. Verify
+the site runtime, resource selection and capacity on the actual allocation.
+Use only the authorized controller's exclusive directory for originals.
+Keep it disjoint from the export and allocation. Keep the admission pin in a
+separate controller publication path. The permission boundary for these two
+files is in the allocation reader. Neither file belongs on the worker.
+
+1. In `scripts/stage12_ra_g1_bounded.py`, use `precharge` with the original
+   B0 and nonce. The checked runner takes exactly the resulting
+   `submit_argv` once. `retain` records the original joined response and
+   receipt. Use `deliver` to publish only B_ADMISSION.record exclusively.
+   Use `confirm` on the actual remote readback. Publish and reread the
+   resulting detached pin before disconnect. Never reissue after uncertainty.
+2. The B command uses `cluster/goethe_nhr/stage12_ra_g1_bounded.sbatch`.
+   Both jobs use footprint/general1, one node, one task, two CPUs,
+   no requeue and nonwaiting submission. B uses 6 GiB and 8,400 scheduler
+   seconds. Collection, review, binding, diagnostic and terminal verification
+   share 8,160 s with phase limits 120/480/240/7200/120 s. Each of the two
+   evaluated decisions must be reopened before use. The supervisor hashes
+   the order and input. The worker checks the same identities before attempts.
+   Preserve 106 expected simulated attempts, 107 maximum and zero dispatch.
+   Queue, startup, work and durable handoff must finish before B0 + 8,400 s.
+3. On explicit return, verify the original tail and supervisor state.
+   `start_capture` spends the only B query. Require the job, batch and extern
+   completed with zero exits. Preserve the raw answer, including failures.
+   Check the strict remaining reserves plus overhead and uncertainty at
+   entry (11,220 s), return (2,840 s) and export entry and submit (2,820 s).
+4. Reopen B through `post_originals` during construction and at transaction
+   entry. `begin_export` binds the plan and yields the sole submission argv
+   and its connected response handler. Use the distinct job and
+   `cluster/goethe_nhr/stage12_ra_g1_direct_export.sbatch` with 4 GiB
+   and 1,800 scheduler seconds. Keep the same process through capture.
+   The 1,800 s transaction includes setup, queue, native export (up to 900 s),
+   visibility and persistence. Space actual starts by at least 120 s. Each
+   15 s query allowance must fit strictly. At most 15 observations fit.
+5. Call `stage12_ra_g1_direct_recovery.recover_archive` and independently
+   `reopen_recovery` with the original controller bindings. Require more
+   than 1,020 and 120 s remaining respectively plus overhead. Preserve the
+   900 s transfer and 120 s inspection stops, archive, manifests, mirror,
+   logs, charged reads, exclusive spend and closure records. The independent
+   reviewer checks the complete report and manifest (each 1 byte to 4 MiB),
+   then `final_outcome` joins the original publications. Require all four
+   cases, actual negative rejection, original reopening and administrative
+   coverage through FINAL. Keep AP coverage separate, including the inclusive
+   100 ms bound. Recovery alone never qualifies a workload.
+
+On any missing, stale or changed binding, short or unjoined transfer, timeout,
+exhaustion or lost client, retain the first failure and all partial originals.
+An uncertain submission requires reconciliation of that same intent. A spent
+role cannot restart in a fresh directory. No output grants service authority.
 
 ## Historical native v1 boundary
 
