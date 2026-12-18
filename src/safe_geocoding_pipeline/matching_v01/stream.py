@@ -17,6 +17,8 @@ from ..scoring_v01.policy import CandidateScore
 from . import authority, boundary, spatial
 from .engine import decide
 from .model import (
+    Authority,
+    Occurrence,
     Feed,
     Geography,
     Packet,
@@ -75,28 +77,17 @@ def physical_key(c: CandidateScore) -> bytes:
     return digest(spatial.physical(spatial.coords(c)))
 
 
-class Inventory:
-    def __init__(self, db: sqlite3.Connection, feed: Feed):
+class GeographicIndex:
+    """Projection-wide reuse and conflict checks shared by both checked readers."""
+
+    def __init__(self, db: sqlite3.Connection):
         self.db = db
-        self.expected = feed.expected
-        self.project = lru_cache(maxsize=8)(boundary.project)
-        check(
-            self.expected.domain in ("SYNTHETIC", "DIAGNOSTIC")
-            and self.expected.count > 0,
-            "DOMAIN",
-        )
-        boundary.check_binding(self.expected.binding)
         db.executescript("""
         pragma cache_size=-4096;
         pragma temp_store=file;
-        create table files(name text primary key, hash blob not null);
-        create table packets(name text, n text, sid blob, source blob, score blob, hash blob, body blob,
-          primary key(name,n)) without rowid;
-        create table requests(q blob primary key,e blob unique, outcome blob not null);
         create table members(point blob, occurrence blob, exec blob, rank integer, target text,
             primary key(point,occurrence,exec,rank)) without rowid;
         create table groups(point blob primary key, blocked integer, size integer);
-        create table raw(q blob primary key, body blob);
         create table definitions(gid blob, field text, value text,primary key(gid,field,value)) without rowid;
         create table quarantine(gid blob primary key);
         create table placements(target text, point blob, x real, y real, method text, entrance text, limit_m real, radius real, conflict integer,
@@ -105,40 +96,9 @@ class Inventory:
         create index target_index on members(target,point);
         create index observations on members(point,exec,rank);
         """)
-        self.originals: dict[tuple[str, int, bytes], bytes] = {}
-        count = 0
-        for item in feed.rows():
-            self.add(item)
-            count += 1
-        check(count == self.expected.count, "INCOMPLETE_STREAM")
-        if "fictional_geography" in self.expected.binding:
-            check(
-                self.expected.domain == "SYNTHETIC"
-                and len(self.originals) == count
-                and aggregate(sorted(self.originals.items())).hex()
-                == self.expected.binding["fictional_geography"]["original"],
-                "ORIGINAL_INVENTORY",
-            )
-        totals = []
-        for field in ("source", "score", "hash"):
-            totals.append(
-                aggregate(
-                    ((name, int(n), sid), value)
-                    for name, n, sid, value in db.execute(
-                        f"select name,n,sid,{field} from packets order by name,n"
-                    )
-                )
-            )
-        check(
-            totals
-            == [
-                self.expected.source_digest,
-                self.expected.score_digest,
-                self.expected.input_digest,
-            ],
-            "INVENTORY_MISMATCH",
-        )
-        self.project.cache_clear()
+
+    def finish(self) -> None:
+        db = self.db
         db.execute("""insert or ignore into quarantine select gid from definitions
             group by gid,field having min(value)<>max(value)""")
         # A map-back to a rejected row isn't a second observation. Keep
@@ -231,6 +191,93 @@ class Inventory:
             ).fetchone()
         )
 
+    def index_candidates(
+        self, r: Occurrence, candidates: Iterable[CandidateScore], facts: Authority
+    ) -> None:
+        db = self.db
+        lookup = dict(facts.by_feature)
+        for c in candidates:
+            geo = lookup.get(c.key, Geography())
+            gid = authority.gid_key(c)
+            if gid:
+                db.executemany(
+                    "insert or ignore into definitions values(?,?,?)",
+                    (
+                        (digest(gid), field, value)
+                        for field, value in authority.defining(c, geo).items()
+                    ),
+                )
+            target = spatial.reuse_key(c, geo)
+            self.position(c, geo, target, facts.epoch)
+            db.execute(
+                "insert into members values(?,?,?,?,?)",
+                (physical_key(c), encode(r), *c.key, target),
+            )
+
+    def reuse(self, c: CandidateScore) -> tuple[bool, Row]:
+        point = physical_key(c)
+        (blocked,) = self.db.execute(
+            "select blocked from groups where point=?", (point,)
+        ).fetchone()
+        return bool(blocked), ref(self.membership, "reuse", (point,))
+
+
+class Inventory(GeographicIndex):
+    def __init__(self, db: sqlite3.Connection, feed: Feed):
+        super().__init__(db)
+        self.expected = feed.expected
+        self.project = lru_cache(maxsize=8)(boundary.project)
+        check(
+            self.expected.domain in ("SYNTHETIC", "DIAGNOSTIC")
+            and self.expected.count > 0,
+            "DOMAIN",
+        )
+        boundary.check_binding(self.expected.binding)
+        db.executescript("""
+        pragma cache_size=-4096;
+        pragma temp_store=file;
+        create table files(name text primary key, hash blob not null);
+        create table packets(name text, n text, sid blob, source blob, score blob, hash blob, body blob,
+          primary key(name,n)) without rowid;
+        create table requests(q blob primary key,e blob unique, outcome blob not null);
+        create table raw(q blob primary key, body blob);
+        """)
+        self.originals: dict[tuple[str, int, bytes], bytes] = {}
+        count = 0
+        for item in feed.rows():
+            self.add(item)
+            count += 1
+        check(count == self.expected.count, "INCOMPLETE_STREAM")
+        if "fictional_geography" in self.expected.binding:
+            check(
+                self.expected.domain == "SYNTHETIC"
+                and len(self.originals) == count
+                and aggregate(sorted(self.originals.items())).hex()
+                == self.expected.binding["fictional_geography"]["original"],
+                "ORIGINAL_INVENTORY",
+            )
+        totals = []
+        for field in ("source", "score", "hash"):
+            totals.append(
+                aggregate(
+                    ((name, int(n), sid), value)
+                    for name, n, sid, value in db.execute(
+                        f"select name,n,sid,{field} from packets order by name,n"
+                    )
+                )
+            )
+        check(
+            totals
+            == [
+                self.expected.source_digest,
+                self.expected.score_digest,
+                self.expected.input_digest,
+            ],
+            "INVENTORY_MISMATCH",
+        )
+        self.project.cache_clear()
+        self.finish()
+
     def add(self, item: Packet) -> None:
         prior = boundary.validate(item, self.expected.binding, self.project)
         if prior is not None:
@@ -277,31 +324,7 @@ class Inventory:
                 == (e, payload),
                 "SHARED_EXECUTION",
             )
-        lookup = dict(item.authority.by_feature)
-        for c in row.score.candidates:
-            geo = lookup.get(c.key, Geography())
-            gid = authority.gid_key(c)
-            if gid:
-                db.executemany(
-                    "insert or ignore into definitions values(?,?,?)",
-                    (
-                        (digest(gid), field, value)
-                        for field, value in authority.defining(c, geo).items()
-                    ),
-                )
-            target = spatial.reuse_key(c, geo)
-            self.position(c, geo, target, item.authority.epoch)
-            db.execute(
-                "insert into members values(?,?,?,?,?)",
-                (physical_key(c), encode(item.r), *c.key, target),
-            )
-
-    def reuse(self, c: CandidateScore) -> tuple[bool, Row]:
-        point = physical_key(c)
-        (blocked,) = self.db.execute(
-            "select blocked from groups where point=?", (point,)
-        ).fetchone()
-        return bool(blocked), ref(self.membership, "reuse", (point,))
+        self.index_candidates(item.r, row.score.candidates, item.authority)
 
     def restore(self, body: bytes, expected: bytes) -> Packet:
         try:
