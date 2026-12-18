@@ -2,7 +2,7 @@
 
 **Effective scope, 18 December 2026.** The owner accepts company existence, address existence and the association between them as input assumptions. The pipeline cleans and geocodes the supplied address. It makes no determination about who is present or active there. This scope applies to the whole project, including the per-file workflow.
 
-The rest of S14.2 is a **proposal** for implementing that scope. It supersedes the earlier S14.1 draft. Do not use the former proposal or its adoption text for future work.
+The owner [adopted S14.2 prospectively](S14_2_ADOPTION_V1.md) for subsequent bounded offline work under D094. It supersedes the earlier S14.1 draft. Do not use the former proposal or its adoption text for future work.
 
 | Question | Where to look |
 |---|---|
