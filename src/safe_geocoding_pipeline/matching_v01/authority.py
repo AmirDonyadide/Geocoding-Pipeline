@@ -278,7 +278,13 @@ def validate(item: Packet) -> None:
     for c in item.row.score.candidates:
         if c.key in lookup:
             check(
-                a.country == c.values["country"] and c.feature["source"] == "fiction",
+                a.country == c.values["country"]
+                and c.feature["source"]
+                == (
+                    "synthetic"
+                    if "fictional_geography" in item.row.binding
+                    else "fiction"
+                ),
                 "COUNTRY_BINDING",
             )
         validate_geo(c, a, lookup.get(c.key, Geography()))

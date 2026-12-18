@@ -152,3 +152,4 @@ reports/generated/*
 
 !tests/fixtures/
 !tests/fixtures/synthetic_*.csv
+!tests/fixtures/stage14_synthetic_geography.jsonl.xz

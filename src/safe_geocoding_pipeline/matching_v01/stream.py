@@ -105,11 +105,20 @@ class Inventory:
         create index target_index on members(target,point);
         create index observations on members(point,exec,rank);
         """)
+        self.originals: dict[tuple[str, int, bytes], bytes] = {}
         count = 0
         for item in feed.rows():
             self.add(item)
             count += 1
         check(count == self.expected.count, "INCOMPLETE_STREAM")
+        if "fictional_geography" in self.expected.binding:
+            check(
+                self.expected.domain == "SYNTHETIC"
+                and len(self.originals) == count
+                and aggregate(sorted(self.originals.items())).hex()
+                == self.expected.binding["fictional_geography"]["original"],
+                "ORIGINAL_INVENTORY",
+            )
         totals = []
         for field in ("source", "score", "hash"):
             totals.append(
@@ -223,7 +232,10 @@ class Inventory:
         )
 
     def add(self, item: Packet) -> None:
-        boundary.validate(item, self.expected.binding, self.project)
+        prior = boundary.validate(item, self.expected.binding, self.project)
+        if prior is not None:
+            check(len(self.originals) < 100, "EXPERIMENT_SIZE")
+            self.originals[item.r] = prior
         authority.validate(item)
         row = item.row
         name, n, sid = item.r

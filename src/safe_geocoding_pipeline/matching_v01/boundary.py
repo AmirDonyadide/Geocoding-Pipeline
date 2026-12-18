@@ -208,7 +208,8 @@ def counts(row: development.DevelopmentRow) -> Row:
 
 def validate(
     item: Packet, binding: Row, extract: Callable[..., list[Row]] = project
-) -> None:
+) -> bytes | None:
+    prior = None
     row = item.row
     s = row.source
     name, num, stable = identity(s)
@@ -263,6 +264,10 @@ def validate(
         check(
             item.anchors.provider_ancestry == (("fiction", ("importer",)),), "ANCESTRY"
         )
+    elif "fictional_geography" in binding:
+        from .geographic import verify_attachment
+
+        prior = verify_attachment(item)
     else:
         check(item.authority == Authority(), "UNSUPPORTED_B2_AUTHORITY")
     requests: dict[bytes, tuple[bytes | None, str]] = {}
@@ -410,6 +415,7 @@ def validate(
         len(supplied) == len(item.authority.by_feature) and supplied.keys() <= keys,
         "ORPHAN_AUTHORITY",
     )
+    return prior
 
 
 def views(item: Packet) -> Iterator[tuple[str, Row]]:
