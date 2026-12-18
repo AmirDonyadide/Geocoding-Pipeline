@@ -94,3 +94,45 @@ outside worker reach unless a separately authorized exact interface exists.
 Use tests/test_stage12_ra_g1_native_costs.py and
 tests/test_stage12_native_post_costs.py in a private network-denied
 source export with the existing environment. No live command is supplied.
+
+## Prompt 13 · Representative B only
+
+The owner prospectively permitted a separate R5 union test alongside
+additive P2 under the single rule in REMEDY.md, SHA-256
+`d4fc5b4305af6baf7c605854e47400d6969ea26e16c995d29c0215aad5c79af2`.
+The decision changes no ceiling, grants no numerical credit and confers
+no access, custody, release or operating permission.
+
+`scripts/stage12_ra_g1_resource_proof.py` is a local cost experiment
+outside the native package. Bind an independently checked projection
+and compiler inventory. The CPython counter checks the actual writer
+and inline sampler code identities at the EVENT_FILE claim. It examines
+only the known producer calls in the synthetic tests. The original
+debit precedes even a failed exclusive open. A different writer cannot
+spend either sampler partition. A sample alone uses one slot, its ACK
+uses a second. Queued work, unspent slots and repeated bytes earn no
+credit. Each phase has two ordinal ranges of A, at most 19Q+40 other
+events, four sampling terminal provisions and eight inventory versions.
+Keep the remaining F-only allowance and independent audit in full.
+
+The experiment proves a local injection under these guards. It does
+not prove a complete mapping of all native producers or their failure
+suffixes. P2 remains 204,196 − 679 + 1,501 = 205,018 against 204,860.
+The conditional subtotal 158,122 cannot fund missing operations.
+Private receipt delivery and custody lack an approved original-only
+interface. The real worker remains denied.
+
+For the projected POST_B consumer, even the seven mandatory source
+files can exhaust the 131,072 calls with legal short reads. The
+offline pre-export refusal uses the existing inventory in memory.
+No original access or slot is required. The byte ceiling alone cannot
+guarantee a complete archive and mirror reopen. A short-read refusal,
+incomplete publication or lost connection leaves the transaction
+incomplete. Keep both submission vetoes and the connected one-shot
+export. No live reader or worker is changed.
+
+Use the focused network-denied tests in
+`tests/test_stage12_ra_g1_resource_proof.py` and
+`tests/test_stage12_ra_g1_reopen_cost.py` in a private export. The
+scaled two-root test exercises integrity only. Its workload remains
+explicitly incomplete.
