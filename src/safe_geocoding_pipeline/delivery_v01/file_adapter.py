@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -88,16 +89,20 @@ def index(
 ) -> Row:
     """Check all overlays including their epilogue before deciding even the first file."""
     originals = _originals(plan) if verify else None
+
     # The index reads feature/normalized provider values only. Resolve these once
     # per original K, without source anchors. No row score or decision uses this cache.
-    features = {
-        q: [
+    @lru_cache(maxsize=128)
+    def features(q: bytes) -> list[policy.CandidateScore]:
+        return [
             policy._evaluate(feature, q, policy.Evidence(), defaultdict(list))
-            for feature in a.candidates[work.execution_id]
+            for feature in a.candidates[a.work[q].execution_id]
         ]
-        for q, work in a.work.items()
-    }
-    files: dict[bytes, set[str]] = defaultdict(set)
+
+    db = spatial.db
+    db.execute(
+        "create table links_by_file(q blob,name text,primary key(q,name)) without rowid"
+    )
     totals: Counter[str] = Counter()
     for name, original, rows, links, _ in artifact.chunks(a):
         check(
@@ -108,7 +113,8 @@ def index(
         for link in links:
             q = link["query_semantic_id"]
             by_row[identity(link)].add(q)
-            files[q].add(name)
+            check(q in a.executions, "UNREGISTERED_QUERY")
+            db.execute("insert or ignore into links_by_file values(?,?)", (q, name))
         for row in rows:
             if originals is not None:
                 source = next(originals, None)
@@ -123,7 +129,7 @@ def index(
                 )
             r = identity(row)
             queries = by_row.pop(r, set())
-            members = [c for q in sorted(queries) for c in features[q]]
+            members = [c for q in sorted(queries) for c in features(q)]
             spatial.index_candidates(r, members, geo.Authority())
             totals.update(
                 rows=1,
@@ -134,8 +140,12 @@ def index(
         check(not by_row, "ORPHAN_REQUEST")
         hit("mapping")
     check(originals is None or next(originals, None) is None, "MISSING_SOURCE")
+    features.cache_clear()
+    distinct, shared = db.execute(
+        "select count(*),coalesce(sum(n>1),0) from (select count(*) n from links_by_file group by q)"
+    ).fetchone()
     check(
-        files.keys() == a.executions.keys()
+        distinct == len(a.executions)
         and totals["rows"] == sum(s.rows for s in plan.sources),
         "OCCURRENCE_OR_EXECUTION_COVERAGE",
     )
@@ -146,8 +156,8 @@ def index(
     check(count == totals["associations"], "SPATIAL_MEMBERSHIP")
     return {
         **totals,
-        "distinct_requests": len(files),
-        "shared_across_files": sum(len(v) > 1 for v in files.values()),
+        "distinct_requests": distinct,
+        "shared_across_files": shared,
         "executions": len(a.executions),
         "request_links": a.summary["request_links"],
         "features": a.summary["candidate_rows"],

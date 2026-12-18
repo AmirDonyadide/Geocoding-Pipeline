@@ -58,7 +58,14 @@ def lines(file: int, count: int) -> Iterator[bytes]:
         buf.truncate()
 
 
-def plan(root: Path, count: int, writing: bool, hit: Callable[[str], None]) -> Plan:
+def plan(
+    root: Path,
+    count: int,
+    writing: bool,
+    hit: Callable[[str], None],
+    *,
+    generate: Callable[[int, int], Iterator[bytes]] = lines,
+) -> Plan:
     if type(count) is not int or not 8 <= count <= 2500:
         raise DeliveryError("SYNTHETIC_ROWS_PER_FILE_8_TO_2500")
     inputs = root / "inputs"
@@ -71,7 +78,7 @@ def plan(root: Path, count: int, writing: bool, hit: Callable[[str], None]) -> P
         if writing and not (root / "offline").exists() and not path.exists():
             pending = inputs / (".pending-" + uuid.uuid4().hex)
             with os.fdopen(run._create(pending, os.O_EXCL), "wb") as stream:
-                for raw in lines(i, count):
+                for raw in generate(i, count):
                     expected.update(raw)
                     stream.write(raw)
                 stream.flush()
@@ -81,7 +88,7 @@ def plan(root: Path, count: int, writing: bool, hit: Callable[[str], None]) -> P
             pending.unlink()
             run._fsync_dir(inputs)
         else:
-            for raw in lines(i, count):
+            for raw in generate(i, count):
                 expected.update(raw)
         digest = expected.hexdigest()
         private_file(path)

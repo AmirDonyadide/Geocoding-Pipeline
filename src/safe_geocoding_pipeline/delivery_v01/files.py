@@ -22,7 +22,7 @@ from . import file_adapter as adapter
 from . import file_fixture as fixture
 from . import file_publication as output
 from . import response_snapshot as snapshot
-from . import run
+from . import run, diversity, partitions, alignment
 from .inputs import DeliveryError, reject_holdout
 
 GIB = 1 << 30
@@ -43,13 +43,20 @@ def usage(root: Path) -> int:
     return sum(p.lstat().st_blocks * 512 for p in root.rglob("*"))
 
 
-def settings(root: Path, count: int) -> Row:
+def settings(
+    root: Path,
+    count: int,
+    workload: str = "legacy",
+    suggestions: bool = False,
+    window: str | None = None,
+    local_parser: bool = False,
+) -> Row:
     geo.verify_contracts()
     code = {
         str(p.relative_to(run.PACKAGE)): run._sha(p)
         for p in sorted(run.PACKAGE.rglob("*.py"))
     }
-    return dict(
+    config: Row = dict(
         version=adapter.VERSION,
         rows_per_file=count,
         root=str(root),
@@ -61,11 +68,47 @@ def settings(root: Path, count: int) -> Row:
         profile=fixture.PROFILE.binding(),
     )
 
+    check(
+        type(count) is int
+        and 8 <= count <= 2500
+        and workload in ("legacy", "equivalence", "mixed", "diverse")
+        and type(suggestions) is bool,
+        "WORKLOAD",
+    )
+    check(not suggestions or workload in ("mixed", "diverse"), "EXPERIMENT_SCOPE")
+    check(
+        not local_parser or suggestions and count <= 25, "SMALL_PARSER_EXPERIMENT_ONLY"
+    )
+    if suggestions:
+        config["alignment"] = (
+            alignment.local_binding() if local_parser else dict(parser=alignment.SCRIPT)
+        )
+    if workload != "legacy":
+        window = uuid.uuid4().hex if window is None else window
+        check(uuid.UUID(window).hex == window, "INVALID_WINDOW")
+        config.update(
+            version=partitions.VERSION,
+            workload=workload,
+            suggestions=suggestions,
+            window=window,
+            profile=(
+                fixture.PROFILE if workload == "equivalence" else diversity.PROFILE
+            ).binding(),
+        )
+    return config
+
 
 def existing(root: Path) -> Row:
     output.private_directory(root)
-    count = json.loads(snapshot.read_checked(root, "run.json"))["rows_per_file"]
-    current = settings(root, count)
+    cfg = json.loads(snapshot.read_checked(root, "run.json"))
+    current = settings(
+        root,
+        cfg["rows_per_file"],
+        cfg.get("workload", "legacy"),
+        cfg.get("suggestions", False),
+        cfg.get("window"),
+        cfg.get("alignment", {}).get("parser") == alignment.LOCAL,
+    )
     output.record(root, "run.json", current, False)
     return current
 
@@ -85,8 +128,21 @@ class Progress:
     def hit(self, event: str) -> None:
         self.events[event] += 1
         self.state["boundary"] = event
-        if event in ("after-commit", "mapping", "publication", "verification"):
+        if event in (
+            "partition",
+            "checked-partition",
+            "after-commit",
+            "mapping",
+            "publication",
+            "verification",
+        ):
             limits(self.root)
+        if event in ("partition", "checked-partition"):
+            self.update(
+                "checking_partitions"
+                if event == "checked-partition"
+                else "capturing_partitions"
+            )
         if event == "after-commit":
             pieces = (self.count + 127) // 128
             done, partial = divmod(self.events[event], pieces)
@@ -95,6 +151,7 @@ class Progress:
 
     def update(self, phase: str, done: int = 0, partial: int = 0) -> None:
         files = fixture.FILES
+        self.state.setdefault("peak_by_phase", {})[phase] = peak()
         self.state.update(
             phase=phase,
             completed_files=files[:done],
@@ -119,6 +176,17 @@ class Progress:
 def prepare(progress: Progress, config: Row) -> None:
     root = progress.root
     progress.snapshot("preparing")
+    if config["version"] == partitions.VERSION:
+        plan = diversity.plan(
+            root, progress.count, True, progress.hit, config["workload"]
+        )
+        progress.update("registering")
+        if not (root / "offline/manifest.json").exists():
+            check(not (root / "intent.json").exists(), "LOST_INPUT")
+            run.execute(plan, root / "offline", hook=progress.hit)
+        progress.snapshot("indexing")
+        output.project(root, plan, config, True, progress.hit, progress.update)
+        return
     plan = fixture.plan(root, progress.count, True, progress.hit)
     progress.update("registering")
     offline = root / "offline"
@@ -162,6 +230,11 @@ def replay(
 ) -> tuple[Row, str]:
     limits(root)
     output.private_tree(root)
+    if config["version"] == partitions.VERSION:
+        plan = diversity.plan(
+            root, config["rows_per_file"], False, hit, config["workload"]
+        )
+        return output.project(root, plan, config, False, hit, progress)
     plan = fixture.plan(root, config["rows_per_file"], False, hit)
     totals, pin = output.project(root, plan, config, False, hit, progress)
     output.record(
@@ -190,11 +263,19 @@ def verify(root: Path, pin: str, hit: adapter.Hit = quiet) -> Row:
     return dict(manifest_sha256=actual, verified=True, totals=totals)
 
 
-def execute(root: Path, count: int | None, hit: adapter.Hit = quiet) -> Row:
+def execute(
+    root: Path,
+    count: int | None,
+    hit: adapter.Hit = quiet,
+    *,
+    workload: str = "legacy",
+    suggestions: bool = False,
+    local_parser: bool = False,
+) -> Row:
     if count is not None:
         check(type(count) is int and 8 <= count <= 2500, "ROWS_PER_FILE")
         limits(root.parent)
-        config = settings(root, count)
+        config = settings(root, count, workload, suggestions, local_parser=local_parser)
         root.mkdir(mode=0o700)
         run._fsync_dir(root.parent)
         output.record(root, "run.json", config, True)
@@ -246,6 +327,13 @@ def main() -> None:
         sub = subs.add_parser(action)
         sub.add_argument("--run-dir", required=True, type=Path)
         if action == "demo":
+            sub.add_argument(
+                "--workload",
+                choices=("legacy", "diverse", "mixed", "equivalence"),
+                default="legacy",
+            )
+            sub.add_argument("--local-parser", action="store_true")
+            sub.add_argument("--suggestions", action="store_true")
             sub.add_argument("--rows-per-file", default=8, type=int)
         if action in ("verify", "inspect"):
             sub.add_argument("--sha256", required=True)
@@ -266,7 +354,7 @@ def main() -> None:
     )
     started = time.monotonic()
     if args.action == "status":
-        existing(root)
+        config = existing(root)
         report = json.loads(snapshot.read_checked(root, "status.json"))
         report["next"] = "python -B -m safe_geocoding_pipeline.delivery_v01.files " + (
             (
@@ -277,9 +365,16 @@ def main() -> None:
             + " --run-dir "
             + shlex.quote(str(root))
         )
-        if (root / "intent.json").exists() and not (
-            root / "capture/campaign/closure.json"
-        ).exists():
+        if (
+            (
+                config["version"] == adapter.VERSION
+                and (root / "intent.json").exists()
+                and not (root / "capture/campaign/closure.json").exists()
+            )
+            or report.get("boundary") == "dispatch"
+            and report["phase"] == "stopped"
+            or report.get("reason") == "UNSETTLED_PARTITION_NO_REDISPATCH"
+        ):
             report["next"] = (
                 "Preserve the uncertain campaign. No redispatch or automatic recovery."
             )
@@ -291,8 +386,24 @@ def main() -> None:
     elif args.action == "verify":
         report = verify(root, args.sha256)
     else:
-        report = execute(root, getattr(args, "rows_per_file", None))
+        report = execute(
+            root,
+            getattr(args, "rows_per_file", None),
+            workload=getattr(args, "workload", "legacy"),
+            suggestions=getattr(args, "suggestions", False),
+            local_parser=getattr(args, "local_parser", False),
+        )
     if args.action in ("demo", "resume", "verify"):
+        t = report["totals"]
+        report["summary"] = (
+            f"Verified {t['rows']} synthetic decisions and {t['associations']} associations from "
+            f"{t['distinct_requests']} distinct requests. No research export. "
+            + (
+                "Experimental suggestions are separate from strict decisions."
+                if "suggestions" in t
+                else "Suggestions disabled."
+            )
+        )
         report.update(
             elapsed_s=round(time.monotonic() - started, 3),
             peak_bytes=peak(),

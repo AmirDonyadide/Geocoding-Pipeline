@@ -3,7 +3,7 @@
 The entry point is `safe_geocoding_pipeline.delivery_v01.files`. It generates four
 complete UTF-8 CSVs with the project's 15 string columns. No input directory,
 service, label, reference pack, geographic authority or deployment flag is accepted.
-The two eastern files have identical contents and distinct names.
+The legacy and mixed examples include two byte-identical eastern files.
 
 ## Quickstart on the reviewed Mac runtime
 
@@ -35,7 +35,188 @@ Use a fresh path with `--rows-per-file 2500` for the larger exercise. Sizes
 from 8 through 2,500 per file are supported. Temporary directories are for
 demonstrations only. Choose a durable private parent for retained evidence.
 
-## What runs
+## Partitioned quickstart and experimental suggestions
+
+Prompt 26 authorizes the following experiment on generated files only. The
+original proposal at the end remains inactive for real use. The adoption
+binds commit `e0d19e7cebba6ab8bb5e9ab8bf278574055f23f5`, runbook SHA-256
+`453c791c6adf1f6ad03b187dbbaa35a8673d1350bc31c6ea5c5273640862c9ec`
+and section from its heading through EOF
+`fde8f1a0778df9117c66d4471464ecd32e65e8ccbfb194cda19c7ebc32ac8b5b`.
+Stage 13, strict S14.2, D094 and point rules stand.
+
+Use the Mac setup above. Choose a new directory for each experiment.
+This example needs no previous run, parser installation or external data.
+
+```bash
+run="$TMPDIR/experiment"
+bash scripts/per_file_offline.sh demo --run-dir "$run" --workload mixed --rows-per-file 16 --suggestions > "$TMPDIR/experiment.json"
+pin="$("$V01_ENV/bin/python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$TMPDIR/experiment.json")"
+cat "$TMPDIR/experiment.json"
+bash scripts/per_file_offline.sh status --run-dir "$run"
+bash scripts/per_file_offline.sh verify --run-dir "$run" --sha256 "$pin"
+bash scripts/per_file_offline.sh inspect --run-dir "$run" --sha256 "$pin" --file east.csv --record 1 --audit-candidates
+```
+
+Without `--suggestions` there is no experimental relation. The default
+ordered parser tuples come from an invented grammar independent of the
+returned features. `--workload diverse --rows-per-file 2500` uses four
+different files. `--workload equivalence` exercises the partition reader
+on the legacy vocabulary without suggestions. Use the same row count
+and compare against the default legacy run. Campaign hashes and part
+locators are run specific.
+
+For the optional Mac parser trial add `--local-parser` to a new mixed or diverse
+suggestion run with at most 25 rows per file. This invokes the Stage 7
+adapter with the installed postal binding on the reconstructed lowercase
+text, then repeats parsing on verify. It requires the existing ARM64
+Homebrew libpostal prefix and the postal module visible to the wrapper.
+The binding records SHA-256 for the extension, Python wrapper, dylib and
+four parser assets. Here CPython 3.14.7 loaded postal 1.1.11 with six
+1.17.0 and libpostal 1.1.4. The version numbers agree with the
+[Stage 7 package record](../stages/STAGE07_LIBPOSTAL_PARSING.md).
+The native Mach-O build differs from the Linux build. The local build
+ancestry and full runtime model parity remain unverified. These outputs
+cannot replace accepted parser evidence.
+
+| Output | How to read it |
+|---|---|
+| Restricted `alternatives` | Audit flag only. Use execution and original rank with R. Open the recorded partition under capture and use its zero-based ordinal. The raw body, feature offset, length and hashes locate the candidate. Keep audit geometry private. |
+| `suggestion.parquet`, shown as `experimental_suggestion` | One R, policy version, experimental flag, resolution, ambiguity, support, blocking reasons, candidate K, score position, semantic ID, feature hash and provider method. A witness supports only the stated tier within this pool. No coordinates or probability. |
+| `alignment_json` and SHA-256 | For each available role, occurrence binding, Stage 6 candidate ID, contributing mask, lines, reconstructed text, ordered raw label/value and Stage 8 type. Each unique literal has half-open Unicode code point offsets in the reconstructed candidate and original and normalized line fragments, with line hashes. Component ordinal starts at zero. |
+| Strict `decision` | Read status and granularity independently of either ranking or suggestion. |
+| Point fields in `decision` | Check point_usable before any interpretation. All research coordinates stay null here. |
+
+The experiment admits unchanged Stage 3 lines, one-to-one lowercase
+conversion and Stage 5 space joins. No transliteration, fuzzy edit,
+diacritic removal or zero stripping. Ambiguous, unsupported or incomplete
+road spans block a suggestion. The DE fixture requires matching DEU,
+region, locality and five-character postcode, a synthetic street/address
+feature with exact match type and a documented method. A conflicting
+parent or street blocks the claim. Competing locations or identities for
+the same literal claim also block it. Shared positions never prove identity. Civic support requires the whole
+digit sequence and optional single ASCII letter on one address feature.
+A number or unit marker embedded in the road blocks the road itself.
+An unsupported unit, compound number, range, competing designation or
+interpolation withholds civic precision. Point accuracy metadata supplies
+no proof of observation. No reference or agreement credit is added.
+
+For the scripted mixed example inspect east.csv records 1–7. Record 1
+supports Fabelweg 007A through original rank 2. Compare its K to the
+audit view and its ABSTAINED decision. Record 2 has a country conflict,
+3 repeats 07, 4 is interpolated, 5 lacks the asserted literal, 6 has no
+country and 7 returns nothing. Only the common street survives in 3 and
+4. Record 11 has competing numbers, 12 conflicting representations,
+13 two lines plus native text and 16 another occurrence of 1. The local
+parser can legitimately produce different tuples, including a literal
+match on 5. Neither parser certifies geographic truth.
+
+### Partition closure and restart
+
+This generated-only successor uses the same v0.1 ingestion, exact semantic
+cores, request construction, response parsing, mapping, scorer, geographic
+index and per-file publication. It replaces individual mock attempts with
+one generated result per key in ordered partitions of at most 128. It
+provides no live transport, timeout retry or archive import. SQLite
+compares rebuilt cores to the immutable registry in key order. Snapshot,
+software, observation nonce, role, profile, policy and workload bind intent.
+A separate fsynced dispatch.log stores the SHA-256 of each numbered start in order before synthetic capture. Both records must agree. Each receipt pins its
+Parquet bytes. Reopening checks every key, position, target, execution,
+raw response and digest independently against deterministic fixture inputs.
+The temporary SQLite answer index caches at most 256 requests in Python
+and the spatial prepass caches 128 scored feature sets. Manifests keep
+chunk and partition metadata under the four-file, 2,500-row/file cap.
+One global conflict index precedes file decisions. Point reuse can block
+point use without settling a street name.
+
+After interruption use status and the resume command below. A sealed
+partition is revalidated and reused. An unstarted suffix may proceed.
+A started partition lacking a valid receipt stops the run, including
+an interruption before a known response. Never erase a marker or retry
+a disputed dispatch. Resume can finish an interrupted overlay merge
+or reuse intact published chunks. It reconstructs the disposable indexes
+and checks every scientific output again before global closure.
+An advisory progress record can lag an abrupt exit. Use the original
+external digest with verify for a sealed run. Do not repair damaged
+evidence in place.
+
+## Future DEVELOPMENT feasibility protocol
+
+This is a sequence for a separately authorized controlled run. No current
+command accepts real files. The reviewed catalogue record, fixture
+captures, response adapter and reference inventory establish neither a
+compatible authorized final candidate archive nor independent street,
+civic or positional truth. No private archive was searched.
+
+1. Obtain the exact workload, site, protected input, parser evidence,
+   reference licenses, execution, logging, reviewer access, retention and
+   any transfer permissions separately. Require the fail-closed Goethe
+   guard and an approved private run root. Keep originals read-only.
+   Separate inputs, anonymous packets, secret key map, judgments, outputs
+   and aggregate reports under that root with directories 0700 and files
+   0600. No row exports. Follow the [site sequence](STAGE12_14_GEOGRAPHY.md)
+   for any needed retrieval. Require registered `s12a_catalog_admission.open_stage12a`,
+   job 1830962, 35,000 DEVELOPMENT occurrences, 105,805 planned semantics,
+   owner digest `61472f4bb860e2956e69a4b468e61e4b5ae887e33625b46d17748b639ca07eb3`.
+   Require independently reopened final-role Stage 12, approved N, profile,
+   policy, window, execution closure, raw hashes, ranks and complete
+   occurrence and request map-back. Exclude calibration-only data.
+2. With accepted pins use `s08_address_evidence.validate_stage08_bundle`.
+   Join `source_candidate_map` through `representation_occurrence_v1`
+   (69,747 occurrences) to `candidate_evidence` (51,779 candidates) and
+   `parser_component_evidence` by Stage 6 ID and zero-based ordinal.
+   Reconcile all 35,000 R and missing roles. Recover original lines by R
+   and file digest. Check Stage 3 transformations, Stage 4 lowercase,
+   Stage 5 mask, exact text and Stage 6 ID. Derive and retain the literal
+   traces. Never reparse or infer a missing accepted component. This
+   real guarded join is still unavailable. Preserve the Stage 9 runtime
+   freeze and its limited scheme and hierarchy capabilities.
+3. Before any tuning, review, labels or outcome access, freeze the
+   label-free dependency graph and exposure log. Apply the full
+   [S14.2 validation plan](../stages/stage14/STAGE14_VALIDATION_PLAN.md).
+   Union files, repeated addresses, identical bytes, shared requests,
+   duplicate clusters, entities, coordinates, truth and control ancestry
+   transitively. Never join on provider ID. Exclude exposed components.
+   Seal whole untouched groups, seed, edge completeness, assignments,
+   policies, tolerances and denominators before analysis. Unknown edges,
+   later leakage or an inseparable group preclude confirmatory splitting.
+   Use descriptive results only when independent groups are insufficient.
+   `scoring_v01.grouped` is a synthetic reference with a narrower identity
+   domain. Never pass real rows under its synthetic flag.
+4. Fix a census on the authorized frame or predeclare the plan's weighted
+   sampling design. Hold every R and its complete K pool fixed for strict,
+   restricted inspection and suggestion-assisted review. Explicitly
+   authorize each reader and the provisional evaluation. Record decisions,
+   withholding, minutes and completions in separate arms. Inspection alone
+   is no assertion. Keep operators separate from truth adjudication.
+   Bind the blinded presentation, two independent reviews and independent
+   third adjudication following `blinded_labels.prepare/review/resolve`.
+   These synthetic-only templates require an approved real adapter.
+   Keep all judgments. Hide ordering, scores, method outcomes and reviewer
+   identities from adjudicators. Validate address keys, highest supported
+   tier and positional controls separately. Require independent, dated
+   jurisdictional registers or maps and surveyed controls with target,
+   CRS and uncertainty. Check provider, derived sources and shared upstream
+   records for overlap with retrieval, parser, matching and training.
+   Unknown ancestry cannot support confirmatory truth.
+5. Tabulate eligible, nonempty, no-query, empty and unresolved states.
+   Repeat strict coverage, each suggestion tier, withholding, false burden
+   and operator effort per original R by arm, country, script, missingness
+   and reference coverage. Use equal pools for paired differences. Report
+   determinate truth coverage and unknown, ambiguous and unjudged counts.
+   For a census assertion domain X, count correct T, wrong W and remaining
+   U. Require T+W+U=X. Report precision T/(T+W), false share W/(T+W),
+   error burden W/all R, precision bounds [T/X,(T+U)/X] and false burden
+   upper bound (W+U)/all R. Zero denominator gives NA. Apply §3 calibrated
+   weights for a sample. Use paired whole-group uncertainty only where
+   supported. Position error and uncertainty coverage require independent
+   comparable controls and a separate denominator. Never infer them from
+   address correctness. Stop on pin, scope, authority, completeness or
+   linkage failure. Preserve attempts, resume only verified checkpoints
+   under the same authorization and never reopen the reserve for tuning.
+
+
+## What runs in the default legacy example
 
 1. [v0.1 ingestion](../V0_1_SOURCE_FILE_DELIVERY.md) verifies the generated
    bytes, logical CSV records and lineage. Stages 3–5 clean, lowercase and
@@ -115,8 +296,7 @@ bash scripts/per_file_offline.sh resume --run-dir "$run" > "$TMPDIR/resumed.json
 
 Retain the returned digest as for demo. Incomplete source generation and
 uncommitted registration chunks can be rebuilt. Committed registration
-receipts are checked against the original rows. Once intent exists there is
-no second dispatch window. Preserve and reconcile any missing closure or
+receipts are checked against the original rows. In legacy mode campaign intent permits no second dispatch window. Preserve and reconcile any missing closure or
 uncertain attempt. A closed campaign can finish mapping without further
 calls. Reopening recomputes the synthetic campaign checks and compares all
 capture indices with the admitted originals. Preserve private 0700 directories,
@@ -126,7 +306,7 @@ checks the complete run. Re-run verify after an interrupted verification
 of a sealed run. Never resume or repin a damaged sealed package. An abandoned
 attempt requires a fresh run identity and retained failure reason.
 
-The generator caps the distinct request vocabulary at 32. The response
+The legacy generator caps the distinct request vocabulary at 32. The response
 adapter retains bounded per-key metadata and projected features in memory,
 with raw bodies on disk. A batch has at most 128 rows, two links per row
 and two features per execution. The global spatial index uses SQLite with
@@ -137,9 +317,7 @@ usage at phase changes. Stops are 4 GiB RSS, less than 31 GiB free or
 
 A real pilot would require a separately authorized guarded Stage 1 source
 reader, a reviewed retrieval role, policy and observation interval, service
-and transfer authority, geographic capabilities and validation. Large
-distinct-request workloads need bounded partitions of the closed campaign
-reader and request inventory. Reuse only within a common projection. Preserve
+and transfer authority, geographic capabilities and validation. The new synthetic partitions do not admit real captures. Reuse only within a common projection. Preserve
 one global deduplication pass and conflict index before final file closure.
 The production frame is 1,411 files and 141,048,582 rows. Benchmark V1 stays
 on 1,405 files with 35,000 DEVELOPMENT and 15,000 sealed HOLDOUT rows.

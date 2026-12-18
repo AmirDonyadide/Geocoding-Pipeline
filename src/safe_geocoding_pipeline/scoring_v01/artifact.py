@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Mapping, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -135,10 +135,10 @@ class Admitted:
     profile: Row
     campaign: Row
     workload_sha256: str
-    executions: dict[bytes, Row]
-    candidates: dict[bytes, list[Row]]
-    outcomes: dict[bytes, capture.Outcome]
-    work: dict[bytes, capture.Work]
+    executions: Mapping[bytes, Row]
+    candidates: Mapping[bytes, list[Row]]
+    outcomes: Mapping[bytes, capture.Outcome]
+    work: Mapping[bytes, capture.Work]
     sources: dict[str, Row]
     summary: Row
     source_manifest_hashes: dict[str, str]

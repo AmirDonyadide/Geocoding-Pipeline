@@ -20,7 +20,7 @@ from ..preprocessing.stages import (
     s12_campaign as campaign,
     s12_retrieval_contract as contract,
 )
-from . import demo_responses, response_capture, responses
+from . import suggestions, demo_responses, response_capture, responses
 from . import file_adapter as adapter
 from . import file_fixture, model, response_snapshot as snapshot, run
 from .inputs import private_file
@@ -45,6 +45,8 @@ def validate_capture(a: artifact.Admitted, settings: Row) -> None:
     start = json.loads(snapshot.read_checked(a.root, "campaign/start.json"))
     workload = bytes.fromhex(a.workload_sha256)
     profile = geo.sha(contract.canonical(a.profile)).hex()
+    if not isinstance(a.work, dict):
+        raise geo.Invalid("LEGACY_CAPTURE_REQUIRED")
     planned = responses.Planned(
         a.snapshot, file_fixture.PROFILE, a.profile, profile, a.work, workload
     )
@@ -135,13 +137,21 @@ def private_tree(root: Path) -> None:
     visit(root)
 
 
-def checked_parts(root: Path, folder: Path) -> Row:
+def schemas(binding: Row) -> Row:
+    return (
+        {**adapter.SCHEMAS, "suggestion": suggestions.SCHEMA}
+        if binding["settings"].get("suggestions")
+        else adapter.SCHEMAS
+    )
+
+
+def checked_parts(root: Path, folder: Path, expected: Row = adapter.SCHEMAS) -> Row:
     private_directory(folder)
     marker = str((folder / "parts.json").relative_to(root))
     raw = snapshot.read_checked(root, marker)
     parts: Row = json.loads(raw)
     check(
-        encoded(parts) == raw and parts.keys() == adapter.SCHEMAS.keys(),
+        encoded(parts) == raw and parts.keys() == expected.keys(),
         "PART_INVENTORY",
     )
     parents = set()
@@ -176,6 +186,8 @@ def _file(
     folder = root / "files" / name
     if writing:
         run._directory(folder)
+    types = schemas(binding)
+    suggested: Counter[str] = Counter()
     receipts = []
     counts: Counter[str] = Counter()
     statuses: Counter[str] = Counter()
@@ -186,10 +198,14 @@ def _file(
         part = folder / f"{first:08d}"
         marker = part / "parts.json"
         if writing and marker.exists():
-            parts = checked_parts(root, part)
+            parts = checked_parts(root, part, types)
             decisions = artifact.read_part(
                 root, parts["decision"], adapter.SCHEMAS["decision"]
             )
+            if "suggestion" in types:
+                experimental = artifact.read_part(
+                    root, parts["suggestion"], types["suggestion"]
+                )
             hit("reused")
         else:
             if writing:
@@ -201,11 +217,16 @@ def _file(
                 a, spatial, binding, original, published, rows, links, hit
             )
             decisions = chunk["decision"]
-            tables = {k: (chunk[k], s) for k, s in adapter.SCHEMAS.items()}
+            if "suggestion" in types:
+                experimental = suggestions.project(
+                    rows, chunk, binding["settings"]["alignment"]["parser"]
+                )
+                chunk["suggestion"] = experimental
+            tables = {k: (chunk[k], s) for k, s in types.items()}
             if writing:
                 responses._publish_parts(root, part, "parts", tables)
                 hit("publication")
-            parts = checked_parts(root, part)
+            parts = checked_parts(root, part, types)
             if not writing:
                 for key, (expected, schema) in tables.items():
                     responses._part(
@@ -217,6 +238,13 @@ def _file(
             and all(d["source_file"] == name for d in decisions),
             "FILE_ROW_COVERAGE",
         )
+        if "suggestion" in types:
+            check(
+                [geo.identity(r) for r in experimental]
+                == [geo.identity(d) for d in decisions],
+                "SUGGESTION_COVERAGE",
+            )
+            suggested.update(r["resolution"] for r in experimental)
         statuses.update(d["decision_status"] for d in decisions)
         counts.update({k: v["records"] for k, v in parts.items()})
         receipts.append(dict(first=first, last=last, parts=parts))
@@ -235,6 +263,8 @@ def _file(
         statuses=dict(statuses),
         chunks=receipts,
     )
+    if "suggestion" in types:
+        file["suggestions"] = dict(suggested)
     record(root, str((folder / "file.json").relative_to(root)), file, writing)
     hit("file" if writing else "verification")
     progress("publishing" if writing else "reopening", ordinal + 1, 0)
@@ -249,22 +279,49 @@ def project(
     hit: adapter.Hit,
     progress: Progress,
 ) -> tuple[Row, str]:
-    saved = adapter.pins(root)
-    if not writing or (root / "closed.json").exists():
-        record(root, "closed.json", saved, False)
-    else:
-        check(not (root / "files").exists(), "CLOSED_BINDING_MISSING")
-    a = adapter.admit(root, plan, saved)
-    validate_capture(a, settings)
-    if writing:
-        record(root, "closed.json", saved, True)
-        run._directory(root / "files")
+    from . import partitions
+
+    partitioned = settings["version"] == partitions.VERSION
+
+    def pins() -> Row:
+        if not partitioned:
+            return adapter.pins(root)
+        return {
+            key: run._sha(root / key)
+            for key in (
+                "capture/closure.json",
+                "dispatch.log",
+                "offline/manifest.json",
+                "closed.json",
+                "intent.json",
+            )
+        }
+
     with (
         TemporaryDirectory(prefix="v01-index-") as work,
         closing(sqlite3.connect(Path(work) / "spatial.sqlite")) as db,
     ):
+        if partitioned:
+            db.execute("pragma cache_size=-16384")
+            a = partitions.reopen(root, plan, settings, db, writing, hit)
+            saved = pins()
+            if writing:
+                run._directory(root / "files")
+        else:
+            saved = adapter.pins(root)
+            if not writing or (root / "closed.json").exists():
+                record(root, "closed.json", saved, False)
+            else:
+                check(not (root / "files").exists(), "CLOSED_BINDING_MISSING")
+            a = adapter.admit(root, plan, saved)
+            validate_capture(a, settings)
+            if writing:
+                record(root, "closed.json", saved, True)
+                run._directory(root / "files")
         spatial = stream.GeographicIndex(db)
         totals = adapter.index(a, plan, spatial, hit, verify=not writing)
+        if partitioned:
+            totals["partitions"] = a.summary["partitions"]
         binding = dict(
             settings=settings,
             upstream=saved,
@@ -295,8 +352,17 @@ def project(
         "GLOBAL_CONSERVATION",
     )
     totals.update(counts=dict(counts), statuses=dict(statuses))
+    if settings.get("suggestions"):
+        summary: Counter[str] = Counter()
+        for details in files.values():
+            summary.update(details["suggestions"])
+        check(
+            summary.total() == counts["suggestion"] == totals["rows"],
+            "SUGGESTION_CONSERVATION",
+        )
+        totals["suggestions"] = dict(summary)
     manifest = dict(binding=binding, totals=totals, files=files)
-    check(saved == adapter.pins(root), "UPSTREAM_CHANGED")
+    check(saved == pins(), "UPSTREAM_CHANGED")
     pin = record(root, "manifest.json", manifest, writing)
     return totals, pin
 
@@ -320,20 +386,27 @@ def inspect(root: Path, pin: str, name: str, number: int, audit: bool) -> Row:
     span = [c for c in source["chunks"] if c["first"] <= number <= c["last"]]
     check(len(span) == 1, "RECORD_NUMBER")
     chunk = span[0]
-    parts = checked_parts(root, root / "files" / name / f"{chunk['first']:08d}")
+    types = schemas(manifest["binding"])
+    parts = checked_parts(root, root / "files" / name / f"{chunk['first']:08d}", types)
     check(parts == chunk["parts"], "INSPECTION_PART")
 
     def select(relation: str) -> list[Row]:
         return [
             r
-            for r in artifact.read_part(
-                root, parts[relation], adapter.SCHEMAS[relation]
-            )
+            for r in artifact.read_part(root, parts[relation], types[relation])
             if r["source_file"] == name and r["source_logical_record_number"] == number
         ]
 
     (decision,) = select("decision")
-    result: Row = dict(domain=adapter.VERSION, research_export=False, decision=decision)
+    result: Row = dict(
+        domain=manifest["binding"]["settings"]["version"],
+        research_export=False,
+        decision=decision,
+    )
+    if "suggestion" in types:
+        (suggestion,) = select("suggestion")
+        check(geo.identity(suggestion) == geo.identity(decision), "SUGGESTION_JOIN")
+        result["experimental_suggestion"] = suggestion
     if audit:
         candidates = []
         for r in select("score_candidate"):
