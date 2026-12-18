@@ -425,13 +425,22 @@ def _workload(plan,role,prepared):
     role.check();return result
 
 
+def _post_metadata(plan):
+    if plan["purpose"] == "POST_B":
+        from stage12_ra_g1_enrollment import provisioned
+        try:
+            provisioned()
+        except RuntimeError as error:
+            raise RuntimeError("DIRECT_UNISSUED") from error
+
+
 def _native_post(plan):
     """The offline reader and the historical recovery plan can never activate B."""
     if plan["purpose"] != "POST_B":
         return
     from stage12_ra_g1_native import require_native_release, BOUNDED
     try:
-        require_native_release(BOUNDED)
+        require_native_release(BOUNDED, plan=plan)
     except RuntimeError as error:
         raise RuntimeError("DIRECT_UNISSUED") from error
 
@@ -444,23 +453,39 @@ def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_roo
         need(os.environ.get("STAGE12_DR_SHA") == plan["software"]["source_git_sha"]
              and os.environ.get("STAGE12_DR_SOURCE") == str(Path(__file__).absolute().parent.parent),
              "DIRECT_SOURCE")
-        # No enrolled POST_B. A syntactically valid template is not an activation.
-        _native_post(plan)
+        # A syntactically valid template cannot enroll an export.
+        _post_metadata(plan)
     role = Role(selected, ENTRY_MONO_NS, min(plan["window_end_epoch_ns"], export_end_epoch_ns),
                 native_export=True,initial_control=initial_control)
     prepared = diagnostics.FirstFailureDescriptor();operation = "VERIFY_SOFTWARE"
     try:
+        native = not offline and plan["purpose"] == "POST_B"
+        if native:
+            from stage12_ra_g1_bounded import export_cohort, export_paths, check_export_entry
+            from stage12_ra_g1_enrollment import charge
+            from stage12_ra_g1_native import require_native_release, BOUNDED
+            charge(role)
+            require_native_release(BOUNDED, plan=plan, node=True, export_entry=ENTRY_EPOCH_NS)
+            output = tc.absolute(str(output))
+            selected.disjoint_output(output)
+            admission, target = export_paths(plan)
+            need(output == target and os.environ.get("STAGE12_DR_PLAN") == str(admission.parent/"plan.record"),
+                 "DIRECT_COHORT")
+            seal = check_export_entry(plan, output, int(os.environ["SLURM_JOB_ID"]),
+                                      parent.read_original(admission, role, 1024))
+            require_native_release(BOUNDED, plan=plan, node=True, export_entry=ENTRY_EPOCH_NS)
+            tc.mkdir(output, role.budget)
         prepared = _source_map(plan, role);operation = "BIND_SOURCE"
-        if not offline and plan["purpose"] == "POST_B":
-            from stage12_ra_g1_bounded import export_cohort
-            export_cohort(plan, role)
+        if native:
+            export_cohort(plan, role, ENTRY_EPOCH_NS)
         value, fifo_status = _bind_fifos(plan, selected)
         selected = tc.Selection(value, offline, test_root)
         output = tc.absolute(str(output));selected.disjoint_output(output, test_root if offline else None)
         if not offline:
             base=Path("/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/derived/controlled/stage12/client_diagnostics")
             need(output!=base and tc.contained(output,base),"DIRECT_COHORT")
-        tc.mkdir(output, role.budget)
+        if not native:
+            tc.mkdir(output, role.budget)
         _write(output/"selection.record", tc.canonical(value), role.budget)
         operation = "EXPORT"
         fd = tc.create_file(output/"terminal.s12c", role.budget)
@@ -504,6 +529,8 @@ def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_roo
             counters=dict(role.budget.counts), read_calls=role.read_calls,cleanup_uncertain=role.cleanup_uncertain,
             original_outcomes_unchanged=True, native_or_scientific_acceptance=False)
         if not offline and plan["purpose"] == "POST_B":
+            _native_post(plan)
+            result["submission_seal"]=seal
             result["workload_interval_ns"]=[workload_start,workload_end]
         role.check();need(not role.cleanup_uncertain, "DIRECT_EXPORT")
         _write(output/"DIRECT_EXPORT.record", tc.canonical(result), role.budget)
@@ -535,13 +562,15 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
     entered, epoch = (time.monotonic_ns(),time.time_ns()) if entry is None else entry
     base_selected = validate_plan(plan, offline=offline, test_root=test_root)
     if not offline:
-        _native_post(plan)
+        _post_metadata(plan)
     role = Role(base_selected, entered, plan["window_end_epoch_ns"],initial_control=initial_control)
     prepared = diagnostics.FirstFailureDescriptor();operation = "VERIFY_SOFTWARE"
     output = tc.absolute(str(local_output))
     discovery, artifacts, mirror = (output/name for name in ("discovery", "artifacts", "mirror"))
     wire = Transfer(role)
     def fetch(rows, target):
+        if not offline and plan["purpose"] == "POST_B":
+            _native_post(plan)
         # Existing transport writes raw file data directly. Reserve its complete
         # admitted size before any write; no byte can evade the role's8GiB stop.
         role.budget.claim("write_bytes", sum(row.get("bytes",row.get("maximum")) for row in rows))
@@ -555,6 +584,10 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
         if not offline and plan["purpose"] == "POST_B":
             from stage12_ra_g1_bounded import bracket, reopen_export
             need(controller is not None, "DIRECT_UNISSUED")
+            from stage12_ra_g1_native import require_native_release, BOUNDED
+            from stage12_ra_g1_enrollment import charge
+            charge(role)
+            require_native_release(BOUNDED, plan=plan, controller=controller)
             clock = controller["clock"]
             bracket(epoch,clock,1020)
             debit = phase_debit(role,controller["root"],"transfer",plan,digest(tc.canonical(export_terminal)),output)
@@ -587,7 +620,8 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
              and exported["completed_epoch_ns"] < exported["export_end_epoch_ns"], "DIRECT_DEADLINE")
         if not offline and plan["purpose"]=="POST_B":
             from stage12_ra_g1_bounded import export_clocks
-            need(exported["export_end_epoch_ns"] == command["export_end"],"DIRECT_DEADLINE")
+            need(exported["export_end_epoch_ns"] == command["export_end"]
+                 and exported["submission_seal"] == controller["post_seal"],"DIRECT_DEADLINE")
             export_clocks(original_ack,observation,exported,clock)
         if offline:
             need(export_terminal == dict(kind="TEST_ONLY_ACTUAL_LOCAL_CHILD",exit_code=0), "DIRECT_EXPORT")
@@ -648,6 +682,7 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
         _write(output/"DIRECT_RECOVERY_RESULT.record",raw,role.budget)
         need(parent.read_original(output/"DIRECT_RECOVERY_RESULT.record",role,2**20) == raw, "DIRECT_PROOF")
         if not offline and plan["purpose"] == "POST_B":
+            _native_post(plan)
             seal_phase(role, controller["root"],"transfer",debit,raw)
         role.check()
         return result
@@ -771,7 +806,7 @@ def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, 
     """
     entered, epoch = time.monotonic_ns(),time.time_ns()
     if not offline:
-        _native_post(plan)
+        _post_metadata(plan)
     native = not offline and plan["purpose"] == "POST_B"
     need(native == (controller is not None), "DIRECT_UNISSUED")
     selected = _integrity(proof,allow_test_only=offline)
@@ -789,6 +824,10 @@ def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, 
     try:
         if native:
             from stage12_ra_g1_bounded import bracket
+            from stage12_ra_g1_native import require_native_release, BOUNDED
+            from stage12_ra_g1_enrollment import charge
+            charge(role)
+            require_native_release(BOUNDED, plan=plan, controller=controller)
             clock = controller["clock"]
             bracket(epoch,clock,120)
             debit = phase_debit(role,controller["root"],"inspection",plan,digest(tc.canonical(proof)),output)
@@ -850,6 +889,7 @@ def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, 
         _write(output/"DIRECT_REOPEN.record",tc.canonical(result),role.budget)
         need(parent.read_original(output/"DIRECT_REOPEN.record",role,65536)==tc.canonical(result),"DIRECT_PROOF")
         if native:
+            _native_post(plan)
             seal_phase(role,controller["root"],"inspection",debit,tc.canonical(result))
         role.check();return result
     except BaseException as error:

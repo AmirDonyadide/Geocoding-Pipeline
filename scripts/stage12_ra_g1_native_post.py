@@ -435,7 +435,7 @@ def check_observations(operations, **params):
 
 def check_export_accounting(operations, **params):
     """Transaction only. Exporter observations arrive with the original at discovery."""
-    need(params["role"]=="POST_B" and params["first"] is params["last"] is None, "NATIVE_JOB")
+    need(params["role"] in ("POST_B","POST_RETURN") and params["first"] is params["last"] is None, "NATIVE_JOB")
     _observations(operations, **params)
 
 
@@ -463,18 +463,20 @@ def _observations(
     origin, epoch = entry
     close_m, close_e = closed
     capture = role == "B"
+    returned = role == "POST_RETURN"
+    once = capture or returned
     need(
-        role in ("B", "POST_B")
+        role in ("B", "POST_B", "POST_RETURN")
         and capture == (job == b_job)
-        and (last[1] <= epoch if capture else epoch <= earliest),
+        and (last[1] <= epoch if capture else joined_by <= epoch if returned else epoch <= earliest),
         "NATIVE_JOB",
     )
-    horizon = (20 if capture else 1800) * S
+    horizon = (20 if once else 1800) * S
     need(
         all(type(v) is int and v > 0 for v in (origin, epoch, close_m, close_e, job, b_job, uid))
         and origin <= close_m < origin + horizon
         and epoch <= close_e < epoch + horizon
-        and 1 <= len(operations) == len(charges) <= (1 if capture else 15),
+        and 1 <= len(operations) == len(charges) <= (1 if once else 15),
         "NATIVE_CLOSURE",
     )
     schedule = dict(
@@ -541,8 +543,11 @@ def _observations(
                 # attest an in-step clock before receiving the exporter record.
                 need(facts["terminal"]["end_epoch_ns"]+S <= at
                      and earliest <= facts["terminal"]["start_epoch_ns"],"NATIVE_ACCOUNTING_TIME")
-                observation_due(origin,previous,start,persisted,i)
-                need(now+15*S < epoch+1800*S,"POST_WATCH")
+                if returned:
+                    _one_shot(origin,epoch,persisted,wall,close_m,close_e)
+                else:
+                    observation_due(origin,previous,start,persisted,i)
+                    need(now+15*S < epoch+1800*S,"POST_WATCH")
                 continue
             # Reuse exactly the charged stream. No substitute terminal summary.
             raw = base64.b64decode(op["stdout_b64"], validate=True)
@@ -576,19 +581,19 @@ def _observations(
                 ),
                 "POST_FIRST_TERMINAL",
             )
-        if capture:
-            need(
-                persisted + wire.QUERY_CLEANUP_NS < origin + 15 * S
-                and wall + wire.QUERY_CLEANUP_NS < epoch + 15 * S
-                and close_m - persisted < 5 * S
-                and close_e - wall < 5 * S,
-                "NATIVE_CAPTURE",
-            )
+        if once:
+            _one_shot(origin,epoch,persisted,wall,close_m,close_e)
         else:
             observation_due(origin, previous, start, persisted, i)
             need(now + 15 * S < epoch + 1800 * S, "POST_WATCH")
         previous, previous_wall = start, now
         last_m, last_e = persisted, wall
+
+
+def _one_shot(origin, epoch, persisted, wall, close_m, close_e):
+    need(persisted + wire.QUERY_CLEANUP_NS < origin + 15 * S
+         and wall + wire.QUERY_CLEANUP_NS < epoch + 15 * S
+         and close_m - persisted < 5 * S and close_e - wall < 5 * S, "NATIVE_CAPTURE")
 
 
 def check_phase_evidence(actual):

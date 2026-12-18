@@ -1294,6 +1294,13 @@ def execute(args, *, started_ns, cpu_started_ns):
         not output.exists()
         and Path(__file__).resolve() == source / "scripts/stage12_ra_g1_diagnostic.py"
     )
+    bounded = os.environ.get("STAGE12_RA_V2") == "1"
+    if bounded:
+        import stage12_ra_g1_bounded as v2
+        # Load the public release metadata before installing the worker audit hook.
+        worker = (args.source_sha, os.environ["STAGE12_RA_SELECTION_SHA"],
+                  os.environ["STAGE12_RA_ENVIRONMENT_GATE_SHA"])
+        v2.n.require_native_release(v2.BOUNDED, worker=worker)
     guard, network_guard, creations, creation_limit, charge_entries, denied = (
         install_denials(source, output, input_path, bundle)
     )
@@ -1308,11 +1315,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     )
     data = json.loads(raw)
     require(canonical(data) == raw)
-    bounded = os.environ.get("STAGE12_RA_V2") == "1"
     require(bounded == (data.get("version") == REP_COVERAGE_VERSION), "RA_G1_NATIVE_RELEASE_UNISSUED")
-    if bounded:
-        import stage12_ra_g1_bounded as v2
-        v2.n.require_native_release(v2.BOUNDED)
     require(data.get("version") in (SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS), "RA_G1_DIAGNOSTIC_RESOURCE_FAMILY")
     validate_envelope(
         data,
@@ -1385,6 +1388,9 @@ def execute(args, *, started_ns, cpu_started_ns):
         args.source_sha,
         clock,
     )
+    if bounded:
+        from stage12_ra_g1_enrollment import HEAD_READ
+        original.charge_original(1, HEAD_READ)
     authority = original
     actual_runtime = data["runtime_inventory"]
     record = original.sampling_bound(
@@ -1423,6 +1429,7 @@ def execute(args, *, started_ns, cpu_started_ns):
         counter_digest=lambda: ap.digest(original.counters()),
     )
     if bounded:
+        v2.n.require_native_release(v2.BOUNDED, resource=selected, worker=worker)
         v2.supervisor_input(raw, job=int(os.environ["SLURM_JOB_ID"]), source=args.source_sha,
                             selection=os.environ["STAGE12_RA_SELECTION_SHA"],
                             review=args.evidence_review_sha256, context=context,
@@ -1536,6 +1543,8 @@ def execute(args, *, started_ns, cpu_started_ns):
 
     def dispatch(work, target, hooks):
         nonlocal attempts, negative_starts
+        if bounded:
+            v2.n.require_native_release(v2.BOUNDED, worker=worker)
         check()
         with attempts_lock:
             attempts += 1

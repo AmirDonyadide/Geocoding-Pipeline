@@ -38,6 +38,7 @@ ROLES = (
     "scripts/stage12_ra_g1_nonwaiting_submit.py",
     "scripts/stage12_ra_g1_native.py",
     "scripts/stage12_ra_g1_native_post.py",
+    "scripts/stage12_ra_g1_enrollment.py",
     "scripts/stage12_ra_g1_bounded.py",
 )
 need = allocation.need
@@ -95,8 +96,11 @@ def liabilities():
     )
 
 
-def require_native_release(version=NATIVE):
-    """All live coverage entry points stop before writes or workload entry."""
+def require_native_release(version=NATIVE, **bindings):
+    """Never infer authority from a descriptor, offline proof or caller pin."""
+    if version == BOUNDED and bindings:
+        from stage12_ra_g1_enrollment import require
+        return require(**bindings)
     if version == NATIVE:
         need(liabilities()["margin"] >= 0, "RA_G1_NATIVE_CREATION_PLAN_UNPROVEN")
     # Removing a planning discrepancy cannot enroll a release or supply site facts.
@@ -116,6 +120,22 @@ def bounded_terms():
         unanchored_logs="INTEGRITY_FROM_FIRST_CAPTURE",
         use="SYNTHETIC_DIAGNOSTIC_ONLY",
     )
+
+
+QUEUE = dict(
+    version="stage12_b_allocated_clocks_v1",
+    B=[2, 6, 8400, 8160, 11220, 2840],
+    POST_B=[2, 4, 1800, 900, 2820, 1040, 1020, 120],
+    submission_phase=880, terminal_capture=20, captures_per_job=1,
+)
+
+
+def queue_terms():
+    return dict(bounded_terms(), queue_policy_sha256=digest(QUEUE))
+
+
+def queued(s):
+    return s.get("rep_admin_budget_adoption") == queue_terms()
 
 
 def check_layout(source, inventory):
@@ -190,13 +210,13 @@ def interval(bounds, valid, reserve=0):
     )
 
 
-def admission(intent, submitted, now, valid, *, remaining):
+def admission(intent, submitted, now, valid, *, remaining, allocated=False):
     for bounds in (intent, submitted, now):
         interval(bounds, valid, 11220)
     need(type(remaining) is int and 0 <= remaining <= 8160, "NATIVE_REMAINING")
     interval(now, valid, remaining + 2840)
     need(
-        intent[1] <= submitted[0] <= submitted[1] <= now[0] and now[1] < intent[0] + 8400 * S,
+        intent[1] <= submitted[0] <= submitted[1] <= now[0] and (allocated or now[1] < intent[0] + 8400 * S),
         "NATIVE_HANDOFF",
     )
 
@@ -239,7 +259,7 @@ def check_terms(selected, valid):
     )
     terms = selected.get("rep_admin_budget_adoption")
     if isinstance(terms, dict) and terms.get("schema_version") == BOUNDED:
-        expected = bounded_terms()
+        expected = queue_terms() if queued(selected) else bounded_terms()
     need(
         terms == expected
         and selected.get("rep_admin_budget_adoption_sha256") == digest(expected)
@@ -374,7 +394,7 @@ def check_delivery(run, expected, receipt_sha256, *, controller_original=None):
         0 < len(expected) <= M and hashlib.sha256(expected).hexdigest() == receipt_sha256,
         "NATIVE_RECEIPT",
     )
-    if run.s["rep_admin_budget_adoption"] == bounded_terms():
+    if run.s["rep_admin_budget_adoption"] in (bounded_terms(), queue_terms()):
         # The controller already has the wire bytes. No receipt in the job tree.
         need(type(controller_original) is bytes and controller_original == expected, "NATIVE_RECEIPT")
         return

@@ -52,12 +52,39 @@ No authenticated live handoff, filesystem isolation, site fit or authority
 is demonstrated. The native v2 adapter is described below.
 The public outcome contract stays unchanged.
 
-## Native v2 operator procedure · inactive
+## Native v2 operator procedure · inactive queue amendment
 
-**Stop at release enrollment.** The package contains no release authority.
-`stage12_ra_g1_native.require_native_release` refuses entry including POST_B.
-A reviewed installation must supply an independent release binding for the
-exact code, approved grant and expiry, including current status at each use.
+**Unissued.** Only the exact `queue_terms()` successor can be enrolled.
+The previous descriptor and historical timing evidence remain read-only.
+No grant, deployment, clock mapping, service, submit or review is issued
+by this code. Adoption of the following narrow replacements to the B-only
+batch procedure and an independently controlled enrollment are both required.
+
+`stage12_ra_g1_enrollment.require` reads one canonical data-only current
+record per process (8 KiB maximum) at `/etc/safe-geocoding/stage12-b.current`
+(on macOS use the physical `/private/etc` path). This is an implementation
+choice, not an NHR rule. Require trusted, root-controlled ancestors and
+an independently managed application directory and file with the same
+owner. Neither may be writable by the controller or worker. Distribution,
+reviewer authentication, freshness and reliable withdrawal are deployment
+conditions. Refuse if unavailable. No alternate path or environment key.
+Budget one call and 8,193 bytes per role. Pin inode and timestamps for
+the process, recheck at gates, individual attempts and transfers, and
+stop on withdrawal or replacement. Never read a private ledger on a node.
+
+The external authority checks actual evidence before installing the pins
+specified in `verify`. Initially bind the parent with null dependent and
+endorsement. Use `selection_pins`, `ledger`, `workload` and the canonical
+gate including the independent gate review. Bind the controller UID and
+ledger together, the node UID and independent reviewer, roles, exact Git
+commit, tree, inventory, compatibility, resource selection, overhead,
+uncertainty, nonce and exclusive validity. Preserve the parent byte for
+byte. After verified B, attach the sole checked dependent plan and B
+terminal identity. After independent inspection, the trusted publisher
+must authenticate the named reviewer and bind `publication_pins` and
+the dependent digest in the endorsement. Use fresh processes after these
+atomic changes. The controller cannot supply its own approval. Never
+roll back a release, replace the original ledger or renew an expired job.
 There is no operator override. Keep the existing Q2 and direct-recovery
 checks, exact compatibility review, controller trust, owner authority and
 site-approved clock mappings. A stronger applicable isolation rule vetoes
@@ -86,7 +113,13 @@ files is in the allocation reader. Neither file belongs on the worker.
    evaluated decisions must be reopened before use. The supervisor hashes
    the order and input. The worker checks the same identities before attempts.
    Preserve 106 expected simulated attempts, 107 maximum and zero dispatch.
-   Queue, startup, work and durable handoff must finish before B0 + 8,400 s.
+   Replace the submission-relative cutoff in clause 4 only for this
+   selector. Preserve immutable B0 and record queue time separately.
+   Enforce the 8,400 s wall from scheduler start, 8,160 s from the original
+   shell origin and durable closure before E minus H minus 2,840 s.
+   Apply clause 2 at the actual start after queueing as well. Deduct
+   uncertainty at both edges and 999 ns for the shell submission sample.
+   Preserve stricter overlapping checks and every other clause 4 limit.
 3. On explicit return, verify the original tail and supervisor state.
    `start_capture` spends the only B query. Require the job, batch and extern
    completed with zero exits. Preserve the raw answer, including failures.
@@ -96,17 +129,34 @@ files is in the allocation reader. Neither file belongs on the worker.
    entry. `begin_export` binds the plan and yields the sole submission argv
    and its connected response handler. Use the distinct job and
    `cluster/goethe_nhr/stage12_ra_g1_direct_export.sbatch` with 4 GiB
-   and 1,800 scheduler seconds. Keep the same process through capture.
-   The 1,800 s transaction includes setup, queue, native export (up to 900 s),
-   visibility and persistence. Space actual starts by at least 120 s. Each
-   15 s query allowance must fit strictly. At most 15 observations fit.
+   and 1,800 scheduler seconds. Replace only clause 7's continuous watch
+   and associated timing for this selector. Keep active time below 1,800 s
+   with nontransferable stops of 880 s for original preflight through
+   confirmed submission, 900 s native and 20 s for one explicit return.
+   Preserve 15 s submission, absolute expiry and 2,820 s reserve at
+   entry, submission and actual export startup. No queue or visibility
+   time is an active debit. Both consume absolute validity.
+   Feed the joined original response to the callback. Publish its small
+   private `POST_ADMISSION.record` exclusively in the plan controls
+   directory through the authorized controller, verify exact readback
+   with its confirmation callback, then retain the returned binding and
+   independent digest before disconnect. Never transport the receipt.
+   The node refuses early arrival, another job or a second output.
+   On explicit return require over 1,040 s plus H and uncertainty.
+   `start_post_capture` restores charged counters from the pinned
+   handoff, spends the sole return and reopens the original seal.
+   Replace the observation bank with one four-unit capture under clause
+   6's 15 s query, 250 ms cleanup, 5 s closure and 20 s total limits.
+   Retire all other observations. No retry on partial accounting.
+   No continuous clock or progress claim across either disconnect.
 5. Call `stage12_ra_g1_direct_recovery.recover_archive` and independently
    `reopen_recovery` with the original controller bindings. Require more
    than 1,020 and 120 s remaining respectively plus overhead. Preserve the
    900 s transfer and 120 s inspection stops, archive, manifests, mirror,
    logs, charged reads, exclusive spend and closure records. The independent
    reviewer checks the complete report and manifest (each 1 byte to 4 MiB),
-   then `final_outcome` joins the original publications. Require all four
+   then `final_outcome` joins the independently endorsed original publications
+   with the exclusive controller record `outcome.checked`. Require all four
    cases, actual negative rejection, original reopening and administrative
    coverage through FINAL. Keep AP coverage separate, including the inclusive
    100 ms bound. Recovery alone never qualifies a workload.

@@ -278,21 +278,34 @@ def test_fictional_launch_through_delivery(production):  # noqa: F811
         argv_sha256=i["argv_sha256"], returned_bytes=len(orig["stream"]["stdout"])
     )
     orig.update(valid=clock["valid"], finished=[t + 2 * S, t + 2 * S + 40])
-    assert b.precharge(owner, root, s, i, clock) == cmd
-    with pytest.raises(FileExistsError):
+    # Old projection remains renderable but cannot spend or publish.
+    with pytest.raises(RuntimeError, match="UNISSUED"):
         b.precharge(owner, root, s, i, clock)
+    assert not list(root.iterdir())
+    b.verify_intent_fields(i, clock, cmd, s)
+    owner.record(root / "intent", dict(intent=i, units=4))
+    with pytest.raises(FileExistsError):
+        owner.record(root / "intent", dict(intent=i, units=4))
     ack = b.retain(owner, root, s, **orig)
-    expected = b.deliver(
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        b.deliver(owner, root, s, ack["receipt"], clock, [t + 3 * S] * 2)
+    record = b.delivery_record(
         owner, root, s, ack["receipt"], clock, [t + 3 * S, t + 3 * S + 40]
     )
+    owner.record(root / b.ACK, record)
+    expected = can(record)
     assert (
         expected == can(ack) and b"stdout" not in expected and b"stderr" not in expected
     )
     with pytest.raises(RuntimeError, match="V2_READBACK"):
-        b.confirm(owner, root, s, ack["receipt"], expected + b"x")
-    pin, raw = b.confirm(owner, root, s, ack["receipt"], expected)
-    with pytest.raises(FileExistsError):
+        b.readback(owner, root, s, ack["receipt"], expected + b"x")
+    with pytest.raises(RuntimeError, match="UNISSUED"):
         b.confirm(owner, root, s, ack["receipt"], expected)
+    readback = b.readback(owner, root, s, ack["receipt"], expected)
+    pin, raw = b.pin_path(s, readback["gate"]), can(readback)
+    owner.record(root / "confirmed", readback)
+    with pytest.raises(FileExistsError):
+        owner.record(root / "confirmed", readback)
     # Rendering uses the prescribed layout. Map only these two exact file names
     # onto a private local fixture for replay. Never open the rendered paths.
     original = Originals(s)
@@ -318,7 +331,7 @@ def test_fictional_launch_through_delivery(production):  # noqa: F811
             valid=clock["valid"],
         )
     with pytest.raises(FileExistsError):
-        b.deliver(owner, root, s, ack["receipt"], clock, [t + 3 * S] * 2)
+        owner.record(root / b.ACK, record)
 
 
 def test_native_shell_worker_boundary(production):  # noqa: F811
@@ -456,7 +469,8 @@ def test_early_export_clocks_remain_independent(tmp_path, monkeypatch):
     assert reopened["window_end_epoch_ns"] < proof["export"]["export_end_epoch_ns"]
 
 
-def test_fictional_connected_observations(tmp_path):
+@pytest.mark.parametrize("detached", [False, True])
+def test_fictional_connected_observations(tmp_path, detached):
     import sys
     from datetime import datetime, timezone
     from test_stage12_ra_g1_nonwaiting_submit import JOB as child_id, UID, NONCE, wire
@@ -476,7 +490,9 @@ def test_fictional_connected_observations(tmp_path):
 
     s = successor(
         dict(
-            s, valid_from=stamp(-100, ".000000Z"), valid_until=stamp(20000, ".000000Z")
+            s,
+            valid_from=stamp(-11000 if detached else -100, ".000000Z"),
+            valid_until=stamp(20000, ".000000Z"),
         )
     )
     clock = dict(
@@ -485,14 +501,21 @@ def test_fictional_connected_observations(tmp_path):
         grant_nonce=NONCE * 2,
         gate_sha256="3" * 64,
     )
+    if detached:
+        s.update(
+            rep_admin_budget_adoption=n.queue_terms(),
+            rep_admin_budget_adoption_sha256=digest(n.queue_terms()),
+        )
+        clock["queue_policy_sha256"] = digest(n.QUEUE)
     plan["window_end_epoch_ns"] = plan["selection_template"]["valid_until_epoch_ns"] = (
         clock["valid"][1]
     )
     plan["originals"][0]["identity_sha256"] = plan["original_workload"][
         "selection_sha256"
     ] = digest(s)
-    at = now[1] - 30 * S
-    origin = (now[0] - 30 * S, at)
+    delay = 10000 if detached else 0
+    at = now[1] - (30 + delay) * S
+    origin = (now[0] + (50 if detached else -30) * S, at)
     client = Control(now[0], now[1] + 20 * S, 20)
     payload = (
         wire()
@@ -528,8 +551,8 @@ def test_fictional_connected_observations(tmp_path):
         uid=UID,
         earliest=at + S,
         joined_by=at + 2 * S,
-        first=[at + 14 * S] * 2,
-        last=[at + 23 * S] * 2,
+        first=[at + (delay + 14) * S] * 2,
+        last=[at + (delay + 23) * S] * 2,
     )
     ack = dict(
         schema=n.BOUNDED,
@@ -571,7 +594,11 @@ def test_fictional_connected_observations(tmp_path):
         earliest=obs["earliest"],
         joined_by=obs["joined_by"],
     )
-    export = dict(obs, entry=origin, role="POST_B")
+    export = dict(
+        obs,
+        entry=now if detached else origin,
+        role="POST_RETURN" if detached else "POST_B",
+    )
     ack = dict(ack, job=JOB)
     assert (
         b.export_terminal(ack, plan, export, response, clock, command, origin)["job_id"]
@@ -581,16 +608,33 @@ def test_fictional_connected_observations(tmp_path):
     b.export_terminal(ack, plan, partial, response, clock, command, origin)
     exported = dict(
         export_job_id=child_id,
-        entry_epoch_ns=at + 10 * S,
-        completed_epoch_ns=at + 25 * S,
+        entry_epoch_ns=at + (delay + 10) * S,
+        completed_epoch_ns=at + (delay + 25) * S,
         export_end_epoch_ns=command["export_end"],
-        workload_interval_ns=[at + 14 * S, at + 23 * S],
+        workload_interval_ns=[at + (delay + 14) * S, at + (delay + 23) * S],
     )
     b.export_clocks(ack, partial, exported, clock)
     with pytest.raises(RuntimeError):
         b.export_clocks(
             ack, partial, dict(exported, workload_interval_ns=[at, at + 24 * S]), clock
         )
+    if detached:
+        changed = dict(partial, operations=[row, row], charges=charges * 2)
+        with pytest.raises(RuntimeError):
+            b.export_terminal(ack, plan, changed, response, clock, command, origin)
+        with pytest.raises(RuntimeError):
+            b.export_terminal(
+                ack,
+                plan,
+                dict(partial, role="POST_B"),
+                response,
+                clock,
+                command,
+                origin,
+            )
+        with pytest.raises(RuntimeError):
+            b.export_clocks(ack, partial, dict(exported, entry_epoch_ns=at + S), clock)
+        return
     label = "TERMINAL_QUERY_01"
     client.record(root / ("POST_B." + label + ".record"), op)
     with pytest.raises((RuntimeError, FileNotFoundError)):

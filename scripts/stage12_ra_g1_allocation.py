@@ -316,7 +316,7 @@ def validate_selection(value):
     ):
         # No fallback to a historical window, live review or offline builder.
         from stage12_ra_g1_native import require_native_release
-        require_native_release(terms["schema_version"])
+        require_native_release(terms["schema_version"], selection=value)
     return _validate_selection(value, batch_template=False)
 
 

@@ -553,7 +553,7 @@ def build(
         import stage12_ra_g1_bounded as v2
         v2.terms(allocation)
         if issued:
-            v2.n.require_native_release(family)
+            v2.n.require_native_release(family, selection=allocation)
     actual = bootstrap["facts"]
     m.shape(actual, m.FACTS)
     c.require(

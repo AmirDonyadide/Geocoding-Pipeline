@@ -642,14 +642,14 @@ class PhaseSession:
         c.require(len(c.canonical(value)) <= 8192, "RA_G1_RECORD_LIMIT")
         if value.get("schema_version") == "stage12_b_disconnected_native_v2":
             # Resource descriptor only. A descriptor cannot enroll a release.
-            from stage12_ra_g1_native import BOUNDED, bounded_terms, require_native_release
+            from stage12_ra_g1_native import BOUNDED, queue_terms, require_native_release
             c.require(self.selection["schema_version"] == a.REP_COVERAGE_SELECTION
                       and self.selection["scope"] == "REPRESENTATIVE_NO_SERVICE"
-                      and value == bounded_terms()
+                      and value == queue_terms()
                       and o.digest(value) == self.selection["rep_admin_budget_adoption_sha256"]
                       and o.digest(a.rep_admin_policy_descriptor()) == self.selection["rep_admin_budget_policy_sha256"],
                       "RA_G1_SELECTION_BINDING")
-            require_native_release(BOUNDED)
+            require_native_release(BOUNDED, resource=self.selection)
             return value
         return a.validate_rep_admin_adoption(value, self.selection)
 

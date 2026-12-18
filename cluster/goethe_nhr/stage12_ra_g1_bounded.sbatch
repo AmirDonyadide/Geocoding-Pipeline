@@ -109,8 +109,10 @@ ra_run() {
     ra_check
     return "$status"
 }
-ra_capture actual git rev-parse HEAD
-[[ "$actual" == "$STAGE12_RA_SHA" ]]
+ra_capture actual git rev-parse HEAD 'HEAD^{tree}'
+[[ "${actual%%$'\n'*}" == "$STAGE12_RA_SHA" ]]
+export STAGE12_RA_OBSERVED_TREE="${actual#*$'\n'}"
+[[ "$STAGE12_RA_OBSERVED_TREE" =~ ^[0-9a-f]{40}$ ]]
 ra_capture changed git status --porcelain
 [[ -z "$changed" ]]
 ra_capture actual sha256sum scripts/stage12_ra_g1_allocation.py

@@ -835,7 +835,7 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
         "stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"
     ):
         from stage12_ra_g1_native import require_native_release
-        require_native_release(terms["schema_version"])
+        require_native_release(terms["schema_version"], selection=selected, gate=gate)
     if not direct_binding(binding):
         need(direct_recovery is None and direct_review is None and direct_validator is None,"RA_G1_AUTHORITY_REQUIRED")
         return _prior_direct_validate_gate(gate,selected,binding,now_epoch_ns=now_epoch_ns,qualification=qualification,qualification_validator=qualification_validator)
