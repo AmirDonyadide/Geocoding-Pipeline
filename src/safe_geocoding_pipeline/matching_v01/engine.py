@@ -448,7 +448,7 @@ def select_address(
         )
     ):
         conflicts.add("TARGET_AMBIGUOUS")
-    if spatial.competing(positions):
+    if spatial.competing(positions, item.authority.epoch):
         conflicts.add("SPATIAL_CONFLICT")
     for candidate, geo in positions:
         if geo.controls:

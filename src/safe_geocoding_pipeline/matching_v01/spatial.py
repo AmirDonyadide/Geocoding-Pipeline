@@ -138,18 +138,29 @@ def point_test(
     )
 
 
-def competing(positions: list[tuple[CandidateScore, Geography]]) -> bool:
+def pair_allowance(g: Geography, errors: set[str]) -> float | None:
+    """Only independent, current, on-target controls license this comparison."""
+    if errors - {"UNCERTAINTY_UNKNOWN"} or not g.controls:
+        return None
+    limits = [ctrl.pair_allowance_m for ctrl in g.controls]
+    if None in limits:
+        return None
+    return min(x for x in limits if x is not None)
+
+
+def competing(
+    positions: list[tuple[CandidateScore, Geography]], epoch: str | None
+) -> bool:
     """Pairwise, with no transitive merging or assumption of independent errors."""
     for (a, ga), (b, gb) in combinations(positions, 2):
         if physical(coords(a)) == physical(coords(b)):
             continue
         d = metres(coords(a), coords(b))
-        limits = [ctl.pair_allowance_m for g in (ga, gb) for ctl in g.controls]
-        if (
-            not ga.controls
-            or not gb.controls
-            or any(x is None or d > x for x in limits)
-        ):
+        limits = [
+            pair_allowance(g, point_test(c, g, epoch, {})[0])
+            for c, g in ((a, ga), (b, gb))
+        ]
+        if any(x is None or d > x for x in limits):
             return True
         u, v = ga.uncertainty, gb.uncertainty
         if u and v and u.kind == v.kind == "HARD_BOUND" and d > u.metres + v.metres:

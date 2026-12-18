@@ -290,3 +290,27 @@ def test_changed_preseal_replay(tmp_path):
     with pytest.raises(model.Invalid, match="INCOMPLETE_STREAM"):
         publication.publish(root, replace(plan(), rows=rows))
     assert not (root / "_COMMITTED").exists()
+
+
+def test_campaign_read_must_follow_reader_admission(monkeypatch):
+    from types import SimpleNamespace
+
+    class Refused(Exception):
+        pass
+
+    def refuse(*args, **kwargs):
+        raise Refused
+
+    monkeypatch.setattr(boundary.development, "score_development_fixture", refuse)
+    monkeypatch.setattr(
+        boundary.storage, "read", lambda *a, **kw: pytest.fail("premature read")
+    )
+    stub = SimpleNamespace(
+        manifest={
+            "population_scope": boundary.b2.SYNTHETIC,
+            "publication_bindings": {},
+        },
+        root=None,
+    )
+    with pytest.raises(Refused):
+        next(boundary.b2_packets(stub, lineage=None))

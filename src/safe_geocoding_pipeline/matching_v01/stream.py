@@ -192,12 +192,7 @@ class Inventory:
         radius = u.metres if u and u.kind == "HARD_BOUND" else None
         ctl = g.controls[0] if g.controls else None
         entrance = next((name for ctrl in g.controls for name in ctrl.entrances), None)
-        limits = [control.pair_allowance_m for control in g.controls]
-        tolerance = (
-            min(z for z in limits if z is not None)
-            if limits and None not in limits
-            else None
-        )
+        tolerance = spatial.pair_allowance(g, errors)
         self.db.execute(
             """insert into placements values(?,?,?,?,?,?,?,?,?)
             on conflict(target,point) do update set

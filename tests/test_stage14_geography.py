@@ -385,3 +385,36 @@ def test_unregistered_designation(tmp_path):
     p = make((Request(1, (f,)),), source={"house": "not-a-number"})
     d = inspect(tmp_path, p)[0]
     assert d["granularity"] == "STREET" and not d["point_usable"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"origin": "importer"},
+        {"epoch": "1999-01-01"},
+        {"boundary": "UNKNOWN"},
+        {"pair_allowance_m": None},
+    ],
+)
+@pytest.mark.parametrize("shared_row", [False, True])
+def test_untrusted_control_cannot_resolve_pair(tmp_path, change, shared_row):
+    a = Feature(exact="unit1", controlled=True)
+    b = replace(a, gid="b", point=(10.125, 50.25002))
+    if shared_row:
+        pool = [make((Request(1, (a, b)),))]
+    else:
+        pool = [make((Request(1, (a,)),)), make((Request(2, (b,)),), name="other.csv")]
+    assert all(r["point_usable"] for r in inspect(tmp_path, *pool))
+
+    def revise(g):
+        (ctrl,) = g.controls
+        return (
+            replace(g, controls=(replace(ctrl, **change),))
+            if ctrl.location == b.point
+            else g
+        )
+
+    for result in inspect(tmp_path, *(modify(item, revise) for item in pool)):
+        assert result["granularity"] == "EXACT_ADDRESS"
+        assert not result["point_usable"] and result["manual_review"]
+        assert "SPATIAL_CONFLICT" in result["reasons"]

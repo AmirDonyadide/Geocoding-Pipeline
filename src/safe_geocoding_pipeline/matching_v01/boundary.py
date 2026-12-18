@@ -98,11 +98,7 @@ def b2_packets(
     """
     check(reader.manifest["population_scope"] == b2.SYNTHETIC, "SYNTHETIC_ONLY")
     stored = reader.manifest["publication_bindings"]
-    campaign = storage.read(reader.root / "campaign.json")
-    check(sha(campaign).hex() == stored["campaign_manifest_sha256"], "CAMPAIGN")
-    materialization = storage.metadata(campaign)["scientific_start"][
-        "materialization_contract_sha256"
-    ]
+    materialization = None
 
     @lru_cache(maxsize=8)
     def read(q: bytes) -> bytes:
@@ -111,6 +107,14 @@ def b2_packets(
     for row in development.score_development_fixture(
         reader, lineage=lineage, **arguments
     ):
+        # Wait for the upstream synthetic reader to check every lexical
+        # and resolved input root before opening any additional evidence.
+        if materialization is None:
+            campaign = storage.read(reader.root / "campaign.json")
+            check(sha(campaign).hex() == stored["campaign_manifest_sha256"], "CAMPAIGN")
+            materialization = storage.metadata(campaign)["scientific_start"][
+                "materialization_contract_sha256"
+            ]
         links = tuple(
             {**link, "upstream_channels": tuple(link["upstream_channels"])}
             for link in row.links
