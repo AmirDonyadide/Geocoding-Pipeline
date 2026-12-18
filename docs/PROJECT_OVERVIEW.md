@@ -2,18 +2,17 @@
 
 ## Research context
 
-The SAFE Geocoding Pipeline prepares protected Orbis company and facility
-addresses for SAFE's self-hosted Pelias service. The research needs defensible
-physical locations for buildings, plants, branches, stores and comparable
-establishments, linked to environmental, remote-sensing and neighborhood
-measures. City, region and country centroids are too coarse for point-level
-exposure analysis.
+The SAFE Geocoding Pipeline cleans the protected addresses supplied by Orbis and
+uses SAFE Pelias to locate them. Company existence, address existence and their
+association are input assumptions. No stage verifies a firm's presence or activity.
 
-The eventual output must retain each source row, its derived candidates and
-queries, geocoder evidence, selected coordinates, and an explicit scientific
-usability decision. Contracts, manifests, fingerprints and execution provenance
-must make those decisions reproducible. HTTP success, rank and confidence
-alone cannot establish a usable location.
+An address can exist and still be incomplete, ambiguously written or poorly
+represented in a geocoder. Evaluate the match to that address and the positional
+accuracy separately. Keep every source row and link it to the relevant queries,
+results, evidence and geographic decision. A city centroid cannot support a
+building-level measurement. HTTP success, rank and confidence alone cannot
+establish precision. [Scope decision](DECISIONS.md#d094--geocode-the-supplied-address)
+and [Stage 14 details](stages/stage14/README.md).
 
 ## Why preprocessing is separate from geocoding
 
@@ -105,8 +104,9 @@ The [owner accepts and freezes Stage 11](stages/STAGE11_OWNER_ACCEPTANCE.md)
 on 2026-10-08 after independent job 1790315 passed all 124 checks with zero
 candidate defects. Stage 12's
 [owner-reviewed design](stages/STAGE12_PELIAS_TOPN_RETRIEVAL.md) is
-[OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md), 2026-10-10; implementation
-and execution have not started. C, T and final N remain UNSELECTED.
+[OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md), 2026-10-10. The later
+12A catalogue acceptance covers input lineage. Actual calibration and final N
+still require separate decisions and evidence.
 The [Stage 10 acceptance](../reports/development/stage10.md) preserves the exact
 candidate, final independent rereview and UNSELECTED operating budget.
 Production Stages 0–1 are accepted. The [progress index](DEVELOPMENT_PROGRESS.md)
@@ -115,12 +115,10 @@ separate frozen design snapshots from later implementation evidence.
 
 ## SAFE Pelias role
 
-The repository has no geocoding client or implementation for authentication,
-request retries, rate limiting, result caching or match selection. Stage 10
-stores offline intents for `/v1/search` and `/v1/search/structured`; it sends no
-request.
-There is no implemented `X-API-Key` configuration, `/v1/autocomplete` or
-`/attribution` workflow.
+Stage 10 stores offline intents for `/v1/search` and `/v1/search/structured`.
+Stage 11 identifies semantic requests.
+Stage 12 handles the scoped retrieval and its provenance. Later decisions use
+address and geometry evidence. No additional company lookup is part of the flow.
 
 The [frozen Stage 12 design](stages/STAGE12_PELIAS_TOPN_RETRIEVAL.md) specifies
 deployment/index binding, exact request materialization, bounded retrieval,

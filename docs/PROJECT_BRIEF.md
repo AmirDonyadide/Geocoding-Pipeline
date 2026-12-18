@@ -1,29 +1,31 @@
 # SAFE Geocoding Pipeline — project brief
 
-SAFE needs defensible physical locations for protected Orbis company and
-facility records used in environmental and spatial research. Building-, plant-,
-branch- and store-level exposure analysis requires more than a geocoder response:
-the selected coordinate must have suitable precision and no unresolved major
-geographic contradiction. Coarse centroids cannot stand in for physical sites.
+The pipeline cleans and geocodes the Orbis addresses supplied for each company
+or facility. We accept the records and their association as given. We do not
+investigate company existence, tenancy, activity or presence at a location.
 
 ## Intended research product
 
-For every source row, the final dataset should retain immutable values and
-provenance; derived representations; candidate, reference and query lineage;
-geocoder attempts and evidence; the selected result and selection reason; and
-an explicit usability decision (planned as `usable_for_analysis`). That final
-schema and its acceptance thresholds are not implemented yet.
+Retain every source row, its original values, queries, candidates, responses,
+rankings and the evidence for the selected geographic result. A match identifies
+the supplied address. A separate geographic quality flag records whether its
+coordinate is precise enough for point-level analysis. Coarse locations can
+support geographic aggregation without supplying building coordinates. Keep
+native and standard variants separate. A missing reference match does not prove
+invalidity. Neither parser success nor high geocoder confidence establishes
+geographic correctness.
 
-The pipeline separates source facts, parser/reference evidence, hypotheses,
-geocoder results and accepted matches. Native and standard representations stay
-separate. Uncertain cases remain unresolved; open-reference absence never proves
-invalidity. Parser success and high geocoder confidence do not establish truth.
+For example, a registered office and a branch at the same address are assessed
+by the same rules. Neither label changes the result. A contradictory house
+number can change it. When geographic evidence is insufficient, keep the row
+and explain the uncertainty. See [D094](DECISIONS.md#d094--geocode-the-supplied-address)
+and the [Stage 14 specification](stages/stage14/README.md).
 
 ## Scope and status
 
 | Track | Population | Status |
 |---|---|---|
-| DEVELOPMENT | 35,000 Benchmark V1 rows from 1,405 files | Stages 0–9 accepted; Stage 10 implemented but unaccepted |
+| DEVELOPMENT | 35,000 Benchmark V1 rows from 1,405 files | Stages 0–11 and catalogue/lineage 12A accepted. Retrieval and final match validation remain open. |
 | HOLDOUT | 15,000 Benchmark V1 rows | Sealed for one authorized final evaluation |
 | Production | 1,411 files; 141,048,582 rows | Stages 0–1 accepted; Stage 2 onward not started |
 
@@ -42,8 +44,8 @@ Production capacity must be demonstrated separately from DEVELOPMENT results.
 
 Addresses, row-level artifacts and credentials remain controlled; they never
 enter public APIs, external geocoders, LLMs or Git. SAFE Pelias is self-hosted,
-but no geocoding run is authorized. The existing Stage 19 acceptance gate must
-be reconciled explicitly before the proposed retrieval stage can execute.
+and each service workload still requires separate permission under the
+[current retrieval rules](PIPELINE.md#current-safe-pelias-boundary).
 
 For technical detail, use the [project overview](PROJECT_OVERVIEW.md),
 [pipeline specification](PIPELINE.md), [data model](DATA_FLOW.md),

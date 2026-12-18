@@ -17,15 +17,23 @@ scheduler observations. Contracts and evidence are linked below.
 | 9 | Conservative offline reference evidence | **`STAGE_9_ACCEPTED`** | Executable `3e10ac7c…`; job `1771191`; independent review `a9ae443c…` / job `1772139`; zero candidate defects; [acceptance](../reports/development/stage09.md#owner-acceptance-and-freeze--2026-09-14) | **NOT STARTED** |
 | 10 | Bounded multi-hypothesis query generation | **`STAGE_10_ACCEPTED`** | Job `1785683`; final independent rereview `1786959`, 281 checks PASS, zero defects; [owner acceptance and freeze](../reports/development/stage10.md) | **NOT STARTED** |
 | 11 | Global semantic request deduplication | **STAGE_11_ACCEPTED — FROZEN** | Job 1788751; review 1790315, 124 checks PASS, zero candidate defects; [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), D090 | **NOT STARTED** |
-| 12 | SAFE Pelias top-N retrieval | **DESIGN FROZEN — IMPLEMENTATION NOT STARTED** | [Owner freeze](stages/STAGE12_DESIGN_FREEZE.md), D093; exact reviewed design preserved; C/T/N UNSELECTED; no execution | **NOT STARTED** |
-| 13–14 proposed | Scoring → granularity/abstain | **PROPOSED — NOT STARTED** | Remaining compact replacement architecture; [pipeline specification](PIPELINE.md) | **NOT STARTED** |
+| 12 | SAFE Pelias top-N retrieval | **12A accepted** | Catalogue and lineage, job 1830962. Calibration, depth and final retrieval remain open. | **NOT STARTED** |
+| 13 | Address evidence scoring | **OFFLINE** | Synthetic scorer and evaluation. Real validation remains open. | **NOT STARTED** |
+| 14 | Geographic match and point quality | **PROPOSED** | [Address-only design S14.2](stages/stage14/README.md). No Stage 14 implementation or empirical validation. | **NOT STARTED** |
 
 Benchmark V1 contains 35,000 DEVELOPMENT and 15,000 sealed HOLDOUT rows from
 the permanent 1,405-file population. The fixed 500-row qualitative subset has
 fingerprint
 `014f7c1373380b265f34e2ecb76614161b320e2bb972befb8f53994cc5a1dd52`.
 
-## Current checkpoint
+## Current scope — 2026-12-18
+
+[D094](DECISIONS.md#d094--geocode-the-supplied-address) limits the pipeline to
+cleaning and geocoding supplied addresses. No company-presence verification
+is required. Stage 12A acceptance binds 35,000 DEVELOPMENT rows and 105,805
+planned requests. It does not certify any coordinate.
+
+## Historical Stage 12 design freeze — 2026-10-10
 
 The owner **accepts and freezes the Stage 12 DESIGN**, **2026-10-10**, exactly
 at reviewed commit **538f32023d2f78394e3acc5e8552f670fe0a6add**. Normal

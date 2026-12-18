@@ -1,5 +1,10 @@
 # v0.1 offline source-file pilot handoff
 
+**What a geocode means.** The pipeline locates the address supplied in each
+record. We accept the company–address association as provided. A result says
+nothing about who occupies the address. For point use, check geographic
+precision separately. See [project scope](DECISIONS.md#d094--geocode-the-supplied-address).
+
 Goethe-NHR job `1829317` completed in **6 minutes 37 seconds** using commit
 `d01a65ef6598dce27641f0dccb77391228b66019`. It published and verified all
 **148,582 rows** from the two selected complete Stage 1 source files. The

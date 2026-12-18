@@ -39,6 +39,10 @@ scoring weights remain provisional. [Adoption and implementation](STAGE13_OFFLIN
 
 ## Independent relevance and contradiction labels
 
+[D094](../DECISIONS.md#d094--geocode-the-supplied-address) fixes the target as the
+supplied address. Judge the geographic entity only. Company presence, operating
+status and registration have no role in sampling, labels or relevance decisions.
+
 Propose an address-entity relevance endpoint. An independent reference must
 resolve the row to an address entity at the applicable country and locality
 scope. A candidate is relevant when independently attributable to that entity.

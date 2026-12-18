@@ -63,14 +63,26 @@ Stage 9: offline reference evidence (accepted on DEVELOPMENT)
   scoped reference checks and witnesses; no address-validity decision
         |
         v
-Stage 10: query hypotheses (implemented, DEVELOPMENT not executed)
-  occurrence-specific intents + family decisions + aggregate diagnostics
+Stage 10: address hypotheses and family decisions
         |
         v
-Proposed Stages 11–14 (not started)
-  request identities/QA -> top-N results -> scoring/granularity
-  -> complete source-row mappings
+Stage 11: semantic request identities and complete source links
+        |
+        v
+Stage 12: geocoder candidates, original ranks and response evidence
+        |
+        v
+Stage 13: address evidence, ordering and ties
+        |
+        v
+Stage 14 (proposed): geographic match, resolution, point quality or abstention
+  -> one decision linked to each source occurrence
 ```
+
+[Scope D094](DECISIONS.md#d094--geocode-the-supplied-address) treats the
+company-to-address association as an input. Record identifiers preserve lineage.
+Company attributes supply no geographic evidence. The [proposed output](stages/stage14/STAGE14_OUTPUT_CONTRACT.md)
+keeps the selected candidate traceable even if a point is unsuitable for analysis.
 
 ## Raw source record
 

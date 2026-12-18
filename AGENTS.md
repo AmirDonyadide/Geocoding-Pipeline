@@ -21,6 +21,16 @@
 
 ## Data and scientific invariants
 
+- Apply the [address-only scope](docs/DECISIONS.md#d094--geocode-the-supplied-address)
+  to all stages, tests, labels, output and handoffs. Accept the company, the
+  supplied address and their association as given. Never investigate or require
+  proof of company existence, occupancy, activity, office type or business dates.
+  Company metadata cannot affect matching, rank, granularity, review, coordinates
+  or usability for fixed address evidence. Preserve original values and lineage.
+- Evaluate the address match and geographic precision separately. Use the
+  [current Stage 14 proposal](docs/stages/stage14/README.md) in place of S14.1.
+  The scope correction does not authorize implementation or real execution.
+
 - The production population is `production_population_1411_v1`: 1,411 files
   and 141,048,582 rows. Production Stage 0 and Stage 1 are accepted.
 - Benchmark V1 remains permanently tied to its 1,405-file population: 35,000

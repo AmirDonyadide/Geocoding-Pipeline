@@ -2581,3 +2581,28 @@ that predicate/proof and dependent bounds; the other reviewed decisions stand.
   HOLDOUT or production access, Pelias/API call, SLURM or Stage 13. Freeze
   grants no execution authority. **NEXT: OPEN ONE FRESH SESSION FOR STAGE 12
   IMPLEMENTATION + PUBLIC/SYNTHETIC PELIAS PROBE.**
+
+## Project scope
+
+### D094 — Geocode the supplied address
+
+**Effective 2026-12-18, by explicit owner direction.** This applies to every
+stage, including per-file delivery, evaluation, reports and future work.
+
+- Accept the company, the supplied address and their association as given.
+  Clean the address and locate it geographically. Company existence, occupancy,
+  operating activity, business dates and office classification are outside scope.
+  Do not request, derive or validate such evidence.
+- Preserve input values and source links. For identical address evidence,
+  changing only company metadata must leave retrieval, ranking, match,
+  coordinates, review and usability unchanged. Record identities and provenance
+  still follow each source occurrence.
+- Assess geographic identity, conflicting components, precision and positional
+  uncertainty. An address match does not imply a precise coordinate. Preserve
+  unresolved rows. A literal PO box alone is geographically different from
+  a complete street address carrying a mailing label.
+
+[Stage 14 S14.2](stages/stage14/README.md) replaces the pending S14.1 proposal
+and its adoption text. The scope is settled. Remaining algorithm and threshold
+choices are proposals. Existing accepted stages, original evidence and
+execution permissions are unchanged.
