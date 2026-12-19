@@ -47,9 +47,12 @@
 
 ## Planner handoffs
 
-- Include the full [Goethe-NHR batch instructions](docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs)
-  in every planner handoff, including automated prompts. Preserve the existing
-  schema and carry forward any active job's sanitized receipt.
+- For a purely local handoff cite
+  `docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs` at the task's Git revision
+  and state that no cluster action is in scope. For any batch or mixed handoff,
+  include the full [batch instructions](docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
+  In both modes preserve the handoff schema and carry forward any active job's
+  sanitized receipt. A receipt alone grants no permission to check a job.
 - Default to MANUAL MODE unless explicitly changed. Recognize `MANUAL MODE ON`,
   `AUTOPILOT MODE ON` and `MODE STATUS`. Only Amir switches modes and controls
   the Python relay. Mode commands alone launch no work. Preserve decisions,
@@ -92,8 +95,12 @@ Preserve reasoning effort, tests, review, documentation and execution gates.
 - Work one scientific stage at a time. Read `docs/PROJECT_OVERVIEW.md`,
   `docs/DECISIONS.md`, `docs/PIPELINE.md`, the relevant stage record, and other
   relevant documentation before acting.
-- Design and obtain explicit review/approval before implementing a stage. Stop
-  after every stage; evidence is not permission to continue.
+- Obtain design approval before implementing a scientific stage. Stop at
+  the scientific acceptance boundary. Within an existing mandate, group
+  implementation, tests, independent review, repairs and verification.
+  Independent local preparation can continue in parallel while a decision
+  or job is pending. Do not start a new scientific stage, assume a pending
+  outcome or expand data access, compute, cost or release authority.
 - Stages 0–11 are accepted and frozen on DEVELOPMENT; Stage 11 owner acceptance
   is in `docs/stages/STAGE11_OWNER_ACCEPTANCE.md`. Stage 12 DESIGN is owner
   frozen. See `docs/stages/STAGE12_DESIGN_FREEZE.md`. At that freeze, Stage 12

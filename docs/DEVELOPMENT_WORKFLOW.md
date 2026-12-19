@@ -10,6 +10,14 @@ The project maintains one active scientific stage workflow at a time. A later
 stage does not begin merely because an earlier run completed or an empirical
 report exists. Each stage stops at an explicit review and acceptance gate.
 
+Within an authorized task, finish the change, focused tests, independent
+review, repairs and verification together. A pending job or decision blocks
+only the work that depends on it. For example, a teammate can write tests
+with invented records or update a runbook while the team waits. Keep
+separate writers for separate files and preserve the submitted revision.
+Do not treat an expected result as evidence, open a new scientific stage
+or expand the approved data, execution, spending or release scope.
+
 ```text
 design
   -> design review and explicit approval
@@ -98,9 +106,16 @@ documentation, profiling, review selection, or threshold tuning.
 
 ## Goethe-NHR batch jobs
 
-Include the following instructions in every planner handoff, including automated
-prompts. Use the existing prompt format and append any active job's sanitized
-receipt.
+For local work, use one line in the existing handoff format. Substitute the
+actual reviewed revision for `<SHA>`.
+
+> Local work only. No cluster action. Batch reference at `<SHA>` in
+> `docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs`.
+
+For any handoff involving batch preparation, submission, monitoring,
+verification or recovery, include the full instructions below. This includes
+mixed tasks. In either case, keep any active job's sanitized receipt and the
+existing prompt schema. These rules apply to manual and automated handoffs.
 
 > Keep one scientific stage workflow active at a time. For each reviewed and
 > authorized Goethe-NHR job, run `sbatch` once without `--wait`. If submission
