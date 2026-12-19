@@ -1,10 +1,14 @@
-# Internal engineering handover
+# SAFE Geocoding Pipeline · Engineering handover
 
 **Current status for the offline candidate · 19 December 2026.** The
 research question is how precisely we can geocode a supplied address,
 which geographic evidence supports the result and when to abstain.
 The company, address and association are given. Preserve company fields
 for lineage only. They cannot influence ranking, review or usability.
+
+The public repository includes the source, synthetic examples and sanitized
+reports. Protected inputs, service credentials and research outputs remain
+outside Git. Publishing the code grants no permission to run a real workload.
 
 Start with the [Mac example](README.md#offline-quickstart). It creates
 all inputs locally. Inspect the returned row before exploring the
@@ -133,5 +137,5 @@ No allocation or access is granted by this checkout.
 | Evaluation | Research lead must reserve untouched connected DEVELOPMENT groups before tuning, label access or outcome inspection. Use identical pools, two independent blinded judgments and separate adjudication under the [feasibility protocol](docs/runbooks/PER_FILE_DELIVERY.md#future-development-feasibility-protocol). Report missing judgments and insufficient groups. Suggestions remain experimental. |
 | Production and release | Engineering must qualify global reuse, spill, conflict checks, restart and per-file reconciliation at operational scale. Preserve fixture caps. The owner must approve scientific decisions, any final HOLDOUT evaluation, each production phase and the exact recipient scope and export separately. |
 
-No real data, real labels, credentials, deployment permissions or release
-are included. A reduced colleague delivery also requires an explicit owner decision.
+The scientific release remains open. Any reduced delivery to colleagues
+also requires an explicit owner decision.

@@ -227,10 +227,13 @@ measurements as unknown. Keep tool estimates separate from session usage.
 ## Repository workflow
 
 The canonical development branch is `main`. See the [revision guide](DEVELOPMENT_PROGRESS.md#working-branches).
-The internal offline candidate has a separate distribution boundary. Before
-any push, compare the complete outgoing history with the public remote.
-Publishing internal commits requires explicit approval. Temporary scientific stage and independent-review branches
-or worktrees are allowed while a stage is active. After independent acceptance
+Before any push, compare the complete outgoing history with the public remote.
+Publishing internal commits requires explicit approval. Keep private review
+packages and controlled inputs outside Git. Source publication does not grant
+permission to run jobs, contact services or distribute research results.
+
+Temporary scientific stage and independent-review branches or worktrees
+are allowed while a stage is active. After independent acceptance
 and successful integration, those temporary branches and worktrees are
 removed. An exact independent-review commit that is not reachable from `main`
 is preserved with an immutable tag before its branch is deleted.

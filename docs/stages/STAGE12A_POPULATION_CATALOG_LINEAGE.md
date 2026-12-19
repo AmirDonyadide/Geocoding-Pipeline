@@ -1,6 +1,12 @@
 # Scientific Stage 12A — population, catalog and lineage
 
-## Current execution checkpoint — 2026-12-07
+**Accepted on DEVELOPMENT.** Job `1830962` completed all five reconciliation
+passes, sealed publication and independent reopening. See the
+[job history](../../reports/README.md#engineering-checkpoints) and the
+[owner acceptance record identity](../../HANDOVER.md#stage-checklist).
+The earlier checkpoints below retain the outcomes known at the time.
+
+## Historical execution checkpoint — 2026-12-07
 
 Scientific 12A remains incomplete. Job **1825006** ended **FAILED 1:0** at
 2026-12-07 18:19:35 UTC after its original 43,200-second application interval.
@@ -241,29 +247,26 @@ limit and a 47-hour shared application deadline. The submission receipt is
 in the existing 48-hour control directory, with the original configuration,
 authorization and retained-catalog proof preserved alongside the previous attempts.
 
-On the next authorized status request or Slurm notification, run this once
-from the local postflight worktree.
+Revision `68ac8d13383797909bc6d5885ecf5989f3401109` introduced the
+[postflight verifier](../../src/safe_geocoding_pipeline/preprocessing/stages/s12a_postflight.py).
+The job has finished. No scheduler query or new submission is needed.
+For authorized replay, use the reviewed checkout and original controlled
+paths. Set `V01_ENV` to the approved Python environment, `S12A_CONTROLS` to
+the control directory and `S12A_CAPTURE` to the saved postflight record.
 
 ```sh
-cd /Users/amir/.codex/worktrees/stage12a-postflight/safe_geocoding_pipeline
-controls='/Users/amir/Documents/Codex/2026-10-25/referenced-chatgpt-conversation-this-is-an-3/outputs/stage12a-population-catalog-lineage-20261114T151032Z/no-rebuild-reconciliation-48h-20261215'
-capture="$controls/POSTFLIGHT_$(date -u +%Y%m%dT%H%M%SZ).record"
-PYTHONPATH=src /Users/amir/Documents/GitHub/safe_geocoding_pipeline/.venv/bin/python \
+PYTHONPATH=src "${V01_ENV:?set the approved environment}/bin/python" \
   -m safe_geocoding_pipeline.preprocessing.stages.s12a_postflight \
-  --controls "$controls" --capture "$capture"
+  --controls "${S12A_CONTROLS:?set the control directory}" \
+  --verify "${S12A_CAPTURE:?set the saved capture path}"
 ```
 
-The command creates a new owner-private capture and checks the same Slurm job
-once. An active result returns accounting only. After terminal accounting, the
-bounded metadata reader checks the named phase receipts, completion seal,
-artifact inventory and metadata digests. It only stats the retained and
-published SQLite files. Catalog hashes and integrity checks are performed by
-the pinned in-allocation producer and independent opener, and verified through
-their receipts. No new allocation is needed to verify these receipts.
+This command verifies the saved original offline. The original collection
+checked phase receipts, the completion seal, the artifact inventory and
+metadata digests. The in-allocation producer and independent opener recorded
+catalog hashes and integrity checks in their receipts.
 
-Reproduce the verification against the saved original without contacting the
-scheduler by passing `--verify "$capture"` in place of
-`--capture "$capture"`. Completion evidence requires agreement between the
+Completion evidence requires agreement between the
 accepted manifests and their fingerprints, all five passes, both terminal
 Slurm receipts, and the bound reconciliation, publication and reopening
 receipts. A missing phase or failed or inconsistent evidence cannot support

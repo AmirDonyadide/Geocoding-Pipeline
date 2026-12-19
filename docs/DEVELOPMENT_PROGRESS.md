@@ -45,7 +45,8 @@ revision. A merged branch grants no execution or distribution permission.
 | [File-level pilot](V0_1_OFFLINE_PILOT.md) | `d01a65e` |
 | [Stage 12A job 1830962](../reports/README.md#engineering-checkpoints) | `f925221` |
 | [Stage 13 offline study](stages/STAGE13_SYNTHETIC_DECISION_STUDY.md) | `7c70131` |
-| [Internal offline review](../HANDOVER.md) | `b8a8d0de70795d6844bb27ff6c9ef4fd74a46e6c` |
+| [Reviewed offline candidate](../HANDOVER.md) | `b8a8d0de70795d6844bb27ff6c9ef4fd74a46e6c` |
+| Integration of the reviewed candidate into `main` | `becdc3ae601e7e6db7b3ea8c4a0bc5aa304c6d38` |
 
 ## Historical Stage 12 design freeze — 2026-10-10
 

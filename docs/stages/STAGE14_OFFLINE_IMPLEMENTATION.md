@@ -23,8 +23,8 @@ Set `pin` to the independently retained hex digest before verification. On the d
 
 ```sh
 umask 077
-project=/Users/amir/Documents/GitHub/safe_geocoding_pipeline/.venv
-geo=/Users/amir/anaconda3/envs/safe-geocoding
+project="${V01_ENV:?set the project environment as described in the README}"
+geo="${V01_GEO_ENV:?set the geographic environment as described in the README}"
 export PROJ_NETWORK=OFF PROJ_DATA="$geo/share/proj" PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH="src:$project/lib/python3.14/site-packages:$geo/lib/python3.14/site-packages"
 run="$(mktemp -d)/stage14-example"

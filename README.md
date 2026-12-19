@@ -5,11 +5,15 @@ query was constructed and evaluates geographic alternatives. The company,
 address and their association are premises. We do not verify occupancy,
 registration or business activity. See [D094](docs/DECISIONS.md#d094--geocode-the-supplied-address).
 
-**Internal offline engineering candidate.** DEVELOPMENT is accepted through
-the Stage 12A request catalogue. Production acceptance covers inventory and
-ingestion only. Later scoring and matching work has run on synthetic data.
-[HANDOVER.md](HANDOVER.md) is the current stage checklist and explains the
-remaining decisions before real retrieval, scientific validation and release.
+**Offline engineering candidate.** The [quickstart](#offline-quickstart)
+runs four synthetic files through retrieval, scoring and matching without
+contacting a geocoder. It also shows how to reopen and verify the outputs.
+
+On DEVELOPMENT, the accepted Stage 12A catalogue links 35,000 source rows
+to 105,805 planned requests. Real retrieval, calibration and evaluation of
+the resulting matches remain open. Production acceptance covers inventory
+and ingestion only. See the [stage checklist](HANDOVER.md#stage-checklist)
+and [remaining work](HANDOVER.md#shortest-route-to-real-work).
 
 ## Pipeline
 
@@ -44,8 +48,8 @@ uses a different catalogue, workload and evidence contract.
 
 ## Local setup
 
-Start from `main` for current development. The inspected offline candidate
-remains reproducible at `b8a8d0de70795d6844bb27ff6c9ef4fd74a46e6c`.
+Start from `main` for current development. The [revision guide](docs/DEVELOPMENT_PROGRESS.md#working-branches)
+identifies the exact commits used for earlier reviews and runs.
 See [local development tools](docs/DEVELOPMENT_WORKFLOW.md#local-development-tools)
 for editor, code graph and terminal settings.
 
