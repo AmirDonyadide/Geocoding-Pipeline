@@ -5,17 +5,13 @@ command bytes and logical /panfs paths remain unchanged in retained artifacts.
 """
 from __future__ import annotations
 from typing import Any, Never
-from copy import deepcopy
-import ast
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
 import shlex
-import stat
 import sys
-from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,9 +85,11 @@ def test_selected_layout_rejects_unsafe_or_incompatible_paths(commands: Any,prod
         paths["records"]=str(old/"records")
         paths["log"]=str(old/"records/slurm.log")
     elif case=="shared_records":
-        paths["records"]=str(CONTROLLED/"records");paths["log"]=str(CONTROLLED/"records/slurm.log")
+        paths["records"]=str(CONTROLLED/"records")
+        paths["log"]=str(CONTROLLED/"records/slurm.log")
     elif case=="records_under_allocation":
-        paths["records"]=paths["allocation_root"]+"/records";paths["log"]=paths["records"]+"/slurm.log"
+        paths["records"]=paths["allocation_root"]+"/records"
+        paths["log"]=paths["records"]+"/slurm.log"
     elif case=="source_under_allocation":
         paths["source"]=paths["allocation_root"]+"/source"
     elif case=="input_sibling":
@@ -160,7 +158,8 @@ def test_pretrace_mapper_exact_type_secret_safe() -> None:
     d=module("stage12_ra_g1_diagnostic")
     class SecretEq:
         def __eq__(self,other: Any) -> Never:raise AssertionError("MUST_NOT_COMPARE")
-    class Subclass(RuntimeError):pass
+    class Subclass(RuntimeError):
+        pass
     assert d.safe_failure(RuntimeError("RA_G1_DIAGNOSTIC_PATH_SCOPE"))["code"]=="RA_G1_DIAGNOSTIC_PATH_SCOPE"
     for exc in (RuntimeError(SecretEq()),Subclass("RA_G1_DIAGNOSTIC_PATH_SCOPE"),
                 RuntimeError("RA_G1_DIAGNOSTIC_PATH_SCOPE secret"),ValueError("secret")):
@@ -169,16 +168,19 @@ def test_pretrace_mapper_exact_type_secret_safe() -> None:
 
 def test_actual_execute_connected_selected_startup(tmp_path: Path) -> None:
     """Real caller/Authority/audit/START, controlled stop before CAPTURE."""
-    import subprocess,time
+    import subprocess
+    import time
     evidence_path=os.environ.get("STAGE12_LAYOUT_EVIDENCE")
     if not evidence_path:
         pytest.skip("Explicit retained fixture asset selection required")
     evidence=Path(evidence_path)
     fixture=evidence/"selected_startup_fixture.py"
     old=Path(os.environ["STAGE12_LAYOUT_OLD_SELECTION"])
-    root=tmp_path/"actual_connected";root.mkdir(mode=0o700)
+    root=tmp_path/"actual_connected"
+    root.mkdir(mode=0o700)
     os.chmod(tmp_path,0o700)
-    entry=time.monotonic_ns();deadline=entry+180_000_000_000
+    entry=time.monotonic_ns()
+    deadline=entry+180_000_000_000
     results=[]
     for role in("admin","phase"):
         remaining=(deadline-time.monotonic_ns())/1e9
@@ -188,25 +190,29 @@ def test_actual_execute_connected_selected_startup(tmp_path: Path) -> None:
         started=time.monotonic_ns()
         child=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                env=dict(os.environ,PYTHONDONTWRITEBYTECODE="1"))
-        timed_out=False;cleanup_uncertain=False
+        timed_out=False
+        cleanup_uncertain=False
         child_deadline=min(deadline,started+120_000_000_000)
         active=(child_deadline-time.monotonic_ns())/1e9-5
         assert active>0
         try:
             stdout,stderr=child.communicate(timeout=active)
         except subprocess.TimeoutExpired as expired:
-            timed_out=True;child.terminate()
+            timed_out=True
+            child.terminate()
             stdout,stderr=expired.output or b"",expired.stderr or b""
             remaining=(child_deadline-time.monotonic_ns())/1e9-1
             if remaining>0:
-                try:stdout,stderr=child.communicate(timeout=remaining)
+                try:
+                    stdout,stderr=child.communicate(timeout=remaining)
                 except subprocess.TimeoutExpired as pending:
                     stdout,stderr=pending.output or b"",pending.stderr or b""
             if child.poll() is None:
                 child.kill()
                 remaining=(child_deadline-time.monotonic_ns())/1e9
                 if remaining>0:
-                    try:stdout,stderr=child.communicate(timeout=remaining)
+                    try:
+                        stdout,stderr=child.communicate(timeout=remaining)
                     except subprocess.TimeoutExpired as pending:
                         stdout,stderr=pending.output or b"",pending.stderr or b""
             cleanup_uncertain=child.poll() is None
@@ -260,16 +266,25 @@ def test_actual_private_layout_guard_rejects_unsafe_directory(
     case: str,
 ) -> None:
     d=module("stage12_ra_g1_diagnostic")
-    controlled=tmp_path/"controlled";controlled.mkdir(mode=0o700)
-    root=controlled/"ra_g1_fixture";root.mkdir(mode=0o700)
-    bundle=root/"binding";bundle.mkdir(mode=0o700)
+    controlled=tmp_path/"controlled"
+    controlled.mkdir(mode=0o700)
+    root=controlled/"ra_g1_fixture"
+    root.mkdir(mode=0o700)
+    bundle=root/"binding"
+    bundle.mkdir(mode=0o700)
     assert d.public_input_layout(root/"input.json",bundle,controlled)
-    if case=="mode":root.chmod(0o755)
+    if case=="mode":
+        root.chmod(0o755)
     elif case=="symlink":
-        bundle.rmdir();target=tmp_path/"target";target.mkdir(mode=0o700);bundle.symlink_to(target,target_is_directory=True)
+        bundle.rmdir()
+        target=tmp_path/"target"
+        target.mkdir(mode=0o700)
+        bundle.symlink_to(target,target_is_directory=True)
     elif case=="file":
-        bundle.rmdir();bundle.write_bytes(b"not a directory")
-    elif case=="owner":monkeypatch.setattr(os,"geteuid",lambda:root.stat().st_uid+1)
+        bundle.rmdir()
+        bundle.write_bytes(b"not a directory")
+    elif case=="owner":
+        monkeypatch.setattr(os,"geteuid",lambda:root.stat().st_uid+1)
     assert not d.public_input_layout(root/"input.json",bundle,controlled)
 
 def test_materializer_rejects_changed_bound_original_before_native_command(

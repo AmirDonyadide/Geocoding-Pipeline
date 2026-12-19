@@ -26,7 +26,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s12_transport as transport,
 )
 from stage12_synthetic import body, feature
-from test_stage12_public_operations_v2 import H, KEY, offline  # noqa: F401
+from test_stage12_public_operations_v2 import H, KEY, offline as offline
 from test_stage12_public_sampling_integration import RealClock
 from test_stage12_rep_ack_queue import selected_inputs
 

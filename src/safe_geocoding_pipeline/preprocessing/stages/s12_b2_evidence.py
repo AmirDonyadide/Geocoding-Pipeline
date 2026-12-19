@@ -812,13 +812,16 @@ def acquire(
     writer.call(
         lambda: io.write(writer.root / f"admin_{ordinal:020d}_begin.json", begin_raw)
     )
-    retain: Callable[[bytes], str] = lambda raw: records.put(
-        raw,
-        owner=writer.assert_owner,
-        secret_guard=lambda body: authority.require(
-            "nonsecret_record", b.sha(body).hex(), {}
-        ),
-    )
+
+    def retain(raw: bytes) -> str:
+        return records.put(
+            raw,
+            owner=writer.assert_owner,
+            secret_guard=lambda body: authority.require(
+                "nonsecret_record", b.sha(body).hex(), {}
+            ),
+        )
+
     writer.call(lambda: retain(begin_raw))
     hashes: list[str] = []
     total = 0

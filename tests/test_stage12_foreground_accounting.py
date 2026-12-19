@@ -4,10 +4,8 @@ from typing import Any, Callable, Never
 from types import SimpleNamespace
 from copy import deepcopy
 import hashlib
-import importlib.util
 import os
 from pathlib import Path
-import stat
 import threading
 import types
 
@@ -21,9 +19,9 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as pub
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage
 from test_stage12_ra_g1_rep_first64_512 import upgrade as old_upgrade
-from test_stage12_ra_g1_rep_admin_budget import allocation, preparer, diagnostic
+from test_stage12_ra_g1_rep_admin_budget import allocation, diagnostic
 from test_stage12_ra_g1_production_binding import (
-    private_source, production, installed_production_audit, materialize,
+    private_source as private_source, production as production, installed_production_audit, materialize,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,7 +96,9 @@ def test_only_stage1_is_funded_once_with_exact_selected_bytes() -> None:
 
 @pytest.mark.parametrize("missing",tuple(FLAGS))
 def test_no_partial_successor_flags(missing: Any) -> None:
-    rows,backends=inputs();flags=dict(FLAGS);flags[missing]=False
+    rows,backends=inputs()
+    flags=dict(FLAGS)
+    flags[missing]=False
     with pytest.raises(ac.AccountingError):
         ac.compile_inventory(rows,backends,ac.SCOPES[0],foreground_successor=True,**flags)
 
@@ -112,20 +112,27 @@ def test_no_public_or_protected_map_funding(scope: str) -> None:
 
 def test_exact_1mib_and_missing_member_and_mutated_inventory() -> None:
     rows,backends=inputs()
-    for row in rows:row["bytes"]=0
+    for row in rows:
+        row["bytes"]=0
     rows[0]["bytes"]=2**20
     inv,_=compile_new(rows,backends)
     assert inv["rep_foreground"]["selected_source_bytes"]==2**20
     rows[0]["bytes"]+=1
-    with pytest.raises(ac.AccountingError):compile_new(rows,backends)
+    with pytest.raises(ac.AccountingError):
+        compile_new(rows,backends)
     rows,backends=inputs()
-    with pytest.raises(ac.AccountingError):compile_new(rows[:-1],backends)
+    with pytest.raises(ac.AccountingError):
+        compile_new(rows[:-1],backends)
     inv,_=compile_new(rows,backends)
     for field in ("selected_source_bytes","maximum_passes_per_process","maximum_extra_snapshot_bytes"):
-        changed=deepcopy(inv);changed["rep_foreground"][field]+=1
-        with pytest.raises(ac.AccountingError):ac.validate_inventory(changed)
-    changed=deepcopy(inv);changed["schema_version"]=ac.REP512_VERSION
-    with pytest.raises(ac.AccountingError):ac.validate_inventory(changed)
+        changed=deepcopy(inv)
+        changed["rep_foreground"][field]+=1
+        with pytest.raises(ac.AccountingError):
+            ac.validate_inventory(changed)
+    changed=deepcopy(inv)
+    changed["schema_version"]=ac.REP512_VERSION
+    with pytest.raises(ac.AccountingError):
+        ac.validate_inventory(changed)
 
 
 @pytest.mark.parametrize("input_version,resource_version,valid",[
@@ -136,18 +143,24 @@ def test_exact_1mib_and_missing_member_and_mutated_inventory() -> None:
 ])
 def test_exact_input_resource_pair(input_version: Any,resource_version: Any,valid: bool) -> None:
     selected=dict(scope=allocation.SCOPE,schema_version=resource_version)
-    if valid:diagnostic.validate_resource_family(input_version,selected)
+    if valid:
+        diagnostic.validate_resource_family(input_version,selected)
     else:
-        with pytest.raises(RuntimeError):diagnostic.validate_resource_family(input_version,selected)
+        with pytest.raises(RuntimeError):
+            diagnostic.validate_resource_family(input_version,selected)
 
 
 def source_authority(root: Path,rows: Any,deadline: Any) -> Any:
     owner=public.Authority.__new__(public.Authority)
-    owner.repository=root;owner.review={"source_files":rows}
+    owner.repository=root
+    owner.review={"source_files":rows}
     owner._source_root_identity=assurance.private_root_identity(root)
-    owner._deadline_check=deadline;owner._lock=threading.RLock()
-    owner._source_counter_ledger=None;owner._local_read_calls=owner._local_read_bytes=0
-    owner._local_enforcement_checks=0;owner._read_call_limit=owner._read_byte_limit=None
+    owner._deadline_check=deadline
+    owner._lock=threading.RLock()
+    owner._source_counter_ledger=None
+    owner._local_read_calls=owner._local_read_bytes=0
+    owner._local_enforcement_checks=0
+    owner._read_call_limit=owner._read_byte_limit=None
     return owner
 
 
@@ -155,19 +168,28 @@ def test_actual_source_map_positive_one_byte_eof_and_prefix_carry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root=tmp_path/"TEST_ONLY_SOURCE";root.mkdir(mode=0o700)
-    rows: list[dict[str, Any]]=[];specs=[]
+    root=tmp_path/"TEST_ONLY_SOURCE"
+    root.mkdir(mode=0o700)
+    rows: list[dict[str, Any]]=[]
+    specs=[]
     for module_id,relative in diagnostics.FOREGROUND_MODULES:
-        path=root/relative;path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        path=root/relative
+        path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         raw=b"def fail():\n    raise RuntimeError('TEST_ONLY')\n"
-        path.write_bytes(raw);path.chmod(0o600)
+        path.write_bytes(raw)
+        path.chmod(0o600)
         rows.append(dict(path=relative,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
-        module=types.ModuleType("TEST_ONLY_"+module_id);module.__file__=str(path)
-        exec(compile(raw,str(path),"exec"),module.__dict__);specs.append((module_id,module))
+        module=types.ModuleType("TEST_ONLY_"+module_id)
+        module.__file__=str(path)
+        exec(compile(raw,str(path),"exec"),module.__dict__)
+        specs.append((module_id,module))
     rows.sort(key=lambda row:row["path"])
-    checks=[0];real_require=c.require;real_read=os.read
+    checks=[0]
+    real_require=c.require
+    real_read=os.read
     def counted_require(ok: Any,code: str="STAGE12_INVALID") -> Any:
-        checks[0]+=1;return real_require(ok,code)
+        checks[0]+=1
+        return real_require(ok,code)
     monkeypatch.setattr(c,"require",counted_require)
     owner=source_authority(root,rows,lambda: c.require(True))
     before=owner.source_counter_snapshot()
@@ -188,8 +210,10 @@ def test_actual_source_map_positive_one_byte_eof_and_prefix_carry(
     assert carried["source_read_calls"]==total+14+7
     assert carried["source_read_bytes"]==total+11
     assert owner.source_counter_snapshot()==carried
-    try:specs[0][1].fail()
-    except RuntimeError as error:captured=descriptor.capture(error)
+    try:
+        specs[0][1].fail()
+    except RuntimeError as error:
+        captured=descriptor.capture(error)
     assert len(c.canonical(captured))<4096
 
 
@@ -199,24 +223,34 @@ def test_actual_reader_failures_stay_failures(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
-    root=tmp_path/"TEST_ONLY_SOURCE";root.mkdir(mode=0o700)
-    path=root/"src/member.py";path.parent.mkdir(mode=0o700)
-    raw=b"abcdefgh";path.write_bytes(raw);path.chmod(0o600)
+    root=tmp_path/"TEST_ONLY_SOURCE"
+    root.mkdir(mode=0o700)
+    path=root/"src/member.py"
+    path.parent.mkdir(mode=0o700)
+    raw=b"abcdefgh"
+    path.write_bytes(raw)
+    path.chmod(0o600)
     row=dict(path="src/member.py",bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
     ticks=[0]
     def deadline() -> None:
         ticks[0]+=1
-        if change=="deadline" and ticks[0]>=3:raise TimeoutError()
+        if change=="deadline" and ticks[0]>=3:
+            raise TimeoutError()
     owner=source_authority(root,[row],deadline)
-    if change=="unsafe_parent":path.parent.chmod(0o777)
-    real_read=os.read;changed=[False]
+    if change=="unsafe_parent":
+        path.parent.chmod(0o777)
+    real_read=os.read
+    changed=[False]
     def read(fd: int,n: int) -> Any:
         value=real_read(fd,min(n,1))
         if value and not changed[0]:
             changed[0]=True
-            if change=="grow":path.write_bytes(raw+b"z")
-            elif change=="truncate":path.write_bytes(b"")
-            elif change=="mutate":path.write_bytes(b"XXXXXXXX")
+            if change=="grow":
+                path.write_bytes(raw+b"z")
+            elif change=="truncate":
+                path.write_bytes(b"")
+            elif change=="mutate":
+                path.write_bytes(b"XXXXXXXX")
         return value
     monkeypatch.setattr(os,"read",read)
     with pytest.raises((c.Stage12Error,TimeoutError)):
@@ -230,7 +264,8 @@ def test_actual_new_builder_audit_exact_gates_and_mixed_accounting(
     production: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    case=production;case.allocation=upgrade(case.allocation)
+    case=production
+    case.allocation=upgrade(case.allocation)
     data,objects=case.preparer.build(case.allocation,case.bootstrap,**case.kwargs)
     case.allocation["resource_selection_sha256"]=allocation.digest(objects["resource_selection"])
     case.controller.validate_selection(case.allocation)
@@ -249,13 +284,17 @@ def test_actual_new_builder_audit_exact_gates_and_mixed_accounting(
                     raise AssertionError("Unexpected write to a read-only fixture")
 
                 def read(self,path: Path,*,limit: int,original: Callable[..., Any]) -> Any:return run.original(path,limit=limit)
-            with s12_storage.read_view(Originals()):case.diagnostic.validate_grants(actual,bundle)
-    finally:run.close()
+            with s12_storage.read_view(Originals()):
+                case.diagnostic.validate_grants(actual,bundle)
+    finally:
+        run.close()
     for allocation_version,inventory_new in [(allocation.REP512_VERSION,True),(allocation.REP_FOREGROUND_VERSION,False)]:
-        changed=deepcopy(case.allocation);changed["version"]=allocation_version
+        changed=deepcopy(case.allocation)
+        changed["version"]=allocation_version
         if not inventory_new:
             changed["accounting_inventory"],changed["accounting"]=ac.compile_inventory(changed["source_files"],changed["accounting_inventory"]["backends"],allocation.SCOPE,**FLAGS)
-        with pytest.raises(RuntimeError):case.controller.validate_selection(changed)
+        with pytest.raises(RuntimeError):
+            case.controller.validate_selection(changed)
 
 
 def test_new_assets_exact_and_no_legacy_map_call() -> None:
@@ -277,9 +316,11 @@ def test_new_assets_exact_and_no_legacy_map_call() -> None:
         REP_ACK_VERSION=diagnostic.REP_ACK_VERSION,
         REP_FAIR_VERSION=diagnostic.REP_FAIR_VERSION,
         REP_COVERAGE_VERSION=diagnostic.REP_COVERAGE_VERSION)
-    expression=ast.Expression(value);ast.fix_missing_locations(expression)
+    expression=ast.Expression(value)
+    ast.fix_missing_locations(expression)
     for version in (diagnostic.REP512_VERSION,diagnostic.REP_FOREGROUND_VERSION):
-        env["data"]={"version":version};eval(compile(expression,"TEST_ONLY_ACTUAL_FUNDED_EXPRESSION","eval"),env)
+        env["data"]={"version":version}
+        eval(compile(expression,"TEST_ONLY_ACTUAL_FUNDED_EXPRESSION","eval"),env)
     assert calls==[True]
 
 
@@ -340,7 +381,8 @@ def test_fixed_snapshot_schema_maximum_stays_inside_4k_summary_sublimit() -> Non
     row=dict(version=diagnostics.SAMPLING_FAULT_VERSION,bound_ns=100000000)
     row.update((key,max(values,key=len)) for key,values in diagnostics._SAMPLING_TAGS.items())
     row.update((key,2**64-1) for key in diagnostics._SAMPLING_NUMBERS)
-    owner.record_sampling_fault(row);owner.sampling_faults=2**64-1
+    owner.record_sampling_fault(row)
+    owner.sampling_faults=2**64-1
     value=owner.snapshot()
     added={key:value[key] for key in ("foreground_first_failure","sampling_first_fault")}
     assert len(c.canonical(added))<=4096

@@ -164,8 +164,10 @@ def _prior_r2_validate_adoption(value: dict[str, Any], selected: dict[str, Any],
     need(selected.get("scope", SCOPES[0]) == SCOPES[0])
     need(digest(value) == selected["rep_admin_budget_adoption_sha256"]
          and selected["rep_admin_budget_policy_sha256"] == budget_policy_sha256)
-    if "valid_from" in selected: need(selected["valid_from"] == HANDOFF_WINDOW_START)
-    if "valid_until" in selected: need(selected["valid_until"] == HANDOFF_WINDOW_END)
+    if "valid_from" in selected:
+        need(selected["valid_from"] == HANDOFF_WINDOW_START)
+    if "valid_until" in selected:
+        need(selected["valid_until"] == HANDOFF_WINDOW_END)
     return value
 
 
@@ -239,8 +241,10 @@ def _prior_r3_validate_adoption(value: dict[str, Any], selected: dict[str, Any],
     need(selected.get("scope", SCOPES[0]) == SCOPES[0])
     need(digest(value) == selected["rep_admin_budget_adoption_sha256"]
          and selected["rep_admin_budget_policy_sha256"] == budget_policy_sha256)
-    if "valid_from" in selected: need(selected["valid_from"] == DISCRIMINATOR_WINDOW_START)
-    if "valid_until" in selected: need(selected["valid_until"] == DISCRIMINATOR_WINDOW_END)
+    if "valid_from" in selected:
+        need(selected["valid_from"] == DISCRIMINATOR_WINDOW_START)
+    if "valid_until" in selected:
+        need(selected["valid_until"] == DISCRIMINATOR_WINDOW_END)
     return value
 
 # Prospective operating-only simplification. Historical r1/r2/r3 stay exact.
@@ -313,6 +317,8 @@ def validate_adoption(value: dict[str, Any], selected: dict[str, Any], *, origin
     need(selected.get("scope", SCOPES[0]) == SCOPES[0])
     need(digest(value) == selected["rep_admin_budget_adoption_sha256"]
          and selected["rep_admin_budget_policy_sha256"] == budget_policy_sha256)
-    if "valid_from" in selected: need(selected["valid_from"] == SIMPLE_WINDOW_START)
-    if "valid_until" in selected: need(selected["valid_until"] == SIMPLE_WINDOW_END)
+    if "valid_from" in selected:
+        need(selected["valid_from"] == SIMPLE_WINDOW_START)
+    if "valid_until" in selected:
+        need(selected["valid_until"] == SIMPLE_WINDOW_END)
     return value

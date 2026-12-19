@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import Any
 from copy import deepcopy
 import hashlib
-import os
 import pytest
 
 from test_stage12_ra_g1_review_handoff import (
-    offline, private_source, production, narrow_process_guard,
+    offline as offline, private_source as private_source, production as production, narrow_process_guard as narrow_process_guard,
 )
 import test_stage12_ra_g1_review_handoff as legacy
 from test_stage12_ra_g1_rep_admin_budget import upgrade as admin_upgrade

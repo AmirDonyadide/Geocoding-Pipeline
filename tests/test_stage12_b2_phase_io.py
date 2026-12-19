@@ -3,13 +3,12 @@ from types import SimpleNamespace
 from pathlib import Path
 import pytest
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal
-from stage12_b2_synthetic import World, H, KEY, offline
+from stage12_b2_synthetic import World, H, KEY, offline as offline
 from test_stage12_b2_publication import publish_world
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_phase_io as phases,
     s12_b2_contract as b,
-    s12_b2_calibration as cal,
     s12_storage as io,
     s12_response as response,
     s12_retrieval_contract as c,

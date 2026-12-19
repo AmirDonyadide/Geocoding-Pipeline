@@ -25,8 +25,10 @@ def test_actual_collection_launcher_window_arguments(
 ) -> None:
     """Only Git identity and final interpreter are TEST_ONLY command fixtures."""
     tmp_path.chmod(0o700)
-    source=tmp_path/"source";source.mkdir(mode=0o700)
-    tools=tmp_path/"tools";tools.mkdir(mode=0o700)
+    source=tmp_path/"source"
+    source.mkdir(mode=0o700)
+    tools=tmp_path/"tools"
+    tools.mkdir(mode=0o700)
     git=tools/"git"
     git.write_text('#!/bin/sh\ncase "$1" in\nrev-parse) printf "%s\\n" "'+"a"*40+'";;\nstatus) :;;\n*) exit 9;;\nesac\n')
     git.chmod(0o700)

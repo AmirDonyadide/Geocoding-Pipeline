@@ -39,7 +39,10 @@ def seal_core(
     secret_guard: Callable[[bytes], None],
 ) -> str:
     """No window, campaign, observed result, or N dependency in this core."""
-    put: Callable[[Any], str] = lambda obj: store(records, obj, owner=owner, secret_guard=secret_guard)
+
+    def put(obj: Any) -> str:
+        return store(records, obj, owner=owner, secret_guard=secret_guard)
+
     tail = put(selection["tail"])
     paired = put(selection["paired"])
     coverage = put(selection["coverage"])

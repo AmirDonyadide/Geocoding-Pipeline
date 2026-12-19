@@ -25,7 +25,8 @@ ROOT = Path("/Users/amir/Documents/GitHub/safe_geocoding_pipeline")
 REFERENCES = Path(__file__).with_name("GENUINE_INPUT_REFERENCES.record")
 
 def need(value: object, code: str="CURRENT_PREPARATION_BINDING") -> None:
-    if not value: raise RuntimeError(code)
+    if not value:
+        raise RuntimeError(code)
 
 def sha(raw: bytes) -> str: return hashlib.sha256(raw).hexdigest()
 
@@ -36,19 +37,24 @@ def read_ref(value: Any, maximum: int=4*2**20) -> Any:
     need(type(value) is dict and set(value)=={"path","sha256"})
     p=Path(value["path"])
     need(p.is_absolute() and p.resolve(strict=True)==p and ".." not in p.parts)
-    before=p.lstat();need(stat.S_ISREG(before.st_mode) and before.st_nlink==1
+    before=p.lstat()
+    need(stat.S_ISREG(before.st_mode) and before.st_nlink==1
         and before.st_size<=maximum and before.st_uid==os.geteuid())
-    fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW);out=bytearray()
+    fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+    out=bytearray()
     try:
         need(ident(os.fstat(fd))==ident(before))
         while True:
             raw=os.read(fd,min(65536,maximum+1-len(out)))
             need(len(out)+len(raw)<=maximum)
             out.extend(raw)
-            if not raw:break
+            if not raw:
+                break
         need(ident(os.fstat(fd))==ident(before)==ident(p.lstat()))
-    finally:os.close(fd)
-    raw=bytes(out);need(sha(raw)==value["sha256"])
+    finally:
+        os.close(fd)
+    raw=bytes(out)
+    need(sha(raw)==value["sha256"])
     return raw
 
 def ref(p: Any) -> dict[str, Any]:
@@ -56,24 +62,31 @@ def ref(p: Any) -> dict[str, Any]:
     return dict(path=str(p),sha256=sha(p.read_bytes()))
 
 def put(p: Any, raw: bytes) -> dict[str, Any]:
-    p=Path(p);need(p.parent.is_dir() and stat.S_IMODE(p.parent.stat().st_mode)==0o700)
+    p=Path(p)
+    need(p.parent.is_dir() and stat.S_IMODE(p.parent.stat().st_mode)==0o700)
     fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
         view=memoryview(raw)
         while view:
-            n=os.write(fd,view);need(n>0);view=view[n:]
+            n=os.write(fd,view)
+            need(n>0)
+            view=view[n:]
         os.fsync(fd)
-    finally:os.close(fd)
+    finally:
+        os.close(fd)
     fd=os.open(p.parent,os.O_RDONLY|os.O_DIRECTORY)
-    try:os.fsync(fd)
-    finally:os.close(fd)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     return dict(path=str(p),sha256=sha(raw))
 
 def module(name: str) -> Any:
     p=ROOT/"scripts"/(name+".py")
     spec=importlib.util.spec_from_file_location("current_prep_"+name,p)
     assert spec is not None and spec.loader is not None
-    result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result)
+    result=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
     return result
 
 def core() -> tuple[Any, Any]:
@@ -82,7 +95,8 @@ def core() -> tuple[Any, Any]:
 
 def factory_assignments(preparer: Any, allocation: Any) -> Any:
     """Only known pure source-owned build() expressions; no bootstrap invented."""
-    path=Path(preparer.__file__);tree=ast.parse(path.read_text())
+    path=Path(preparer.__file__)
+    tree=ast.parse(path.read_text())
     build=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="build")
     env=dict(preparer.__dict__,allocation=allocation)
     result={}
@@ -90,7 +104,8 @@ def factory_assignments(preparer: Any, allocation: Any) -> Any:
         matches=[n.value for n in build.body if isinstance(n,ast.Assign)
                  and any(isinstance(t,ast.Name) and t.id==name for t in n.targets)]
         need(len(matches)==1,"CURRENT_PREPARATION_FACTORY_SHAPE")
-        expression=ast.Expression(body=deepcopy(matches[0]));ast.fix_missing_locations(expression)
+        expression=ast.Expression(body=deepcopy(matches[0]))
+        ast.fix_missing_locations(expression)
         result[name]=eval(compile(expression,str(path),"eval"),env)
         env[name]=result[name]
     return result
@@ -168,16 +183,18 @@ def derive(*, final_source_sha: str, source_tree: Any, source_inventory_ref: Any
         and remote_adoption.get("finite_inventory_sha256")==gate.REMOTE_DIRECTORY_INVENTORY_SHA256,
         "CURRENT_PREPARATION_REMOTE_POLICY_BINDING")
     pins=json.loads(REFERENCES.read_text())
-    template=ctl.parse(read_ref(pins["REP512_template"]))
+    ctl.parse(read_ref(pins["REP512_template"]))
     genuine=ctl.parse(read_ref(pins["native_backend_selection"]))
     rows=ctl.parse(read_ref(source_inventory_ref))
     need(type(rows)is list and 1<=len(rows)<=2048)
     need([r["path"] for r in rows]==sorted(set(r["path"] for r in rows)))
     for row in rows:
-        p=ROOT/row["path"];need(p.is_file() and p.resolve()==p and p.stat().st_size==row["bytes"])
+        p=ROOT/row["path"]
+        need(p.is_file() and p.resolve()==p and p.stat().st_size==row["bytes"])
         h=hashlib.sha256()
         with p.open("rb") as f:
-            while block:=f.read(65536):h.update(block)
+            while block:=f.read(65536):
+                h.update(block)
         need(h.hexdigest()==row["sha256"],"CURRENT_PREPARATION_SOURCE_CHANGED")
     backends=ctl.parse(read_ref(backend_inventory_ref))
     ac.validate_backends(backends)
@@ -202,7 +219,8 @@ def derive(*, final_source_sha: str, source_tree: Any, source_inventory_ref: Any
     allocation.pop("resource_selection_sha256",None)
     allocation["records"]={name:pins["records"][name]["sha256"] for name in ("adoption","project_approval")}
     for key in ("bootstrap_prefix_adoption","rep_admin_budget_adoption","rep_first64_512_adoption"):
-        allocation[key]=objects[key];allocation[key+"_sha256"]=pins["records"][key]["sha256"]
+        allocation[key]=objects[key]
+        allocation[key+"_sha256"]=pins["records"][key]["sha256"]
     original_admin=objects["rep_admin_budget_adoption"]
     windowed_admin: dict[str, Any]=dict(schema_version=windows.HANDOFF_WINDOW_ADOPTION,scope=ctl.SCOPE,
         window=window,original_adoption=original_admin,
@@ -253,9 +271,11 @@ def attach_local_catalog(cfg: Any, *, selected_raw: Any, local_records_dir: Path
 
 def finalize(derived: Any, *, software_review_ref: Any, resource_review_ref: Any, environment_adoption_ref: Any,
              assets: Any, output: Path) -> Any:
-    ctl,preparer=core();gate=module("stage12_ra_g1_environment_launch")
+    ctl,preparer=core()
+    gate=module("stage12_ra_g1_environment_launch")
     allocation=deepcopy(derived["allocation"])
-    swraw=read_ref(software_review_ref,16384);rrraw=read_ref(resource_review_ref,65536)
+    swraw=read_ref(software_review_ref,16384)
+    rrraw=read_ref(resource_review_ref,65536)
     sw,rr=ctl.parse(swraw),ctl.parse(rrraw)
     need(sw.get("disposition")==rr.get("disposition")=="PASS"
          and sw.get("source_sha")==rr.get("source_sha")==allocation["source_sha"],
@@ -300,16 +320,20 @@ def finalize(derived: Any, *, software_review_ref: Any, resource_review_ref: Any
     verifier=module("stage12_ra_g1_terminal_verify")
     proof=gate.validate_gate(companion,allocation,binding,now_epoch_ns=time.time_ns(),
         qualification=derived["qualification"],qualification_validator=verifier.validate_qualification)
-    output=Path(output);output.mkdir(mode=0o700)
-    records=output/"records";records.mkdir(mode=0o700)
+    output=Path(output)
+    output.mkdir(mode=0o700)
+    records=output/"records"
+    records.mkdir(mode=0o700)
     uploads=[]
     def retain(raw: bytes,name: str,remote_name: Any=None) -> Any:
         pin=put(records/name,raw)
         uploads.append(dict(local=pin["path"],remote=str(Path(allocation["paths"]["records"])/(remote_name or name)),
                             bytes=len(raw),sha256=pin["sha256"]))
         return pin
-    for name,raw in derived["originals"].items(): retain(raw,sha(raw)+".record")
-    retain(swraw,sha(swraw)+".record");retain(rrraw,sha(rrraw)+".record")
+    for name,raw in derived["originals"].items():
+        retain(raw,sha(raw)+".record")
+    retain(swraw,sha(swraw)+".record")
+    retain(rrraw,sha(rrraw)+".record")
     report_raw=read_ref(derived["source_report"],1024*1024)
     retain(report_raw,sha(report_raw)+".md")
     adraw=read_ref(environment_adoption_ref,1024*1024)
@@ -318,7 +342,8 @@ def finalize(derived: Any, *, software_review_ref: Any, resource_review_ref: Any
     retain(derived["qualification_review_raw"],binding["qualification_review_sha256"]+".qualification-review.record")
     retain(derived["owner_authority_raw"],binding["owner_authority_sha256"]+".owner-authority.record")
     retain(derived["remote_directory_adoption_raw"],binding["remote_directory_adoption_sha256"]+".remote-directory-adoption.record")
-    graw=ctl.canonical(companion);gsha=sha(graw)
+    graw=ctl.canonical(companion)
+    gsha=sha(graw)
     gatepin=retain(graw,gsha+".environment-gate.record")
     refs={name:put(output/(name+".record"),ctl.canonical(value)) for name,value in {
         "SELECTION":allocation,"RESOURCE_SELECTION":selected,"RESOURCE_REVIEW":rr,
@@ -337,7 +362,8 @@ def finalize(derived: Any, *, software_review_ref: Any, resource_review_ref: Any
         qualification_validator=verifier.validate_qualification)
     hspec=importlib.util.spec_from_file_location("current_prepared_handoff",Path(assets["directory"])/"prearmed_handoff.py")
     assert hspec is not None and hspec.loader is not None
-    h=importlib.util.module_from_spec(hspec);hspec.loader.exec_module(h)
+    h=importlib.util.module_from_spec(hspec)
+    hspec.loader.exec_module(h)
     cfg: dict[str, Any]=dict(schema_version=h.SCHEMA,source_sha=allocation["source_sha"],source_dir=str(ROOT),
         python_executable=str(ROOT/".venv/bin/python"),source_inventory=refs["SOURCE_FILES"],
         selection=refs["SELECTION"],resource_selection=refs["RESOURCE_SELECTION"],

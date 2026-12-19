@@ -574,7 +574,10 @@ def verified_qualification_validator(run: Any, *, source_name: str="scripts/stag
     path = Path(run.s["paths"]["source"]) / name
     run.check()
     before = path.lstat()
-    identity: Callable[[os.stat_result], tuple[int, ...]] = lambda value: (value.st_dev,value.st_ino,value.st_mode,value.st_uid,value.st_gid,value.st_nlink,value.st_size,value.st_mtime_ns,value.st_ctime_ns)
+
+    def identity(value: os.stat_result) -> tuple[int, ...]:
+        return (value.st_dev,value.st_ino,value.st_mode,value.st_uid,value.st_gid,value.st_nlink,value.st_size,value.st_mtime_ns,value.st_ctime_ns)
+
     need(path.resolve(strict=True) == path and stat.S_ISREG(before.st_mode)
         and before.st_nlink == 1 and before.st_uid == os.geteuid()
         and not stat.S_IMODE(before.st_mode) & 0o022 and before.st_size == row["bytes"], "RA_G1_SOURCE_CHANGED")
@@ -583,12 +586,16 @@ def verified_qualification_validator(run: Any, *, source_name: str="scripts/stag
     try:
         need(identity(before) == identity(os.fstat(fd)), "RA_G1_SOURCE_CHANGED")
         while len(raw) < row["bytes"]:
-            run.check();run.read_charge(1,0)
+            run.check()
+            run.read_charge(1,0)
             chunk = os.read(fd,min(4096,row["bytes"]-len(raw)))
             run.read_charge(0,len(chunk))
-            need(bool(chunk), "RA_G1_SOURCE_CHANGED");raw.extend(chunk)
-        run.check();run.read_charge(1,0)
-        eof = os.read(fd,1);run.read_charge(0,len(eof))
+            need(bool(chunk), "RA_G1_SOURCE_CHANGED")
+            raw.extend(chunk)
+        run.check()
+        run.read_charge(1,0)
+        eof = os.read(fd,1)
+        run.read_charge(0,len(eof))
         need(not eof and path.resolve(strict=True) == path
             and identity(before) == identity(os.fstat(fd)) == identity(path.lstat()), "RA_G1_SOURCE_CHANGED")
     finally:
@@ -626,7 +633,8 @@ def validate_original_gate(run: Any) -> Any:
         qualification_raw=run.original(qualification_path(run.s,binding),limit=QUALIFICATION_MAX_BYTES)
         need(digest(run.environment_gate_parser(qualification_raw))==binding["qualification_bundle_sha256"],"RA_G1_ORIGINAL_CHANGED")
         proof_path,review_path=direct_recovery_paths(run.s,binding)
-        proof_raw=run.original(proof_path,limit=2**20);review_raw=run.original(review_path,limit=65536)
+        proof_raw=run.original(proof_path,limit=2**20)
+        review_raw=run.original(review_path,limit=65536)
         need(hashlib.sha256(proof_raw).hexdigest()==binding["direct_recovery_result_sha256"]            and hashlib.sha256(review_raw).hexdigest()==binding["direct_recovery_review_sha256"],"RA_G1_ORIGINAL_CHANGED")
         proof=validate_gate(gate,run.s,binding,now_epoch_ns=time.time_ns(),            qualification=run.environment_gate_parser(qualification_raw),qualification_validator=verified_qualification_validator(run),            direct_recovery=run.environment_gate_parser(proof_raw),direct_review=run.environment_gate_parser(review_raw),            direct_validator=verified_qualification_validator(run,source_name="scripts/stage12_ra_g1_direct_recovery.py",function_name="validate_recovery_proof"))
     elif collection_binding(binding):
@@ -761,7 +769,8 @@ def validate_fair_consumer_compatibility(value: Any, selected: Any, binding: dic
          and value["old_source_sha"]==binding[DIRECT_SOFTWARE_FIELD]
          and value["old_consumer_inventory_sha256"]==binding["direct_recovery_consumer_inventory_sha256"]
          and is_hash(value["focused_compatibility_review_sha256"]), "RA_G1_SELECTION_BINDING")
-    rows=value["current_consumer_inventory"];changes=value["changed_paths"]
+    rows=value["current_consumer_inventory"]
+    changes=value["changed_paths"]
     need(type(rows)is list and len(rows)==len(DIRECT_CONSUMER_PATHS)
          and sorted(r.get("path", "")for r in rows if type(r)is dict)==sorted(DIRECT_CONSUMER_PATHS)
          and type(changes)is list and changes==sorted(set(changes))
@@ -776,7 +785,8 @@ def validate_fair_consumer_compatibility(value: Any, selected: Any, binding: dic
         for row in rows:
             prior=[r for r in old_consumers if r.get("path")==row["path"]]
             need(len(prior)==1, "RA_G1_SOURCE_CHANGED")
-            if prior[0]!=row: actual.append(row["path"])
+            if prior[0]!=row:
+                actual.append(row["path"])
         need(sorted(actual)==changes, "RA_G1_SOURCE_CHANGED")
     return value
 
@@ -789,7 +799,8 @@ def collection_binding(value: Any) -> bool:
     return direct_binding(value)or _prior_direct_collection_binding(value)
 
 def validate_binding(binding: dict[str, Any],selected: Any) -> Any:
-    if not direct_binding(binding):return _prior_direct_validate_binding(binding,selected)
+    if not direct_binding(binding):
+        return _prior_direct_validate_binding(binding,selected)
     coverage=coverage_direct_binding(binding)
     fair=fair_direct_binding(binding) or coverage
     need(set(binding)=={"version","source_tree",*DIRECT_BINDING_HASHES,*REMOTE_COLLECTION_FIELDS,DIRECT_SOFTWARE_FIELD,
@@ -798,7 +809,8 @@ def validate_binding(binding: dict[str, Any],selected: Any) -> Any:
     need(selected.get("version")== (COVERAGE_DIRECT_ALLOCATION if coverage else FAIR_DIRECT_ALLOCATION if fair else DIRECT_ALLOCATION)
          and selected.get("scope")==SCOPE,"RA_G1_AUTHORITY_REQUIRED")
     need(binding["policy_sha256"]==digest(direct_collection_descriptor(fair_service_successor=fair,coverage_successor=coverage))        and binding["remote_directory_scope"]==REMOTE_DIRECTORY_SCOPE        and binding["transport_evidence_version"]==REMOTE_TRANSPORT_VERSION        and is_hash(binding["remote_directory_adoption_sha256"]),"RA_G1_SELECTION_BINDING")
-    windows=window_module();adoption=selected.get("rep_admin_budget_adoption")
+    windows=window_module()
+    adoption=selected.get("rep_admin_budget_adoption")
     if isinstance(adoption, dict) and adoption.get("schema_version") == "stage12_b_disconnected_native_v2":
         from stage12_ra_g1_bounded import terms, n
         terms(selected)
@@ -813,13 +825,16 @@ def validate_binding(binding: dict[str, Any],selected: Any) -> Any:
              and adoption["window"]["owner_authority_sha256"]==binding["owner_authority_sha256"]
              and adoption["qualification_bundle_sha256"]==binding["qualification_bundle_sha256"]==windows.Q2_BUNDLE
              and adoption["qualification_review_sha256"]==binding["qualification_review_sha256"]==windows.Q2_REVIEW,"RA_G1_SELECTION_BINDING")
-    rows=selected.get("source_files");need(type(rows)is list and 1<=len(rows)<=2048,"RA_G1_SOURCE_INVENTORY")
+    rows=selected.get("source_files")
+    need(type(rows)is list and 1<=len(rows)<=2048,"RA_G1_SOURCE_INVENTORY")
     for name in (*REQUIRED_SOURCE,COLLECTION_DOCUMENT,*DIRECT_CONSUMER_PATHS,
             "src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_coverage_contract.py" if coverage else
             "src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_fair_contract.py" if fair else
             "src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_ack_contract.py"):
-        found=[r for r in rows if r.get("path")==name];need(len(found)==1 and is_hash(found[0].get("sha256")),"RA_G1_SOURCE_INVENTORY")
-        if name==COLLECTION_DOCUMENT:need(found[0]["sha256"]==binding["amendment_sha256"],"RA_G1_SOURCE_CHANGED")
+        found=[r for r in rows if r.get("path")==name]
+        need(len(found)==1 and is_hash(found[0].get("sha256")),"RA_G1_SOURCE_INVENTORY")
+        if name==COLLECTION_DOCUMENT:
+            need(found[0]["sha256"]==binding["amendment_sha256"],"RA_G1_SOURCE_CHANGED")
     if fair:
         compatibility=binding["direct_recovery_consumer_compatibility"]
         need(digest(compatibility)==binding["direct_recovery_consumer_compatibility_sha256"],"RA_G1_SELECTION_BINDING")
@@ -831,7 +846,8 @@ def direct_recovery_paths(selected: Any,binding: dict[str, Any]) -> tuple[Any, A
     return(root/(binding["direct_recovery_result_sha256"]+".direct-recovery.record"),        root/(binding["direct_recovery_review_sha256"]+".direct-recovery-review.record"))
 
 def allowed_original_paths(selected: Any,binding: dict[str, Any],identity: Any) -> Any:
-    if not direct_binding(binding):return _prior_direct_allowed_paths(selected,binding,identity)
+    if not direct_binding(binding):
+        return _prior_direct_allowed_paths(selected,binding,identity)
     return(gate_path(selected,identity),qualification_path(selected,binding),*direct_recovery_paths(selected,binding))
 
 def validate_gate(gate: dict[str, Any],selected: Any,binding: dict[str, Any],*,now_epoch_ns: int,qualification: Any=None,qualification_validator: Callable[..., Any] | None=None,        direct_recovery: Any=None,direct_review: Any=None,direct_validator: Callable[..., Any] | None=None) -> Any:

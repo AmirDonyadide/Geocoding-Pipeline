@@ -10,7 +10,7 @@ import time
 import pytest
 
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage
-from test_stage12_public_operations_v2 import FakeClock, H, offline  # noqa: F401
+from test_stage12_public_operations_v2 import FakeClock, H, offline as offline
 from test_stage12_public_sampling import component
 from test_stage12_wf_ap2_public_integration import inputs, IntegrationAuthority
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as journal

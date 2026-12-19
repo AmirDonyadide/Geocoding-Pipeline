@@ -85,13 +85,21 @@ def test_conditional_public_consumer_keeps_workload_admin_and_ap_separate() -> N
 def test_conditional_public_rejects_mixed_or_ineligible_outcomes(mutation: str) -> None:
     value, report, manifest = outcome()
     value = deepcopy(value)
-    if mutation == "legacy_combined": value["sampling_and_monitor_coverage"] = "COMPLETE_SELECTED_SCOPE"
-    elif mutation == "wrong_policy": value["sampling_policy_sha256"] = fair.POLICY_SHA
-    elif mutation == "missing_records": value["workload_evidence_complete"] = False
-    elif mutation == "admin_gap": value["administrative_monitor_coverage"] = "INCOMPLETE"
-    elif mutation == "false_reopening": value["actual_reopening"] = False
-    elif mutation == "wrong_source": value["source_git_sha"] = "9" * 40
-    elif mutation == "changed_report": report += b"changed"
-    else: value["schema_version"] = "stage12_ra_g1_representative_independent_outcome_v1"
+    if mutation == "legacy_combined":
+        value["sampling_and_monitor_coverage"] = "COMPLETE_SELECTED_SCOPE"
+    elif mutation == "wrong_policy":
+        value["sampling_policy_sha256"] = fair.POLICY_SHA
+    elif mutation == "missing_records":
+        value["workload_evidence_complete"] = False
+    elif mutation == "admin_gap":
+        value["administrative_monitor_coverage"] = "INCOMPLETE"
+    elif mutation == "false_reopening":
+        value["actual_reopening"] = False
+    elif mutation == "wrong_source":
+        value["source_git_sha"] = "9" * 40
+    elif mutation == "changed_report":
+        report += b"changed"
+    else:
+        value["schema_version"] = "stage12_ra_g1_representative_independent_outcome_v1"
     with pytest.raises(c.Stage12Error):
         public_preparer.verify_representative(value, report, manifest, G)

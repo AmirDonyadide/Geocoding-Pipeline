@@ -9,8 +9,8 @@ from pathlib import Path
 import hashlib
 import types
 import pytest
-from test_stage12_ra_g1_allocation_controller import world
-from test_stage12_public_operations_v2 import offline
+from test_stage12_ra_g1_allocation_controller import world as world
+from test_stage12_public_operations_v2 import offline as offline
 
 ROOT=Path(__file__).resolve().parents[1]
 TEMPLATE=ROOT/'scripts/stage12_ra_g1_task_assets/prearmed_handoff.py'
@@ -55,7 +55,8 @@ def test_fresh_role_mutation_is_rejected_without_cached_acceptance(world: Any,ro
     h,value,_=make_catalog(world)
     target=value.root/value.rows[role]['filename']
     target.write_bytes(b'TEST_ONLY_SECRET')
-    with pytest.raises(RuntimeError) as caught:value.role(role)
+    with pytest.raises(RuntimeError) as caught:
+        value.role(role)
     diagnostic=h.catalog_diagnostic(caught.value)
     assert diagnostic['operation']=='ROLE_READ' and diagnostic['role']==role
     assert 'TEST_ONLY_SECRET' not in repr(diagnostic)
@@ -70,20 +71,25 @@ def test_catalog_reference_source_and_membership_cannot_be_reinterpreted(world: 
     with pytest.raises(RuntimeError,match='PREARMED_LOCAL_CATALOG_BINDING'):
         h.LocalRecordCatalog(dict(path=str(bad),sha256=h.sha(h.canonical(manifest))),world.s,h.sha(world.m.canonical(world.s)),world.m)
     h.put(value.root/'unselected.record',b'{}\n')
-    with pytest.raises(RuntimeError):value.role('adoption')
+    with pytest.raises(RuntimeError):
+        value.role('adoption')
 
 
 def test_partial_catalog_write_preserves_originals_prefix_and_first_error(
     world: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    h=operations(world);world.root.mkdir(mode=0o700)
+    h=operations(world)
+    world.root.mkdir(mode=0o700)
     originals={path.name:hashlib.sha256(path.read_bytes()).hexdigest() for path in world.records.iterdir()}
-    actual=h.os.write;calls=0;primary=OSError(28,'TEST_ONLY_SECRET')
+    actual=h.os.write
+    calls=0
+    primary=OSError(28,'TEST_ONLY_SECRET')
     def partial(fd: int,raw: bytes) -> Any:
         nonlocal calls
         calls+=1
-        if calls==1:return actual(fd,raw[:4])
+        if calls==1:
+            return actual(fd,raw[:4])
         raise primary
     monkeypatch.setattr(h.os,'write',partial)
     with pytest.raises(OSError) as caught:
@@ -98,10 +104,14 @@ def test_partial_catalog_write_preserves_originals_prefix_and_first_error(
 
 
 def test_catalog_diagnostics_keep_first_safe_fields_and_drop_forged_attributes(world: Any) -> None:
-    h=operations(world);error=RuntimeError('PREARMED_LOCAL_CATALOG_CONTENT')
-    h.catalog_error(error,'ROLE_READ','adoption');first=h.catalog_diagnostic(error)
-    h.catalog_error(error,'BIND');assert h.catalog_diagnostic(error)==first
-    forged=RuntimeError('TEST_ONLY_SECRET');setattr(forged, 'local_catalog_failure', {'payload':'TEST_ONLY_SECRET'})
+    h=operations(world)
+    error=RuntimeError('PREARMED_LOCAL_CATALOG_CONTENT')
+    h.catalog_error(error,'ROLE_READ','adoption')
+    first=h.catalog_diagnostic(error)
+    h.catalog_error(error,'BIND')
+    assert h.catalog_diagnostic(error)==first
+    forged=RuntimeError('TEST_ONLY_SECRET')
+    setattr(forged, 'local_catalog_failure', {'payload':'TEST_ONLY_SECRET'})
     assert h.catalog_diagnostic(forged) is None
     h.catalog_error(forged,'BIND')
     assert h.catalog_diagnostic(forged)['code']=='UNCLASSIFIED'

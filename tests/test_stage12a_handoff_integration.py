@@ -12,7 +12,7 @@ import pytest
 
 import sys
 from stage12_b2_synthetic import H
-from test_stage12a_catalog_handoff import observe_hashes, proposed_limits, snapshot, stage_fixture, world
+from test_stage12a_catalog_handoff import observe_hashes, proposed_limits, snapshot, stage_fixture, world as world
 from test_stage12_b2_ra_g1 import ra_lp_runtime
 from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
@@ -287,7 +287,10 @@ def finish_fictional_phase(port: Any, world: Any) -> dict[str, Any]:
     terminal_path = root / "phase_terminal.record"
 
     charged = []
-    charge = lambda size, creation: charged.append((size, creation))
+
+    def charge(size: int, creation: int) -> None:
+        charged.append((size, creation))
+
     resources.verify_registered_tail(
         port.ra_pending_record, child, expected_configuration=port.config,
         check=guard, clock_ns=world.clock.now_ns, charge=charge,
@@ -443,7 +446,11 @@ def test_same_plan_slot_cannot_reset_a_precharge(world: Any, monkeypatch: pytest
         role = handoff.MonitorRole(role_id, io.metadata(world.records.raw(role_id)))
         plan = io.metadata(world.records.raw(budget))
         invocation = handoff.Invocation(port, role, budget, plan)
-        charge = lambda *args: None  # The worker lifecycle test exercises real monitor charging.
+
+        def charge(*args: object) -> None:
+            # The worker lifecycle test exercises real monitor charging.
+            return None
+
         invocation.claim(charge, charge)
         invocation.debit(hashes=invocation.reserved["hashes"])
         with pytest.raises(c.Stage12Error, match="S12A_ORIGINAL_BUDGET_EXHAUSTED"):

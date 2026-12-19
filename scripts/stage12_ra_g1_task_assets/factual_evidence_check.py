@@ -21,7 +21,7 @@ import sys
 import tarfile
 import time
 from types import SimpleNamespace
-from datetime import datetime, timezone
+from datetime import datetime
 
 from typing import Any
 

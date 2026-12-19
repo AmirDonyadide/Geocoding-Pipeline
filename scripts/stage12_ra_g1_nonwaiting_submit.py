@@ -17,7 +17,7 @@ import subprocess
 import time
 
 from typing import Any
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable
 
 VERSION = "stage12_nonwaiting_submission_terminal_v1"
 SUBMIT_VERSION = "stage12_ordinary_submission_client_v1"
@@ -108,34 +108,49 @@ class SubmitParser:
         _nonce(nonce)
         need(type(expected_prelude) is bytes and len(expected_prelude) <= 32768
              and type(maximum) is int and 32768 < maximum <= 65536, "SUBMIT_FRAME")
-        self.nonce = nonce; self.deadline = deadline_epoch_ns; self.seconds = remaining_seconds
-        self.expected_prelude = expected_prelude; self.maximum = maximum
-        self.raw = bytearray(); self.buffer = bytearray(); self.prelude = bytearray()
-        self.begun = False; self.submitted = None; self.bash_version = None
+        self.nonce = nonce
+        self.deadline = deadline_epoch_ns
+        self.seconds = remaining_seconds
+        self.expected_prelude = expected_prelude
+        self.maximum = maximum
+        self.raw = bytearray()
+        self.buffer = bytearray()
+        self.prelude = bytearray()
+        self.begun = False
+        self.submitted = None
+        self.bash_version = None
     def feed(self, raw: bytes) -> None:
         need(type(raw) is bytes and len(self.raw) + len(raw) <= self.maximum, "SUBMIT_FRAME")
-        self.raw.extend(raw); self.buffer.extend(raw)
+        self.raw.extend(raw)
+        self.buffer.extend(raw)
         while b"\n" in self.buffer:
             index = self.buffer.index(10)
             need(index <= 32768, "SUBMIT_FRAME")
-            line = bytes(self.buffer[:index]); del self.buffer[:index+1]
+            line = bytes(self.buffer[:index])
+            del self.buffer[:index+1]
             if not self.begun:
                 if not line.startswith(b"S12SUB3|"):
                     self.prelude.extend(line+b"\n")
-                    need(len(self.prelude) <= 32768, "SUBMIT_FRAME"); continue
-                try: fields = line.decode("ascii").split("|")
-                except UnicodeError: raise Stop("SUBMIT_FRAME") from None
+                    need(len(self.prelude) <= 32768, "SUBMIT_FRAME")
+                    continue
+                try:
+                    fields = line.decode("ascii").split("|")
+                except UnicodeError:
+                    raise Stop("SUBMIT_FRAME") from None
                 need(len(fields) == 6 and fields[:3] == ["S12SUB3", "BEGIN", self.nonce]
                      and fields[3:5] == [str(self.deadline), str(self.seconds)]
                      and bytes(self.prelude) == self.expected_prelude, "SUBMIT_FRAME")
                 match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.[0-9]+(?:\([0-9]+\))?[-A-Za-z0-9_.]*", fields[5])
                 need(match is not None and (int(match[1]), int(match[2])) >= (4,1), "SUBMIT_FRAME")
                 assert match is not None
-                self.bash_version = fields[5]; self.begun = True
+                self.bash_version = fields[5]
+                self.begun = True
             else:
                 need(self.submitted is None and len(line) <= 64, "SUBMIT_FRAME")
-                try: value = line.decode("ascii")
-                except UnicodeError: raise Stop("SUBMIT_FRAME") from None
+                try:
+                    value = line.decode("ascii")
+                except UnicodeError:
+                    raise Stop("SUBMIT_FRAME") from None
                 need(re.fullmatch(r"[1-9][0-9]{0,19}(;[A-Za-z0-9_.-]{1,32})?", value), "SUBMIT_FRAME")
                 self.submitted = dict(job_id=int(value.split(";")[0]), parsable_id=value, cluster=value.split(";",1)[1] if ";" in value else None)
     def finish(self, submit_client_exit: Any) -> dict[str, Any]:
@@ -164,8 +179,10 @@ def _timestamp(value: Any, *, optional: Any) -> None | int:
     if optional and value in ("Unknown", "N/A", "None", ""):
         return None
     need(type(value) is str and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", value), "QUERY_TIME")
-    try: parsed = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
-    except ValueError: raise Stop("QUERY_TIME") from None
+    try:
+        parsed = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        raise Stop("QUERY_TIME") from None
     return int(parsed.timestamp()) * 1000000000
 
 class QueryParser:
@@ -173,8 +190,12 @@ class QueryParser:
         _nonce(nonce)
         need(type(job_id) is int and 0 < job_id < 10**20 and type(uid) is int and uid > 0
              and account == "footprint" and partition == "general1", "QUERY_CONFIG")
-        self.job_id = job_id; self.nonce = nonce; self.uid = uid
-        self.account = account; self.partition = partition; self.raw = bytearray()
+        self.job_id = job_id
+        self.nonce = nonce
+        self.uid = uid
+        self.account = account
+        self.partition = partition
+        self.raw = bytearray()
     def feed(self, raw: bytes) -> None:
         need(type(raw) is bytes and len(self.raw)+len(raw) <= QUERY_STREAM_BYTES, "QUERY_OUTPUT_LIMIT")
         self.raw.extend(raw)
@@ -182,18 +203,24 @@ class QueryParser:
         need(type(query_client_exit) is int and query_client_exit == 0, "QUERY_EXIT")
         raw = bytes(self.raw)
         need(raw.endswith(b"\n") and b"\0" not in raw and b"\r" not in raw, "QUERY_FRAME")
-        try: lines = raw.decode("ascii").splitlines()
-        except UnicodeError: raise Stop("QUERY_FRAME") from None
+        try:
+            lines = raw.decode("ascii").splitlines()
+        except UnicodeError:
+            raise Stop("QUERY_FRAME") from None
         need(1 <= len(lines) <= 4, "QUERY_FRAME")
         frame = lines[0].split("|")
         need(len(frame) == 5 and frame[:4] == ["S12TERM1", "BEGIN", self.nonce, str(self.job_id)]
              and re.fullmatch(r"[0-9]{10,20}\.[0-9]{6}", frame[4]), "QUERY_FRAME")
-        seconds, micros = frame[4].split("."); observed = int(seconds)*1000000000+int(micros)*1000
-        job = str(self.job_id); expected = {job, job+".batch", job+".extern"}; rows: list[Any]=[]
+        seconds, micros = frame[4].split(".")
+        observed = int(seconds)*1000000000+int(micros)*1000
+        job = str(self.job_id)
+        expected = {job, job+".batch", job+".extern"}
+        rows: list[Any]=[]
         for line in lines[1:]:
             p=line.split("|")
             need(len(p) == 8 and p[0] in expected and all(r["job_id_raw"] != p[0] for r in rows), "QUERY_MEMBERSHIP")
-            state = p[1]; match = re.fullmatch(r"CANCELLED by ([0-9]{1,20})", state)
+            state = p[1]
+            match = re.fullmatch(r"CANCELLED by ([0-9]{1,20})", state)
             canonical = "CANCELLED" if match else state
             need(canonical in ACTIVE|TERMINAL, "QUERY_STATE")
             need(re.fullmatch(r"[0-9]{1,3}:[0-9]{1,3}", p[2]), "QUERY_FRAME")
@@ -392,15 +419,21 @@ def reserve_query_start(owner: Any, bank: Any, *, kind: str="NORMAL") -> dict[st
     need((bank["used"]==0 and last is None) or (bank["used"]>0 and type(last) is int and last>0),"QUERY_CONFIG")
     key="normal_used" if kind=="NORMAL" else "cancellation_used"
     limit=bank["normal_slots"] if kind=="NORMAL" else bank["cancellation_slots"]
-    owner.check();need(bank["used"]<16 and bank[key]<limit,"QUERY_LIMIT")
+    owner.check()
+    need(bank["used"]<16 and bank[key]<limit,"QUERY_LIMIT")
     if last is not None:
         due=last+QUERY_SPACING_NS
         while time.monotonic_ns()<due:
-            owner.check();time.sleep(min(.05,max(0,(due-time.monotonic_ns())/1000000000)))
-    owner.check();entered=time.monotonic_ns();epoch=time.time_ns()
+            owner.check()
+            time.sleep(min(.05,max(0,(due-time.monotonic_ns())/1000000000)))
+    owner.check()
+    entered=time.monotonic_ns()
+    epoch=time.time_ns()
     need(owner.end-entered>QUERY_CLEANUP_NS and owner.epoch_end-epoch>QUERY_CLEANUP_NS,"QUERY_DEADLINE")
     need(last is None or entered-last>=QUERY_SPACING_NS,"QUERY_SPACING")
-    bank["used"]+=1;bank[key]+=1;bank["last_started_mono_ns"]=entered
+    bank["used"]+=1
+    bank[key]+=1
+    bank["last_started_mono_ns"]=entered
     return dict(entered_mono_ns=entered,entered_epoch_ns=epoch,kind=kind,
                 ordinal=bank["used"],version=BANK_VERSION)
 
@@ -415,8 +448,17 @@ def run_query(argv: list[str], parser: Any, owner: Any, record: Callable[..., An
             entered+max(0,owner.epoch_end-entered_epoch))
     need(end-entered>QUERY_CLEANUP_NS,"QUERY_DEADLINE")
     charge(label,QUERY_PROCESS_UNITS)
-    child=None;selector=None;outs={"stdout":bytearray(),"stderr":bytearray()}
-    eof: set[Any]=set();reads=0;primary=None;cleanup=False;joined=False;exit_code=None;signals=[];facts=None
+    child=None
+    selector=None
+    outs={"stdout":bytearray(),"stderr":bytearray()}
+    eof: set[Any]=set()
+    reads=0
+    primary=None
+    cleanup=False
+    joined=False
+    exit_code=None
+    signals=[]
+    facts=None
     spawn_entered=spawn_returned=joined_mono=None
     try:
         owner.check()
@@ -428,49 +470,78 @@ def run_query(argv: list[str], parser: Any, owner: Any, record: Callable[..., An
         spawn_returned=time.monotonic_ns()
         selector=selectors.DefaultSelector()
         for name,stream in (("stdout",child.stdout),("stderr",child.stderr)):
-            os.set_blocking(stream.fileno(),False);selector.register(stream,selectors.EVENT_READ,name)
+            os.set_blocking(stream.fileno(),False)
+            selector.register(stream,selectors.EVENT_READ,name)
         while len(eof)<2 or child.poll() is None:
-            owner.check();need(time.monotonic_ns()<end-QUERY_CLEANUP_NS,"QUERY_DEADLINE")
+            owner.check()
+            need(time.monotonic_ns()<end-QUERY_CLEANUP_NS,"QUERY_DEADLINE")
             for key,_ in selector.select(.05):
                 assert isinstance(key.fileobj, _stdio.IOBase)
                 need(time.monotonic_ns()<end-QUERY_CLEANUP_NS,"QUERY_DEADLINE")
-                need(reads<QUERY_READ_ATTEMPTS,"QUERY_READ_LIMIT");reads+=1
-                remaining=QUERY_STREAM_BYTES+1-len(outs[key.data]);need(remaining>0,"QUERY_OUTPUT_LIMIT")
-                try: raw=owner.read(key.fileobj.fileno(),min(1024,remaining))
-                except BlockingIOError: continue
-                if not raw:selector.unregister(key.fileobj);eof.add(key.data)
+                need(reads<QUERY_READ_ATTEMPTS,"QUERY_READ_LIMIT")
+                reads+=1
+                remaining=QUERY_STREAM_BYTES+1-len(outs[key.data])
+                need(remaining>0,"QUERY_OUTPUT_LIMIT")
+                try:
+                    raw=owner.read(key.fileobj.fileno(),min(1024,remaining))
+                except BlockingIOError:
+                    continue
+                if not raw:
+                    selector.unregister(key.fileobj)
+                    eof.add(key.data)
                 else:
                     outs[key.data].extend(raw)
                     need(len(outs[key.data])<=QUERY_STREAM_BYTES,"QUERY_OUTPUT_LIMIT")
-        exit_code=child.wait(timeout=0);joined=True;joined_mono=time.monotonic_ns()
-        parser.feed(bytes(outs["stdout"]));facts=parser.finish(exit_code)
+        exit_code=child.wait(timeout=0)
+        joined=True
+        joined_mono=time.monotonic_ns()
+        parser.feed(bytes(outs["stdout"]))
+        facts=parser.finish(exit_code)
         facts = dict(facts, query_entered_mono_ns=entered, query_completed_mono_ns=time.monotonic_ns())
         owner.check()
-    except BaseException as error:primary=error
+    except BaseException as error:
+        primary=error
     finally:
-        cleanup_entry=time.monotonic_ns();cleanup_end=min(end,cleanup_entry+QUERY_CLEANUP_NS)
+        cleanup_entry=time.monotonic_ns()
+        cleanup_end=min(end,cleanup_entry+QUERY_CLEANUP_NS)
         if child is not None and child.poll() is None:
             try:
-                child.terminate();signals.append("TERM")
+                child.terminate()
+                signals.append("TERM")
                 half=min(cleanup_end,time.monotonic_ns()+QUERY_CLEANUP_NS//2)
-                while child.poll() is None and time.monotonic_ns()<half:time.sleep(.005)
-                if child.poll() is None:child.kill();signals.append("KILL")
-                while child.poll() is None and time.monotonic_ns()<cleanup_end:time.sleep(.005)
-            except BaseException:cleanup=True
+                while child.poll() is None and time.monotonic_ns()<half:
+                    time.sleep(.005)
+                if child.poll() is None:
+                    child.kill()
+                    signals.append("KILL")
+                while child.poll() is None and time.monotonic_ns()<cleanup_end:
+                    time.sleep(.005)
+            except BaseException:
+                cleanup=True
         if child is not None and child.poll() is not None:
-            try:exit_code=child.wait(timeout=0);joined=True;joined_mono=time.monotonic_ns()
-            except BaseException:cleanup=True
-        elif child is not None:cleanup=True
+            try:
+                exit_code=child.wait(timeout=0)
+                joined=True
+                joined_mono=time.monotonic_ns()
+            except BaseException:
+                cleanup=True
+        elif child is not None:
+            cleanup=True
         if selector is not None:
-            try:selector.close()
-            except BaseException:cleanup=True
+            try:
+                selector.close()
+            except BaseException:
+                cleanup=True
         if child is not None:
             for cleanup_stream in (child.stdout,child.stderr):
                 if cleanup_stream is not None:
-                    try:cleanup_stream.close()
-                    except BaseException:cleanup=True
+                    try:
+                        cleanup_stream.close()
+                    except BaseException:
+                        cleanup=True
         completed=time.monotonic_ns()
-        if completed>cleanup_end or completed>=owner.end or time.time_ns()>=owner.epoch_end:cleanup=True
+        if completed>cleanup_end or completed>=owner.end or time.time_ns()>=owner.epoch_end:
+            cleanup=True
     value: dict[str, Any]=dict(version=QUERY_VERSION,operation=label,entered_mono_ns=entered,entered_epoch_ns=entered_epoch,
         completed_mono_ns=completed,completed_epoch_ns=time.time_ns(),deadline_mono_ns=end,
         local_pid=None if child is None else child.pid,actual_client_exit=exit_code,joined=joined,
@@ -491,23 +562,30 @@ def run_query(argv: list[str], parser: Any, owner: Any, record: Callable[..., An
     if primary is None and (not joined or len(eof)!=2 or cleanup):
         primary = Stop("QUERY_CLEANUP_UNCERTAIN")
     if primary is not None:
-        try: setattr(primary, 'terminal_query_diagnostic', value)
-        except BaseException: pass
-    try: record(label+".record",value)
+        try:
+            setattr(primary, 'terminal_query_diagnostic', value)
+        except BaseException:
+            pass
+    try:
+        record(label+".record",value)
     except BaseException as persistence_error:
         if primary is None:
             try:
                 setattr(persistence_error, 'terminal_query_diagnostic', value)
                 setattr(persistence_error, 'query_persistence_uncertain', True)
-            except BaseException: pass
+            except BaseException:
+                pass
             raise
-        try: setattr(primary, 'query_persistence_uncertain', True)
-        except BaseException: pass
+        try:
+            setattr(primary, 'query_persistence_uncertain', True)
+        except BaseException:
+            pass
     post_record=time.monotonic_ns()
     if primary is None and (post_record>=end or time.time_ns()>=owner.epoch_end):
         primary=Stop("QUERY_DEADLINE")
         value = dict(value,post_record_return_mono_ns=post_record,post_record_late=True)
         setattr(primary, 'terminal_query_diagnostic', value)
-    if primary is not None:raise primary
+    if primary is not None:
+        raise primary
     assert facts is not None
     return dict(facts,query_persistence_return_mono_ns=post_record)

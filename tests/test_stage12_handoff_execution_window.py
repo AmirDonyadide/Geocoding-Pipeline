@@ -4,17 +4,13 @@ Retained originals supply historical facts only. These tests issue no live recor
 allocate no job, and do not qualify the current source or release a workload.
 """
 from __future__ import annotations
-from typing import Any, Callable
+from typing import Any
 from copy import deepcopy
 import hashlib
-import json
 import os
 from pathlib import Path
-import sys
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 from test_stage12_ra_g1_allocation_controller import world as world
 from test_stage12_public_operations_v2 import offline as offline
 from test_stage12_remote_directory_environment_gate import selected_case
@@ -27,6 +23,8 @@ import stage12_ra_g1_terminal_parent as parent
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def retained_bytes(variable: Any, expected_hash: Any, maximum: int) -> bytes:
     retained = os.environ.get(variable)
@@ -34,7 +32,10 @@ def retained_bytes(variable: Any, expected_hash: Any, maximum: int) -> bytes:
         pytest.skip("requires the explicitly selected retained original; no invented replacement")
     path = Path(retained)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    identity: Callable[[os.stat_result], tuple[int, ...]] = lambda s: (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+
+    def identity(s: os.stat_result) -> tuple[int, ...]:
+        return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+
     try:
         import stat
         before = os.fstat(fd)
@@ -87,7 +88,8 @@ def handoff_case(world: Any, genuine_q2: Any) -> tuple[Any, Any, dict[str, Any],
         path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         raw = (ROOT/name).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == expected
-        path.write_bytes(raw);path.chmod(0o644)
+        path.write_bytes(raw)
+        path.chmod(0o644)
         selected["source_files"] = [r for r in selected["source_files"] if r["path"] != name]
         selected["source_files"].append(dict(path=name,bytes=len(raw),sha256=expected))
     selected["source_files"].sort(key=lambda row:row["path"])
@@ -105,7 +107,8 @@ def handoff_case(world: Any, genuine_q2: Any) -> tuple[Any, Any, dict[str, Any],
     for name in ("resource_review","software_review"):
         review = world.m.parse((world.records/(selected["records"][name]+".record")).read_bytes())
         review["source_sha"] = selected["source_sha"]
-        if name == "software_review": review["environment_gate_binding"] = binding
+        if name == "software_review":
+            review["environment_gate_binding"] = binding
         identity = world.m.digest(review)
         original(world.m,world.records/(identity+".record"),review)
         selected["records"][name] = identity
@@ -132,7 +135,8 @@ def test_r1_defaults_and_r2_inclusive_windows_are_separate() -> None:
         value=r2_window(scope)
         exact=windows.epoch_ns(windows.HANDOFF_WINDOW_END)-remaining*10**9
         assert windows.validate_window(value,scope=scope,now_epoch_ns=exact,required_remaining_seconds=remaining) is value
-        with pytest.raises(RuntimeError):windows.validate_window(value,scope=scope,now_epoch_ns=exact+1,required_remaining_seconds=remaining)
+        with pytest.raises(RuntimeError):
+            windows.validate_window(value,scope=scope,now_epoch_ns=exact+1,required_remaining_seconds=remaining)
     with pytest.raises(RuntimeError):
         windows.validate_window(r2_window(windows.SCOPES[1]),scope=windows.SCOPES[1],
             now_epoch_ns=windows.epoch_ns(windows.HANDOFF_WINDOW_START),required_remaining_seconds=windows.INITIAL_REMAINING)
@@ -158,19 +162,28 @@ def test_genuine_historical_q2_and_current_gate_are_distinct(world: Any,genuine_
 def test_current_gate_rejects_mixed_or_changed_bindings(world: Any,genuine_q2: Any,change: str) -> None:
     gate,selected,binding,value,_=handoff_case(world,genuine_q2)
     bundle=deepcopy(genuine_q2)
-    if change == "gate_family":value["version"]=gate.REMOTE_COLLECTION_VERSION
-    elif change == "window":value["window"]["version"]=windows.WINDOW_VERSION
-    elif change == "window_policy":binding["window_policy_sha256"]=value["window_policy_sha256"]="a"*64
-    elif change == "adoption":selected["rep_admin_budget_adoption"]["schema_version"]=windows.WINDOW_ADOPTION
-    elif change == "qhash":binding["qualification_bundle_sha256"]=value["qualification_bundle_sha256"]="a"*64
-    elif change == "qsource":bundle["ready"]["context"]["collection_source_git_sha"]="a"*40
+    if change == "gate_family":
+        value["version"]=gate.REMOTE_COLLECTION_VERSION
+    elif change == "window":
+        value["window"]["version"]=windows.WINDOW_VERSION
+    elif change == "window_policy":
+        binding["window_policy_sha256"]=value["window_policy_sha256"]="a"*64
+    elif change == "adoption":
+        selected["rep_admin_budget_adoption"]["schema_version"]=windows.WINDOW_ADOPTION
+    elif change == "qhash":
+        binding["qualification_bundle_sha256"]=value["qualification_bundle_sha256"]="a"*64
+    elif change == "qsource":
+        bundle["ready"]["context"]["collection_source_git_sha"]="a"*40
     elif change == "consumer":
         next(row for row in selected["source_files"] if row["path"]==gate.Q2_UNCHANGED_CONSUMERS[0][0])["sha256"]="a"*64
     elif change == "collect_consumer":
         next(row for row in selected["source_files"] if row["path"]=="scripts/stage12_ra_g1_terminal_collect.py")["sha256"]="a"*64
-    elif change == "unknown":value["assumed_permission"]=True
-    elif change == "old_expiry":value["valid_until"]=windows.WINDOW_END
-    with pytest.raises(RuntimeError):gate.validate_gate(value,selected,binding,
+    elif change == "unknown":
+        value["assumed_permission"]=True
+    elif change == "old_expiry":
+        value["valid_until"]=windows.WINDOW_END
+    with pytest.raises(RuntimeError):
+        gate.validate_gate(value,selected,binding,
         now_epoch_ns=windows.epoch_ns(windows.HANDOFF_WINDOW_START),
         qualification=bundle,qualification_validator=verifier.validate_qualification)
 
@@ -190,8 +203,10 @@ def test_actual_current_precheck_and_fresh_verifier_mutation(
         assert world.m.ready(run)
         path=world.source/"scripts/stage12_ra_g1_terminal_verify.py"
         path.write_bytes(path.read_bytes()+b"# TEST_ONLY mutation\n")
-        with pytest.raises(RuntimeError,match="RA_G1_SOURCE_CHANGED"):gate.after_ready(run)
-    finally:run.close()
+        with pytest.raises(RuntimeError,match="RA_G1_SOURCE_CHANGED"):
+            gate.after_ready(run)
+    finally:
+        run.close()
 
 
 def test_genuine_allocation_resource_compiler_accepts_only_bound_r2(genuine_q2: Any) -> None:
@@ -211,22 +226,29 @@ def test_genuine_allocation_resource_compiler_accepts_only_bound_r2(genuine_q2: 
     assurance.validate_rep_admin_adoption(selected["rep_admin_budget_adoption"],record)
     for change in ("schema","window","q2"):
         bad=deepcopy(selected)
-        if change=="schema":bad["rep_admin_budget_adoption"]["schema_version"]=windows.WINDOW_ADOPTION
-        elif change=="window":bad["valid_until"]=windows.WINDOW_END
-        else:bad["rep_admin_budget_adoption"]["qualification_bundle_sha256"]="a"*64
+        if change=="schema":
+            bad["rep_admin_budget_adoption"]["schema_version"]=windows.WINDOW_ADOPTION
+        elif change=="window":
+            bad["valid_until"]=windows.WINDOW_END
+        else:
+            bad["rep_admin_budget_adoption"]["qualification_bundle_sha256"]="a"*64
         bad["rep_admin_budget_adoption_sha256"]=allocation.digest(bad["rep_admin_budget_adoption"])
-        with pytest.raises(RuntimeError):allocation.validate_selection(bad)
+        with pytest.raises(RuntimeError):
+            allocation.validate_selection(bad)
 
 
 def test_parent_bootstrap_cli_requires_exact_window_opt_in() -> None:
     assert parent.bootstrap_family_end(same_domain_successor=False) == parent.WINDOW_END_NS
     assert parent.bootstrap_family_end(same_domain_successor=True) == windows.epoch_ns(windows.WINDOW_END)
     assert parent.bootstrap_family_end(same_domain_successor=True,handoff_window_successor=True) == windows.epoch_ns(windows.HANDOFF_WINDOW_END)
-    with pytest.raises(RuntimeError):parent.bootstrap_family_end(same_domain_successor=False,handoff_window_successor=True)
+    with pytest.raises(RuntimeError):
+        parent.bootstrap_family_end(same_domain_successor=False,handoff_window_successor=True)
     old=dict(version=windows.WINDOW_VERSION)
     new=r2_window(windows.SCOPES[1])
     parent.validate_cli_window(dict(window=old),handoff_window_successor=False)
     parent.validate_cli_window(dict(window=new),handoff_window_successor=True)
     parent.validate_cli_window(dict(context=dict(window=new)),handoff_window_successor=True)
-    with pytest.raises(RuntimeError):parent.validate_cli_window(dict(window=old),handoff_window_successor=True)
-    with pytest.raises(RuntimeError):parent.validate_cli_window(dict(window=new),handoff_window_successor=False)
+    with pytest.raises(RuntimeError):
+        parent.validate_cli_window(dict(window=old),handoff_window_successor=True)
+    with pytest.raises(RuntimeError):
+        parent.validate_cli_window(dict(window=new),handoff_window_successor=False)

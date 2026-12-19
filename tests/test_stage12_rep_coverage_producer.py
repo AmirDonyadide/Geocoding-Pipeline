@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from test_stage12_public_operations_v2 import offline as offline  # noqa:F401
-from test_stage12_ra_g1_production_binding import private_source as private_source, production as production  # noqa:F401
+from test_stage12_public_operations_v2 import offline as offline
+from test_stage12_ra_g1_production_binding import private_source as private_source, production as production
 from test_stage12_rep_fair_service import fair_upgrade, fair_adoption
 from test_stage12_foreground_accounting import FLAGS
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_fair_contract as fair
@@ -32,8 +32,10 @@ def coverage_adoption() -> dict[str, Any]:
 
 def coverage_upgrade(value: Any) -> Any:
     from test_stage12_ra_g1_rep_admin_budget import allocation
-    result=fair_upgrade(value);result['version']=allocation.REP_COVERAGE_VERSION
-    result.pop('rep_fair_policy_adoption');result.pop('rep_fair_policy_adoption_sha256')
+    result=fair_upgrade(value)
+    result['version']=allocation.REP_COVERAGE_VERSION
+    result.pop('rep_fair_policy_adoption')
+    result.pop('rep_fair_policy_adoption_sha256')
     adoption=coverage_adoption()
     result.update(rep_coverage_policy_adoption=adoption,rep_coverage_policy_adoption_sha256=coverage.digest(adoption))
     result['accounting_inventory'],result['accounting']=accounting.compile_inventory(
@@ -55,7 +57,9 @@ def matched(production: SimpleNamespace,monkeypatch: pytest.MonkeyPatch) -> Any:
 
 def test_actual_matched_builder_handoff_and_exact_resource_family(matched: Any) -> None:
     import test_stage12_ra_g1_review_handoff as prior
-    case=matched;data=case.controller.parse(case.originals['input']);selected=case.controller.parse(case.selection_raw)
+    case=matched
+    data=case.controller.parse(case.originals['input'])
+    selected=case.controller.parse(case.selection_raw)
     assert selected['version']==case.controller.REP_COVERAGE_VERSION
     assert data['version']==case.diagnostic.REP_COVERAGE_VERSION
     assert case.preparer.contract_for_allocation(selected)is coverage
@@ -86,22 +90,32 @@ def test_actual_matched_builder_handoff_and_exact_resource_family(matched: Any) 
 def test_actual_production_handoff_rejects_mixed_or_stale(matched: Any,damage: str) -> None:
     case=matched
     if damage=='allocation_family':
-        selected=case.controller.parse(case.selection_raw);selected['version']=case.controller.REP_FAIR_VERSION
-        case.selection_raw=case.controller.canonical(selected);case.plan_kwargs['selection_sha256']=hashlib.sha256(case.selection_raw).hexdigest()
+        selected=case.controller.parse(case.selection_raw)
+        selected['version']=case.controller.REP_FAIR_VERSION
+        case.selection_raw=case.controller.canonical(selected)
+        case.plan_kwargs['selection_sha256']=hashlib.sha256(case.selection_raw).hexdigest()
     elif damage=='input_family':
-        data=case.controller.parse(case.originals['input']);data['version']=case.diagnostic.REP_FAIR_VERSION
+        data=case.controller.parse(case.originals['input'])
+        data['version']=case.diagnostic.REP_FAIR_VERSION
         case.originals['input']=case.controller.canonical(data)
     elif damage=='resource_family':
-        value=case.controller.parse(case.originals['resource_selection']);value['schema_version']=assurance.REP_FAIR_SELECTION
+        value=case.controller.parse(case.originals['resource_selection'])
+        value['schema_version']=assurance.REP_FAIR_SELECTION
         case.originals['resource_selection']=case.controller.canonical(value)
     elif damage=='adoption':
-        selected=case.controller.parse(case.selection_raw);selected['rep_coverage_policy_adoption']['coverage_limit_ms']=101
+        selected=case.controller.parse(case.selection_raw)
+        selected['rep_coverage_policy_adoption']['coverage_limit_ms']=101
         selected['rep_coverage_policy_adoption_sha256']=case.controller.digest(selected['rep_coverage_policy_adoption'])
-        case.selection_raw=case.controller.canonical(selected);case.plan_kwargs['selection_sha256']=hashlib.sha256(case.selection_raw).hexdigest()
-    elif damage=='source':case.plan_kwargs['source_sha']='a'*40
-    elif damage=='window':case.plan_kwargs['observed_utc']=case.allocation['valid_until']
-    else:case.plan_kwargs['selection_sha256']='a'*64
-    with pytest.raises((RuntimeError,ValueError)):case.plan()
+        case.selection_raw=case.controller.canonical(selected)
+        case.plan_kwargs['selection_sha256']=hashlib.sha256(case.selection_raw).hexdigest()
+    elif damage=='source':
+        case.plan_kwargs['source_sha']='a'*40
+    elif damage=='window':
+        case.plan_kwargs['observed_utc']=case.allocation['valid_until']
+    else:
+        case.plan_kwargs['selection_sha256']='a'*64
+    with pytest.raises((RuntimeError,ValueError)):
+        case.plan()
 
 
 def test_exact_new_descriptor_asset_and_historical_assets_unchanged() -> None:
@@ -121,10 +135,13 @@ def connected_start(production: SimpleNamespace,monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(prior,'fair_upgrade',coverage_upgrade)
     lifecycle=getattr(prior.connected, "__wrapped__")(production,monkeypatch)
     case=next(lifecycle)
-    try:yield case
+    try:
+        yield case
     finally:
-        try:next(lifecycle)
-        except StopIteration:pass
+        try:
+            next(lifecycle)
+        except StopIteration:
+            pass
 
 
 def start_coverage(case: Any,authority: Any) -> Any:
@@ -140,16 +157,21 @@ def start_coverage(case: Any,authority: Any) -> Any:
 
 def test_coverage_actual_authority_adoption_session_START_ACK(connected_start: Any) -> None:
     import test_stage12_rep_fair_adoption_startup as prior
-    case=connected_start;authority=prior.actual_authority(case)
-    selected=case.objects['resource_selection'];identity=selected['rep_coverage_policy_adoption_sha256']
+    case=connected_start
+    authority=prior.actual_authority(case)
+    selected=case.objects['resource_selection']
+    identity=selected['rep_coverage_policy_adoption_sha256']
     assert authority._resource_evidence(identity,'adoptions')==case.allocation['rep_coverage_policy_adoption']
-    value=start_coverage(case,authority);case.kernel.sessions.append(value)
+    value=start_coverage(case,authority)
+    case.kernel.sessions.append(value)
     first=value.require_start_acknowledged()
     assert first['first_start_seq']==1 and first['first_start_ack_mono_ns']<value.deadline
     row=value.monitor.first_start_receipt['row']
     assert value.original_reader(row['visible_identity_inventory_sha256'])['origin']=='LIVE_KERNEL_OBSERVATION'
     assert value.writer.acked>=1
-    value.abort();value.monitor.thread.join(1);value.writer.thread.join(1)
+    value.abort()
+    value.monitor.thread.join(1)
+    value.writer.thread.join(1)
     assert not value.writer.thread.is_alive() and not value.monitor.thread.is_alive()
     assert not value.completed  # Truthful abort; no whole workload/native qualification.
 
@@ -157,16 +179,22 @@ def test_coverage_actual_authority_adoption_session_START_ACK(connected_start: A
 @pytest.mark.parametrize('damage',['missing','changed','mixed'])
 def test_coverage_actual_adoption_original_rejected_before_START(connected_start: Any,damage: str) -> None:
     import test_stage12_rep_fair_adoption_startup as prior
-    case=connected_start;authority=prior.actual_authority(case)
-    selected=case.objects['resource_selection'];identity=selected['rep_coverage_policy_adoption_sha256']
+    case=connected_start
+    authority=prior.actual_authority(case)
+    selected=case.objects['resource_selection']
+    identity=selected['rep_coverage_policy_adoption_sha256']
     path=case.bundle/'resource_evidence'/(identity+'.record')
-    if damage=='missing':path.rename(path.with_suffix('.preserved-missing'))
-    elif damage=='changed':path.write_bytes(c.canonical(dict(case.allocation['rep_coverage_policy_adoption'],coverage_limit_ms=101)))
+    if damage=='missing':
+        path.rename(path.with_suffix('.preserved-missing'))
+    elif damage=='changed':
+        path.write_bytes(c.canonical(dict(case.allocation['rep_coverage_policy_adoption'],coverage_limit_ms=101)))
     else:
         selected['schema_version']=assurance.REP_FAIR_SELECTION
-        with pytest.raises(c.Stage12Error):assurance.validate_selection(selected)
+        with pytest.raises(c.Stage12Error):
+            assurance.validate_selection(selected)
         return
-    with pytest.raises((c.Stage12Error,OSError,ValueError)):start_coverage(case,authority)
+    with pytest.raises((c.Stage12Error,OSError,ValueError)):
+        start_coverage(case,authority)
 
 
 def test_coverage_adoption_read_through_actual_installed_audit(
@@ -176,24 +204,29 @@ def test_coverage_adoption_read_through_actual_installed_audit(
     import sys
     import test_stage12_rep_fair_adoption_startup as prior
     from test_stage12_ra_g1_production_binding import installed_production_audit
-    case=connected_start;monkeypatch.setattr(sys,'platform',case.host_platform)
+    case=connected_start
+    monkeypatch.setattr(sys,'platform',case.host_platform)
     with installed_production_audit(case,case.control,monkeypatch)as state:
         authority=prior.actual_authority(case)
-        selected=case.objects['resource_selection'];identity=selected['rep_coverage_policy_adoption_sha256']
+        selected=case.objects['resource_selection']
+        identity=selected['rep_coverage_policy_adoption_sha256']
         value=authority._resource_evidence(identity,'adoptions')
         assurance.validate_rep_coverage_adoption(value,selected)
-        with pytest.raises(c.Stage12Error):authority._resource_evidence('f'*64,'adoptions')
+        with pytest.raises(c.Stage12Error):
+            authority._resource_evidence('f'*64,'adoptions')
         assert state['events']>0 and authority._source_verified
 
 
 def coverage_gate_binding(case: Any) -> tuple[Any, Any, dict[str, Any]]:
     import stage12_ra_g1_environment_launch as gate
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
-    H='a'*64;selected=deepcopy(case.allocation)
+    H='a'*64
+    selected=deepcopy(case.allocation)
     rows={r['path']:r for r in selected['source_files']}
     for name in (*gate.REQUIRED_SOURCE,gate.COLLECTION_DOCUMENT,*gate.DIRECT_CONSUMER_PATHS,
                  'src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_coverage_contract.py'):
-        raw=(ROOT/name).read_bytes();rows[name]=dict(path=name,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+        raw=(ROOT/name).read_bytes()
+        rows[name]=dict(path=name,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
     selected['source_files']=sorted(rows.values(),key=lambda r:r['path'])
     selected['accounting_inventory'],selected['accounting']=accounting.compile_inventory(
         selected['source_files'],selected['accounting_inventory']['backends'],selected['scope'],
@@ -225,10 +258,12 @@ def test_coverage_gate_binding_is_explicit_and_not_legacy(matched: Any) -> None:
     assert descriptor['budget']['AP_acquisition_gap_ms']==100 and descriptor['budget']['administrative_gap_ms']==1000
     for family in (gate.DIRECT_COLLECTION_BINDING,gate.FAIR_DIRECT_COLLECTION_BINDING):
         wrong=dict(binding,version=family)
-        with pytest.raises(RuntimeError):gate.validate_binding(wrong,selected)
+        with pytest.raises(RuntimeError):
+            gate.validate_binding(wrong,selected)
     for field in ('policy_sha256','source_tree','direct_recovery_consumer_compatibility_sha256'):
         wrong=dict(binding,**{field:'f'*64})
-        with pytest.raises(RuntimeError):gate.validate_binding(wrong,selected)
+        with pytest.raises(RuntimeError):
+            gate.validate_binding(wrong,selected)
 
 
 def test_actual_terminal_producer_assignment_has_versioned_separate_outcomes() -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import pytest
-from stage12_b2_synthetic import World, H, KEY, offline
+from stage12_b2_synthetic import World, H, KEY, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_audit as audit
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_operations as o

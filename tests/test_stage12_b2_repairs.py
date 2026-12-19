@@ -1,22 +1,54 @@
 """Corrected-behavior regressions derived from preserved independent triggers; no actual permission or service evidence."""
 
 from __future__ import annotations
-from typing import Any
+
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
+
 import pytest
-from stage12_b2_synthetic import World, H, KEY
+from stage12_b2_synthetic import KEY, H, World
+from stage12_synthetic import body, feature
+from test_stage12_b2_calibration import memory_observations
 from test_stage12_b2_evidence import gate_fixture
 from test_stage12_b2_publication import publish_world
+
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_b2_audit as audit,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_b2_calibration as cal,
+)
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_contract as b,
-    s12_b2_planning as planning,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_evidence as evidence,
-    s12_b2_pipeline as pipe,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_operations as o,
-    s12_storage as io,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_b2_pipeline as pipe,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_b2_planning as planning,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_public_journal as journal,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_response as response,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_retrieval_contract as c,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_storage as io,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_transport as transport,
 )
 
 
@@ -144,12 +176,7 @@ def test_R01_changed_index_between_clean_segments_blocks(tmp_path: Path) -> None
         world.run("second", inputs=second_inputs, predecessor=tmp_path / "first")
 
 
-"""Additional independent defect reproductions; synthetic-only, not acceptance."""
-from safe_geocoding_pipeline.preprocessing.stages import (
-    s12_b2_audit as audit,
-    s12_transport as transport,
-    s12_public_journal as journal,
-)
+# Additional independent defect reproductions use synthetic inputs only.
 
 
 def test_R03_timeout_is_not_HTTP_completion(tmp_path: Path) -> None:
@@ -209,14 +236,6 @@ def test_R03_duration_includes_final_durable_work(tmp_path: Path, monkeypatch: p
     )
     assert report["report_complete"]
     assert report["duration_ns"] == measured_end - first
-
-
-from dataclasses import replace
-from stage12_synthetic import body, feature
-from test_stage12_b2_calibration import memory_observations
-from safe_geocoding_pipeline.preprocessing.stages import (
-    s12_b2_calibration as cal,
-)
 
 
 def test_R05_within_T_novelty_rejects_despite_direct_C_membership(tmp_path: Path) -> None:

@@ -22,7 +22,7 @@ import stage12_ra_g1_terminal_parent as pair
 tc = stage12_ra_g1_terminal_collect
 
 
-def put(path: Path, value: Any, raw: bool=False) -> Any:
+def put(path: Path, value: Any, raw: bool = False) -> Any:
     data = value if raw else tc.canonical(value)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
@@ -37,7 +37,9 @@ def put(path: Path, value: Any, raw: bool=False) -> Any:
     return pair.digest(data)
 
 
-def case(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+def case(
+    root: Path,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     root.mkdir(mode=0o700)
     allocation, records = root / "allocation", root / "records"
     allocation.mkdir(mode=0o700)
@@ -223,47 +225,108 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
     connected_driver = same_domain == "driver_connected"
     selected_remote = same_domain in ("remote_directory", "driver_connected")
     if same_domain:
-        monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT","1")
-        binding.update(version=pair.SUCCESSOR_VERSION,window={"scope":"TEST_ONLY"},
-                       collection_purpose="POST_B",original_source_root=str(ROOT),
-                       original_producer_path=str(ROOT/"scripts/stage12_ra_g1_allocation.py"),
-                       historical_collection=None,collection_admission_path=str(tmp_path/"case/collection_admission.record"))
-        authority.update(version=pair.SUCCESSOR_AUTH_VERSION,window=binding["window"],collection_purpose="POST_B",
-                         historical_collection_sha256=pair.digest(tc.canonical(None)))
+        monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT", "1")
+        binding.update(
+            version=pair.SUCCESSOR_VERSION,
+            window={"scope": "TEST_ONLY"},
+            collection_purpose="POST_B",
+            original_source_root=str(ROOT),
+            original_producer_path=str(ROOT / "scripts/stage12_ra_g1_allocation.py"),
+            historical_collection=None,
+            collection_admission_path=str(
+                tmp_path / "case/collection_admission.record"
+            ),
+        )
+        authority.update(
+            version=pair.SUCCESSOR_AUTH_VERSION,
+            window=binding["window"],
+            collection_purpose="POST_B",
+            historical_collection_sha256=pair.digest(tc.canonical(None)),
+        )
         authority.pop("environment_gate_sha256")
-        admission=dict(version="stage12_collection_only_admission_v1",scope="TERMINAL_COLLECTION_NO_SERVICE",state="TEST_ONLY",
-                       **{k:binding[k] for k in ("source_git_sha","original_job_id","original_source_git_sha","original_selection_sha256","original_source_root",
-                            "allocation_producer_sha256","window","grant_nonce","helper_sha256","parent_sha256","verifier_sha256","collection_purpose")},
-                       historical_collection_sha256=authority["historical_collection_sha256"],
-                       collection_plan_sha256="1"*64,collection_review_sha256="2"*64,software_review_sha256="3"*64,process_graph_sha256="4"*64,
-                       maximum_preparation_and_native_processes=69,
-                       **{k:authority[k] for k in ("max_collection_jobs","max_collection_seconds","collection_pool_bytes","collection_pool_creations","control_pool_bytes")},
-                       B_authorized=False,public_authorized=False,protected_authorized=False,scientific_acceptance=False)
+        admission = dict(
+            version="stage12_collection_only_admission_v1",
+            scope="TERMINAL_COLLECTION_NO_SERVICE",
+            state="TEST_ONLY",
+            **{
+                k: binding[k]
+                for k in (
+                    "source_git_sha",
+                    "original_job_id",
+                    "original_source_git_sha",
+                    "original_selection_sha256",
+                    "original_source_root",
+                    "allocation_producer_sha256",
+                    "window",
+                    "grant_nonce",
+                    "helper_sha256",
+                    "parent_sha256",
+                    "verifier_sha256",
+                    "collection_purpose",
+                )
+            },
+            historical_collection_sha256=authority["historical_collection_sha256"],
+            collection_plan_sha256="1" * 64,
+            collection_review_sha256="2" * 64,
+            software_review_sha256="3" * 64,
+            process_graph_sha256="4" * 64,
+            maximum_preparation_and_native_processes=69,
+            **{
+                k: authority[k]
+                for k in (
+                    "max_collection_jobs",
+                    "max_collection_seconds",
+                    "collection_pool_bytes",
+                    "collection_pool_creations",
+                    "control_pool_bytes",
+                )
+            },
+            B_authorized=False,
+            public_authorized=False,
+            protected_authorized=False,
+            scientific_acceptance=False,
+        )
         if selected_remote:
-            from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
+            from safe_geocoding_pipeline.preprocessing.stages import (
+                s12_ra_g1_windows as windows,
+            )
             import stage12_ra_g1_nonwaiting_submit as terminal_module
-            window = dict(version=windows.SIMPLE_WINDOW_VERSION,
-                scope="TERMINAL_COLLECTION_NO_SERVICE",valid_from=windows.SIMPLE_WINDOW_START,
+
+            window = dict(
+                version=windows.SIMPLE_WINDOW_VERSION,
+                scope="TERMINAL_COLLECTION_NO_SERVICE",
+                valid_from=windows.SIMPLE_WINDOW_START,
                 valid_until=windows.SIMPLE_WINDOW_END,
                 policy_sha256=windows.digest(windows.simple_descriptor()),
-                owner_authority_sha256="1"*64,grant_nonce="2"*64)
+                owner_authority_sha256="1" * 64,
+                grant_nonce="2" * 64,
+            )
             binding["window"] = authority["window"] = admission["window"] = window
             admission["version"] = pair.OPERATING_ADMISSION_VERSION
             admission.pop("maximum_preparation_and_native_processes")
             policy = dict(pair.OPERATING_PAIR_CONTROL_LIMITS)
             policy["selected_remote_pair"] = binding["output_path"]
             for filename, key in pair.ONESHOT_SOURCE_FIELDS:
-                policy[key] = pair.digest((ROOT/"scripts"/filename).read_bytes())
+                policy[key] = pair.digest((ROOT / "scripts" / filename).read_bytes())
             admission["one_shot_control_policy"] = policy
-            admission["submission_terminal_policy"] = dict(pair.NONWAITING_TERMINAL_LIMITS)
-            admission["submission_terminal_policy"]["module_sha256"] = pair.digest(Path(terminal_module.__file__).read_bytes())
+            admission["submission_terminal_policy"] = dict(
+                pair.NONWAITING_TERMINAL_LIMITS
+            )
+            admission["submission_terminal_policy"]["module_sha256"] = pair.digest(
+                Path(terminal_module.__file__).read_bytes()
+            )
             if connected_driver:
                 from test_stage12_collection_entry_smoke import driver_fixture_plan
+
                 driver_plan = driver_fixture_plan(binding)
-                admission["collection_plan_sha256"] = pair.digest(tc.canonical(driver_plan))
-        authority["collection_admission_sha256"]=put(Path(binding["collection_admission_path"]),admission)
-        binding["authority_sha256"]=pair.digest(tc.canonical(authority))
-        (tmp_path/"case/authority.record").write_bytes(tc.canonical(authority))
+                admission["collection_plan_sha256"] = pair.digest(
+                    tc.canonical(driver_plan)
+                )
+        authority["collection_admission_sha256"] = put(
+            Path(binding["collection_admission_path"]), admission
+        )
+        binding["authority_sha256"] = pair.digest(tc.canonical(authority))
+        (tmp_path / "case/authority.record").write_bytes(tc.canonical(authority))
     binding_path = tmp_path / "case/binding.record"
     binding_sha = put(binding_path, binding)
     root = tmp_path / "case"
@@ -293,29 +356,46 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
             ready = tc.parse(path.read_bytes())
             ready_sha = pair.digest(tc.canonical(ready))
             import stage12_ra_g1_terminal_transport as adapter
+
             if connected_driver:
                 from test_stage12_collection_entry_smoke import run_connected_driver
+
                 run_connected_driver(root, binding, admission, driver_plan, monkeypatch)
 
             # Actual adapter and finite real producer children; no SSH/native facts.
-            owner = pair.Control(entered, ready["context"]["overall_deadline_epoch_ns"], 60)
+            owner = pair.Control(
+                entered, ready["context"]["overall_deadline_epoch_ns"], 60
+            )
             original_monotonic_deadline = owner.end
             from test_stage12_ra_g1_terminal_transport import framed_fixture
+
             receipt, transport_report = adapter.fetch_ready(
                 ready,
                 ready_sha,
                 local,
                 transport_controls,
-                testing_command_factory=None if same_domain else lambda row: ["/bin/cat", row["path"]],
-                testing_batch_command_factory=(lambda rows: framed_fixture(root,rows)) if same_domain else None,
+                testing_command_factory=None
+                if same_domain
+                else lambda row: ["/bin/cat", row["path"]],
+                testing_batch_command_factory=(lambda rows: framed_fixture(root, rows))
+                if same_domain
+                else None,
                 control=owner,
-                **cast(dict[str, Any], dict(local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
-                        remote_directory_scope=adapter.REMOTE_DIRECTORY_SCOPE) if selected_remote else {}),
+                **cast(
+                    dict[str, Any],
+                    dict(
+                        local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
+                        remote_directory_scope=adapter.REMOTE_DIRECTORY_SCOPE,
+                    )
+                    if selected_remote
+                    else {},
+                ),
             )
             assert transport_report["artifacts"] and not owner.cleanup_uncertain
             assert owner.end == original_monotonic_deadline == entered + 60 * 10**9
             assert owner.epoch_end == min(
-                ready["context"]["overall_deadline_epoch_ns"], ready["context"]["parent_deadline_epoch_ns"]
+                ready["context"]["overall_deadline_epoch_ns"],
+                ready["context"]["parent_deadline_epoch_ns"],
             )
             pub = pair.Control(
                 time.monotonic_ns(), ready["context"]["parent_deadline_epoch_ns"], 20
@@ -325,9 +405,14 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
         except BaseException as error:
             errors.append(error)
             if connected_driver:
-                from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as diagnostics
-                put(root / "TEST_ONLY_LOCAL_TRANSPORT_FAILURE.record",
-                    diagnostics.FirstFailureDescriptor().capture(error))
+                from safe_geocoding_pipeline.preprocessing.stages import (
+                    s12_public_diagnostics as diagnostics,
+                )
+
+                put(
+                    root / "TEST_ONLY_LOCAL_TRANSPORT_FAILURE.record",
+                    diagnostics.FirstFailureDescriptor().capture(error),
+                )
 
     thread = threading.Thread(target=transport, name="invented-local-retention")
     thread.start()
@@ -346,8 +431,9 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
                 "--offline-invented",
                 "--test-root",
                 str(root),
-            ] + (["--same-domain-successor"] if same_domain else [])
-              + (["--discriminator-window-successor"] if selected_remote else [])
+            ]
+            + (["--same-domain-successor"] if same_domain else [])
+            + (["--discriminator-window-successor"] if selected_remote else [])
         )
     finally:
         stop_transport.set()
@@ -355,9 +441,12 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
     assert code == 0
     result = tc.parse((output / "PAIR_PROVISIONAL_COMPLETE.record").read_bytes())
     assert not thread.is_alive() and not errors
-    assert (
-        len(worker_results) == 1
-        and worker_results[0].get("version") == (pair.REMOTE_IDENTITY_READY_VERSION if selected_remote else pair.SUCCESSOR_READY_VERSION if same_domain else pair.READY_VERSION)
+    assert len(worker_results) == 1 and worker_results[0].get("version") == (
+        pair.REMOTE_IDENTITY_READY_VERSION
+        if selected_remote
+        else pair.SUCCESSOR_READY_VERSION
+        if same_domain
+        else pair.READY_VERSION
     )
     fs = tc.parse((output / "FILESYSTEM_OBSERVATION.record").read_bytes())
     assert fs["scope"] == "FILESYSTEM_REPORTED_NOT_RESERVED"
@@ -398,6 +487,17 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
     )
     # Explicitly invented postterminal facts; no scheduler or native PASS is fabricated.
     ctx = result["context"]
+    # Offline execution admits this invented window. Final-log verification
+    # must use that same fixture window rather than an expired live release.
+    actual_family_end = pair.family_end
+
+    def fixture_family_end(value: dict[str, Any]) -> int:
+        if value is ctx:
+            assert ctx["scope"] == "TEST_ONLY_INVENTED"
+            return int(ctx["overall_deadline_epoch_ns"])
+        return int(actual_family_end(value))
+
+    monkeypatch.setattr(pair, "family_end", fixture_family_end)
     logs = []
     local_logs = root / "local-logs"
     local_logs.mkdir(mode=0o700)
@@ -438,7 +538,9 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
         observed_epoch_ns=time.time_ns(),
     )
     index = dict(
-        version="stage12_terminal_same_domain_log_copies_v2" if same_domain else "stage12_terminal_log_copies_v1",
+        version="stage12_terminal_same_domain_log_copies_v2"
+        if same_domain
+        else "stage12_terminal_log_copies_v1",
         context_sha256=pair.digest(tc.canonical(ctx)),
         logs=logs,
         transport_start_epoch_ns=ended,
@@ -447,16 +549,38 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
     if same_domain:
         import stage12_ra_g1_terminal_transport as adapter
         from test_stage12_ra_g1_terminal_transport import framed_fixture
-        wire_root=root/"log-frame"
+
+        wire_root = root / "log-frame"
         wire_root.mkdir(mode=0o700)
-        log_copy=root/"log-copy"
+        log_copy = root / "log-copy"
         log_copy.mkdir(mode=0o700)
-        log_rows=[dict(label=r["label"],path=r["remote_path"],bytes=r["bytes"],sha256=r["sha256"]) for r in logs]
-        evidence,_=adapter.fetch_batch(log_rows,log_copy,pair.Control(time.monotonic_ns(),time.time_ns()+10**10,10),
-                         expected_uid=os.geteuid(),testing_argv=framed_fixture(wire_root,log_rows),nonce="1"*32,
-                         **cast(dict[str, Any], dict(local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
-                                 remote_directory_scope=adapter.REMOTE_DIRECTORY_SCOPE) if selected_remote else {}))
-        index["transport_evidence"]=evidence
+        log_rows = [
+            dict(
+                label=r["label"],
+                path=r["remote_path"],
+                bytes=r["bytes"],
+                sha256=r["sha256"],
+            )
+            for r in logs
+        ]
+        evidence, _ = adapter.fetch_batch(
+            log_rows,
+            log_copy,
+            pair.Control(time.monotonic_ns(), time.time_ns() + 10**10, 10),
+            expected_uid=os.geteuid(),
+            testing_argv=framed_fixture(wire_root, log_rows),
+            nonce="1" * 32,
+            **cast(
+                dict[str, Any],
+                dict(
+                    local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
+                    remote_directory_scope=adapter.REMOTE_DIRECTORY_SCOPE,
+                )
+                if selected_remote
+                else {},
+            ),
+        )
+        index["transport_evidence"] = evidence
     final = pair.verify_final_logs(
         result,
         pair.digest(tc.canonical(result)),
@@ -472,6 +596,28 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
     assert final["workload_verification_complete"] is False
     assert final["local_retained_artifacts_freshly_reopened"] is True
     assert final["independent_outcome_review_still_required"] is True
+
+    # The fixture window changes only the admitted family, not expiry checks.
+    def expired_family(value: dict[str, Any]) -> int:
+        assert value is ctx and value["scope"] == "TEST_ONLY_INVENTED"
+        return time.time_ns() - 1
+
+    with monkeypatch.context() as expired_patch:
+        expired_patch.setattr(pair, "family_end", expired_family)
+        expired_result = local_logs / "expired.record"
+        with pytest.raises(tc.Stop, match="DEADLINE"):
+            pair.verify_final_logs(
+                result,
+                pair.digest(tc.canonical(result)),
+                final_terminal,
+                index,
+                local_logs,
+                expired_result,
+                time.monotonic_ns(),
+                time.time_ns(),
+                retained_root=local,
+            )
+        assert not expired_result.exists()
     if same_domain:
         assert final["whole_collection_opener"]["status"] == "COMPLETE"
         assert result["context"]["version"] == pair.SUCCESSOR_VERSION
@@ -483,7 +629,8 @@ def test_actual_selected_remote_pair_entrypoint_receipt_ack_and_reopen(
 ) -> None:
     """Current r4/v5, real pair workers/transport/opener; all scheduler facts TEST_ONLY."""
     test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
-        tmp_path, monkeypatch, "remote_directory")
+        tmp_path, monkeypatch, "remote_directory"
+    )
 
 
 @pytest.mark.parametrize(
@@ -583,7 +730,9 @@ def test_source_hash_mutation_and_deadline_reject(tmp_path: Path) -> None:
         pair.hash_original(path, late, 65536)
 
 
-def test_control_publication_is_exclusive_and_pending_is_not_ready(tmp_path: Path) -> None:
+def test_control_publication_is_exclusive_and_pending_is_not_ready(
+    tmp_path: Path,
+) -> None:
     control = pair.Control(time.monotonic_ns(), time.time_ns() + 10**9, 10)
     path = tmp_path / "ready.record"
     control.record(path, dict(status="INVENTED"))
@@ -604,7 +753,9 @@ def test_per_role_launch_and_terminal_deadline_boundary() -> None:
         pair.require_role_time(dict(deadline_ns=900), True)
 
 
-def test_selector_cleanup_cannot_replace_primary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_selector_cleanup_cannot_replace_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     binding, authority, template, terminal = case(tmp_path / "case")
 
     class BadSelector:
@@ -820,7 +971,9 @@ def test_role_cleanup_reserve_is_inside_unchanged_deadlines() -> None:
         pair.require_role_time(dict(deadline_ns=900 * 10**9), 900 * 10**9)
 
 
-def test_native_full_collection_and_independent_review_window_is_not_truncated() -> None:
+def test_native_full_collection_and_independent_review_window_is_not_truncated() -> (
+    None
+):
     end = pair.WINDOW_END_NS
     pair.require_full_collection_window(
         dict(valid_until_epoch_ns=end), end - 1920 * 10**9
@@ -891,7 +1044,9 @@ def test_reported_zero_destination_space_stops_before_worker_start(
 @pytest.mark.parametrize(
     "change", ["scope", "version", "root", "external_log", "required_log"]
 )
-def test_original_scope_and_exact_roots_logs_rejected_before_export(tmp_path: Path, change: str) -> None:
+def test_original_scope_and_exact_roots_logs_rejected_before_export(
+    tmp_path: Path, change: str
+) -> None:
     binding, _, template, _ = case(tmp_path / "case")
     control = pair.Control(time.monotonic_ns(), binding["valid_until_epoch_ns"], 10)
     producer = pair.allocation_producer(control, binding["allocation_producer_sha256"])
@@ -938,7 +1093,9 @@ def test_parent_stderr_operating_boundary_within_control_graph() -> None:
             pair.require_stderr_bytes(amount)
 
 
-def test_retention_carries_transport_owner_and_rejects_its_expiry(tmp_path: Path) -> None:
+def test_retention_carries_transport_owner_and_rejects_its_expiry(
+    tmp_path: Path,
+) -> None:
     ready, _, local, _ = retained_component_case(tmp_path / "case")
     ready_sha = pair.digest(tc.canonical(ready))
     fresh = tmp_path / "fresh-local"
@@ -983,63 +1140,148 @@ def test_retention_carries_transport_owner_and_rejects_its_expiry(tmp_path: Path
     assert not (local / "late.record").exists()
 
 
-@pytest.mark.parametrize("mixed",["legacy_with_admission","successor_with_legacy_gate","successor_both","wrong_authority_family"])
-def test_collection_admission_and_legacy_environment_gate_never_mix(tmp_path: Path,mixed: str) -> None:
-    binding,authority,_,_=case(tmp_path/"case")
-    if mixed=="legacy_with_admission":
-        authority["collection_admission_sha256"]="1"*64
+@pytest.mark.parametrize(
+    "mixed",
+    [
+        "legacy_with_admission",
+        "successor_with_legacy_gate",
+        "successor_both",
+        "wrong_authority_family",
+    ],
+)
+def test_collection_admission_and_legacy_environment_gate_never_mix(
+    tmp_path: Path, mixed: str
+) -> None:
+    binding, authority, _, _ = case(tmp_path / "case")
+    if mixed == "legacy_with_admission":
+        authority["collection_admission_sha256"] = "1" * 64
     else:
-        binding.update(version=pair.SUCCESSOR_VERSION,window={"scope":"TEST_ONLY"},collection_purpose="POST_B",
-                       original_source_root=str(ROOT),original_producer_path=str(ROOT/"scripts/stage12_ra_g1_allocation.py"),
-                       historical_collection=None,collection_admission_path=str(tmp_path/"case/collection_admission.record"))
-        authority.update(version=pair.SUCCESSOR_AUTH_VERSION,window=binding["window"],collection_purpose="POST_B",
-                         historical_collection_sha256=pair.digest(tc.canonical(None)))
-        if mixed!="successor_with_legacy_gate":
-            authority["collection_admission_sha256"]="1"*64
-        if mixed=="wrong_authority_family":
+        binding.update(
+            version=pair.SUCCESSOR_VERSION,
+            window={"scope": "TEST_ONLY"},
+            collection_purpose="POST_B",
+            original_source_root=str(ROOT),
+            original_producer_path=str(ROOT / "scripts/stage12_ra_g1_allocation.py"),
+            historical_collection=None,
+            collection_admission_path=str(
+                tmp_path / "case/collection_admission.record"
+            ),
+        )
+        authority.update(
+            version=pair.SUCCESSOR_AUTH_VERSION,
+            window=binding["window"],
+            collection_purpose="POST_B",
+            historical_collection_sha256=pair.digest(tc.canonical(None)),
+        )
+        if mixed != "successor_with_legacy_gate":
+            authority["collection_admission_sha256"] = "1" * 64
+        if mixed == "wrong_authority_family":
             authority.pop("environment_gate_sha256")
-            authority["version"]=pair.AUTH_VERSION
+            authority["version"] = pair.AUTH_VERSION
     with pytest.raises(tc.Stop):
-        pair.validate_authority(authority,binding,True)
+        pair.validate_authority(authority, binding, True)
 
 
 def test_collection_admission_has_no_B_or_public_permissions(tmp_path: Path) -> None:
-    binding,authority,_,_=case(tmp_path/"case")
-    binding.update(window={"scope":"TEST_ONLY"},collection_purpose="POST_B",original_source_root=str(ROOT),historical_collection=None)
-    value=dict(version="stage12_collection_only_admission_v1",scope="TERMINAL_COLLECTION_NO_SERVICE",state="TEST_ONLY",
-               **{k:binding[k] for k in ("source_git_sha","original_job_id","original_source_git_sha","original_selection_sha256","original_source_root",
-                     "allocation_producer_sha256","window","grant_nonce","helper_sha256","parent_sha256","verifier_sha256","collection_purpose")},
-               historical_collection_sha256=pair.digest(tc.canonical(None)),collection_plan_sha256="1"*64,
-               collection_review_sha256="2"*64,software_review_sha256="3"*64,process_graph_sha256="4"*64,
-               maximum_preparation_and_native_processes=69,
-               **{k:authority[k] for k in ("max_collection_jobs","max_collection_seconds","collection_pool_bytes","collection_pool_creations","control_pool_bytes")},
-               B_authorized=False,public_authorized=False,protected_authorized=False,scientific_acceptance=False)
-    assert pair.validate_collection_admission(value,binding,authority,True) is value
-    for key in ("B_authorized","public_authorized","protected_authorized","scientific_acceptance"):
-        changed=dict(value,**{key:True})
+    binding, authority, _, _ = case(tmp_path / "case")
+    binding.update(
+        window={"scope": "TEST_ONLY"},
+        collection_purpose="POST_B",
+        original_source_root=str(ROOT),
+        historical_collection=None,
+    )
+    value = dict(
+        version="stage12_collection_only_admission_v1",
+        scope="TERMINAL_COLLECTION_NO_SERVICE",
+        state="TEST_ONLY",
+        **{
+            k: binding[k]
+            for k in (
+                "source_git_sha",
+                "original_job_id",
+                "original_source_git_sha",
+                "original_selection_sha256",
+                "original_source_root",
+                "allocation_producer_sha256",
+                "window",
+                "grant_nonce",
+                "helper_sha256",
+                "parent_sha256",
+                "verifier_sha256",
+                "collection_purpose",
+            )
+        },
+        historical_collection_sha256=pair.digest(tc.canonical(None)),
+        collection_plan_sha256="1" * 64,
+        collection_review_sha256="2" * 64,
+        software_review_sha256="3" * 64,
+        process_graph_sha256="4" * 64,
+        maximum_preparation_and_native_processes=69,
+        **{
+            k: authority[k]
+            for k in (
+                "max_collection_jobs",
+                "max_collection_seconds",
+                "collection_pool_bytes",
+                "collection_pool_creations",
+                "control_pool_bytes",
+            )
+        },
+        B_authorized=False,
+        public_authorized=False,
+        protected_authorized=False,
+        scientific_acceptance=False,
+    )
+    assert pair.validate_collection_admission(value, binding, authority, True) is value
+    for key in (
+        "B_authorized",
+        "public_authorized",
+        "protected_authorized",
+        "scientific_acceptance",
+    ):
+        changed = dict(value, **{key: True})
         with pytest.raises(tc.Stop):
-            pair.validate_collection_admission(changed,binding,authority,True)
+            pair.validate_collection_admission(changed, binding, authority, True)
 
 
-@pytest.mark.parametrize("purpose,changed",[
-    ("QUALIFICATION","source"),("QUALIFICATION","job"),("QUALIFICATION","selection"),
-    ("POST_B","source"),("POST_B","historical_job"),("POST_B","historical_collector"),
-])
-def test_collection_source_scope_rejects_unselected_originals(purpose: str,changed: str) -> None:
+@pytest.mark.parametrize(
+    "purpose,changed",
+    [
+        ("QUALIFICATION", "source"),
+        ("QUALIFICATION", "job"),
+        ("QUALIFICATION", "selection"),
+        ("POST_B", "source"),
+        ("POST_B", "historical_job"),
+        ("POST_B", "historical_collector"),
+    ],
+)
+def test_collection_source_scope_rejects_unselected_originals(
+    purpose: str, changed: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as win
-    binding=dict(collection_purpose=purpose,original_job_id=int(win.ORIGINAL_JOB) if purpose=="QUALIFICATION" else 1900001,
-                 original_source_git_sha=win.ORIGINAL_SOURCE if purpose=="QUALIFICATION" else "b"*40,
-                 original_selection_sha256=win.ORIGINAL_SELECTION,source_git_sha="b"*40)
-    pair.validate_collection_source_scope(binding,False)
-    if changed=="source":
-        binding["original_source_git_sha"]="c"*40
-    elif changed=="job":
-        binding["original_job_id"]=1900002
-    elif changed=="selection":
-        binding["original_selection_sha256"]="d"*64
-    elif changed=="historical_job":
-        binding["original_job_id"]=1812987
+
+    binding = dict(
+        collection_purpose=purpose,
+        window={"version": win.WINDOW_VERSION},
+        original_job_id=int(win.ORIGINAL_JOB)
+        if purpose == "QUALIFICATION"
+        else 1900001,
+        original_source_git_sha=win.ORIGINAL_SOURCE
+        if purpose == "QUALIFICATION"
+        else "b" * 40,
+        original_selection_sha256=win.ORIGINAL_SELECTION,
+        source_git_sha="b" * 40,
+    )
+    pair.validate_collection_source_scope(binding, False)
+    if changed == "source":
+        binding["original_source_git_sha"] = "c" * 40
+    elif changed == "job":
+        binding["original_job_id"] = 1900002
+    elif changed == "selection":
+        binding["original_selection_sha256"] = "d" * 64
+    elif changed == "historical_job":
+        binding["original_job_id"] = 1812987
     else:
-        binding["original_job_id"]=1813045
+        binding["original_job_id"] = 1813045
     with pytest.raises(tc.Stop):
-        pair.validate_collection_source_scope(binding,False)
+        pair.validate_collection_source_scope(binding, False)

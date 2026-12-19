@@ -9,22 +9,25 @@ from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 import hashlib
-import json
 import os
 import sys
 import time
 
 import pytest
-from test_stage12_ra_g1_production_binding import private_source,production,installed_production_audit  # noqa:F401
+from test_stage12_ra_g1_production_binding import private_source as private_source,production as production,installed_production_audit
 from test_stage12_rep_fair_service import fair_upgrade
 from test_stage12_ra_g1_native_root_sessions import KernelSession
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as public,s12_ra_g1_execution as execution,s12_ra_g1_assurance as assurance,s12_ra_g1_monitor as monitor,s12_ra_g1_windows as windows,s12_retrieval_contract as c
 
 
 def put(path: Path,raw: bytes) -> None:
- path=Path(path);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+ path=Path(path)
+ path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
  fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
- with os.fdopen(fd,'wb')as f:f.write(raw);f.flush();os.fsync(f.fileno())
+ with os.fdopen(fd,'wb')as f:
+     f.write(raw)
+     f.flush()
+     os.fsync(f.fileno())
 
 
 class FixtureWindowClock:
@@ -33,34 +36,49 @@ class FixtureWindowClock:
 
 @pytest.fixture
 def connected(production: SimpleNamespace,monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
- case=production;case.allocation=fair_upgrade(case.allocation)
+ case=production
+ case.allocation=fair_upgrade(case.allocation)
  case.bootstrap['created_utc']=windows.SIMPLE_WINDOW_START
  data,objects=case.preparer.build(case.allocation,case.bootstrap,**case.kwargs)
  case.allocation['resource_selection_sha256']=case.controller.digest(objects['resource_selection'])
  case.controller.validate_selection(case.allocation)
- case.root.mkdir(mode=0o700);output=Path(case.allocation['paths']['output']);output.mkdir(mode=0o700)
- environment=output/'TEST_ONLY_KERNEL';environment.mkdir(mode=0o700)
+ case.root.mkdir(mode=0o700)
+ output=Path(case.allocation['paths']['output'])
+ output.mkdir(mode=0o700)
+ environment=output/'TEST_ONLY_KERNEL'
+ environment.mkdir(mode=0o700)
  case.host_platform=sys.platform
  kernel=KernelSession(environment,monkeypatch)
- selected=objects['resource_selection'];ctx=execution.capture_supervisor_context(scope=case.controller.SCOPE,
+ selected=objects['resource_selection']
+ ctx=execution.capture_supervisor_context(scope=case.controller.SCOPE,
   source_git_sha=case.allocation['source_sha'],selection=selected,private_paths=dict(allocation_root=str(case.root),resource_evidence_root=str(output),scratch_root=str(output)),
   supervisor_pid=kernel.supervisor,run_nonce=case.allocation['intent_id'],check=lambda:None,read_charge=lambda *args:None)
- context_path=Path(case.allocation['paths']['context']);put(context_path,c.canonical(ctx))
+ context_path=Path(case.allocation['paths']['context'])
+ put(context_path,c.canonical(ctx))
  case.bootstrap['resource_execution']=dict(schema_version=execution.EXECUTION_REQUEST,supervisor_context_path=str(context_path),supervisor_context_sha256=c.sha(c.canonical(ctx)).hex())
  data,new=case.preparer.build(case.allocation,case.bootstrap,**case.kwargs)
  assert new['resource_selection']==selected
- bundle=Path(case.allocation['paths']['binding']);bundle.mkdir(mode=0o700)
- for role,value in new['role_records'].items():put(bundle/(role+'.record'),c.canonical(value))
+ bundle=Path(case.allocation['paths']['binding'])
+ bundle.mkdir(mode=0o700)
+ for role,value in new['role_records'].items():
+     put(bundle/(role+'.record'),c.canonical(value))
  for values in new['resource_evidence'].values():
   for identity,value in values.items():
    path=bundle/'resource_evidence'/(identity+'.record')
-   if path.exists():assert path.read_bytes()==c.canonical(value)
-   else:put(path,c.canonical(value))
+   if path.exists():
+       assert path.read_bytes()==c.canonical(value)
+   else:
+       put(path,c.canonical(value))
  put(bundle/'integration_review.binding.json',c.canonical(new['integration_review']))
  put(bundle/'integration_review.md',new['integration_report_utf8'].encode())
  put(case.allocation['paths']['input'],c.canonical(data))
- case.native=output/'TEST_ONLY_registered.db';put(case.native,b'SYNTHETIC_ONLY_NATIVE_FILE')
- case.objects=new;case.data=data;case.output=output;case.kernel=kernel;case.bundle=bundle
+ case.native=output/'TEST_ONLY_registered.db'
+ put(case.native,b'SYNTHETIC_ONLY_NATIVE_FILE')
+ case.objects=new
+ case.data=data
+ case.output=output
+ case.kernel=kernel
+ case.bundle=bundle
  case.control=SimpleNamespace(check=lambda:None,read_charge=lambda *args:None)
  yield case
  kernel.cleanup()
@@ -82,14 +100,19 @@ def start(case: Any,authority: Any) -> Any:
 
 
 def test_actual_builder_authority_session_start_ack_and_original_reopening(connected: SimpleNamespace) -> None:
- case=connected;selected=case.objects['resource_selection'];identity=selected['rep_fair_policy_adoption_sha256']
- expected=case.allocation['rep_fair_policy_adoption'];raw=(case.bundle/'resource_evidence'/(identity+'.record')).read_bytes()
+ case=connected
+ selected=case.objects['resource_selection']
+ identity=selected['rep_fair_policy_adoption_sha256']
+ expected=case.allocation['rep_fair_policy_adoption']
+ raw=(case.bundle/'resource_evidence'/(identity+'.record')).read_bytes()
  assert identity in case.objects['integration_review']['resource_evidence']['adoptions']
  assert raw==c.canonical(expected)and hashlib.sha256(raw).hexdigest()==identity
  # Full copied-source fence is real; kernel namespace/tool facts only are fixtures.
- authority=actual_authority(case);assert authority._source_verified is True
+ authority=actual_authority(case)
+ assert authority._source_verified is True
  assert authority._resource_evidence(identity,'adoptions')==expected
- value=start(case,authority);case.kernel.sessions.append(value)
+ value=start(case,authority)
+ case.kernel.sessions.append(value)
  assert type(value.observer)is monitor.LinuxObserver
  first=value.require_start_acknowledged()
  assert first['first_start_seq']==1 and first['first_start_ack_mono_ns']<value.deadline
@@ -99,7 +122,9 @@ def test_actual_builder_authority_session_start_ack_and_original_reopening(conne
  assert value.writer.acked>=1 and value.writer.path.stat().st_size>=monitor.CODEC_BYTES
  # No workload is invented to claim complete scientific acceptance. The real
  # owned session is aborted truthfully after original START/ACK reopening.
- value.abort();value.monitor.thread.join(1);value.writer.thread.join(1)
+ value.abort()
+ value.monitor.thread.join(1)
+ value.writer.thread.join(1)
  assert not value.writer.thread.is_alive()and not value.monitor.thread.is_alive()
  assert not value.completed and value.protocol.state in('INCOMPLETE','UNCERTAIN')
  assert authority._original_read_calls>0
@@ -124,8 +149,10 @@ def test_produced_FAIR_original_read_through_installed_audit(
  # boundary; this test makes no native kernel permission or timing claim.
  monkeypatch.setattr(sys,'platform',case.host_platform)
  with installed_production_audit(case,case.control,monkeypatch)as audit_state:
-  authority=actual_authority(case);assert authority._source_verified is True
-  selected=case.objects['resource_selection'];identity=selected['rep_fair_policy_adoption_sha256']
+  authority=actual_authority(case)
+  assert authority._source_verified is True
+  selected=case.objects['resource_selection']
+  identity=selected['rep_fair_policy_adoption_sha256']
   actual=authority._resource_evidence(identity,'adoptions')
   assert actual==case.allocation['rep_fair_policy_adoption']
   assurance.validate_rep_fair_adoption(actual,selected)
@@ -139,30 +166,42 @@ def test_actual_adoption_reader_refuses_missing_changed_stale_or_mixed(
     connected: SimpleNamespace,
     damage: str,
 ) -> None:
- case=connected;identity=case.objects['resource_selection']['rep_fair_policy_adoption_sha256'];path=case.bundle/'resource_evidence'/(identity+'.record')
+ case=connected
+ identity=case.objects['resource_selection']['rep_fair_policy_adoption_sha256']
+ path=case.bundle/'resource_evidence'/(identity+'.record')
  authority=actual_authority(case)
- if damage=='missing_membership':authority.review=deepcopy(authority.review);authority.review['resource_evidence']['adoptions'].remove(identity)
- elif damage=='missing_file':path.rename(path.with_suffix('.preserved-missing-fixture'))
- elif damage=='changed_original':path.write_bytes(c.canonical(dict(case.allocation['rep_fair_policy_adoption'],maximum_pairs_per_outer_checkpoint=2)))
+ if damage=='missing_membership':
+     authority.review=deepcopy(authority.review)
+     authority.review['resource_evidence']['adoptions'].remove(identity)
+ elif damage=='missing_file':
+     path.rename(path.with_suffix('.preserved-missing-fixture'))
+ elif damage=='changed_original':
+     path.write_bytes(c.canonical(dict(case.allocation['rep_fair_policy_adoption'],maximum_pairs_per_outer_checkpoint=2)))
  elif damage=='wrong_identity':
-  with pytest.raises(c.Stage12Error,match='RA_G1_EVIDENCE_SCOPE'):authority._resource_evidence('f'*64,'adoptions')
+  with pytest.raises(c.Stage12Error,match='RA_G1_EVIDENCE_SCOPE'):
+      authority._resource_evidence('f'*64,'adoptions')
   return
  elif damage=='mixed_family':
-  selected=deepcopy(case.objects['resource_selection']);selected['schema_version']=assurance.REP_ACK_SELECTION
-  with pytest.raises(c.Stage12Error):assurance.validate_selection(selected)
+  selected=deepcopy(case.objects['resource_selection'])
+  selected['schema_version']=assurance.REP_ACK_SELECTION
+  with pytest.raises(c.Stage12Error):
+      assurance.validate_selection(selected)
   return
  else:
   authority.clock=SimpleNamespace(utc=lambda:'9999-01-01T00:00:00.000000Z')
-  with pytest.raises(c.Stage12Error,match='RA_G1_EXPIRED'):authority.recheck()
+  with pytest.raises(c.Stage12Error,match='RA_G1_EXPIRED'):
+      authority.recheck()
   return
- with pytest.raises((c.Stage12Error,OSError,ValueError)):start(case,authority)
+ with pytest.raises((c.Stage12Error,OSError,ValueError)):
+     start(case,authority)
  assert not [thread for thread in __import__('threading').enumerate()if thread.name=='ra-g1-evidence-writer']
 
 
 
 def test_FAIR_all_adoption_originals_exact_and_existing_read_precharge(connected: SimpleNamespace) -> None:
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
- case=connected;values=case.objects['resource_evidence']['adoptions']
+ case=connected
+ values=case.objects['resource_evidence']['adoptions']
  originals=[case.kwargs['adoption'],case.allocation['bootstrap_prefix_adoption'],
   case.allocation['rep_admin_budget_adoption'],case.allocation['rep_first64_512_adoption'],
   case.allocation['rep_fair_policy_adoption']]
@@ -175,5 +214,6 @@ def test_FAIR_all_adoption_originals_exact_and_existing_read_precharge(connected
  assert len(rows)==9 and sum(row['invocations']for row in rows)==17
  assert len(c.canonical(case.allocation['rep_fair_policy_adoption']))<=8192
  assert all(row['per_invocation_read_bytes']>=8192 for row in rows)
- inv=case.allocation['accounting_inventory'];accounting.validate_inventory(inv)
+ inv=case.allocation['accounting_inventory']
+ accounting.validate_inventory(inv)
  assert inv['rep_first64_512']['global_events']==57237 and inv['rep_first64_512']['global_creations']==204860

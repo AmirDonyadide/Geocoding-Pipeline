@@ -11,7 +11,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from test_stage12_public_operations_v2 import FakeClock, H, KEY, offline  # noqa:F401
+from test_stage12_public_operations_v2 import FakeClock, H, KEY, offline as offline
 from test_stage12_public_sampling import component
 from test_stage12_public_sampling_integration import RealClock
 from test_stage12_rep_fair_service import selected_inputs as fair_inputs

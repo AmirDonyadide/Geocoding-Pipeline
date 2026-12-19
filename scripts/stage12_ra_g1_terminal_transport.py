@@ -9,6 +9,9 @@ receipt enclose this transfer. This adds no native or scientific acceptance.
 from __future__ import annotations
 import io as _stdio
 import argparse
+import datetime as _dt
+import stat as _stat
+import secrets as _secrets
 import base64
 import hashlib
 import os
@@ -379,9 +382,6 @@ def fetch_ready(
 
 
 # Successor transport. Legacy raw-dd API above remains readable.
-import datetime as _dt
-import stat as _stat
-import secrets as _secrets
 
 BATCH_VERSION = "stage12_same_session_transfer_v2"
 PRESENCE_WIRE = b"S12B3"
@@ -493,7 +493,8 @@ def batch_remote_argv(rows: list[Any], nonce: str, *, expected_uid: Any, expecte
         lines += ["IFS='|' read -r dev ino mode owner group links size mt ct kind <<<\"${meta["+str(higher)+"]}\"",
                   "[[ \"$owner\" == "+str(expected_uid)+" ]]",
                   "(( (16#$mode & 0177777) == 0040700 ))"]
-        if expected_gid is not None:lines.append("[[ \"$group\" == "+str(expected_gid)+" ]]")
+        if expected_gid is not None:
+            lines.append("[[ \"$group\" == "+str(expected_gid)+" ]]")
         final=snapshot.index(directory)
         lines.append("if [[ -z \"${meta["+str(final)+"]}\" ]]; then")
         lines += ["[[ -z \"${meta["+str(i)+"]}\" ]]" for i in range(len(paths))]
@@ -501,7 +502,8 @@ def batch_remote_argv(rows: list[Any], nonce: str, *, expected_uid: Any, expecte
     for i,row in enumerate(rows):
         maximum=row.get("bytes",row.get("maximum"))
         parent=ancestors.index(paths[i].parent)+len(paths)+len(extra)
-        if directory is not None:lines.append("if [[ -n \"${meta["+str(parent)+"]}\" ]]; then")
+        if directory is not None:
+            lines.append("if [[ -n \"${meta["+str(parent)+"]}\" ]]; then")
         lines += [
             "IFS='|' read -r dev ino mode owner group links size mt ct kind <<<\"${meta[" + str(parent) + "]}\"",
             "[[ \"$owner\" == " + str(expected_uid) + " ]]",
@@ -509,7 +511,8 @@ def batch_remote_argv(rows: list[Any], nonce: str, *, expected_uid: Any, expecte
         ]
         if expected_gid is not None:
             lines.append("[[ \"$group\" == " + str(expected_gid) + " ]]")
-        if directory is not None:lines.append("fi")
+        if directory is not None:
+            lines.append("fi")
         lines.append("if [[ -n \"${meta[" + str(i) + "]}\" ]]; then")
         lines += [
             "IFS='|' read -r dev ino mode owner group links size mt ct kind <<<\"${meta[" + str(i) + "]}\"",
@@ -912,7 +915,8 @@ def fetch_batch(rows: list[Any], target_root: Any, control: Any, *, expected_uid
         selected_index=(len(paths)+len(extras)+ancestors.index(directory)) if directory is not None else None
         selected_absent=selected_index is not None and before[selected_index] is None
         for i,info in enumerate(before[len(paths)+len(extras):],len(paths)+len(extras)):
-            if selected_absent and i==selected_index:continue
+            if selected_absent and i==selected_index:
+                continue
             need(info is not None and _stat.S_ISDIR(info[2]), "ANCESTOR")
             assert info is not None
         if directory is not None:
@@ -920,7 +924,8 @@ def fetch_batch(rows: list[Any], target_root: Any, control: Any, *, expected_uid
             need(higher is not None and _stat.S_ISDIR(higher[2]) and _stat.S_IMODE(higher[2])==0o700
                  and higher[3]==expected_uid and (expected_gid is None or higher[4]==expected_gid),"PRIVATE")
             assert higher is not None
-        if selected_absent:need(named_wire and all(v is None for v in before[:len(paths)]),"SOURCE_CHANGED")
+        if selected_absent:
+            need(named_wire and all(v is None for v in before[:len(paths)]),"SOURCE_CHANGED")
         else:
             for path in paths:
                 parent = ancestors.index(path.parent)+len(paths)+len(extras)
@@ -996,8 +1001,10 @@ def fetch_batch(rows: list[Any], target_root: Any, control: Any, *, expected_uid
                      and [v[:directory_fields] for v in before[len(paths)+len(extras):]]==[v[:directory_fields] for v in after[len(paths)+len(extras):]],"ANCESTOR_CHANGED")
             else:
                 for i in range(len(paths)+len(extras),len(before)):
-                    if selected_absent and i==selected_index:need(after[i] is None,"SOURCE_CHANGED")
-                    else:need(before[i] is not None and after[i] is not None and before[i][:directory_fields]==after[i][:directory_fields],"ANCESTOR_CHANGED")
+                    if selected_absent and i==selected_index:
+                        need(after[i] is None,"SOURCE_CHANGED")
+                    else:
+                        need(before[i] is not None and after[i] is not None and before[i][:directory_fields]==after[i][:directory_fields],"ANCESTOR_CHANGED")
         if selected_local:
             _check_task_local_directories(local_chain, target_root, local_identity)
         else:

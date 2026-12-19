@@ -51,7 +51,7 @@ class Phase:
     sampling_entries: int
     creation_cap: int
 
-    def prefix(self, samples: list[Any], acks: Any, ordinary: Any, terminals: Any, inventories: Any) -> tuple[Any, Any, Any]:
+    def prefix(self, samples: int, acks: int, ordinary: int, terminals: int, inventories: int) -> tuple[Any, Any, Any]:
         """Counts include stopped attempts. The other F-only slots stay reserved."""
         for n in (samples, acks, ordinary, terminals, inventories):
             compiler.uint(n)

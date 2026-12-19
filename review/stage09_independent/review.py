@@ -7,8 +7,6 @@ independent SQL and Python oracles separately test scheduling and Q04 semantics.
 from __future__ import annotations
 
 from typing import Any
-import hashlib
-import json
 import os
 from pathlib import Path
 import re

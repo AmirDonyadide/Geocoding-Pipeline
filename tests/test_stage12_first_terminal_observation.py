@@ -9,9 +9,9 @@ import time
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 import stage12_ra_g1_nonwaiting_submit as shared
+
+ROOT = Path(__file__).resolve().parents[1]
 
 spec = importlib.util.spec_from_file_location(
     "first_terminal_commands", ROOT / "scripts/stage12_ra_g1_task_assets/b_nonwaiting_commands.py"
@@ -108,18 +108,30 @@ def test_partial_and_nonterminal_do_not_qualify(tmp_path: Path, kind: str) -> No
 def test_changed_original_or_mixed_contract_rejected(tmp_path: Path, mutation: str) -> None:
     _, original, binding, _ = query_original(tmp_path)
     op, bound = copy.deepcopy(original), copy.deepcopy(binding)
-    if mutation == "nonce": bound["nonce"] = "d" * 32
-    elif mutation == "rows": op["facts"]["rows"][1]["exit_code"] = "7:0"
-    elif mutation == "raw": op["stdout_b64"] = op["stdout_b64"][:-4]
-    elif mutation == "exit": op["actual_client_exit"] = 7
-    elif mutation == "EOF": op["stderr_eof"] = False
-    elif mutation == "join": op["joined"] = False
-    elif mutation == "truncation": op["stdout_truncated"] = True
-    elif mutation == "cleanup": op["cleanup_uncertain"] = True
-    elif mutation == "legacy": bound["version"] = "stage12_b_terminal_observer_owner_v1"
-    elif mutation == "mixed": bound["schedule"]["final_authoritative_slots"] = [14, 15]
-    elif mutation == "label": op["operation"] = "TERMINAL_QUERY_16"
-    with pytest.raises(shared.Stop): validate(op, bound)
+    if mutation == "nonce":
+        bound["nonce"] = "d" * 32
+    elif mutation == "rows":
+        op["facts"]["rows"][1]["exit_code"] = "7:0"
+    elif mutation == "raw":
+        op["stdout_b64"] = op["stdout_b64"][:-4]
+    elif mutation == "exit":
+        op["actual_client_exit"] = 7
+    elif mutation == "EOF":
+        op["stderr_eof"] = False
+    elif mutation == "join":
+        op["joined"] = False
+    elif mutation == "truncation":
+        op["stdout_truncated"] = True
+    elif mutation == "cleanup":
+        op["cleanup_uncertain"] = True
+    elif mutation == "legacy":
+        bound["version"] = "stage12_b_terminal_observer_owner_v1"
+    elif mutation == "mixed":
+        bound["schedule"]["final_authoritative_slots"] = [14, 15]
+    elif mutation == "label":
+        op["operation"] = "TERMINAL_QUERY_16"
+    with pytest.raises(shared.Stop):
+        validate(op, bound)
 
 
 def test_same_regular_poll_schedule_and_old_policy_distinction() -> None:

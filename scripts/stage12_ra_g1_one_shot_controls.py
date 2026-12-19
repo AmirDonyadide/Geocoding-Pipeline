@@ -81,7 +81,8 @@ def _phase(pair: Any, overall: Any, start: Any) -> Any:
             self.check()
             overall.claim(amount,creation)
             self.write_bytes+=amount
-            if creation:self.creations+=1
+            if creation:
+                self.creations+=1
     return ProbeControl()
 
 def _missing_result(error: BaseException, rows: list[Any], ancestors: Any, pair: Any, tc: Any, selected_final_directory: Any, remote_directory_scope: str | None=None) -> tuple[Any, Any, Any, Any]:
@@ -116,7 +117,8 @@ def _missing_result(error: BaseException, rows: list[Any], ancestors: Any, pair:
          "PROBE_METADATA")
     entries=presence.get("entries")
     need(type(entries) is list and len(entries)==len(before), "PROBE_METADATA")
-    missing=[]; states=[]
+    missing=[]
+    states=[]
     for i,row in enumerate(rows):
         e=entries[i]
         need(e.get("index")==i and e.get("label")==row["label"]
@@ -183,14 +185,16 @@ def probe(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, 
           *, index: int=1, previous_ack: Any=None, testing_argv: Any=None, nonce: str | None=None,
           local_directory_scope: str | None=None, remote_directory_scope: str | None=None) -> Any:
     """One complete/closed probe. READY is still subject to the caller's full gate."""
-    start=time.monotonic_ns(); epoch=time.time_ns()
+    start=time.monotonic_ns()
+    epoch=time.time_ns()
     transport._local_scope(local_directory_scope)
     transport._remote_scope(remote_directory_scope)
     need(plan.get("remote_directory_scope") == remote_directory_scope, "POLL_CONFIG")
     need((plan.get("transport_evidence_version") == REMOTE_TRANSPORT_VERSION) if remote_directory_scope is not None else "transport_evidence_version" not in plan, "POLL_CONFIG")
     need(plan.get("local_directory_scope") == local_directory_scope, "POLL_CONFIG")
     need(type(index) is int and 1<=index<=MAX_PROBES, "POLL_CONFIG")
-    c=_phase(pair,overall,start); c.check()
+    c=_phase(pair,overall,start)
+    c.check()
     need(getattr(overall,"cleanup_uncertain",True) is False,"PROBE_CLEANUP_UNCERTAIN")
     rows,ancestors=rows_for(plan,transport)
     output_root=tc.absolute(str(output_root))
@@ -261,14 +265,18 @@ def probe(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, 
         result["safe_error"]=getattr(error,"one_shot_code",pair.safe_code(error))
         result["transport_diagnostic"]=getattr(error,"transport_diagnostic",
                                               result.get("transport_diagnostic"))
-        result["read_calls"]=c.read_calls;result["read_bytes"]=c.read_bytes
+        result["read_calls"]=c.read_calls
+        result["read_bytes"]=c.read_bytes
         result["cleanup_uncertain"]=c.cleanup_uncertain or result["cleanup_uncertain"]
         result["result_timestamp_scope"]="BEFORE_RESULT_DURABILITY"
         result["observed_mono_ns"]=time.monotonic_ns()
-        try:record("ONE_SHOT_PROBE_%02d.record"%index,result)
-        except BaseException: setattr(error,"one_shot_retention","INCOMPLETE")
+        try:
+            record("ONE_SHOT_PROBE_%02d.record"%index,result)
+        except BaseException:
+            setattr(error,"one_shot_retention","INCOMPLETE")
         raise
-    result["read_calls"]=c.read_calls;result["read_bytes"]=c.read_bytes
+    result["read_calls"]=c.read_calls
+    result["read_bytes"]=c.read_bytes
     result["result_timestamp_scope"]="BEFORE_RESULT_DURABILITY"
     result["observed_mono_ns"]=time.monotonic_ns()
     need(len(json.dumps(result,sort_keys=True,separators=(",",":")).encode())<=65536,
@@ -288,7 +296,8 @@ def probe(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, 
 
 def poll(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, pair: Any, tc: Any, charge: Callable[[int], None], record: Callable[..., Any], *, local_directory_scope: str | None=None, remote_directory_scope: str | None=None) -> dict[str, Any]:
     """Native policy: never overlap, retry a failure, or reset the owner deadline."""
-    results=[];last_start=last_ack=None
+    results=[]
+    last_start=last_ack=None
     for index in range(1,MAX_PROBES+1):
         if last_start is not None:
             target=next_start(last_ack)
@@ -300,7 +309,8 @@ def poll(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, p
                      index=index,previous_ack=last_ack,local_directory_scope=local_directory_scope,remote_directory_scope=remote_directory_scope)
         if last_start is not None:
             need(result["entry_mono_ns"]-last_start>=SPACING_NS, "POLL_SPACING")
-        last_start=result["entry_mono_ns"];last_ack=result["durable_record_ack_mono_ns"]
+        last_start=result["entry_mono_ns"]
+        last_ack=result["durable_record_ack_mono_ns"]
         results.append(dict(index=index,status=result["status"],entry_mono_ns=last_start,
                             durable_record_ack_mono_ns=last_ack,
                             present_absent=result["present_absent"],

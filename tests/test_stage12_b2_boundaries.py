@@ -3,12 +3,11 @@ from pathlib import Path
 from typing import Any
 from copy import deepcopy
 import pytest
-from stage12_b2_synthetic import World, H, KEY, offline
+from stage12_b2_synthetic import World, H, KEY, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_operations as o
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_pipeline as pipe
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_planning as planning
-from safe_geocoding_pipeline.preprocessing.stages import s12_b2_evidence as evidence
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_response as response

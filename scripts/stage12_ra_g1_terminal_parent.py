@@ -443,7 +443,11 @@ def validate_collection_source_scope(binding: dict[str, Any], offline: bool) -> 
     job=binding["original_job_id"]
     need(type(job) is int and job > 0, "SCOPE")
     if binding["collection_purpose"] == "QUALIFICATION":
-        need(binding["window"]["version"] == windows.WINDOW_VERSION, "SCOPE")
+        need(
+            isinstance(binding.get("window"), dict)
+            and binding["window"].get("version") == windows.WINDOW_VERSION,
+            "SCOPE",
+        )
         need(binding["original_source_git_sha"] == windows.ORIGINAL_SOURCE
              and job == int(windows.ORIGINAL_JOB)
              and binding["original_selection_sha256"] == windows.ORIGINAL_SELECTION, "SCOPE")
@@ -1265,7 +1269,8 @@ def run_pair(
                 start_new_session=True,
                 env=env,
             )
-            assert proc.stdout is not None and proc.stderr is not None
+            # Both children route stdout to a file descriptor. Only stderr is piped.
+            assert proc.stderr is not None
             children.append(proc)
             lifecycle.append(
                 dict(

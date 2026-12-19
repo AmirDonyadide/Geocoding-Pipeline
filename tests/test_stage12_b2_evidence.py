@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from copy import deepcopy
 import pytest
-from stage12_b2_synthetic import World, H, offline
+from stage12_b2_synthetic import World, H, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_evidence as e
 from safe_geocoding_pipeline.preprocessing.stages import s12_assets as assets

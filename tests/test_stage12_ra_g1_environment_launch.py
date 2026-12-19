@@ -17,15 +17,15 @@ import socket
 
 import pytest
 
-from test_stage12_ra_g1_allocation_controller import world  # noqa: F401
+from test_stage12_ra_g1_allocation_controller import world as world
 from test_stage12_ra_g1_production_binding import (  # noqa: F401
-    private_source,
-    production,
+    private_source as private_source,
+    production as production,
     installed_production_audit,
 )
 from test_stage12_ra_g1_rep_first64_512 import upgrade
 from test_s12_ra_g1_bootstrap30 import bootstrap_inputs
-from test_stage12_public_operations_v2 import offline  # noqa: F401
+from test_stage12_public_operations_v2 import offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_transport
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -390,8 +390,11 @@ def setup_collection_gate(world: Any) -> tuple[Any, Any, dict[str, Any], dict[st
         selected["records"][name] = identity
     gate, selected, _, _, _ = setup_gate(world.m,selected,world.source,world.records)
     for name in (gate.COLLECTION_DOCUMENT,"src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_windows.py","scripts/stage12_ra_g1_terminal_verify.py"):
-        path = world.source/name;path.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
-        raw=(ROOT/name).read_bytes();path.write_bytes(raw);path.chmod(0o644)
+        path = world.source/name
+        path.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
+        raw=(ROOT/name).read_bytes()
+        path.write_bytes(raw)
+        path.chmod(0o644)
         selected["source_files"] = [row for row in selected["source_files"] if row["path"] != name]
         selected["source_files"].append(dict(path=name,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest()))
     selected["source_files"].sort(key=lambda row:row["path"])
@@ -415,7 +418,8 @@ def setup_collection_gate(world: Any) -> tuple[Any, Any, dict[str, Any], dict[st
         amendment_sha256=hashlib.sha256((ROOT/gate.COLLECTION_DOCUMENT).read_bytes()).hexdigest())
     review=world.m.parse((world.records/(selected["records"]["software_review"]+".record")).read_bytes())
     review["environment_gate_binding"]=binding
-    identity=world.m.digest(review);original(world.m,world.records/(identity+".record"),review)
+    identity=world.m.digest(review)
+    original(world.m,world.records/(identity+".record"),review)
     selected["records"]["software_review"]=identity
     value=dict(version=gate.COLLECTION_VERSION,scope=gate.SCOPE,state="ISSUED_FOR_COLLECTION_QUALIFIED_ONE_FRESH_REP",
         source_git_sha=selected["source_sha"],source_tree=G,**{key:binding[key] for key in gate.COLLECTION_BINDING_HASHES},
@@ -451,7 +455,8 @@ def test_collection_first_actual_ready_and_fresh_0644_verifier(
         verifier.write_bytes(verifier.read_bytes()+b"# INVENTED MUTATION\n")
         with pytest.raises(RuntimeError,match="RA_G1_SOURCE_CHANGED"):
             gate.after_ready(run)
-    finally:run.close()
+    finally:
+        run.close()
 
 
 def test_collection_first_requires_gate_and_rejects_historical_grant(
@@ -465,7 +470,8 @@ def test_collection_first_requires_gate_and_rejects_historical_grant(
     try:
         with pytest.raises(RuntimeError,match="RA_G1_COLLECTION_QUALIFICATION_REQUIRED"):
             world.m.ready(run)
-    finally:run.close()
+    finally:
+        run.close()
     value["grant_kind"]="EXISTING_SINGLE_UNUSED_NATIVE_SYNTHETIC_GRANT"
     import stage12_ra_g1_terminal_verify as verifier
     with pytest.raises(RuntimeError,match="RA_G1_AUTHORITY_REQUIRED"):

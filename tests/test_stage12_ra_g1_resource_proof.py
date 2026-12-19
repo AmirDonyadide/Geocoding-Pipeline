@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 import os
+import importlib.util
+import sys
 import stage12_ra_g1_direct_recovery
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_sampling
@@ -23,10 +25,14 @@ from test_stage12_ra_g1_native import (
 )
 import stage12_ra_g1_allocation as allocation
 import stage12_ra_g1_native as n
-from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
-from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as coverage
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_ra_g1_accounting as accounting,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_ra_g1_rep_coverage_contract as coverage,
+)
 from test_stage12_public_sampling import component
-import stage12_ra_g1_resource_proof as r5
+import stage12_ra_g1_resource_proof as frozen_r5
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
 
@@ -38,8 +44,43 @@ def projection(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Any]:
     return rows, pin
 
 
+@pytest.fixture(scope="module")
+def r5(projection: tuple[Any, Any]) -> Iterator[Any]:
+    """Exercise current producers in an isolated synthetic witness instance.
+
+    The shipped witness keeps its historical projection pin. The fixture's
+    independently constructed source snapshot supplies the test-only pin here;
+    every producer, accounting and failure-path check still executes.
+    """
+    _, source_digest = projection
+    module_name = "synthetic_current_source_r5"
+    spec = importlib.util.spec_from_file_location(module_name, frozen_r5.__file__)
+    assert spec is not None and spec.loader is not None
+    instance = importlib.util.module_from_spec(spec)
+    assert module_name not in sys.modules
+    sys.modules[module_name] = instance
+    original_pin = frozen_r5.PROJECTION
+    try:
+        spec.loader.exec_module(instance)
+        assert getattr(instance, "PROJECTION") == original_pin
+        setattr(instance, "PROJECTION", source_digest)
+        yield instance
+    finally:
+        del sys.modules[module_name]
+        assert frozen_r5.PROJECTION == original_pin
+
+
+def test_historical_witness_rejects_current_projection(
+    projection: tuple[Any, Any],
+) -> None:
+    rows, source_digest = projection
+    assert source_digest != frozen_r5.PROJECTION
+    with pytest.raises(RuntimeError, match="R5_SOURCE"):
+        frozen_r5.direct_sources(rows, source_digest)
+
+
 @pytest.fixture
-def counters(matched: Any, projection: tuple[Any, Any]) -> SimpleNamespace:
+def counters(r5: Any, matched: Any, projection: tuple[Any, Any]) -> SimpleNamespace:
     rows, sha = projection
     inv, _ = accounting.compile_inventory(
         rows,
@@ -67,9 +108,11 @@ def counters(matched: Any, projection: tuple[Any, Any]) -> SimpleNamespace:
     )
 
 
-def test_all_phases(counters: SimpleNamespace) -> None:
+def test_all_phases(r5: Any, counters: SimpleNamespace) -> None:
     ctrl = counters.ctrl
-    print("SOURCE", counters.kwargs["source_digest"], counters.kwargs["operations_digest"])
+    print(
+        "SOURCE", counters.kwargs["source_digest"], counters.kwargs["operations_digest"]
+    )
     values = []
     for phase in ctrl.phases:
         a, q = phase.a, phase.q
@@ -88,7 +131,9 @@ def test_all_phases(counters: SimpleNamespace) -> None:
     print("MAXIMUM SLOTS", values)
     quote = r5.union_quote(ctrl)
     assert quote["realized"] == 0 and quote["conditional_subtotal"] == 158122
-    assert quote["complete_operation_bound"] is None and not quote["execution_permission"]
+    assert (
+        quote["complete_operation_bound"] is None and not quote["execution_permission"]
+    )
     print("R5", quote)
     print(
         "OPEN",
@@ -105,7 +150,15 @@ def test_all_phases(counters: SimpleNamespace) -> None:
         n.require_native_release()
 
 
-def test_stale_bindings(counters: SimpleNamespace) -> None:
+def test_historical_compiler_rejects_synthetic_current_source(
+    counters: SimpleNamespace,
+) -> None:
+    # The fixture cannot confer the historical source identity or live permission.
+    with pytest.raises(RuntimeError, match="R5_SOURCE"):
+        frozen_r5.compile_phases(**counters.kwargs)
+
+
+def test_stale_bindings(r5: Any, counters: SimpleNamespace) -> None:
     kwargs = counters.kwargs
     for name in ("source_digest", "operations_digest"):
         with pytest.raises(RuntimeError, match="R5_SOURCE"):
@@ -116,17 +169,26 @@ def test_stale_bindings(counters: SimpleNamespace) -> None:
         r5.compile_phases(**dict(kwargs, data=data))
     with pytest.raises(RuntimeError, match="DIAGNOSTIC_RESOURCE_FAMILY"):
         r5.compile_phases(
-            **dict(kwargs, data=dict(kwargs["data"], version=stage12_ra_g1_diagnostic.REP_FAIR_VERSION))
+            **dict(
+                kwargs,
+                data=dict(
+                    kwargs["data"], version=stage12_ra_g1_diagnostic.REP_FAIR_VERSION
+                ),
+            )
         )
     stale = deepcopy(kwargs["inventory"])
     prior = stale["backends"][0]["sha256"]
     stale["backends"][0]["sha256"] = f"{int(prior, 16) ^ 1:064x}"
     with pytest.raises(RuntimeError, match="R5_BACKENDS"):
-        r5.compile_phases(**dict(kwargs, inventory=stale, operations_digest=n.digest(stale)))
+        r5.compile_phases(
+            **dict(kwargs, inventory=stale, operations_digest=n.digest(stale))
+        )
     bad = deepcopy(kwargs["inventory"])
     bad["cost_rows"].pop()
     with pytest.raises(RuntimeError, match="ACCOUNTING"):
-        r5.compile_phases(**dict(kwargs, inventory=bad, operations_digest=n.digest(bad)))
+        r5.compile_phases(
+            **dict(kwargs, inventory=bad, operations_digest=n.digest(bad))
+        )
 
 
 @pytest.fixture
@@ -138,7 +200,9 @@ def writer(counters: SimpleNamespace, tmp_path: Path) -> Iterator[SimpleNamespac
     campaign = data["configuration"]["campaigns"][0]
     plan = campaign["plan"]
     with io.allocation_controls(ctrl):
-        owner = s12_public_journal.Writer(tmp_path.resolve() / campaign["label"], 2, 5000, lambda: None)
+        owner = s12_public_journal.Writer(
+            tmp_path.resolve() / campaign["label"], 2, 5000, lambda: None
+        )
     try:
         log = s12_public_journal.Journal(
             owner,
@@ -171,16 +235,29 @@ def writer(counters: SimpleNamespace, tmp_path: Path) -> Iterator[SimpleNamespac
             finally:
                 ap.opened = False
 
-        yield SimpleNamespace(owner=owner, log=log, ap=ap, ctrl=ctrl, run=lambda: owner.call(pair))
+        yield SimpleNamespace(
+            owner=owner, log=log, ap=ap, ctrl=ctrl, run=lambda: owner.call(pair)
+        )
     finally:
         owner.abort()
 
 
 @pytest.mark.parametrize(
     "cut",
-    ["complete", "before", "after_sample", "ack_open", "sample_open", "reused", "epoch", "ordinal"],
+    [
+        "complete",
+        "before",
+        "after_sample",
+        "ack_open",
+        "sample_open",
+        "reused",
+        "epoch",
+        "ordinal",
+    ],
 )
-def test_real_pair(writer: SimpleNamespace, cut: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_real_pair(
+    r5: Any, writer: SimpleNamespace, cut: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     x = writer
     root = x.owner.root / "events"
 
@@ -192,7 +269,9 @@ def test_real_pair(writer: SimpleNamespace, cut: str, monkeypatch: pytest.Monkey
         return
     if cut in ("sample_open", "ack_open"):
         path = root / (
-            "00000000000000000001.json" if cut == "sample_open" else "00000000000000000002.json"
+            "00000000000000000001.json"
+            if cut == "sample_open"
+            else "00000000000000000002.json"
         )
         path.write_bytes(b"preserved")
         path.chmod(0o600)
@@ -225,7 +304,9 @@ def test_real_pair(writer: SimpleNamespace, cut: str, monkeypatch: pytest.Monkey
     else:
         with pytest.raises(Exception):
             x.run()
-        want = {"sample_open": 1, "after_sample": 1, "ack_open": 2, "reused": 2}.get(cut, 0)
+        want = {"sample_open": 1, "after_sample": 1, "ack_open": 2, "reused": 2}.get(
+            cut, 0
+        )
         assert charged() == sum(x.ctrl.counts[0]) == want and x.owner.failed.is_set()
         assert r5.union_quote(x.ctrl)["realized"] == want
         if cut.endswith("_open"):
@@ -243,7 +324,9 @@ def test_identical_external_writer_cannot_spend_pair(writer: SimpleNamespace) ->
     assert path.read_bytes() == before
 
 
-def test_spoof_ordinary_body_and_cross_phase(counters: SimpleNamespace, writer: SimpleNamespace) -> None:
+def test_spoof_ordinary_body_and_cross_phase(
+    r5: Any, counters: SimpleNamespace, writer: SimpleNamespace
+) -> None:
     x = writer
     phase = x.ctrl.phases[0]
     assert x.log.start_hash == phase.start
@@ -257,13 +340,14 @@ def test_spoof_ordinary_body_and_cross_phase(counters: SimpleNamespace, writer: 
     assert r5.union_quote(counters.ctrl)["realized"] == 2
 
 
-def test_closed_source_inventory(projection: tuple[Any, Any]) -> None:
+def test_closed_source_inventory(r5: Any, projection: tuple[Any, Any]) -> None:
     rows, sha = projection
     src = r5.direct_sources(rows, sha)
     assert src["two_byte"] > 131072
     full = r5.reopen_envelope(rows, sha)
     assert (
-        full["successful_bytes"] - full["immutable_source_case"] == 64 * 65536 - src["diagnostics"]
+        full["successful_bytes"] - full["immutable_source_case"]
+        == 64 * 65536 - src["diagnostics"]
     )
     assert full["requested_peak_bound"] <= 4 * 2**30
     with pytest.raises(RuntimeError, match="R5_REOPEN_SOURCE_READS_UNPROVED"):
@@ -282,6 +366,7 @@ def test_closed_source_inventory(projection: tuple[Any, Any]) -> None:
 
 
 def test_growth_after_stat_keeps_full_returned_bytes(
+    r5: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -328,7 +413,9 @@ def test_conditional_only_receipt_and_twin_decisions(
     original = selected(root)
     raw = n.receipt_bytes(original, **delivery(original))
     # Independent objects model separate charges. Neither establishes authority.
-    client = stage12_ra_g1_direct_recovery.parent.Control(time.monotonic_ns(), time.time_ns() + 10**10, 10)
+    client = stage12_ra_g1_direct_recovery.parent.Control(
+        time.monotonic_ns(), time.time_ns() + 10**10, 10
+    )
     intent = delivery(original)["intent"]
     client.record(root / "fictional-client", intent)
     assert client.creations == 2 and client.write_bytes == len(n.can(intent))
@@ -365,6 +452,7 @@ def test_conditional_only_receipt_and_twin_decisions(
 
 
 def test_closure_debit_and_uncertain_readback(
+    r5: Any,
     writer: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -398,7 +486,9 @@ def test_closure_debit_and_uncertain_readback(
         x.ctrl.counts[0][0] = 0
 
 
-def test_manual_service_cannot_reuse_prepared_acquisition(writer: SimpleNamespace) -> None:
+def test_manual_service_cannot_reuse_prepared_acquisition(
+    r5: Any, writer: SimpleNamespace
+) -> None:
     x = writer
     assert x.ap.acquire()
 

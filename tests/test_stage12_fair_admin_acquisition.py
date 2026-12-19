@@ -43,14 +43,25 @@ def test_actual_acquisition_and_durable_original_path_is_measured_once(
                 lambda: session.writer.acked >= 2 or session.monitor.failure is not None,
                 timeout=remaining,
             )
-        assert session.monitor.failure is None
+        # The writer acknowledges the row before the monitor publishes it.
+        # Wait for that publication within the same one-second deadline.
+        while True:
+            with session.monitor.lock:
+                assert session.monitor.failure is None
+                observation = session.monitor.last
+                if observation is not None and observation["seq"] == 2:
+                    break
+            remaining = (args["deadline_ns"] - time.monotonic_ns()) / 1e9
+            assert remaining > 0, "Periodic observation was acknowledged but never published"
+            time.sleep(min(remaining, 0.001))
+        assert observation["kind"] == "PERIODIC"
         snapshot = failures.snapshot()["observer_stages"]
         assert snapshot["calls"] == 2
         assert snapshot["last_acquisition"]["kind"] == "PERIODIC"
         assert snapshot["last_acquisition"]["returned"] is True
         assert not snapshot["retention_uncertain"]
-        original = session.original_reader(session.monitor.last["visible_identity_inventory_sha256"])
-        m.validate_original_observation(original, observation=session.monitor.last)
+        original = session.original_reader(observation["visible_identity_inventory_sha256"])
+        m.validate_original_observation(original, observation=observation)
         assert set(snapshot["last_acquisition"]["stages"]) == set(d.OBSERVER_ROWS)
         assert snapshot["last_acquisition"]["stages"]["RETAIN_DIGEST"]["count"] == 1
         result = dict(

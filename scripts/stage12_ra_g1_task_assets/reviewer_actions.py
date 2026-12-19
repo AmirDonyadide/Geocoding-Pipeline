@@ -5,13 +5,14 @@ import importlib.util
 from pathlib import Path
 from typing import Any
 
-OPS_SHA256 = "58efcc5dfc10a93fbfeaea5177d8258cd4343570277f45c0ee2441a48018057c"
+OPS_SHA256 = "b8804c7bf3b9387e2756ad2008ed9832990e2634655d27c254b49cf7d427d87f"
 path=Path(__file__).with_name("prearmed_handoff.py")
 if hashlib.sha256(path.read_bytes()).hexdigest()!=OPS_SHA256:
     raise RuntimeError("FROZEN_REVIEW_ACTION_SOURCE_CHANGED")
 spec=importlib.util.spec_from_file_location("frozen_prearmed_review_actions",path)
 assert spec is not None and spec.loader is not None
-ops=importlib.util.module_from_spec(spec);spec.loader.exec_module(ops)
+ops=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ops)
 
 def claim(config_path: Path, role: Any) -> Any:
     return ops.claim_independent(config_path,role)
@@ -27,7 +28,8 @@ def decide(config_path: Path, role: Any, *, verdict: Any, examined: Any) -> Any:
         return dict(status="INDEPENDENT_REVIEWER_REFUSED_NO_DECISION_ACTIVATED")
     ops.need(examined=="EXAMINED_CURRENT_FINDINGS_AND_ORIGINALS","PREARMED_REVIEW_EXAMINATION_REQUIRED")
     cfg,_,_=ops.pure_configuration(config_path)
-    state=Path(cfg["state_dir"]);review=Path(cfg["review_dir"])
+    state=Path(cfg["state_dir"])
+    review=Path(cfg["review_dir"])
     checker_role="CHECKER" if role=="FACTUAL_SEAL" else "EXACT_CHECKER"
     request=ops.parse(ops.read_original(state/(checker_role+"_REQUEST.record"),8192))
     completion=ops.parse(ops.read_original(state/(checker_role+".completed.record"),8192))

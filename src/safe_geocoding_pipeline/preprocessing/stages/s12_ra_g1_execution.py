@@ -604,7 +604,8 @@ class PhaseSession:
             if type(selected)is bytes:
                 import json
                 c.require(len(selected)<=8192,"RA_G1_RECORD_LIMIT")
-                raw=selected;selected=json.loads(raw)
+                raw=selected
+                selected=json.loads(raw)
                 c.require(c.canonical(selected)==raw,"RA_G1_SELECTION_BINDING")
             c.require(len(c.canonical(selected))<=8192,"RA_G1_RECORD_LIMIT")
             a.validate_rep_ack_adoption(selected,self.selection)
@@ -613,7 +614,8 @@ class PhaseSession:
             if type(selected)is bytes:
                 import json
                 c.require(len(selected)<=8192,"RA_G1_RECORD_LIMIT")
-                raw=selected;selected=json.loads(raw)
+                raw=selected
+                selected=json.loads(raw)
                 c.require(c.canonical(selected)==raw,"RA_G1_SELECTION_BINDING")
             c.require(len(c.canonical(selected))<=8192,"RA_G1_RECORD_LIMIT")
             a.validate_rep_fair_adoption(selected,self.selection)
@@ -622,7 +624,8 @@ class PhaseSession:
             if type(selected)is bytes:
                 import json
                 c.require(len(selected)<=8192,"RA_G1_RECORD_LIMIT")
-                raw=selected;selected=json.loads(raw)
+                raw=selected
+                selected=json.loads(raw)
                 c.require(c.canonical(selected)==raw,"RA_G1_SELECTION_BINDING")
             c.require(len(c.canonical(selected))<=8192,"RA_G1_RECORD_LIMIT")
             a.validate_rep_coverage_adoption(selected,self.selection)

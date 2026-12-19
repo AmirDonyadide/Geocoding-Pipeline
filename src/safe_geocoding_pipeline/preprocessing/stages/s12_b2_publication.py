@@ -248,8 +248,12 @@ def assemble(
             node = j.predecessor_root(node)
         b.require(False, "B2_RECEIPT_MISSING")
 
-    work_factory: Callable[[], Any] = lambda: metadata.read_role(segment, "work.json", plan)
-    ledger_factory: Callable[[], Any] = lambda: metadata.read_role(segment, "work_ledger.json", plan)
+    def work_factory() -> Any:
+        return metadata.read_role(segment, "work.json", plan)
+
+    def ledger_factory() -> Any:
+        return metadata.read_role(segment, "work_ledger.json", plan)
+
     from itertools import zip_longest
 
     data_count = 0

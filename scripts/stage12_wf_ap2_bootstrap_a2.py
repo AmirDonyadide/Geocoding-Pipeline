@@ -543,7 +543,8 @@ def write_budget(value: Any, stage: Any, check: Callable[[], None], end: Any, wr
 
 
 def verify_bootstrap(root: Path, value: Any, token: Any, *, check: Callable[..., Any]=lambda: None) -> tuple[Any, Any]:
-    if value["version"] == VERSION2 and _ACTIVE_LEDGER is not None and check is getattr(_ACTIVE_LEDGER, "guard", None): _ACTIVE_LEDGER.op(7)
+    if value["version"] == VERSION2 and _ACTIVE_LEDGER is not None and check is getattr(_ACTIVE_LEDGER, "guard", None):
+        _ACTIVE_LEDGER.op(7)
     check()
     manifest = s.verify_stage(root, expected_status=COLLECTED)
     need(
@@ -653,7 +654,8 @@ def collect(
             "A2_PARENT_CHANGED",
         )
 
-    if ledger: setattr(ledger, "guard", checked_clock)
+    if ledger:
+        setattr(ledger, "guard", checked_clock)
 
     def bound_probe() -> Any:
         row = probe(s.PARENT)
@@ -672,35 +674,44 @@ def collect(
         budget = write_budget(value, "A", checked_clock, end, writer)
 
         def persist(name: str, obj: Any) -> Any:
-            if ledger: ledger.op(6)
+            if ledger:
+                ledger.op(6)
             checked_clock()
             bound_probe()
             return writer.call(lambda: budget.write(name, obj))
 
         persist("storage_before.json", before)
-        if ledger: ledger.enter("KERNEL_PRE")
-        if ledger: ledger.op(5)
+        if ledger:
+            ledger.enter("KERNEL_PRE")
+        if ledger:
+            ledger.op(5)
         kernel = kernel_reader(check=checked_clock)
         persist("kernel.json", kernel)
-        if ledger: ledger.enter("RUNTIME")
+        if ledger:
+            ledger.enter("RUNTIME")
         if inventory_reader is None:
             from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime
 
             inventory_reader = s12_public_runtime.runtime_inventory
         options: dict[str, Any] = dict(successor=True, check=checked_clock)
-        if ledger: options["backend_reader"] = ledger.backend
+        if ledger:
+            options["backend_reader"] = ledger.backend
         runtime = inventory_reader(s.PUBLIC_VALIDATOR, **options)
         persist("runtime.json", runtime)
-        if ledger: ledger.enter("KERNEL_POST")
-        if ledger: ledger.op(5)
+        if ledger:
+            ledger.enter("KERNEL_POST")
+        if ledger:
+            ledger.op(5)
         after = kernel_reader(check=checked_clock)
         for key in ("boot_id", "namespaces", "membership", "leaf_identity", "leaf"):
             need(kernel[key] == after[key], "A2_DOMAIN_CHANGED")
         persist("kernel_after.json", after)
-        if ledger: ledger.enter("SOURCE")
+        if ledger:
+            ledger.enter("SOURCE")
         verify_source(value, checked_clock, ledger=ledger)
         persist("storage_after.json", bound_probe())
-        if ledger: ledger.enter("CAPTURE_CLOSE")
+        if ledger:
+            ledger.enter("CAPTURE_CLOSE")
         persist(
             "facts.json",
             dict(
@@ -724,13 +735,17 @@ def collect(
             ),
         )
         writer.call(lambda: budget.close(COLLECTED))
-        if ledger: ledger.enter("CAPTURE_OPEN")
+        if ledger:
+            ledger.enter("CAPTURE_OPEN")
         verify_bootstrap(budget.root, value, token, check=checked_clock)
-        if ledger: ledger.op(8)
+        if ledger:
+            ledger.op(8)
         writer.close()
         checked_clock()
-        if ledger: ledger.enter("FINISHED")
-        if ledger: ledger.op(9)
+        if ledger:
+            ledger.enter("FINISHED")
+        if ledger:
+            ledger.op(9)
         return dict(
             status=COLLECTED,
             manifest_sha256=s.sha(s.original(budget.root / "manifest.json")),
@@ -975,7 +990,8 @@ def finalize(
             "A2_PARENT_CHANGED",
         )
 
-    if ledger: setattr(ledger, "guard", checked_clock)
+    if ledger:
+        setattr(ledger, "guard", checked_clock)
 
     verify_source(value, checked_clock, ledger=ledger)
     if install_guard:
@@ -994,8 +1010,10 @@ def finalize(
     writer = MetadataWriter(checked_clock)
     try:
         budget = write_budget(value, "final", checked_clock, end, writer)
-        if ledger: ledger.enter("FINAL_WRITE")
-        if ledger: ledger.op(6)
+        if ledger:
+            ledger.enter("FINAL_WRITE")
+        if ledger:
+            ledger.op(6)
         writer.call(
             lambda: budget.write(
                 "result.json",
@@ -1014,7 +1032,8 @@ def finalize(
                 ),
             )
         )
-        if ledger: ledger.enter("FINAL_RECHECK")
+        if ledger:
+            ledger.enter("FINAL_RECHECK")
         fresh, _, _ = verify_review(
             value, token, acceptance_centiseconds=accepted, check=checked_clock
         )
@@ -1026,16 +1045,22 @@ def finalize(
             "A2_PARENT_CHANGED",
         )
         verify_source(value, checked_clock, ledger=ledger)
-        if ledger: ledger.enter("FINAL_CLOSE")
-        if ledger: ledger.op(6)
+        if ledger:
+            ledger.enter("FINAL_CLOSE")
+        if ledger:
+            ledger.op(6)
         writer.call(lambda: budget.close(FINALIZED))
-        if ledger: ledger.op(8)
+        if ledger:
+            ledger.op(8)
         writer.close()
-        if ledger: ledger.enter("FINAL_OPEN")
+        if ledger:
+            ledger.enter("FINAL_OPEN")
         result = open_completed(value, token, check=checked_clock, probe=probe, ledger=ledger)
         checked_clock()
-        if ledger: ledger.enter("FINISHED")
-        if ledger: ledger.op(9)
+        if ledger:
+            ledger.enter("FINISHED")
+        if ledger:
+            ledger.op(9)
         return dict(
             status="A2_ACTUAL_STRUCTURAL_REOPEN_PASS_PENDING_TERMINAL", result=result,
             **({"accounting": ledger.snapshot()} if ledger else {}),

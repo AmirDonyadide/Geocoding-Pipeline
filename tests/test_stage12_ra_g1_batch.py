@@ -26,7 +26,7 @@ import stage12_ra_g1_diagnostic as diagnostic
 import stage12_ra_g1_environment_launch as launch
 from stage12_ra_g1_batch import CAN, S, M, get, put, digest, sha, record, read
 import stage12_ra_g1_allocation as allocation
-from test_stage12_ra_g1_production_binding import production, private_source  # noqa: F401
+from test_stage12_ra_g1_production_binding import production as production, private_source as private_source
 from test_stage12_rep_coverage_producer import coverage_upgrade
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_ra_g1_windows as w,
@@ -233,8 +233,8 @@ def prepared(production: SimpleNamespace) -> Any:  # noqa: F811
         schema_version="stage12_ra_g1_representative_invocation_graph_v1",
         source_git_sha=s["source_sha"],
         phases=[
-            dict(id=i, label=l, duration_ms=d, hold_regular_acks=h, works=c)
-            for i, (l, d, h, c) in enumerate(case.preparer.phases_for(s), 1)
+            dict(id=i, label=label, duration_ms=d, hold_regular_acks=h, works=c)
+            for i, (label, d, h, c) in enumerate(case.preparer.phases_for(s), 1)
         ],
         python_roles=list(assurance.ROLES),
         maximum_attempts=107,

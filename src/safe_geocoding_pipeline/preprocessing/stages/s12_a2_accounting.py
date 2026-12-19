@@ -63,7 +63,8 @@ def validate(inventory: dict[str, Any], source_rows: list[dict[str, Any]]) -> di
         path = Path(row["path"])
         need(len(encoded) <= 1024 and path.is_absolute() and ".." not in path.parts)
         need(not any(p in {".ssh", "credentials", ".git", ".config"} or p.startswith(".env") for p in path.parts))
-        need(str(path) not in paths); paths.add(str(path))
+        need(str(path) not in paths)
+        paths.add(str(path))
         fields(row["identity"], IDENTITY)
         for key, value in row["identity"].items():
             # Native dev/ino identifiers are unsigned64 (PanFS uses bit63).
@@ -73,7 +74,8 @@ def validate(inventory: dict[str, Any], source_rows: list[dict[str, Any]]) -> di
         need(stat.S_ISREG(row["identity"]["mode"]) and row["identity"]["nlink"] == 1 and row["identity"]["bytes"] > 0)
     need([r["path"] for r in sources] == [r["path"] for r in source_rows])
     for row in sources:
-        fields(row, ("path", "bytes")); uint(row["bytes"])
+        fields(row, ("path", "bytes"))
+        uint(row["bytes"])
         need(row["bytes"] <= 4 * 2**20)
     # No unknown-to-zero default or caller-selected permissive multiplier.
     bounds(inventory)
@@ -136,7 +138,8 @@ def validate_watermarks(row: dict[str, Any], inventory: dict[str, Any], stage: i
     fields(row, ("version", "stage", "phase_ordinal", "operation_ordinal", "backend_ordinal", "backend_pass_ordinal", "source_ordinal", "checks", "backend_calls", "source_calls", "completed_bytes", "completed_chunks", "read_calls", "read_bytes", "active_bytes", "active_chunks", "collect_checks_reserved", "cumulative_checks_reserved"))
     need(row["version"] == "stage12_a2_accounting_watermarks_v1")
     for key, value in row.items():
-        if key != "version": uint(value)
+        if key != "version":
+            uint(value)
     b = bounds(inventory)
     need(row["stage"] == stage and row["phase_ordinal"] < len(PHASES)
          and row["operation_ordinal"] <= 9
@@ -161,7 +164,8 @@ def validate_prefix(row: dict[str, Any], inventory: dict[str, Any], context: str
     stage = 0 if context == "capture" else 1
     validate_watermarks(row, inventory, stage)
     backend_passes, source_passes = {"capture": (1, 2), "final_write": (1, 1), "terminal": (3, 3)}[context]
-    b = bounds(inventory); n = len(inventory["sources"])
+    b = bounds(inventory)
+    n = len(inventory["sources"])
     count = backend_passes * 5 + source_passes * n
     size = backend_passes * b["backend_bytes_per_pass"] + source_passes * b["source_bytes_per_pass"]
     minimum_chunks = backend_passes * sum((x["identity"]["bytes"] + CHUNK - 1) // CHUNK for x in inventory["backends"]) + source_passes * sum((x["bytes"] + CHUNK - 1) // CHUNK for x in inventory["sources"])
@@ -182,8 +186,11 @@ def validate_prefix(row: dict[str, Any], inventory: dict[str, Any], context: str
 
 class Ledger:
     def __init__(self, inventory: dict[str, Any], stage: str) -> None:
-        need(stage in ("collect", "final")); self.inventory = inventory
-        self.stage = stage; self.bound = bounds(inventory); self.lock = threading.RLock()
+        need(stage in ("collect", "final"))
+        self.inventory = inventory
+        self.stage = stage
+        self.bound = bounds(inventory)
+        self.lock = threading.RLock()
         self.runtime_roots = runtime_roots()
         self.phase = 0 if stage == "collect" else 7
         self.operation = 0
@@ -230,7 +237,8 @@ class Ledger:
     def _hash_leased(self, path: Path, expected_size: int, check: Callable[[], None], expected_identity: dict[str, int] | None = None, *, reader: Callable[[int, list[memoryview[int]]], int] | None = None, preparation_identity: bool = False) -> str:
         self.active_bytes = self.active_chunks = 0
         self.op(1)
-        path = Path(path); check()
+        path = Path(path)
+        check()
         need(path.resolve(strict=True) == path, "A2_HASH_PATH_CHANGED")
         before = path.stat(follow_symlinks=False)
         need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size == expected_size, "A2_HASH_INVENTORY_CHANGED")
@@ -242,7 +250,9 @@ class Ledger:
             keys = set(IDENTITY) - {"device", "inode"} if preparation_identity else set(IDENTITY)
             need(all(actual[k] == expected_identity[k] for k in keys), "A2_HASH_INVENTORY_CHANGED")
         self.active_bytes = self.active_chunks = 0
-        digest = hashlib.sha256(); buffer = bytearray(CHUNK); fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        digest = hashlib.sha256()
+        buffer = bytearray(CHUNK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         try:
             need(identity(os.fstat(fd)) == identity(before), "A2_HASH_CHANGED")
             remaining = expected_size
@@ -259,23 +269,30 @@ class Ledger:
                     self.read_bytes += count
                     need(self.read_bytes <= self.bound["original_hash_bytes"], "A2_HASH_BYTE_LIMIT")
                 if not remaining:
-                    need(count == 0, "A2_HASH_GREW"); break
+                    need(count == 0, "A2_HASH_GREW")
+                    break
                 need(count > 0, "A2_HASH_TRUNCATED")
-                digest.update(memoryview(buffer)[:count]); remaining -= count
+                digest.update(memoryview(buffer)[:count])
+                remaining -= count
                 with self.lock:
-                    self.completed_bytes += count; self.active_bytes += count
-                    self.completed_chunks += 1; self.active_chunks += 1
+                    self.completed_bytes += count
+                    self.active_bytes += count
+                    self.completed_chunks += 1
+                    self.active_chunks += 1
                     need(self.completed_bytes <= self.bound["original_hash_bytes"], "A2_HASH_BYTE_LIMIT")
-            self.op(3); check()
+            self.op(3)
+            check()
             need(path.resolve(strict=True) == path, "A2_HASH_PATH_CHANGED")
             need(identity(os.fstat(fd)) == identity(before) == identity(path.stat(follow_symlinks=False)), "A2_HASH_CHANGED")
-            check(); return digest.hexdigest()
+            check()
+            return digest.hexdigest()
         finally:
             primary = sys.exc_info()[0] is not None
             try:
                 os.close(fd)
             except OSError:
-                if not primary: raise
+                if not primary:
+                    raise
 
     def backend(self, name: str, path: Path, check: Callable[[], None]) -> str:
         need(name in MODULES, "A2_BACKEND_UNSUPPORTED")

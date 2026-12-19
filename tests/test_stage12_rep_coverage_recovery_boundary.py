@@ -11,7 +11,6 @@ import ast
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
 
 import pytest
@@ -87,18 +86,23 @@ def TEST_ONLY_scoped_output(original, **kwargs):
 d.verifier.verify_original_workload=TEST_ONLY_scoped_output
 raise SystemExit(d.main(sys.argv[2:]))
 ''')
-    config=root/"plan.record";put(config,tc.canonical(plan))
+    config=root/"plan.record"
+    put(config,tc.canonical(plan))
     argv=[str(ROOT/".venv/bin/python"),"-B",str(launcher),str(proof_path),"export",
         "--plan",str(config),"--plan-sha256",direct.digest(tc.canonical(plan)),
         "--output",str(root/"export"),"--window-end-epoch-ns",str(plan["window_end_epoch_ns"]),
         "--export-end-epoch-ns",str(time.time_ns()+60*10**9),"--offline-invented","--test-root",str(root)]
     env=dict(os.environ,PYTHONPATH=str(ROOT/"src")+os.pathsep+str(ROOT/"scripts"),PYTHONDONTWRITEBYTECODE="1")
     proc=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
-    try: stdout,stderr=proc.communicate(timeout=15)
+    try:
+        stdout,stderr=proc.communicate(timeout=15)
     except BaseException:
-        proc.kill();proc.communicate(timeout=2);raise
+        proc.kill()
+        proc.communicate(timeout=2)
+        raise
     assert proc.returncode==0,stderr
-    put(root/"export-client.stdout",stdout);put(root/"export-client.stderr",stderr)
+    put(root/"export-client.stdout",stdout)
+    put(root/"export-client.stderr",stderr)
     proof=recover(root,plan,monkeypatch)
     opened=direct.reopen_recovery(plan,proof,root/"local",root/"independent",offline=True,test_root=root)
     assert opened["status"]=="COMPLETE" and opened["complete_mirror_rehashed"]
@@ -109,8 +113,10 @@ raise SystemExit(d.main(sys.argv[2:]))
     assert work["proof"]["administrative_monitor_coverage_complete"] is True
     assert proof["native_or_scientific_acceptance"] is False
     for key in ("ap_coverage_complete","administrative_monitor_coverage_complete"):
-        broken=deepcopy(proof);broken["workload_verification"]["proof"].pop(key)
-        with pytest.raises(RuntimeError):direct._integrity(broken,allow_test_only=True)
+        broken=deepcopy(proof)
+        broken["workload_verification"]["proof"].pop(key)
+        with pytest.raises(RuntimeError):
+            direct._integrity(broken,allow_test_only=True)
     put(root/"TEST_ONLY_BOUNDARY_DISPOSITION.record",tc.canonical(dict(
         scope="CONSTRUCTED_VERIFIER_OUTPUT_ONLY_NOT_NATIVE_OR_FULL_REPRESENTATIVE_QUALIFICATION",
         substituted_interface="terminal_verifier_return_value",
@@ -121,10 +127,17 @@ raise SystemExit(d.main(sys.argv[2:]))
 @pytest.mark.parametrize("change",["old_schema","missing_ap","admin_gap","combined_assertion","wrong_policy","half_input_binding"])
 def test_new_scoped_proof_rejects_mixed_or_ineligible_fields(change: str) -> None:
     value=scoped_proof()
-    if change=="old_schema":value["schema"]=stage12_ra_g1_terminal_verify.FAIR_VERSION
-    elif change=="missing_ap":value.pop("ap_coverage_complete")
-    elif change=="admin_gap":value["administrative_monitor_coverage_complete"]=False
-    elif change=="combined_assertion":value["sampling_and_monitor_coverage"]="COMPLETE_SELECTED_SCOPE"
-    elif change=="half_input_binding":value.pop("input_sha256")
-    else:value["sampling_policy_sha256"]="2"*64
-    with pytest.raises(RuntimeError):direct._coverage_workload_shape(value)
+    if change=="old_schema":
+        value["schema"]=stage12_ra_g1_terminal_verify.FAIR_VERSION
+    elif change=="missing_ap":
+        value.pop("ap_coverage_complete")
+    elif change=="admin_gap":
+        value["administrative_monitor_coverage_complete"]=False
+    elif change=="combined_assertion":
+        value["sampling_and_monitor_coverage"]="COMPLETE_SELECTED_SCOPE"
+    elif change=="half_input_binding":
+        value.pop("input_sha256")
+    else:
+        value["sampling_policy_sha256"]="2"*64
+    with pytest.raises(RuntimeError):
+        direct._coverage_workload_shape(value)

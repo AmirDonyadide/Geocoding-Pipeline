@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from stage12_b2_synthetic import H
-from test_stage12a_catalog_handoff import observe_hashes, snapshot, world  # noqa: F401
+from test_stage12a_catalog_handoff import observe_hashes, snapshot, world as world
 from test_stage12a_handoff_integration import finish_fictional_phase, successor
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import (

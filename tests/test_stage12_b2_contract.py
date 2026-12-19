@@ -5,7 +5,7 @@ import pytest
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_operations as o
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
-from stage12_b2_synthetic import World, H, offline
+from stage12_b2_synthetic import World, H, offline as offline
 
 
 def test_closed_successor_identity_and_scope(tmp_path: Path) -> None:

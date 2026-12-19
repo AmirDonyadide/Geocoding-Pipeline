@@ -78,19 +78,29 @@ def test_selected_evidence_rejects_unsafe_or_incompatible_membership(kind: str) 
         ev["ancestors"][0]["before"][2] = ev["ancestors"][0]["after"][2] = (stat.S_IFLNK if kind == "symlink" else stat.S_IFREG) | 0o700
     elif kind == "file_nlink":
         ev["files"][0]["before"][5] = ev["files"][0]["after"][5] = 2
-    elif kind == "file_mutation": ev["files"][0]["after"][1] += 1
-    elif kind == "file_size": ev["files"][0]["bytes"] += 1
-    elif kind == "duplicate_ancestor": ev["ancestors"].append(copy.deepcopy(ev["ancestors"][0]))
-    elif kind == "missing_ancestor": ev["ancestors"].pop()
-    elif kind == "duplicate_file": ev["files"].append(copy.deepcopy(ev["files"][0]))
-    elif kind == "missing_file": ev["files"].pop()
-    elif kind == "scope": ev["remote_directory_scope"] = "wrong"
-    elif kind == "version": ev["version"] = "stage12_same_session_transfer_v2"
-    elif kind == "domain": ev["domain_after"] = dict(ev["domain_after"], session_pid=12)
+    elif kind == "file_mutation":
+        ev["files"][0]["after"][1] += 1
+    elif kind == "file_size":
+        ev["files"][0]["bytes"] += 1
+    elif kind == "duplicate_ancestor":
+        ev["ancestors"].append(copy.deepcopy(ev["ancestors"][0]))
+    elif kind == "missing_ancestor":
+        ev["ancestors"].pop()
+    elif kind == "duplicate_file":
+        ev["files"].append(copy.deepcopy(ev["files"][0]))
+    elif kind == "missing_file":
+        ev["files"].pop()
+    elif kind == "scope":
+        ev["remote_directory_scope"] = "wrong"
+    elif kind == "version":
+        ev["version"] = "stage12_same_session_transfer_v2"
+    elif kind == "domain":
+        ev["domain_after"] = dict(ev["domain_after"], session_pid=12)
     with pytest.raises(RuntimeError):
         pair.validate_transport_evidence(ev, bundle["ready"])
     refresh_qualification(bundle, kwargs)
-    with pytest.raises(RuntimeError): verify.validate_qualification(bundle, **kwargs)
+    with pytest.raises(RuntimeError):
+        verify.validate_qualification(bundle, **kwargs)
 
 def test_raw_nine_fields_retained_and_strict_v2_rejects_nlink_delta() -> None:
     bundle, kwargs = remote_qualification()
@@ -100,7 +110,8 @@ def test_raw_nine_fields_retained_and_strict_v2_rejects_nlink_delta() -> None:
     legacy = copy.deepcopy(ev)
     legacy["version"] = transport.BATCH_VERSION
     legacy.pop("remote_directory_scope")
-    with pytest.raises(RuntimeError): pair.validate_transport_evidence(legacy)
+    with pytest.raises(RuntimeError):
+        pair.validate_transport_evidence(legacy)
     legacy["ancestors"][0]["after"][5] = 25
     assert pair.validate_transport_evidence(legacy) is legacy
 
@@ -109,10 +120,13 @@ def test_closed_oneshot_policy_explicit_selection() -> None:
     policy.update({key:"a"*64 for _,key in pair.ONESHOT_SOURCE_FIELDS})
     policy["selected_remote_pair"] = "/controlled/selected"
     assert pair.validate_oneshot_control_policy(policy, selected_remote_pair="/controlled/selected", nonwaiting=True, remote_directory_scope=pair.REMOTE_DIRECTORY_SCOPE) is policy
-    with pytest.raises(RuntimeError): pair.validate_oneshot_control_policy(policy, selected_remote_pair="/controlled/selected", nonwaiting=True)
+    with pytest.raises(RuntimeError):
+        pair.validate_oneshot_control_policy(policy, selected_remote_pair="/controlled/selected", nonwaiting=True)
     for key in ("remote_directory_scope", "transport_evidence_version", "readiness_reader_version"):
-        bad = dict(policy); bad[key] = "wrong"
-        with pytest.raises(RuntimeError): pair.validate_oneshot_control_policy(bad, selected_remote_pair="/controlled/selected", nonwaiting=True, remote_directory_scope=pair.REMOTE_DIRECTORY_SCOPE)
+        bad = dict(policy)
+        bad[key] = "wrong"
+        with pytest.raises(RuntimeError):
+            pair.validate_oneshot_control_policy(bad, selected_remote_pair="/controlled/selected", nonwaiting=True, remote_directory_scope=pair.REMOTE_DIRECTORY_SCOPE)
 
 
 def test_ready_and_evidence_cannot_mix_contract_families() -> None:
@@ -127,14 +141,16 @@ def test_ready_and_evidence_cannot_mix_contract_families() -> None:
     old_ev = copy.deepcopy(ev)
     old_ev["version"] = transport.BATCH_VERSION
     old_ev.pop("remote_directory_scope")
-    with pytest.raises(RuntimeError): pair.validate_transport_evidence(old_ev, bundle["ready"])
+    with pytest.raises(RuntimeError):
+        pair.validate_transport_evidence(old_ev, bundle["ready"])
 
 
 def test_selected_pending_probe_uses_actual_reader_and_missing_classifier(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import os, time
+    import os
+    import time
     import stage12_ra_g1_one_shot_controls as observer
     from test_stage12_ra_g1_selected_pair_readiness import PLAN, _transcript, _pipe_process
     # Existing invented errno+raw-stat transcript, actual FD parser and probe.
@@ -151,7 +167,8 @@ def test_selected_pending_probe_uses_actual_reader_and_missing_classifier(
     parts[5] = str(int(parts[5])+1).encode()
     raw = head + tail[:start] + b"|".join(parts) + tail[end:]
     proc = _pipe_process(monkeypatch, raw, errors)
-    out = tmp_path / "probes"; out.mkdir(mode=0o700)
+    out = tmp_path / "probes"
+    out.mkdir(mode=0o700)
     overall = pair.Control(time.monotonic_ns(), time.time_ns()+20*10**9, 20)
     records = []
     result = observer.probe(plan, out, overall, transport, pair, stage12_ra_g1_terminal_collect,
@@ -182,11 +199,15 @@ def test_actual_prelude_consumer_selected_and_legacy_shapes() -> None:
     before=b"BEFORE\n"+b"".join(map(line,ids))+b"/private/control.record: OK\n"
     marker=b"S12_CANONICAL_BINDINGS_AND_SOURCE_VERIFIED\n"
     assert driver.validate_prelude(before+marker,rows,ancestors,transport,1,1)==ids
-    after=copy.deepcopy(ids);after[1][5]=24
+    after=copy.deepcopy(ids)
+    after[1][5]=24
     selected=before+b"AFTER\n"+b"".join(map(line,after))+("REMOTE_DIRECTORY_POLICY|"+transport.REMOTE_DIRECTORY_SCOPE+"\n").encode()+marker
     assert driver.validate_prelude(selected,rows,ancestors,transport,1,1,remote_directory_scope=transport.REMOTE_DIRECTORY_SCOPE)==ids
-    with pytest.raises(AssertionError): driver.validate_prelude(selected,rows,ancestors,transport,1,1)
+    with pytest.raises(AssertionError):
+        driver.validate_prelude(selected,rows,ancestors,transport,1,1)
     for index,field in ((0,5),(1,0),(1,1),(1,2),(1,3),(1,4)):
-        bad=copy.deepcopy(after);bad[index][field]+=1
+        bad=copy.deepcopy(after)
+        bad[index][field]+=1
         raw=before+b"AFTER\n"+b"".join(map(line,bad))+("REMOTE_DIRECTORY_POLICY|"+transport.REMOTE_DIRECTORY_SCOPE+"\n").encode()+marker
-        with pytest.raises(AssertionError): driver.validate_prelude(raw,rows,ancestors,transport,1,1,remote_directory_scope=transport.REMOTE_DIRECTORY_SCOPE)
+        with pytest.raises(AssertionError):
+            driver.validate_prelude(raw,rows,ancestors,transport,1,1,remote_directory_scope=transport.REMOTE_DIRECTORY_SCOPE)

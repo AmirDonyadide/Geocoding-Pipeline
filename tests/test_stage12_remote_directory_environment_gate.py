@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from test_stage12_ra_g1_allocation_controller import world  # noqa: F401
-from test_stage12_public_operations_v2 import offline  # noqa: F401
+from test_stage12_ra_g1_allocation_controller import world as world
+from test_stage12_public_operations_v2 import offline as offline
 from test_stage12_ra_g1_environment_launch import setup_collection_gate, original, attach
 
 
@@ -65,8 +65,10 @@ def test_selected_binding_is_exact_and_legacy_descriptor_unchanged(world: Any) -
 ])
 def test_binding_rejects_mixed_or_silent_downgrade(world: Any, key: str, value: str) -> None:
     gate, selected, binding, _, _, _ = selected_case(world)
-    binding = dict(binding); binding[key] = value
-    with pytest.raises(RuntimeError): gate.validate_binding(binding, selected)
+    binding = dict(binding)
+    binding[key] = value
+    with pytest.raises(RuntimeError):
+        gate.validate_binding(binding, selected)
 
 
 @pytest.mark.parametrize("key,value", [
@@ -77,7 +79,8 @@ def test_binding_rejects_mixed_or_silent_downgrade(world: Any, key: str, value: 
 ])
 def test_gate_rejects_mixed_policy_before_qualification(world: Any, key: str, value: str) -> None:
     gate, selected, binding, value_record, _, bundle = selected_case(world)
-    chosen = deepcopy(value_record); chosen[key] = value
+    chosen = deepcopy(value_record)
+    chosen[key] = value
     def never(*args: Any, **kwargs: Any) -> None: raise AssertionError("mixed gate reached qualification")
     with pytest.raises(RuntimeError):
         gate.validate_gate(chosen, selected, binding,
@@ -96,9 +99,11 @@ def test_actual_source_loaded_validator_rejects_legacy_bundle_under_new_policy(
     run = world.m.Run(selected, stage="ready", stage_seconds=120)
     try:
         attach(run, gate, identity, world.m.parse)
-        with pytest.raises(RuntimeError): gate.precheck(run)
+        with pytest.raises(RuntimeError):
+            gate.precheck(run)
         assert run.read_calls > 0
-    finally: run.close()
+    finally:
+        run.close()
 
 
 def test_actual_native_selected_gate_ready_and_fresh_verifier_identity(
@@ -117,5 +122,7 @@ def test_actual_native_selected_gate_ready_and_fresh_verifier_identity(
         assert world.m.ready(run)
         verifier = world.source / "scripts/stage12_ra_g1_terminal_verify.py"
         verifier.write_bytes(verifier.read_bytes() + b"# TEST_ONLY mutation\n")
-        with pytest.raises(RuntimeError, match="RA_G1_SOURCE_CHANGED"): gate.after_ready(run)
-    finally: run.close()
+        with pytest.raises(RuntimeError, match="RA_G1_SOURCE_CHANGED"):
+            gate.after_ready(run)
+    finally:
+        run.close()

@@ -1,23 +1,43 @@
 """Corrected R09 acceptance tests; original defect reproduction is preserved externally."""
 
 from __future__ import annotations
-from typing import Any, Callable, cast
-from pathlib import Path
-import pytest
+
 import threading
 import time
+from pathlib import Path
+from typing import Any, Callable, cast
+
+import pytest
+from stage12_b2_synthetic import KEY, H, World
+from stage12_synthetic import body
+from test_stage12_b2_controls import Control
+from test_stage12_public_scheduler import FakeClock
+
 from safe_geocoding_pipeline.preprocessing.stages import (
-    s12_retrieval_contract as c,
-    s12_storage as io,
     s12_b2_audit as audit,
 )
-from stage12_b2_synthetic import World, H, KEY
-from test_stage12_b2_controls import Control
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_contract as b,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_operations as o,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_pipeline as pipe,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_operations as v1,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_response as response,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_retrieval_contract as c,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_storage as io,
+)
+from safe_geocoding_pipeline.preprocessing.stages import (
     s12_transport as transport,
 )
 
@@ -158,14 +178,6 @@ def test_R09_control_deadline_enforced_and_reopened(
         assert control["categories"][0]["attempts"]["value"] == 1
 
 
-from test_stage12_public_scheduler import FakeClock
-from stage12_synthetic import body
-from safe_geocoding_pipeline.preprocessing.stages import (
-    s12_transport as t,
-    s12_operations as v1,
-)
-
-
 @pytest.mark.parametrize("expire_before_emit", [False, True])
 def test_R09_fake_socket_narrows_timeout_and_blocks_late_emit(
     monkeypatch: pytest.MonkeyPatch, expire_before_emit: bool
@@ -260,17 +272,17 @@ def test_R09_fake_socket_narrows_timeout_and_blocks_late_emit(
         def completed(self, result: Any) -> None:
             calls.append(("completed", result.status))
 
-    monkeypatch.setattr(t, "require_goethe_nhr_slurm", lambda _: None)
-    monkeypatch.setattr(t, "_Connection", Connection)
+    monkeypatch.setattr(transport, "require_goethe_nhr_slurm", lambda _: None)
+    monkeypatch.setattr(transport, "_Connection", Connection)
     monkeypatch.setattr(threading, "Timer", Timer)
     monkeypatch.setattr(time, "monotonic_ns", clock.now_ns)
-    profile = t.TransportProfile(
+    profile = transport.TransportProfile(
         "https://synthetic.invalid", "127.0.0.1", bytes.fromhex(H), 8192, 16384
     )
-    result = t.send(
+    result = transport.send(
         b"/v1/search?size=1&text=Berlin",
         profile,
-        t.Secret.checked(KEY),
+        transport.Secret.checked(KEY),
         v1.Operations(),
         hooks=Hooks(),
     )
@@ -290,4 +302,4 @@ def test_R09_deadline_cannot_widen_or_use_invalid_type(bad: bool | int) -> None:
             return bad
 
     with pytest.raises(c.Stage12Error):
-        t.attempt_deadline_ns(0, v1.Operations(), cast(t.TimingHooks, Hooks()))
+        transport.attempt_deadline_ns(0, v1.Operations(), cast(transport.TimingHooks, Hooks()))
