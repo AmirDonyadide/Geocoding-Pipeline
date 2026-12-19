@@ -942,12 +942,16 @@ class RuntimePort:
         self.ra_enabled = r.get("version") in (RA_VERSION,"stage12_development_runtime_lp1_ra_g1_v1")
         from . import s12b_verify_contract as verify
         from . import s12b_integrated_plan as integrated
+        from . import s12b_native_plan as native_plan
         self.integrated_plan = integrated.selected(config)
         if self.integrated_plan:
             if _test is None:
                 integrated.require_release()
+                b.require(native_plan.selected(config), "S12B_NATIVE_SCOPE")
+            else:
+                b.require(not native_plan.selected(config)
+                          and r["population_scope"] == b.SYNTHETIC, "S12B_PLAN_SCOPE")
             integrated.configuration(config)
-            b.require(r["population_scope"] == b.SYNTHETIC, "S12B_PLAN_SCOPE")
         self.catalog_only = verify.selected(config)
         self.monitored_handoff = self.catalog_only or self.integrated_plan
         if self.catalog_only:
@@ -1073,7 +1077,11 @@ class RuntimePort:
         self._last_generation_check = self.started_ns
         self.deadline = self.started_ns + r["phase_duration_ms"] * 1000000
         if self.monitored_handoff:
-            self.invocation_ns = _test["invocation_ns"]
+            if _test is None:
+                b.require(native_plan.selected(config), "S12B_NATIVE_SCOPE")
+                self.invocation_ns = config["native_entry"]["invocation_ns"]
+            else:
+                self.invocation_ns = _test["invocation_ns"]
             b.require(type(self.invocation_ns) is int and 0 <= self.invocation_ns <= self.started_ns,
                       "B2_RA_ROLE_ENTRY_REQUIRED")
             self.deadline = self.invocation_ns + r["phase_duration_ms"] * 1000000
@@ -1094,7 +1102,10 @@ class RuntimePort:
         )
         self.authority.port = self
         if self.integrated_plan:
-            self.authority.registered_plan_processes = integrated.process_context(config)
+            roster = integrated.process_context(config)
+            if _test is None:
+                native_plan.check_worker(roster, self.started_ns, config)
+            self.authority.registered_plan_processes = roster
         self.ra_binding_sha256 = None
         self.ra_binding = None
         self.ra_selection = None

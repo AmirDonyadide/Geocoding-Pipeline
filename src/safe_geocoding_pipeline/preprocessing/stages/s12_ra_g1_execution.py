@@ -358,8 +358,12 @@ class PhaseSession:
 
             def retain(original: Any) -> str:
                 if process_roster is not None:
+                    from . import s12b_native_plan as native_plan
                     from . import s12b_integrated_plan as integrated
-                    c.require(tuple(pids) == (os.getpid(), os.getppid(), process_roster["parent"])
+                    ancestors = (os.getppid(), process_roster["parent"])
+                    if process_roster["version"] == native_plan.ROSTER:
+                        ancestors = (process_roster["parent"], os.getppid())
+                    c.require(tuple(pids) == (os.getpid(), *ancestors)
                               and os.getppid() == process_roster["supervisor"], "S12B_PLAN_PARENT")
                     integrated.verify_processes(process_roster, original, os.getpid())
                 if original_role is not None:

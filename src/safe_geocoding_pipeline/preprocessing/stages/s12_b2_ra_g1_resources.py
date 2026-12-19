@@ -69,10 +69,12 @@ def command_scope_record(config: dict[str, Any], *, plan_binding: str | None=Non
     value["configuration"]["resource_paths"] = config.get("resource_paths")
     from . import s12a_handoff_v1 as handoff
 
-    if config.get("schema_version") == handoff.PLAN_CONFIG:
+    if config.get("schema_version") == handoff.NATIVE_PLAN_CONFIG:
+        value["configuration"]["native_entry"] = config["native_entry"]
+    if config.get("schema_version") in handoff.PLAN_CONFIGS:
         for key in ("native_identities", "amendment_sha256"):
             value["configuration"][key] = config[key]
-    if config.get("schema_version") in (handoff.CATALOG_CONFIG, handoff.PLAN_CONFIG):
+    if config.get("schema_version") in (handoff.CATALOG_CONFIG, *handoff.PLAN_CONFIGS):
         value["configuration"]["temporary_identity"] = config["temporary_identity"]
         value["configuration"]["runtime_port_sha256"] = config["runtime_port_sha256"]
     if config.get("schema_version") in handoff.SUCCESSORS:
@@ -1577,6 +1579,8 @@ def actual_phase_opener(phase: str, session: Any, result: dict[str, Any]) -> Any
             )
             b.require(opened == result, "B2_RA_OPENER_RESULT")
         elif phase == "evaluate-calibration":
+            from . import s12b_calibration_report
+
             manifest = io.read(session.output / "manifest.json")
             opened = phase_io.reopen_phase(session.output, b.sha(manifest).hex())
             b.require(opened == result, "B2_RA_OPENER_RESULT")
@@ -1590,7 +1594,7 @@ def actual_phase_opener(phase: str, session: Any, result: dict[str, Any]) -> Any
             )
             io.reserve(opened_session.scratch)
             observations = cli.open_observations(opened_session, catalog, resources)
-            repeated = calibration.evaluate(
+            repeated, report = s12b_calibration_report.evaluate_with_report(
                 catalog,
                 selection,
                 observations,
@@ -1599,7 +1603,12 @@ def actual_phase_opener(phase: str, session: Any, result: dict[str, Any]) -> Any
                 authority=p.authority,
                 comparison_writer=lambda row: None,
             )
-            b.require(repeated == result, "B2_RA_OPENER_RESULT")
+            b.require(
+                repeated == result
+                and io.metadata(manifest)["inputs_sha256"]
+                == b.digest(cli.evaluation_inputs(session, report)),
+                "B2_RA_OPENER_RESULT",
+            )
         elif phase == "close-window":
             opened = evidence.window_closure(
                 p.records,
@@ -2163,7 +2172,7 @@ def registered_paths(port: runtime.RuntimePort) -> tuple[Any, ...]:
         if port.config["schema_version"] == handoff.CATALOG_CONFIG:
             from .s12b_verify_contract import check_temp
             b.require(roots == (check_temp(port.config),) and not paths, "S12B_TEMP_ROLE")
-        if port.config["schema_version"] == handoff.PLAN_CONFIG:
+        if port.config["schema_version"] in handoff.PLAN_CONFIGS:
             from . import s12b_integrated_plan as integrated
             b.require((roots, paths) == integrated.namespace(port.config, empty=True),
                       "S12B_PLAN_NAMESPACE")

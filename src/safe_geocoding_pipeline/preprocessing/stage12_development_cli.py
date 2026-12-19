@@ -294,6 +294,19 @@ def calibration_checks(session: Session, catalog: catalogs.Catalog, resources: E
     return n, adequacy if n else None, retention if n else None
 
 
+def evaluation_inputs(session: Session, report: dict[str, Any]) -> dict[str, Any]:
+    """Bind the descriptive counters to the phase without changing the N evidence."""
+    config = session.configuration
+    return {
+        "selection_sha256": config["selection_sha256"],
+        "window_plan_sha256": config["window_plan_sha256"],
+        "publications": config["calibration_publications"],
+        "configuration_sha256": b.digest(config),
+        "authority_sha256": session.authorization_sha256,
+        "descriptive_report": report,
+    }
+
+
 def _execute(phase: str, session: Session, resources: ExitStack) -> Any:
     """Return metadata only; source fields and exception bodies never go to CLI."""
     session.require(phase)
@@ -467,6 +480,8 @@ def _execute(phase: str, session: Session, resources: ExitStack) -> Any:
             population_scope=port.population_scope,
         )
     elif phase == "evaluate-calibration":
+        from .stages import s12b_calibration_report
+
         catalog = catalog_for(session, resources)
         selection, _ = planning.load_selection(
             port.records,
@@ -490,7 +505,7 @@ def _execute(phase: str, session: Session, resources: ExitStack) -> Any:
             secret_guard=port.secret_guard,
         )
         resources.callback(phase_writer.abort)
-        result = calibration.evaluate(
+        result, report = s12b_calibration_report.evaluate_with_report(
             catalog,
             selection,
             observations,
@@ -499,16 +514,7 @@ def _execute(phase: str, session: Session, resources: ExitStack) -> Any:
             authority=port.authority,
             comparison_writer=phase_writer.append,
         )
-        result = phase_writer.finish(
-            result,
-            inputs={
-                "selection_sha256": config["selection_sha256"],
-                "window_plan_sha256": config["window_plan_sha256"],
-                "publications": config["calibration_publications"],
-                "configuration_sha256": b.digest(config),
-                "authority_sha256": session.authorization_sha256,
-            },
-        )
+        result = phase_writer.finish(result, inputs=evaluation_inputs(session, report))
     elif phase == "close-window":
         result = evidence.window_closure(
             port.records,

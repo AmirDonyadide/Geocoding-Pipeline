@@ -258,6 +258,10 @@ def authorized_stage12a(path: 'Path', config: 'dict[str, Any]', binding: 'dict[s
             "S12A_ORIGINAL_REGISTRATION",
         )
         assert resources is not None
+    if config.get("schema_version") == handoff.NATIVE_PLAN_CONFIG:
+        from . import s12b_native_plan
+
+        s12b_native_plan.check_original(config, grant, registration, binding)
     return grant, originals, producer, provenance, result, registration, fixture
 
 
@@ -275,7 +279,7 @@ def open_stage12a(path: 'Path', config: 'dict[str, Any]', binding: 'dict[str, An
     registration_id = grant["registration_sha256"]
     original = RegisteredOriginal(
         path, registration_id, registration, authority, fixture=fixture, invocation=invocation,
-        reuse_hashes=config.get("schema_version") == "stage12b_registered_plan_configuration_v1",
+        reuse_hashes=config.get("schema_version") in handoff.PLAN_CONFIGS,
     )
     envelope = local.ArtifactEnvelope(
         path.parent, producer, expected_catalog_sha256=result["catalog_sha256"],

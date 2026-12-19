@@ -1,5 +1,7 @@
 """Inactive verify-catalog v1 executable. No issuer, transport or site override."""
 
+from __future__ import annotations
+
 import argparse
 import os
 from pathlib import Path
@@ -24,6 +26,7 @@ from . import s12_ra_g1_execution as execution
 from . import s12_ra_g1_monitor as monitor
 from . import s12_storage as io
 from . import s12b_verify_contract as contract
+from . import s12b_native_plan as native_plan
 from . import s12b_integrated_plan as integrated
 
 
@@ -124,7 +127,25 @@ def completion_path(config: 'dict[str, Any]') -> 'Path':
 
 
 def _worker(args: 'Any', config: 'dict[str, Any]', context: 'dict[str, Any]') -> 'dict[str, Any]':
-    start = context["entry_ns"]
+    b.require(not native_plan.selected(config), "S12B_PLAN_SCOPE")
+    return _run_worker(args, config, context["entry_ns"], context)
+
+
+def registered_worker(argv: list[str], *, entry_ns: int) -> dict[str, Any]:
+    """Parked child handoff. No synthetic injections or release selection by argv."""
+    integrated.require_release()
+    args = arguments(argv)
+    cfg = _configuration(args, native=True)
+    b.require(cfg["native_entry"]["invocation_ns"] <= entry_ns <= time.monotonic_ns(),
+              "S12B_PROCESS_DEADLINE")
+    integrated.namespace(cfg, empty=True)
+    return _run_worker(args, cfg, entry_ns, None)
+
+
+def _run_worker(args: Any, config: dict[str, Any], start: int, context: dict[str, Any] | None) -> dict[str, Any]:
+    if native_plan.selected(config):
+        integrated.require_release()
+        b.require(context is None, "S12B_NATIVE_SCOPE")
     if integrated.selected(config):
         # Pin the same installed loader and execute exactly its checked bytes.
         raw = args.runtime_port.read_bytes()
@@ -180,7 +201,12 @@ class Tail:
     def __init__(self, config: 'dict[str, Any]', clock: 'scheduler.Clock', worker: 'dict[str, Any]', acquired: 'int', *, spent: 'dict[str, int] | None'=None) -> None:
         self.config, self.clock = config, clock
         self.settings = r = config["runtime"]
-        b.require(r["population_scope"] == b.SYNTHETIC, "B2_POPULATION_SCOPE")
+        self.fixture = not native_plan.selected(config)
+        if not self.fixture:
+            integrated.require_release()
+            integrated.configuration(config)
+        self.scope = b.SYNTHETIC if self.fixture else b.DEVELOPMENT
+        b.require(r["population_scope"] == self.scope, "B2_POPULATION_SCOPE")
         self.worker = worker
         assurance.shape(worker["counters"], dict.fromkeys(monitor.COUNTERS, "U"))
         b.require(
@@ -200,7 +226,7 @@ class Tail:
         self.pending = self.read(self.completion / "000001.pending.json")
         ra.validate_pending(self.pending)
         b.require(b.digest(self.pending) == worker["pending"], "S12B_PENDING")
-        ra.require_pending_configuration(self.pending, config, test_only=True)
+        ra.require_pending_configuration(self.pending, config, test_only=self.fixture)
         self.binding = io.metadata(self.records.raw(self.pending["binding_sha256"]))
         self.deadline = min(
             self.pending["phase_deadline_ns"], contract.deadline(acquired, self.stage)
@@ -290,14 +316,14 @@ class Tail:
                 for path in (args.configuration, args.runtime_port)
             ),
         )
-        b.require(_configuration(args) == self.config, "S12B_PRELAUNCH_CHANGED")
+        b.require(_configuration(args, native=not self.fixture) == self.config, "S12B_PRELAUNCH_CHANGED")
         contract.check_temp(self.config)
         self.authority.require(
             "phase_" + args.phase,
             args.authorization_sha256,
             {
                 "configuration_sha256": b.digest(self.config),
-                "population_scope": b.SYNTHETIC,
+                "population_scope": self.scope,
             },
         )
         digest = self.settings["local_preparation_authority_sha256"]
@@ -328,7 +354,7 @@ class Tail:
         b.require(
             b.sha(raw).hex() == self.worker["result"]
             and raw == b.canonical(report)
-            and (report["aggregate"] if integrated.selected(self.config) else report)["scope"] == b.SYNTHETIC,
+            and (report["aggregate"] if integrated.selected(self.config) else report)["scope"] == self.scope,
             "S12B_REPORT_CHANGED",
         )
         if integrated.selected(self.config):
@@ -356,7 +382,18 @@ def _supervise(args: 'Any', config: 'dict[str, Any]', context: 'dict[str, Any]',
         context["invocation_ns"] + config["runtime"]["phase_duration_ms"] * 1_000_000,
         context,
     )
-    acquired = clock.now_ns()
+    return _close_worker(args, config, clock, pid, status, worker, clock.now_ns())
+
+
+def _close_worker(
+    args: Any, config: dict[str, Any], clock: scheduler.Clock, pid: int, status: int,
+    worker: dict[str, Any], acquired: int,
+) -> dict[str, Any]:
+    """Common tail entered after a genuine, successful wait for the worker."""
+    b.require(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, "S12B_CHILD_INCOMPLETE")
+    if native_plan.selected(config):
+        integrated.require_release()
+        b.require(pid == config["native_entry"]["worker_pid"], "S12B_NATIVE_WORKER")
     tail = Tail(config, clock, worker, acquired)
     tail.recheck(args)
     child = dict(pid=pid, wait_status=status, acquired_mono_ns=acquired)
@@ -366,7 +403,7 @@ def _supervise(args: 'Any', config: 'dict[str, Any]', context: 'dict[str, Any]',
         clock_ns=clock.now_ns,
         charge=tail.charge,
         read_charge=tail.charge_ra_original_read,
-        test_only=True,
+        test_only=tail.fixture,
         current_counter_sha256=b.digest(worker["counters"]),
         genuine_wait_status=status,
         expected_child_pid=pid,
@@ -377,10 +414,14 @@ def _supervise(args: 'Any', config: 'dict[str, Any]', context: 'dict[str, Any]',
     return dict(worker=worker, child=child, spent=tail.spent)
 
 
-def _configuration(args: 'Any') -> 'dict[str, Any]':
+def _configuration(args: Any, *, native: bool = False) -> dict[str, Any]:
+    if native:
+        integrated.require_release()
+        b.require(args.phase == integrated.PHASE, "S12B_NATIVE_SCOPE")
     for digest in (args.configuration_sha256, args.runtime_port_sha256, args.authorization_sha256):
         b.validate_type(digest, "D")
     config = runtime.object_at(args.configuration, args.configuration_sha256)
+    b.require(native_plan.selected(config) == native, "S12B_PLAN_SCOPE")
     if args.phase == integrated.PHASE:
         integrated.configuration(config)
         loader = integrated.loader()
@@ -388,7 +429,7 @@ def _configuration(args: 'Any') -> 'dict[str, Any]':
         contract.configuration(config)
         loader = Path(runtime.__file__).resolve()
     b.require(
-        config["runtime"]["population_scope"] == b.SYNTHETIC
+        config["runtime"]["population_scope"] == (b.DEVELOPMENT if native else b.SYNTHETIC)
         and config["command_paths"]
         == {"output_path": str(args.output), "scratch_path": str(args.scratch)}
         and config["runtime_port_sha256"] == args.runtime_port_sha256
@@ -479,6 +520,13 @@ def rehearse_plan(*, clock: 'Any', process_args: 'Callable[..., Any]', bind: 'Ca
 
 def _finish(args: 'Any', config: 'dict[str, Any]', clock: 'scheduler.Clock', deadline: 'int', pid: 'int', status: 'int', result: 'dict[str, Any]') -> 'dict[str, Any]':
     returned = clock.now_ns()
+    if native_plan.selected(config):
+        integrated.require_release()
+        b.require(
+            deadline == config["native_entry"]["invocation_ns"]
+            + config["runtime"]["phase_duration_ms"] * 1_000_000,
+            "S12B_PROCESS_DEADLINE",
+        )
     child = result["child"]
     tail = Tail(config, clock, result["worker"], child["acquired_mono_ns"], spent=result["spent"])
     b.require(tail.pending["phase_deadline_ns"] == deadline, "S12B_PROCESS_DEADLINE")
@@ -522,7 +570,7 @@ def _finish(args: 'Any', config: 'dict[str, Any]', clock: 'scheduler.Clock', dea
             process_roster=roster,
             check=tail.check_deadline,
             charge_read=tail.charge_ra_original_read,
-            test_only=True,
+            test_only=tail.fixture,
         )
 
     def before_success(size: 'int', files: 'int') -> None:
@@ -564,7 +612,7 @@ def _finish(args: 'Any', config: 'dict[str, Any]', clock: 'scheduler.Clock', dea
         clock_utc=clock.utc,
         charge=before_success,
         read_charge=tail.charge_ra_original_read,
-        test_only=True,
+        test_only=tail.fixture,
         expected_configuration=config,
     )
     b.require(

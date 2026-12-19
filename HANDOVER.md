@@ -22,7 +22,7 @@ for exact jobs, decisions and [independent reviews](review/README.md).
 | 9 · Check references | Accepted | Scoped geographic evidence, including missing and contradictory information |
 | 10–11 · Plan searches | Accepted | 142,677 hypotheses mapped to 105,805 unique requests |
 | 12A · Catalogue | Accepted | Reconciled inputs, sealed publication and independent reopening |
-| 12 · Retrieve after 12A | Offline | Calibration, deeper audit and both final retrieval paths tested synthetically. Real depth and retrieval remain open. |
+| 12B · Retrieve after 12A | Offline | [Planning, calibration and both final retrieval paths](docs/runbooks/STAGE12B_OPERATOR.md) tested synthetically. Live qualification, real depth selection and retrieval remain open. |
 | 13 · Score | Offline | Auditable ranking, provisional weights and evaluation with invented labels |
 | 14 · Match | Offline | Resolution, abstention and point checks in [S14.2](docs/stages/stage14/README.md). Real validation remains open. |
 

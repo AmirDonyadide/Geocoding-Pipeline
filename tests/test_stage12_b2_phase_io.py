@@ -8,6 +8,7 @@ from test_stage12_b2_publication import publish_world
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_phase_io as phases,
+    s12_b2_ra_g1_resources as resources,
     s12_b2_contract as b,
     s12_storage as io,
     s12_response as response,
@@ -53,6 +54,9 @@ def test_cli_calibration_result_is_durable_and_reopens_with_concrete_readers(tmp
         gate=w.gate,
         response_rules=w.rules,
         control_adapters={},
+        local_only=False,
+        check_deadline=lambda: None,
+        _source_check=lambda: None,
         open_catalog=lambda: w.catalog,
         secret_guard=lambda raw: response.secret_guard(raw, KEY),
     )
@@ -81,6 +85,18 @@ def test_cli_calibration_result_is_durable_and_reopens_with_concrete_readers(tmp
     assert (
         result["eligible_limits"] == [1, 3, 5] and not result["scientific_N_selected"]
     )
+    inputs = io.metadata(io.read(root / "inputs.json"))
+    report = inputs["descriptive_report"]
+    assert report["adequacy_result_sha256"] == b.digest(result)
+    assert report["scientific_N_selected"] is False
+    assert report["comparison_rows"] == io.metadata(io.read(root / "manifest.json"))["comparison_rows"]
+    session = cli.Session(port, config, root, tmp_path / "selection.sqlite", H)
+    assert resources.actual_phase_opener("evaluate-calibration", session, result) == result
+    # Even a locally consistent bundle must match an independent recomputation
+    # under the original grant, including the report and its scope.
+    different = cli.Session(port, config, root, tmp_path / "other.sqlite", "e" * 64)
+    with pytest.raises(c.Stage12Error, match="B2_RA_OPENER_RESULT"):
+        resources.actual_phase_opener("evaluate-calibration", different, result)
     assert sum(1 for _ in s12_public_journal.read_array(root / "comparisons.json")) > 20
     with pytest.raises(FileExistsError):
         cli.execute(

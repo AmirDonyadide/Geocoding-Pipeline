@@ -36,6 +36,8 @@ qualification checkpoints. They grant no new allocation or data access.
 | Understand the first catalogue verification rehearsal | [12B catalogue readiness](STAGE12B_OFFLINE_CATALOGUE_READINESS.md) |
 | Inspect the separately versioned catalogue command | [12B verify-catalog v1](STAGE12B_VERIFY_CATALOG_V1.md) |
 | Plan against the accepted catalogue | [Staged offline planning and legacy v1](STAGE12B_REGISTERED_PLAN_V1.md) |
+| Prepare Stage 12B commands, costs and recovery checks | [Operator template and local verification](STAGE12B_OPERATOR.md) |
+| Interpret candidate availability, repeat and tail evidence | [Descriptive calibration report](STAGE12B_CALIBRATION_REPORT.md) |
 | Find later native B and POST_B release boundaries | [Stage 12B native boundary](../stages/STAGE12B_NATIVE_BOUNDARY.md) |
 | Locate batch assets and the inactive Linux trial | [Goethe execution assets](../../cluster/goethe_nhr/README.md) |
 

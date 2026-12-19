@@ -152,7 +152,7 @@ def phase_usage(previous: 'dict[str, Any]', current: 'dict[str, Any]', stage: 'd
 
 
 def resource_selection(config: 'dict[str, Any]', selection: 'dict[str, Any]') -> None:
-    charges = 7 if config.get("schema_version") == handoff.PLAN_CONFIG else 3
+    charges = 7 if config.get("schema_version") in handoff.PLAN_CONFIGS else 3
     limits = selection["limits"]
     stages = limits["stages"]
     b.require(

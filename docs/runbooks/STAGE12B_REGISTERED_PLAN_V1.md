@@ -92,6 +92,23 @@ permission, release, scientific result or allocation.
   prologue and waits. Keep 500 ms nominal sampling and 1 s start, gap and
   acknowledgement limits through FINAL.
 
+## Inactive DEVELOPMENT interface
+
+The [operator template](STAGE12B_OPERATOR.md) describes the phase sequence.
+The separate `stage12b_registered_native_plan_configuration_v2` adapter
+accepts only DEVELOPMENT metadata for the accepted 12A original. The
+synthetic entry refuses this schema. The site and release guards remain
+mandatory before any controlled input is opened.
+
+The site must bind a waiting worker to the actual scheduler and monitored
+processes. Its `native_entry` records `invocation_ns`, `worker_pid`,
+`worker_start_ticks`, `completion_sha256` and `owner_acceptance_sha256`.
+The invocation clock includes setup. The runtime inventory must cover both
+the CLI loader and `s12b_verify_catalog.py`. The current consumer grant,
+published-file registration, independently reopened 12A completion and
+owner acceptance must agree with the exact catalogue and source lineage.
+Reusing a selection never permits writing to the original.
+
 ## Qualification boundary
 
 Use the isolated, network-denied runner with
@@ -100,8 +117,9 @@ execution. The next binding can be checked and reopened on invented records
 without a second BEGIN. Larger arms are metadata and proof checks only.
 The shared site guard and `S12B_PLAN_RELEASE_UNISSUED` stop live admission.
 Synthetic process context, the aggregate session and continuation checks
-remain closed to DEVELOPMENT. A controlled release would need the reviewed
-site adapter, exact loader, native process originals and independent issuer.
+remain closed to DEVELOPMENT. The local adapter checks supplied records.
+Actual site launch, independent issuance, runtime process identity, monitor
+coverage and the parent close still require controlled qualification.
 
 Before seeking protected planning, require completed independent no-service
 qualification, separately authorized public qualification on that same source,

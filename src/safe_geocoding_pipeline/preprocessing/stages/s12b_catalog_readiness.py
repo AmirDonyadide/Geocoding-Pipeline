@@ -35,7 +35,14 @@ def _check_bound_session(session: 'DevelopmentSession') -> 'Any':
         from ...execution_policy import require_goethe_nhr_slurm
 
         require_goethe_nhr_slurm("Stage 12B offline catalogue verification")
-        b.require(port.phase == CATALOG_PHASE, "S12B_CATALOG_PHASE_UNSELECTED")
+        from . import s12b_native_plan as native_plan
+        from . import s12b_integrated_plan as integrated
+
+        if native_plan.selected(session.configuration):
+            integrated.require_release()
+            b.require(port.phase == integrated.PHASE and port.integrated_plan, "S12B_NATIVE_SCOPE")
+        else:
+            b.require(port.phase == CATALOG_PHASE, "S12B_CATALOG_PHASE_UNSELECTED")
     config = session.configuration
     original = getattr(port, "ra_original_invocation", None)
     b.require(

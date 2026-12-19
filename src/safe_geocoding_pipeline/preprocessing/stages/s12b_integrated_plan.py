@@ -14,6 +14,7 @@ from . import s12_b2_contract as b
 from . import s12_storage as io
 from . import s12a_handoff_v1 as handoff
 from . import s12b_verify_contract as verify
+from . import s12b_native_plan as native
 
 CONFIG = handoff.PLAN_CONFIG
 PHASE = "plan-calibration"
@@ -35,7 +36,7 @@ FIELDS = verify.FIELDS | {
 
 
 def selected(config: 'dict[str, Any]') -> 'bool':
-    return isinstance(config, dict) and config.get("schema_version") == CONFIG
+    return isinstance(config, dict) and config.get("schema_version") in handoff.PLAN_CONFIGS
 
 
 def configuration(cfg: 'dict[str, Any]') -> None:
@@ -45,7 +46,7 @@ def configuration(cfg: 'dict[str, Any]') -> None:
     r = cfg["runtime"]
     b.require(
         selected(cfg)
-        and set(cfg) == FIELDS
+        and set(cfg) == (FIELDS | {"native_entry"} if native.selected(cfg) else FIELDS)
         and cfg["amendment_sha256"] == AMENDMENT
         and r["phase"] == PHASE
         and r["version"] == local.RUNTIME_VERSION
@@ -56,6 +57,8 @@ def configuration(cfg: 'dict[str, Any]') -> None:
         and cfg["catalog_source"]["family"] == "STAGE12A",
         "S12B_PLAN_SCOPE",
     )
+    if native.selected(cfg):
+        native.validate_entry(cfg)
     handoff.config_shape(cfg)
     for k in (
         "runtime_port",
@@ -94,6 +97,7 @@ def configuration(cfg: 'dict[str, Any]') -> None:
             "catalog_source",
             "temporary_identity",
             "native_identities",
+            "native_entry",
             "amendment_sha256",
         )
     }
@@ -512,13 +516,15 @@ def previous_success(model: 'dict[str, Any]', terminals: 'Any', command: 'int') 
 
 
 def process_context(cfg: 'dict[str, Any]') -> 'dict[str, Any]':
-    """Fixed fictional kernel originals, bound to genuine process IDs and waits."""
+    """Read the pinned roster for this exact planning family."""
     from .s12_b2_runtime import object_at
 
     pointer = cfg["resource_execution"]
     ctx = object_at(
         pointer["supervisor_context_path"], pointer["supervisor_context_sha256"]
     )
+    if native.selected(cfg):
+        return native.roster(cfg, ctx)
     b.validate_type(
         ctx,
         dict(
@@ -547,11 +553,14 @@ def process_context(cfg: 'dict[str, Any]') -> 'dict[str, Any]':
 def verify_processes(ctx: 'dict[str, Any]', original: 'dict[str, Any]', worker: 'int') -> None:
     """Match the exact worker, supervisor and waiting verifier in both streams."""
     pids = (worker, ctx["supervisor"], ctx["parent"])
+    pairs = [[pid, start] for pid, start in zip(pids, ctx["starts"], strict=True)]
+    if ctx["version"] == native.ROSTER:
+        b.require(ctx["worker"] == worker, "S12B_NATIVE_WORKER")
+        pairs[1], pairs[2] = pairs[2], pairs[1]
     b.require(
         len(set(pids)) == 3
         and original["self_pid"] == worker
-        and original["registered_process_start_ticks"]
-        == [[pid, start] for pid, start in zip(pids, ctx["starts"], strict=True)],
+        and original["registered_process_start_ticks"] == pairs,
         "S12B_PLAN_PROCESS_SCOPE",
     )
     for record in original["kernel_records"]:

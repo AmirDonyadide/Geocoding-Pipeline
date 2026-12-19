@@ -69,9 +69,10 @@ def close_window(world: World, campaigns: Any, reuse: Any, closure: Any) -> Any:
 
 
 def synthetic_final_publication(
-    tmp_path: Path, world: World, *, check_final: Any=None, fixture_n: int=1, check_depth: Any=None
+    tmp_path: Path, world: World, *, check_final: Any=None, fixture_n: int=1,
+    check_depth: Any=None, selected_plan: dict[str, Any] | None = None,
 ) -> Any:
-    selection = cal.select(
+    selection = selected_plan if selected_plan is not None else cal.select(
         world.catalog,
         tmp_path / "selection.sqlite",
         C=5,
