@@ -128,6 +128,7 @@ records the later adoption. Weights remain provisional pending real evaluation.
 | Worked ranking example and adoption | [Offline implementation](STAGE13_OFFLINE_IMPLEMENTATION.md) |
 | Accepted projection requirements | [DEVELOPMENT input boundary](STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md) |
 | Original row-occurrence integration | [Synthetic occurrence handoff](STAGE13_OCCURRENCE_HANDOFF_V1.md) |
+| Registered scores, literal source trace and the Stage 14 feed | [Registered scores](STAGE13_REGISTERED_SCORES.md) |
 | Retrieval availability and paired ranking metrics | [Offline evaluation](STAGE13_OFFLINE_EVALUATION.md) |
 | Grouped labels, uncertainty and both retrieval-depth paths | [Synthetic decision study](STAGE13_SYNTHETIC_DECISION_STUDY.md) |
 | Future real evaluation and predeclared analysis | [Preregistration proposal](STAGE13_DEVELOPMENT_PREREGISTRATION.md) |

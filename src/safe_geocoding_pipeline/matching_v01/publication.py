@@ -408,6 +408,7 @@ def replay(root: Path, feed: Feed, raw: bytes, *, sealed: bool) -> Row:
 def publish(root: Path, feed: Feed) -> str:
     reject_holdout(root)
     reject_holdout(root.resolve())
+    feed.protect(root)
     storage.reserve(root)
     with admitted(feed, root.parent) as inv:
         raw = canonical(manifest(root, inv, True))

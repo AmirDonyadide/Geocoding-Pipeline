@@ -511,6 +511,37 @@ def test_checked_stage12_projection_to_stage13(
                 scratch=tmp_path / "stage13_workspace",
                 **eval_options,
             )
+            streamed_rows: list[development.DevelopmentRow] = []
+            request_units: list[dict[str, Any]] = []
+            source_units: list[dict[str, Any]] = []
+            streamed_report = paired.compare_development_fixture_streaming(
+                reader,
+                scratch=tmp_path / "stage13_stream_workspace",
+                evaluation_scratch=tmp_path / "stage13_evaluation.sqlite",
+                scored_writer=streamed_rows.append,
+                request_writer=request_units.append,
+                source_writer=source_units.append,
+                **eval_options,
+            )
+            assert len(streamed_rows) == len(rows)
+            for streamed, retained in zip(streamed_rows, rows, strict=True):
+                assert streamed.source == retained.source
+                assert streamed.binding == retained.binding
+                assert streamed.score == retained.score
+                assert streamed.reference_attempts == retained.reference_attempts
+                assert streamed.stage12_executions == retained.stage12_executions
+                assert [
+                    {**link, "upstream_channels": tuple(link["upstream_channels"])}
+                    for link in streamed.links
+                ] == [
+                    {**link, "upstream_channels": tuple(link["upstream_channels"])}
+                    for link in retained.links
+                ]
+            assert streamed_report["request_level"]["units"] == []
+            assert streamed_report["source_row_level"]["units"] == []
+            streamed_report["request_level"]["units"] = request_units
+            streamed_report["source_row_level"]["units"] = source_units
+            assert streamed_report == report
             assert report["population_scope"] == b2.SYNTHETIC
             assert report["fixture_result_limit"] == fixture_n
             assert report["request_level"]["stage13_retrieval"]["outcomes"] == {

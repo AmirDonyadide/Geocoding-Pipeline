@@ -56,6 +56,7 @@ PY
 | `model.py`, `boundary.py` | Typed packets and receipt, full occurrence and execution keys, original raw byte spans, pinned Stage 12 extraction and complete Stage 13 replay with suppression, dense score ties and role links. |
 | `authority.py`, `engine.py` | Versioned fictional geographic assertions, exclusions and independent scope tests. Reduce distinct requests first. Compare all live interpretations before picking a tier and the earliest qualified witness. Lower score positions can win only through eligibility, tier or verified geometry. |
 | `spatial.py` | Original CRS84 points, WGS84 geodesics, independent geographic controls, uncertainty, coincidence and target checks. `within` demonstrates a downstream hard-bound distance screen. Quantiles cannot substitute for bounds. |
+| `final_input.py` | Cross-window checks and `registered_feed`, which drains a reopened [registered Stage 13 publication](STAGE13_REGISTERED_SCORES.md) and binds its digest into every packet. |
 | `stream.py` | Exhaust and validate the source stream, verify independent expectations, spool privately, index all coordinate memberships before decisions, emit ordered decisions and logical evidence views. |
 | `publication.py` | Explicit nested Arrow schemas, logical and binary checks, immutable output, external digest and full independent input replay on reopen. |
 | `fixtures.py`, `__main__.py` | Closed, invented authority and address inputs, demo and verification. |

@@ -429,6 +429,10 @@ def admitted(feed: Feed, scratch: Path) -> Iterator[Inventory]:
     verify_contracts()
     reject_holdout(scratch)
     reject_holdout(scratch.resolve())
+    feed.protect(scratch)
     with TemporaryDirectory(dir=scratch) as root:
-        with closing(sqlite3.connect(Path(root) / "inventory.sqlite")) as db:
+        path = Path(root) / "inventory.sqlite"
+        from ..preprocessing.stages import s12_storage as storage
+        storage.write(path, b"")
+        with closing(sqlite3.connect(path)) as db:
             yield Inventory(db, feed)

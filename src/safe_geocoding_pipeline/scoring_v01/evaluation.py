@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, MutableSet, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -323,6 +323,7 @@ class Results:
     diagnostics: Counter[str] = field(default_factory=Counter)
     pairs: list[Row] = field(default_factory=list)
     unit_metrics: list[UnitMetrics] | None = None
+    pair_writer: Callable[[Row], None] | None = None
 
     def add(
         self,
@@ -398,7 +399,7 @@ class Results:
                     metrics,
                 )
             )
-        self.pairs.append(
+        (self.pair_writer if self.pair_writer is not None else self.pairs.append)(
             {
                 **identity,
                 "pelias_oracle": baseline_oracle,
@@ -565,19 +566,44 @@ def _compare_rankings(
             raise DeliveryError("STAGE13_EVAL_PRIMARY_QUERY_INVALID")
         primary[source] = semantic
 
+    return _accumulate_rankings(
+        (row for _, row in sorted(source_rankings.items())), truth, primary,
+        depths, binding, unit_metrics=unit_metrics,
+    )
+
+
+def _accumulate_rankings(
+    source_rankings: Iterable[SourceRanking],
+    truth: Mapping[tuple[SourceKey, CandidateKey], str],
+    primary: Mapping[SourceKey, bytes],
+    depths: Sequence[int],
+    binding: Row,
+    *,
+    unit_metrics: tuple[list[UnitMetrics], list[UnitMetrics]] | None = None,
+    executions: MutableMapping[bytes, tuple[Request, tuple[tuple[int, bytes], ...]]] | None = None,
+    semantics: MutableSet[bytes] | None = None,
+    request_writer: Callable[[Row], None] | None = None,
+    source_writer: Callable[[Row], None] | None = None,
+) -> Row:
+    """Share exact metric arithmetic across in-memory and disk-backed readers."""
     requests = Results(
         top={k: PairMetric() for k in (1, *depths)},
         unit_metrics=unit_metrics[0] if unit_metrics is not None else None,
+        pair_writer=request_writer,
     )
     rows = Results(
         top={k: PairMetric() for k in (1, *depths)},
         unit_metrics=unit_metrics[1] if unit_metrics is not None else None,
+        pair_writer=source_writer,
     )
     request_status: Counter[str] = Counter()
     row_status: Counter[str] = Counter()
-    executions: dict[bytes, tuple[Request, tuple[tuple[int, bytes], ...]]] = {}
-    semantics = set()
-    for source, row in sorted(source_rankings.items()):
+    if executions is None:
+        executions = {}
+    if semantics is None:
+        semantics = set()
+    for row in source_rankings:
+        source = row.source
         row_status[row.status] += 1
         grouped = row.by_request()
 

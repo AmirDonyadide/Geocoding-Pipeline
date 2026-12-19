@@ -9,7 +9,7 @@ from __future__ import annotations
 
 # mypy: disallow-untyped-calls=False
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from itertools import groupby, zip_longest
@@ -355,7 +355,7 @@ def score_development_fixture(
     records: Records,
     expected_n_decision_sha256: str,
     scratch: Path,
-) -> Iterator[DevelopmentRow]:
+) -> Generator[DevelopmentRow]:
     """Stage 13 entry point for an independently pinned, synthetic B2 final artifact."""
     for path in (
         reader.root,
