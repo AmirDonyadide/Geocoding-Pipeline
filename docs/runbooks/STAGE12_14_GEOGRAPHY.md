@@ -25,11 +25,13 @@ Suppress the entire view on any failed binding. D094 remains mandatory.
 This clause changes access to inspectable output only and grants no actual
 data access. Without trusted anchors, defer a promise of numbered matches.
 If such anchors cannot be obtained, a provisional matching method would
-need a separate scientific decision and evaluation. No such method is active.
+need a separate scientific decision and evaluation. No such method is active on real data.
+[Separate suggestions](PER_FILE_DELIVERY.md#partitioned-quickstart-and-experimental-suggestions)
+are now implemented for invented files only.
 
 ## Offline quickstart on macOS
 
-Use the project Python 3.14.7 environment and its installed dependencies,
+From the checkout root use the project Python 3.14.7 environment and its installed dependencies,
 including PyArrow 25.0.0, DuckDB 1.5.5 and pytest. The second library path
 supplies only missing runtime dependencies such as pyproj 3.7.2 with PROJ
 9.8.1. Use a clean checkout with local Git identity. No credentials, protected
@@ -37,9 +39,8 @@ inputs or private evidence folder are needed for the default survey.
 
 ```sh
 umask 077
-cd "$HOME/.codex-terminal/worktrees/stage12-14-readiness/safe_geocoding_pipeline"
-project="$HOME/Documents/GitHub/safe_geocoding_pipeline/.venv"
-geo="$HOME/anaconda3/envs/safe-geocoding"
+project="${V01_ENV:?export project environment}"
+geo="${V01_GEO_ENV:?export geographic environment}"
 out="$(mktemp -d /private/tmp/geographic.XXXXXXXX)"
 study() {
   /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network*) (deny file-read* (subpath "/panfs") (subpath "/scratch") (subpath "/work/footprint"))' \

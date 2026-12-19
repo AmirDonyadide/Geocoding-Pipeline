@@ -20,7 +20,7 @@ status is summarized in [progress](../DEVELOPMENT_PROGRESS.md).
 | 11 | [Complete semantic request deduplication design](STAGE11_SEMANTIC_REQUEST_DEDUPLICATION.md) | **STAGE_11_ACCEPTED — FROZEN**; job 1788751, review 1790315, zero defects; [owner acceptance](STAGE11_OWNER_ACCEPTANCE.md); [contract](STAGE11_DATA_CONTRACT.md), [evaluation plan](STAGE11_DEVELOPMENT_EVALUATION.md), [design ledger/decisions](STAGE11_DESIGN_REVIEW.md) | NOT STARTED |
 | 12 | [SAFE Pelias top-N retrieval design](STAGE12_PELIAS_TOPN_RETRIEVAL.md) | [Design frozen](STAGE12_DESIGN_FREEZE.md). Catalogue and lineage accepted. Final retrieval open. | NOT STARTED |
 | 13 | Address evidence scoring | Offline scorer tested on synthetic inputs. Validation pending. | NOT STARTED |
-| 14 | [Geographic match and abstention](stage14/README.md) | [Address-only scope](../DECISIONS.md#d094--geocode-the-supplied-address) in force. S14.2 rules proposed. | NOT STARTED |
+| 14 | [Geographic match and abstention](stage14/README.md) | [Address-only scope](../DECISIONS.md#d094--geocode-the-supplied-address) in force. [S14.2 offline implementation](STAGE14_OFFLINE_IMPLEMENTATION.md) tested synthetically. Validation open. | NOT STARTED |
 
 ## Reading frozen records
 
@@ -40,6 +40,6 @@ records its final accepted state without rewriting those historical reports.
 Stage 0–8 records also retain historical later-stage stop statements. Their
 accepted science and failed attempts remain unchanged. The
 [reports index](../../reports/README.md) links exact execution/review identities;
-[DECISIONS.md](../DECISIONS.md) preserves the decision sequence. Proposed Stages
+[DECISIONS.md](../DECISIONS.md) preserves the decision sequence. Current Stages
 12–14 and the superseded, unstarted Stage 8–19 plan are in
 [PIPELINE.md](../PIPELINE.md).

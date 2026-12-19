@@ -24,8 +24,10 @@ Preprocessing makes each transformation and assumption independently reviewable.
 The implemented chain establishes source identity, preserves decoded values,
 adds clean and lowercase forms, reconstructs separate standard/native
 candidates, deduplicates exact candidate work, and records parser and reference
-evidence. Stage 10 generates query hypotheses offline. Retrieval design is
-owner-frozen but unimplemented; scoring and final selection remain proposed.
+evidence. Stage 10 generates query hypotheses offline. Stage 11 shares complete
+semantic requests. Stage 12A catalogue and lineage are accepted. Retrieval,
+scoring and strict matching have bounded synthetic implementations.
+See the [current handover](../HANDOVER.md) for what remains before real use.
 See [PIPELINE.md](PIPELINE.md) for stage
 boundaries and [DATA_FLOW.md](DATA_FLOW.md) for schemas and map-back.
 
@@ -125,7 +127,7 @@ deployment/index binding, exact request materialization, bounded retrieval,
 raw-response preservation and DEVELOPMENT-only top-N calibration. Final N
 remains unselected. The later scoring/granularity stages evaluate layer, match
 type, accuracy, independent agreement, contradictions and cross-query
-convergence. Proposed output granularities are `EXACT_ADDRESS`, `STREET_ADDRESS`,
+convergence. S14.2 output granularities are `EXACT_ADDRESS`, `STREET_ADDRESS`,
 `STREET`, `POSTCODE`, `LOCALITY`, `ADMIN` and `UNRESOLVED`. Research usability
 thresholds remain undecided. Normal concurrency is constrained to 2–4 requests
 across the complete process; this is a project policy, not an implemented

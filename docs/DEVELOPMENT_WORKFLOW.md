@@ -96,12 +96,15 @@ One reviewed job is submitted once:
 
 ```text
 prepare exact pushed commit and immutable output identity
-  -> submit once
-  -> wait or monitor scheduler state
-  -> resume the same scientific workflow
-  -> reuse the resulting artifact
+  -> submit once without --wait and reconcile any uncertainty
+  -> record job ID, state, pushed SHA, expected location and next verification
+  -> if pending or running, report the sanitized receipt and stop
+  -> on return or notification check that same job once
+  -> verify terminal state, exit codes and outputs before reuse
 ```
 
+Do not poll or schedule checks without explicit monitoring authorization.
+A missing queue entry or notification alone cannot prove success.
 A pending job is not a reason to launch a duplicate. Failed attempts, logs, and
 partial run directories remain evidence and are not silently overwritten. A
 replacement submission requires a new explicit run identity and a documented

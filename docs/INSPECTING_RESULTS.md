@@ -1,6 +1,12 @@
 # Inspecting completed-stage results
 
-## Evidence layers
+For generated files start with [one synthetic record](../README.md#offline-quickstart)
+and the [per-file dictionary](runbooks/PER_FILE_DELIVERY.md#reading-the-package).
+Keep the filename and logical record number alongside `stable_source_row_id_v1`.
+Inspect alternatives in the restricted audit view only. Suggestions and raw
+coordinates cannot qualify a point.
+
+## Historical DEVELOPMENT evidence layers
 
 Stage contracts select from three complementary evidence layers.
 
@@ -15,14 +21,14 @@ Stage contracts select from three complementary evidence layers.
    structured summaries are under `reports/generated/`. Neither class contains
    row-level source values or stable identities.
 
-Every stage comparison is keyed by `stable_source_row_id_v1`. Never compare by
+Within the accepted DEVELOPMENT population compare by `stable_source_row_id_v1`. Never compare by
 row position alone unless the artifact contract explicitly proves the same
 ordered identity stream.
 
 ## What is in Git
 
-Start with the [reports index](../reports/README.md). Each accepted stage has
-one `reports/development/stageXX.md` report. Stages 0–8 also have paired
+Start with the [reports index](../reports/README.md). Stages 0–11 each have a `reports/development/stageXX.md` report. See also the [separate Stage 11 acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md).
+Stages 0–8 also have paired
 `reports/generated/stageXX.json` summaries with exact SHAs, jobs, counts and
 fingerprints. Stage 9 uses its acceptance report and
 [independent review evidence](../review/stage09_independent/REVIEW_EVIDENCE.json);

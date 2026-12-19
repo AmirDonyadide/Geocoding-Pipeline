@@ -1,4 +1,4 @@
-# SAFE pre-geocoding pipeline
+# SAFE geocoding pipeline
 
 ## Scope and status
 
@@ -9,7 +9,7 @@ activity. Labels, tests and usable coordinates depend only on address and
 geographic evidence.
 
 This is the authoritative conceptual specification for the library-first
-preprocessing pipeline before self-hosted SAFE Pelias. It states accepted
+pipeline through retrieval, scoring and geographic decision. It states accepted
 boundaries and planned direction; it is not permission to implement or run a
 stage.
 
@@ -39,8 +39,8 @@ evidence remain preserved. Historical F01's exception remains unresolved.
 Stage 11 [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), 2026-10-08,
 freezes job 1788751 after independent review 1790315: 124 checks PASS, zero defects.
 Stage 12's design is [OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md). The later
-12A catalogue and lineage are accepted. Stage 13 has an offline scorer and
-Stage 14 has a [revised proposal](stages/stage14/README.md).
+12A catalogue and lineage are accepted. The [offline candidate](../HANDOVER.md)
+integrates synthetic retrieval, scoring and strict geographic decisions.
 Production Stages 0–1 are accepted for the
 1,411-file population; production Stage 2 onward has not started.
 
@@ -390,8 +390,8 @@ the address supplied for each source occurrence.
 - **Purpose:** Rank top-N features against trusted country, postcode,
   locality/admin, street, house number, representation agreement, independent
   references, parser evidence, contradictions, and query convergence.
-- **Primary tools:** DuckDB, bounded RapidFuzz, SAFE scoring policy,
-  Arrow/Parquet.
+- **Offline implementation** uses the [adopted scorer](stages/STAGE13_SCORING_CONTRACT.md)
+  with typed evidence and ordered occurrence outputs.
 - **Acceptance:** Predeclared evidence and contradiction policy, deterministic
   ranking, DEVELOPMENT calibration, ablation, bias analysis and review. Judge
   whether each candidate resolves the supplied address. No organizational
@@ -410,9 +410,10 @@ the address supplied for each source occurrence.
   `POSTCODE`, `LOCALITY`, `ADMIN` and `UNRESOLVED`. Only exact address matches
   can qualify for fine-scale point use after independent geometry and uncertainty
   checks. Changes in business metadata cannot promote or demote any result.
-- **Status:** [S14.2 proposal](stages/stage14/README.md). The address-only scope
-  is effective. Implementation, empirical validation and scientific acceptance
-  remain separate.
+- **Status:** [S14.2 adopted for offline work](stages/stage14/S14_2_ADOPTION_V1.md).
+  The [implementation](stages/STAGE14_OFFLINE_IMPLEMENTATION.md) runs on
+  synthetic evidence. Empirical validation and scientific acceptance remain
+  open. Optional per-file suggestions have no effect on strict decisions.
 
 ## Legacy unstarted Stages 8–19 — superseded proposal
 

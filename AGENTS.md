@@ -9,15 +9,16 @@
   after every stage; evidence is not permission to continue.
 - Stages 0–11 are accepted and frozen on DEVELOPMENT; Stage 11 owner acceptance
   is in `docs/stages/STAGE11_OWNER_ACCEPTANCE.md`. Stage 12 DESIGN is owner
-  frozen; see `docs/stages/STAGE12_DESIGN_FREEZE.md`. Stage 12 implementation
-  and execution have not started; C, T and final N remain UNSELECTED.
+  frozen. See `docs/stages/STAGE12_DESIGN_FREEZE.md` for the historical
+  checkpoint and `HANDOVER.md` for the later 12A acceptance and synthetic
+  engineering status. No retrieval or operational N is authorized here.
   Production Stage 2 is not started. New stage work and runs require explicit
   authorization; documentation maintenance grants none.
 - Preserve accepted/rejected scientific history. Do not rebase, squash, or
   rewrite the Stage 3 v1/v2 ancestry.
-- Maintain one active scientific stage workflow at a time. Submit a reviewed
-  long-running job once, wait, and reuse its immutable artifact; do not launch a
-  duplicate merely because it is pending.
+- Maintain one active scientific stage workflow at a time. For a separately
+  authorized job follow the [batch rules](docs/DEVELOPMENT_WORKFLOW.md#long-running-slurm-work).
+  Submit once and reconcile uncertainty. Do not monitor by default.
 
 ## Data and scientific invariants
 
@@ -28,7 +29,7 @@
   Company metadata cannot affect matching, rank, granularity, review, coordinates
   or usability for fixed address evidence. Preserve original values and lineage.
 - Evaluate the address match and geographic precision separately. Use the
-  [current Stage 14 proposal](docs/stages/stage14/README.md) in place of S14.1.
+  [adopted offline Stage 14 design](docs/stages/stage14/README.md) in place of S14.1.
   The scope correction does not authorize implementation or real execution.
 
 - The production population is `production_population_1411_v1`: 1,411 files

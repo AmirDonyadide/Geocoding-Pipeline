@@ -4,6 +4,9 @@ The pipeline cleans and geocodes the Orbis addresses supplied for each company
 or facility. We accept the records and their association as given. We do not
 investigate company existence, tenancy, activity or presence at a location.
 
+The [current handover](../HANDOVER.md) distinguishes accepted work from
+the synthetic demonstration and future research product.
+
 ## Intended research product
 
 Retain every source row, its original values, queries, candidates, responses,

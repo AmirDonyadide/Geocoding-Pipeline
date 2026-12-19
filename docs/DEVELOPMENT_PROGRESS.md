@@ -1,6 +1,6 @@
 # DEVELOPMENT progress
 
-Current repository status. Execution checkpoints are dated records, not live
+See the [handover](../HANDOVER.md) for current scope. Execution checkpoints are dated records, not live
 scheduler observations. Contracts and evidence are linked below.
 
 | Stage | Name | Status | DEVELOPMENT evidence | Production status |
@@ -19,14 +19,14 @@ scheduler observations. Contracts and evidence are linked below.
 | 11 | Global semantic request deduplication | **STAGE_11_ACCEPTED — FROZEN** | Job 1788751; review 1790315, 124 checks PASS, zero candidate defects; [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), D090 | **NOT STARTED** |
 | 12 | SAFE Pelias top-N retrieval | **12A accepted** | Catalogue and lineage, job 1830962. Calibration, depth and final retrieval remain open. | **NOT STARTED** |
 | 13 | Address evidence scoring | **OFFLINE** | Synthetic scorer and evaluation. Real validation remains open. | **NOT STARTED** |
-| 14 | Geographic match and point quality | **PROPOSED** | [Address-only design S14.2](stages/stage14/README.md). No Stage 14 implementation or empirical validation. | **NOT STARTED** |
+| 14 | Geographic match and point quality | **OFFLINE** | [S14.2 implemented](stages/STAGE14_OFFLINE_IMPLEMENTATION.md) on synthetic evidence. Real validation remains open. | **NOT STARTED** |
 
 Benchmark V1 contains 35,000 DEVELOPMENT and 15,000 sealed HOLDOUT rows from
 the permanent 1,405-file population. The fixed 500-row qualitative subset has
 fingerprint
 `014f7c1373380b265f34e2ecb76614161b320e2bb972befb8f53994cc5a1dd52`.
 
-## Current scope — 2026-12-18
+## Current scope — 2026-12-19
 
 [D094](DECISIONS.md#d094--geocode-the-supplied-address) limits the pipeline to
 cleaning and geocoding supplied addresses. No company-presence verification

@@ -8,7 +8,10 @@ Only geographic evidence affects decisions.
 
 ## Run on the development Mac
 
-Start in the clean integrated checkout with its Git history. Use the existing
+This archival reproduction requires a full checkout with the original
+producer revision and the two private synthetic publications. Set
+`B2_EVIDENCE` to their common parent. For the self-contained candidate use
+the [per-file quickstart](../../README.md#offline-quickstart). Use the existing
 project Python 3.14.7 environment (DuckDB 1.5.5, PyArrow 25.0.0, pytest and the
 project dependencies) and the existing offline pyproj 3.7.2 / PROJ 9.8.1
 libraries. The last two search paths keep project packages first. Use a fresh
@@ -17,10 +20,9 @@ private output parent outside Git and all original evidence. Leave at least
 
 ```sh
 umask 077
-cd "$HOME/.codex-terminal/worktrees/stage12-14-integrated/safe_geocoding_pipeline"
-project="$HOME/Documents/GitHub/safe_geocoding_pipeline/.venv"
-geo="$HOME/anaconda3/envs/safe-geocoding"
-base="$HOME/Documents/Codex/safe-geocoding-v01-evidence"
+project="${V01_ENV:?export project environment}"
+geo="${V01_GEO_ENV:?export geographic environment}"
+base="${B2_EVIDENCE:?set the private synthetic evidence parent}"
 out="$(mktemp -d "$base/combined.XXXXXXXX")"
 run="$out/example"
 offline_address_demo() {
@@ -30,14 +32,14 @@ offline_address_demo() {
     PYTHONPATH="$project/lib/python3.14/site-packages:$geo/lib/python3.14/site-packages" \
     "$project/bin/python" -B "$@"
 }
-offline_address_demo scripts/stage12_14_offline.py demo --run-dir "$run"
+offline_address_demo scripts/stage12_14_offline.py demo --evidence "$base" --run-dir "$run"
 ```
 
 Record the printed final `verified` digest separately. Set `pin` to that value.
 Use the same checkout, runtime, original inputs and case selection.
 
 ```sh
-offline_address_demo scripts/stage12_14_offline.py verify --run-dir "$run" --sha256 "$pin"
+offline_address_demo scripts/stage12_14_offline.py verify --evidence "$base" --run-dir "$run" --sha256 "$pin"
 cat "$run/summary.txt"
 ```
 

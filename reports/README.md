@@ -17,8 +17,8 @@ binds the unchanged candidate and passing fresh independent review; it has no
 paired `generated/stage11.json`.
 Reports retain accepted facts and historical failures. Later-stage stop/status
 statements describe their original checkpoints, not the current repository.
-Use [current progress](../docs/DEVELOPMENT_PROGRESS.md) for accepted Stage 11
-and the later-stage stop boundary.
+Use [the handover](../HANDOVER.md) for the later Stage 12A acceptance,
+offline implementation status and open scientific gates.
 
 Only sanitized aggregates and provenance belong in tracked reports. Protected
 rows, source filenames, stable row IDs, credentials and arbitrary payloads stay

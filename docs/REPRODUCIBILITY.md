@@ -1,5 +1,17 @@
 # Reproducibility
 
+## Offline candidate
+
+Use the [checkout quickstart](../README.md#offline-quickstart) and record
+`git rev-parse HEAD HEAD^{tree}`. Retain the issued digest independently.
+The reader binds the local Git files backend, Python sources, contracts,
+runtime, absolute output root and campaign window. A plain source archive,
+installed wheel or moved result cannot substitute for that checkout and run.
+Fresh windows have different digests. Compare occurrence keys, alternative
+ranks, decisions and counts across runs. Verify exact bytes within each run.
+The historical B2 replay additionally needs the original producer history
+and private synthetic inputs. These are outside the small handover.
+
 ## Reproducibility model
 
 An accepted result is identified by more than a filename. Its reproducibility

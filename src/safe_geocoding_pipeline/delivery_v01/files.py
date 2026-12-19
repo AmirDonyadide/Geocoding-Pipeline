@@ -356,14 +356,13 @@ def main() -> None:
     if args.action == "status":
         config = existing(root)
         report = json.loads(snapshot.read_checked(root, "status.json"))
-        report["next"] = "python -B -m safe_geocoding_pipeline.delivery_v01.files " + (
-            (
-                "verify --sha256 <retained-pin>"
-                if (root / "_COMMITTED").exists()
-                else "resume"
-            )
-            + " --run-dir "
-            + shlex.quote(str(root))
+        action = (
+            'verify --sha256 "$pin"' if (root / "_COMMITTED").exists() else "resume"
+        )
+        report["next"] = (
+            f"bash scripts/per_file_offline.sh {action} --run-dir {shlex.quote(str(root))}"
+            if sys.platform == "darwin"
+            else "Use the reviewed isolated launcher for this platform."
         )
         if (
             (

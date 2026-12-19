@@ -5,23 +5,25 @@ complete UTF-8 CSVs with the project's 15 string columns. No input directory,
 service, label, reference pack, geographic authority or deployment flag is accepted.
 The legacy and mixed examples include two byte-identical eastern files.
 
+For the primary mixed example follow the [checkout quickstart](../../README.md#offline-quickstart).
+The first command below illustrates the earlier small legacy campaign.
+
 ## Quickstart on the reviewed Mac runtime
 
 Use a clean checkout, the existing project environment (Python 3.14.7,
 PyArrow 25) and the existing second environment supplying pyproj 3.7.2 and
 PROJ 9.8.1. Adjust the two environment paths to the installed locations.
 The wrapper uses the macOS sandbox, denies network, clears inherited service
-settings and sets PROJ_NETWORK=OFF. Its `-P` option excludes the working
-directory from module search. There is no automatic unsandboxed fallback.
+settings and sets PROJ_NETWORK=OFF. It uses explicit paths with `-P -S` to avoid loading the working
+directory or editable installations through site startup. There is no automatic unsandboxed fallback.
 
 ```bash
 umask 077
-export V01_ENV="$HOME/Documents/GitHub/safe_geocoding_pipeline/.venv"
-export V01_GEO_ENV="$HOME/anaconda3/envs/safe-geocoding"
+: "${V01_ENV:?export project environment}" "${V01_GEO_ENV:?export geographic environment}"
 export TMPDIR="$(mktemp -d /private/tmp/whole-files.XXXXXXXX)"
 run="$TMPDIR/run"
 bash scripts/per_file_offline.sh demo --run-dir "$run" > "$TMPDIR/issued.json"
-pin="$("$V01_ENV/bin/python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$TMPDIR/issued.json")"
+pin="$("$V01_ENV/bin/python" -I -S -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$TMPDIR/issued.json")"
 bash scripts/per_file_offline.sh status --run-dir "$run"
 bash scripts/per_file_offline.sh verify --run-dir "$run" --sha256 "$pin"
 bash scripts/per_file_offline.sh inspect --run-dir "$run" --sha256 "$pin" --file east.csv --record 1
@@ -45,13 +47,13 @@ and section from its heading through EOF
 `fde8f1a0778df9117c66d4471464ecd32e65e8ccbfb194cda19c7ebc32ac8b5b`.
 Stage 13, strict S14.2, D094 and point rules stand.
 
-Use the Mac setup above. Choose a new directory for each experiment.
+Use the Mac setup above, including the private temporary parent. Choose a new directory for each experiment.
 This example needs no previous run, parser installation or external data.
 
 ```bash
 run="$TMPDIR/experiment"
 bash scripts/per_file_offline.sh demo --run-dir "$run" --workload mixed --rows-per-file 16 --suggestions > "$TMPDIR/experiment.json"
-pin="$("$V01_ENV/bin/python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$TMPDIR/experiment.json")"
+pin="$("$V01_ENV/bin/python" -I -S -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$TMPDIR/experiment.json")"
 cat "$TMPDIR/experiment.json"
 bash scripts/per_file_offline.sh status --run-dir "$run"
 bash scripts/per_file_offline.sh verify --run-dir "$run" --sha256 "$pin"
