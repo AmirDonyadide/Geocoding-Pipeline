@@ -37,7 +37,7 @@ umask 077
 V01_BASE=/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline
 V01_CHECKOUT="${V01_BASE}/integration/v01-offline-${V01_COMMIT:0:12}"
 V01_CAMPAIGN="${V01_BASE}/derived/controlled/${V01_TAG}"
-git -C "$V01_BASE" fetch --no-tags origin refs/heads/delivery/v0.1-source-files
+git -C "$V01_BASE" fetch --no-tags origin refs/heads/main
 git -C "$V01_BASE" merge-base --is-ancestor "$V01_COMMIT" FETCH_HEAD
 git -C "$V01_BASE" worktree add --detach "$V01_CHECKOUT" "$V01_COMMIT"
 mkdir -m 700 -- "$V01_CAMPAIGN"

@@ -380,7 +380,7 @@ evidence available at each boundary.
   retrieval. Useful evidence beyond C forces insufficient-depth review.
 - **Status:** Design frozen. Stage 12A catalog validation is open.
   C and T remain conditional, N is unselected, and each live workload
-  requires separate authority. See the [working branches](DEVELOPMENT_PROGRESS.md#working-branches).
+  requires separate authority. See the [revision index](DEVELOPMENT_PROGRESS.md#working-branches).
 
 ### Stage 13 — Result evidence scoring and cross-query convergence
 

@@ -57,11 +57,16 @@ HOLDOUT evaluation follows from that pilot.
 
 ## Working branches
 
+Use `main` for continuing work. The names below identify historical lines of
+work integrated into `main`. Their original commits remain in its history.
+The December snapshots above describe evidence available at the time.
+
 | Reference | Scope |
 |---|---|
-| `main` | Accepted DEVELOPMENT baseline, historical decisions and frozen Stage 12 design. Use the [report index](../reports/README.md) to trace an accepted result. |
-| `design/stage12-pelias-retrieval` | Retained design reference under [D093](DECISIONS.md). The [freeze record](stages/STAGE12_DESIGN_FREEZE.md) lists the exact document hashes. |
+| `main` | DEVELOPMENT baseline, retrieval, file delivery and offline ranking examples. Use the [report index](../reports/README.md) to trace an accepted result. |
+| `design/stage12-pelias-retrieval` | Reviewed design commit `538f320` under [D093](DECISIONS.md). The [freeze record](stages/STAGE12_DESIGN_FREEZE.md) lists the exact document hashes. |
 | `impl/stage12-pelias-retrieval` | Retrieval implementation and offline catalog work. The [48-hour launcher](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/f9252216fa2ade96842daf1d7491097647a89f6b/cluster/goethe_nhr/stage12a_reconcile_retained.sbatch) is pinned to the separate `codex/stage12a-retained-48h` revision. |
+| `codex/handover-v0.1-20261216` | [December handover](../HANDOVER.md) and offline study at `bfed880`. |
 | `delivery/v0.1-source-files` | [File-level delivery](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/V0_1_SOURCE_FILE_DELIVERY.md), [response handling](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/V0_1_RESPONSE_ADAPTER.md) and [Stage 13 input bridge](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md). |
 
 Branch tips can move. Use the recorded commit or annotated tag for reproduction.

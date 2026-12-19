@@ -13,7 +13,7 @@ for each rank. **No coordinates in this handover are cleared for exposure analys
 | Try a working example without data access | [Run the offline example](#run-the-offline-example) below |
 | Review the two real files | [Controlled inspection instructions](docs/V0_1_COLLEAGUE_HANDOFF.md) for authorized colleagues |
 | Review how we will measure quality | [Scoring rules](docs/stages/STAGE13_SCORING_CONTRACT.md) and [proposed evaluation plan](docs/stages/STAGE13_DEVELOPMENT_PREREGISTRATION.md) |
-| Check the current bottleneck | [Cluster work](#current-cluster-work) and [remaining decisions](#remaining-decisions) |
+| Check the handover checkpoint | [Cluster work](#current-cluster-work) and [remaining decisions](#remaining-decisions) |
 
 ## What has been processed
 
@@ -88,6 +88,9 @@ calculation against a known answer.
 
 ## Current cluster work
 
+This section records the status at handover. Consult the authorized terminal
+record for any later outcome.
+
 As of **16 December 2026, 13:14 CET**, Goethe reported job `1830962` queued
 for priority. Its estimated start was **17 December at 19:17 CET**, subject
 to change. The job receives up to 48 hours after it starts. The application
@@ -104,9 +107,8 @@ scheduler exit alone cannot establish acceptance.
 
 The [pinned 48-hour launcher](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/f9252216fa2ade96842daf1d7491097647a89f6b/cluster/goethe_nhr/stage12a_reconcile_retained.sbatch)
 and the [prior job history](reports/README.md#engineering-checkpoints)
-identify the execution separately from this review branch. Leave the existing
-job in place. The project maintainer handles the post-run verification and
-presents the evidence for owner acceptance.
+identify the original execution. Use its recorded revision for verification.
+The repository merge makes no decision about the job outcome.
 
 ## Remaining decisions
 

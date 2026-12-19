@@ -10,7 +10,7 @@ environmental exposure. It preserves every source row, keeps standard and
 native text separate, and records how each search candidate was produced.
 A locality centroid cannot establish the location of a particular facility.
 
-**Project status · 16 December 2026**
+**Public handover snapshot · 16 December 2026**
 
 DEVELOPMENT Stages **0–11** are accepted. Stage 12 retrieval is under
 validation. Stage 13 ranking has been tested with synthetic examples.
@@ -23,9 +23,12 @@ The project has no accepted final coordinates for point-level analysis.
 | Inspect the two-file offline pilot | [Colleague handoff](docs/V0_1_COLLEAGUE_HANDOFF.md) · 148,582 cleaned rows, zero geocoder calls |
 | Try ranking without protected data | [Both retrieval paths](docs/stages/STAGE13_SYNTHETIC_DECISION_STUDY.md), [scoring walkthrough](docs/stages/STAGE13_OFFLINE_IMPLEMENTATION.md) and [paired evaluation](docs/stages/STAGE13_OFFLINE_EVALUATION.md) |
 
-Use this branch for the examples. The canonical `main` branch contains the
-accepted baseline and the frozen retrieval design. The [12A cluster job](HANDOVER.md#current-cluster-work)
-uses its own pinned revision. These references serve different purposes.
+Use `main` for the public code, examples and [revision index](docs/DEVELOPMENT_PROGRESS.md#working-branches).
+For the [catalogue and lineage](docs/stages/STAGE12A_POPULATION_CATALOG_LINEAGE.md),
+use the [exact launcher revision](cluster/goethe_nhr/README.md#stage-12a-reconciliation)
+and the [dated evidence](reports/README.md#engineering-checkpoints).
+The historical job status describes the receipt date. Consolidation grants no
+permission to submit a job or access protected data.
 
 ## Pipeline
 

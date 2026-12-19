@@ -27,8 +27,8 @@ adds clean and lowercase forms, reconstructs separate standard/native
 candidates, deduplicates exact candidate work, and records parser and reference
 evidence. Stage 10 generates hypotheses offline. Stage 11 shares identical
 semantic requests while retaining the links back to each source row.
-[Retrieval and scoring work](DEVELOPMENT_PROGRESS.md#working-branches) continues
-on separate branches. See the [pipeline](PIPELINE.md) for stage boundaries
+The [revision index](DEVELOPMENT_PROGRESS.md#working-branches) identifies
+the integrated retrieval and scoring work. See the [pipeline](PIPELINE.md) for stage boundaries
 and [data flow](DATA_FLOW.md) for schemas and map-back.
 
 ## Standard and native Orbis representations

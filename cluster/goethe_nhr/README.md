@@ -26,14 +26,12 @@ before a separately authorized submission.
 
 ## Stage 12A reconciliation
 
-The [launcher in this revision](stage12a_reconcile_retained.sbatch) has a
-23-hour application deadline and a 24-hour Slurm limit. The earlier submission
-was cancelled before it started. Job `1830962` uses the
-[separate 48-hour launcher](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/f9252216fa2ade96842daf1d7491097647a89f6b/cluster/goethe_nhr/stage12a_reconcile_retained.sbatch)
-with a 47-hour application deadline. Use its exact revision to interpret that
-job. See the [recorded job history](../../reports/README.md#engineering-checkpoints)
-and [batch rules](../../docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
-Never submit a replacement while the existing submission is unresolved.
+The [retained launcher](stage12a_reconcile_retained.sbatch) allows 47 hours
+for the application and 48 hours for Slurm. Job `1830962` used the
+[pinned revision](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/f9252216fa2ade96842daf1d7491097647a89f6b/cluster/goethe_nhr/stage12a_reconcile_retained.sbatch).
+The earlier 24-hour submission was cancelled before it started. Preserve
+the [job history](../../reports/README.md#engineering-checkpoints) and follow
+the [batch rules](../../docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
 
 ## Historical evidence
 
