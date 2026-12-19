@@ -3,14 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 import os
 import subprocess
-import sys
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "cluster/goethe_nhr/stage12_ra_g1_terminal_collection.sbatch"
 
 @pytest.mark.parametrize("same,handoff,expected_exit,expected_flags", [
-    pytest.param("", "", 0, [], marks=pytest.mark.skipif(sys.platform == "darwin", reason="Actual Mac /bin/bash3.2 unselected legacy empty-array+nounset limitation; production unchanged")),
+    ("", "", 0, []),
     ("1", "", 0, ["--same-domain-successor"]),
     ("1", "1", 0, ["--same-domain-successor", "--handoff-window-successor"]),
     ("", "1", 2, None),
@@ -22,6 +21,23 @@ def test_actual_collection_launcher_window_arguments(
     handoff: str,
     expected_exit: int,
     expected_flags: list[str] | None,
+) -> None:
+    check_launcher(tmp_path, same, handoff, "", expected_exit, expected_flags)
+
+
+@pytest.mark.parametrize("handoff,expected_exit,expected_flags", [
+    ("", 0, ["--same-domain-successor", "--discriminator-window-successor"]),
+    ("1", 2, None),
+])
+def test_actual_collection_launcher_discriminator_arguments(
+    tmp_path: Path, handoff: str, expected_exit: int, expected_flags: list[str] | None,
+) -> None:
+    check_launcher(tmp_path, "1", handoff, "1", expected_exit, expected_flags)
+
+
+def check_launcher(
+    tmp_path: Path, same: str, handoff: str, discriminator: str,
+    expected_exit: int, expected_flags: list[str] | None,
 ) -> None:
     """Only Git identity and final interpreter are TEST_ONLY command fixtures."""
     tmp_path.chmod(0o700)
@@ -39,7 +55,8 @@ def test_actual_collection_launcher_window_arguments(
              STAGE12_TC_SHA="a"*40,STAGE12_TC_PYTHON=str(interpreter),
              STAGE12_TC_BINDING=str(source/"binding.record"),STAGE12_TC_BINDING_SHA="b"*64,
              STAGE12_TC_AUTHORITY=str(source/"authority.record"),STAGE12_TC_AUTHORITY_SHA="c"*64,
-             STAGE12_TC_SAME_DOMAIN_SUCCESSOR=same,STAGE12_TC_HANDOFF_WINDOW_SUCCESSOR=handoff)
+             STAGE12_TC_SAME_DOMAIN_SUCCESSOR=same,STAGE12_TC_HANDOFF_WINDOW_SUCCESSOR=handoff,
+             STAGE12_TC_DISCRIMINATOR_WINDOW_SUCCESSOR=discriminator)
     actual=subprocess.run(["/bin/bash",str(SCRIPT)],cwd=source,env=env,
                           stdin=subprocess.DEVNULL,capture_output=True,timeout=3,check=False)
     assert actual.returncode==expected_exit

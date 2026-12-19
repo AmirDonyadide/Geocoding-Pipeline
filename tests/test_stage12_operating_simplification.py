@@ -131,9 +131,11 @@ def actual_case(world: Any, bundle: Any) -> tuple[Any, Any, dict[str, Any], dict
     prior_windowed_adoption=deepcopy(selected["rep_admin_budget_adoption"])
     selected = upgrade(selected)
     required = {name for _,name in diagnostics.FOREGROUND_MODULES}
-    required.update(p for p,_ in (*module.Q2_UNCHANGED_CONSUMERS[:-1],module.SIMPLE_CHANGED_CONSUMER))
+    consumers = dict((*module.Q2_UNCHANGED_CONSUMERS[:-1], module.SIMPLE_CHANGED_CONSUMER))
+    required.update(consumers)
+    from test_stage12_handoff_execution_window import consumer_bytes
     for name in required:
-        raw=(ROOT/name).read_bytes()
+        raw = consumer_bytes(name, consumers[name]) if name in consumers else (ROOT / name).read_bytes()
         path=world.source/name
         path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         path.write_bytes(raw)

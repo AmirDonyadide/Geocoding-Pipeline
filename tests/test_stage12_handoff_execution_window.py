@@ -30,8 +30,11 @@ def retained_bytes(variable: Any, expected_hash: Any, maximum: int) -> bytes:
     retained = os.environ.get(variable)
     if retained is None:
         pytest.skip("requires the explicitly selected retained original; no invented replacement")
-    path = Path(retained)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    return exact_bytes(Path(retained), expected_hash, maximum)
+
+
+def exact_bytes(path: Path, expected_hash: str, maximum: int) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 
     def identity(s: os.stat_result) -> tuple[int, ...]:
         return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
@@ -53,6 +56,40 @@ def retained_bytes(variable: Any, expected_hash: Any, maximum: int) -> bytes:
     result = bytes(raw)
     assert hashlib.sha256(result).hexdigest() == expected_hash
     return result
+
+
+def consumer_bytes(name: str, expected_hash: str) -> bytes:
+    """Read exact historical source as fixture data, without executing it."""
+    retained = os.environ.get("STAGE12_HANDOFF_RETAINED_CONSUMERS")
+    root = ROOT if retained is None else Path(retained) / expected_hash
+    return exact_bytes(root / name, expected_hash, 4 * 2**20)
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed", "symlink"])
+def test_retained_consumer_requires_exact_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    name = "scripts/consumer.py"
+    raw = b"# TEST_ONLY historical source bytes\n"
+    expected = hashlib.sha256(raw).hexdigest()
+    path = tmp_path / expected / name
+    path.parent.mkdir(parents=True)
+    monkeypatch.setenv("STAGE12_HANDOFF_RETAINED_CONSUMERS", str(tmp_path))
+    if damage == "missing":
+        with pytest.raises(FileNotFoundError):
+            consumer_bytes(name, expected)
+    elif damage == "symlink":
+        target = tmp_path / "substitute.py"
+        target.write_bytes(raw)
+        path.symlink_to(target)
+        with pytest.raises(OSError):
+            consumer_bytes(name, expected)
+    else:
+        path.write_bytes(raw + b"# altered\n")
+        with pytest.raises(AssertionError):
+            consumer_bytes(name, expected)
+        path.write_bytes(raw)
+        assert consumer_bytes(name, expected) == raw
 
 
 @pytest.fixture(scope="module")
@@ -86,8 +123,7 @@ def handoff_case(world: Any, genuine_q2: Any) -> tuple[Any, Any, dict[str, Any],
     for name, expected in gate.Q2_UNCHANGED_CONSUMERS:
         path = world.source/name
         path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-        raw = (ROOT/name).read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == expected
+        raw = consumer_bytes(name, expected)
         path.write_bytes(raw)
         path.chmod(0o644)
         selected["source_files"] = [r for r in selected["source_files"] if r["path"] != name]

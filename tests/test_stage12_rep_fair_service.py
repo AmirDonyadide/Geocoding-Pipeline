@@ -577,7 +577,7 @@ def test_fair_direct_gate_reuses_exact_old_integrity_without_relabelling(tmp_pat
  import stage12_ra_g1_environment_launch as gate
  import stage12_ra_g1_terminal_verify as verifier
  import stage12_ra_g1_direct_recovery as direct
- from test_stage12_handoff_execution_window import retained_bytes
+ from test_stage12_handoff_execution_window import retained_bytes, consumer_bytes
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows,s12_ra_g1_accounting as ac
  from test_stage12_foreground_accounting import FLAGS
  original=json.loads(retained_bytes('STAGE12_HANDOFF_RETAINED_Q2',windows.Q2_BUNDLE,65536))
@@ -594,10 +594,14 @@ def test_fair_direct_gate_reuses_exact_old_integrity_without_relabelling(tmp_pat
  selected.update(valid_from=window['valid_from'],valid_until=window['valid_until'],resource_selection_sha256=H,
   records=dict(selected['records'],software_review=H,resource_review=H))
  rows={row['path']:row for row in selected['source_files']}
+ prior={row['path']:row for row in proof['recovery_consumer_inventory']}
  repo=Path(__file__).resolve().parents[1]
  for name in (*gate.REQUIRED_SOURCE,gate.COLLECTION_DOCUMENT,*gate.DIRECT_CONSUMER_PATHS,
   'src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_rep_fair_contract.py'):
-  raw=(repo/name).read_bytes()
+  # Exact historical consumers are fixture data for this frozen compatibility rule.
+  raw = (consumer_bytes(name, prior[name]['sha256'])
+         if name in prior and name not in gate.FAIR_COMPATIBILITY_ALLOWED_CHANGED
+         else (repo / name).read_bytes())
   rows[name]=dict(path=name,bytes=len(raw),sha256=__import__('hashlib').sha256(raw).hexdigest())
  selected['source_files']=sorted(rows.values(),key=lambda row:row['path'])
  selected['accounting_inventory'],selected['accounting']=ac.compile_inventory(selected['source_files'],selected['accounting_inventory']['backends'],allocation.SCOPE,
@@ -611,7 +615,6 @@ def test_fair_direct_gate_reuses_exact_old_integrity_without_relabelling(tmp_pat
   direct_recovery_review_sha256=gate.digest(review),direct_recovery_software_inventory_sha256=proof['software_inventory_sha256'],
   direct_recovery_consumer_inventory_sha256=proof['recovery_consumer_inventory_sha256'])
  current=[rows[name]for name in sorted(gate.DIRECT_CONSUMER_PATHS)]
- prior={row['path']:row for row in proof['recovery_consumer_inventory']}
  compatibility=dict(version=gate.FAIR_COMPATIBILITY_VERSION,current_source_sha=selected['source_sha'],
   current_source_inventory_sha256=selected['accounting_inventory']['source_inventory_sha256'],old_result_sha256=gate.digest(proof),
   old_review_sha256=gate.digest(review),old_source_sha=proof['software_source_sha'],old_consumer_inventory_sha256=proof['recovery_consumer_inventory_sha256'],

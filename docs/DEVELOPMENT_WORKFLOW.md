@@ -245,6 +245,31 @@ input and output tokens, elapsed time, repeated calls, test results and task
 completion when available. Cached input is a subset of input. Report missing
 measurements as unknown. Keep tool estimates separate from session usage.
 
+### Conditional offline tests on macOS
+
+Use `python -m pytest -rs` to see the reason for each skip. Set fixture
+variables only for the relevant test process. Keep historical artifacts and
+test outputs outside Git in a private directory.
+
+- **Stage 10** uses `STAGE10_TEST_RUNTIME_ROOT` for the verified public ICU
+  build. Its Python, native libraries and producer identities must match.
+- **Stage 12 handoff** requires the original Q2, selection or FAIR records
+  named by each test. When the checkout has moved on, set
+  `STAGE12_HANDOFF_RETAINED_CONSUMERS` to a directory containing
+  `<expected SHA-256>/<repository-relative path>` for each frozen consumer.
+  Export the original bytes with `git show <revision>:<path>`. The tests
+  verify the digest before using the file as fixture data. Keep changed
+  consumers under test on the current checkout.
+- **Connected startup** uses the explicitly selected test fixture and
+  historical selection. Run from the project virtual environment. Both
+  children load installed dependencies without editable path hooks. Record
+  a simulated calendar separately from a wall-clock run. An expired
+  selection cannot confer current authority.
+- **Process tests** require their own local setup. The spacing case waits
+  120 seconds, the Mac shell cases use precharged test shims, and the AP13
+  child deliberately terminates its interpreter. Run AP13 only through its
+  bounded crash controller and verify each retained prefix independently.
+
 ## Repository workflow
 
 The canonical development branch is `main`. See the [revision guide](DEVELOPMENT_PROGRESS.md#working-branches).

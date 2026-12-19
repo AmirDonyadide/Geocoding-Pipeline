@@ -169,6 +169,7 @@ def test_pretrace_mapper_exact_type_secret_safe() -> None:
 def test_actual_execute_connected_selected_startup(tmp_path: Path) -> None:
     """Real caller/Authority/audit/START, controlled stop before CAPTURE."""
     import subprocess
+    import sysconfig
     import time
     evidence_path=os.environ.get("STAGE12_LAYOUT_EVIDENCE")
     if not evidence_path:
@@ -182,14 +183,19 @@ def test_actual_execute_connected_selected_startup(tmp_path: Path) -> None:
     entry=time.monotonic_ns()
     deadline=entry+180_000_000_000
     results=[]
+    # Editable .pth files can expose a second copy of the project outside
+    # the fixture. Both children must see the same installed distributions
+    # before and after the audit restricts reads to the selected source.
+    packages = dict.fromkeys(sysconfig.get_path(key) for key in ("purelib", "platlib"))
+    child_env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=os.pathsep.join(packages))
     for role in("admin","phase"):
         remaining=(deadline-time.monotonic_ns())/1e9
         assert remaining>5
-        argv=[sys.executable,"-B",str(fixture),"--mode",role,"--fixture",str(root),
+        argv=[sys.executable,"-B","-S",str(fixture),"--mode",role,"--fixture",str(root),
               "--repo",str(ROOT),"--selection",str(old)]
         started=time.monotonic_ns()
         child=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                               env=dict(os.environ,PYTHONDONTWRITEBYTECODE="1"))
+                               env=child_env)
         timed_out=False
         cleanup_uncertain=False
         child_deadline=min(deadline,started+120_000_000_000)

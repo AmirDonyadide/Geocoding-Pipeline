@@ -48,4 +48,12 @@ cd -- "$STAGE12_TC_SOURCE"
 # Resolve package imports from this exact clean checkout, as do owned children.
 export PYTHONPATH="$STAGE12_TC_SOURCE/src"
 # One parent process replaces this shell. It owns the original deadline and two children.
-exec "$STAGE12_TC_PYTHON" -B scripts/stage12_ra_g1_terminal_parent.py run-pair   --binding "$STAGE12_TC_BINDING" --binding-sha256 "$STAGE12_TC_BINDING_SHA"   --authority "$STAGE12_TC_AUTHORITY" --authority-sha256 "$STAGE12_TC_AUTHORITY_SHA" "${successor_args[@]}"
+# Bash 3.2 treats an empty array as unset under nounset. Keep the default
+# invocation free of successor flags, including empty arguments.
+set -- -B scripts/stage12_ra_g1_terminal_parent.py run-pair \
+  --binding "$STAGE12_TC_BINDING" --binding-sha256 "$STAGE12_TC_BINDING_SHA" \
+  --authority "$STAGE12_TC_AUTHORITY" --authority-sha256 "$STAGE12_TC_AUTHORITY_SHA"
+if (( ${#successor_args[@]} )); then
+  set -- "$@" "${successor_args[@]}"
+fi
+exec "$STAGE12_TC_PYTHON" "$@"
