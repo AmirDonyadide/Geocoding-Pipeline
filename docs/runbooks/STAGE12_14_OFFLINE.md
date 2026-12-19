@@ -1,5 +1,10 @@
 # Reopen Stage 12, score occurrences and publish Stage 14
 
+**Archival B2 replay.** This guide depends on retained synthetic artifacts.
+For a generated example with no private evidence package, use the
+[main quickstart](../../README.md#offline-quickstart). The
+[runbook index](README.md) compares the available routes.
+
 This checkout command supports only two sealed, invented B2 publications and a
 separate geographic control. It never submits a query. All outputs are
 simulations with research export prohibited. [D094](../DECISIONS.md#d094--geocode-the-supplied-address)

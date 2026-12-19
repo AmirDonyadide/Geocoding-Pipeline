@@ -1,5 +1,10 @@
 # Execution guide
 
+For the [local example](../README.md#offline-quickstart), go straight to
+the [tested runtime](#offline-runtime-profile-v1). For a controlled job,
+read the [execution policy](EXECUTION_POLICY.md) and select the applicable
+[runbook](runbooks/README.md) before following submission steps.
+
 ## Environment split
 
 | Environment | Intended work |
@@ -129,10 +134,10 @@ Do not obtain protected inputs or weaken guards to run those on a laptop.
 
 For static checks, use `python3 -m ruff check src tests scripts`,
 `python3 -m ruff format --check src tests scripts` and `python3 -m mypy src`.
-The latest [implementation validation record](stages/STAGE10_IMPLEMENTATION.md#validation-evidence-and-execution-boundary)
-documents existing failures in broad `mypy src tests` and root-wide Ruff:
-historical test typing and preserved Stage 9 review-archive issues. Those
-historical findings are not evidence that current source checks fail.
+The [Stage 10 validation record](stages/STAGE10_IMPLEMENTATION.md#validation-evidence-and-execution-boundary)
+documents earlier test typing failures in `mypy src tests` and root-wide
+Ruff findings in the preserved Stage 9 review archive. Check the revision
+and command scope before comparing with a new run.
 
 ## Current production boundary
 

@@ -1,5 +1,9 @@
 # v0.1 offline source-file pilot handoff
 
+Use this guide for authorized inspection of the two completed real files. For the current
+synthetic workflow with scoring and matching, use the
+[main quickstart](../README.md#offline-quickstart).
+
 **What a geocode means.** The pipeline locates the address supplied in each
 record. We accept the company–address association as provided. A result says
 nothing about who occupies the address. For point use, check geographic

@@ -1,16 +1,33 @@
 # Stage 14 · Geocoding the supplied address
 
-**Effective scope, 18 December 2026.** The owner accepts company existence, address existence and the association between them as input assumptions. The pipeline cleans and geocodes the supplied address. It makes no determination about who is present or active there. This scope applies to the whole project, including the per-file workflow.
+Stage 14 chooses a supported geographic match or abstains, records its
+resolution, and assesses whether its coordinates support point-level research.
+The [offline implementation](../STAGE14_OFFLINE_IMPLEMENTATION.md) exercises
+these decisions on synthetic data. Real evaluation remains open.
 
-The owner [adopted S14.2 prospectively](S14_2_ADOPTION_V1.md) for subsequent bounded offline work under D094. It supersedes the earlier S14.1 draft. Do not use the former proposal or its adoption text for future work.
+Under [D094](../../DECISIONS.md#d094--geocode-the-supplied-address), accept the
+company, supplied address and their association as given. Only address and
+geographic evidence affect the result. Preserve company fields for lineage.
 
-| Question | Where to look |
+| What you need | Read |
 |---|---|
-| Which location does this address identify? | [Decision rules](STAGE14_SCIENTIFIC_DESIGN.md) |
-| What goes into each output record? | [Output contract](STAGE14_OUTPUT_CONTRACT.md) |
-| Which upstream evidence is available? | [Stage 12 and 13 interface](UPSTREAM_COMPATIBILITY.md) |
-| What should happen on specific inputs? | [49 examples and six paired checks](STAGE14_ACCEPTANCE_CASES.md) |
-| How do we measure address and coordinate quality? | [Validation plan](STAGE14_VALIDATION_PLAN.md) |
-| What was reviewed? | [Independent scope review](INDEPENDENT_DESIGN_REVIEW.md) |
+| Try or inspect the implemented decisions | [Implementation and walkthrough](../STAGE14_OFFLINE_IMPLEMENTATION.md) |
+| Understand matching, ambiguity and abstention | [Scientific design](STAGE14_SCIENTIFIC_DESIGN.md) |
+| Understand output fields and point eligibility | [Output contract](STAGE14_OUTPUT_CONTRACT.md) |
+| Check which upstream evidence exists or is missing | [Input map](UPSTREAM_COMPATIBILITY.md) |
+| Trace expected decisions for invented inputs | [49 acceptance cases and six paired transformations](STAGE14_ACCEPTANCE_CASES.md) |
+| Plan independent address and coordinate evaluation | [Validation plan](STAGE14_VALIDATION_PLAN.md) |
+| Trace the scope correction and design hashes | [Owner scope decision](OWNER_DECISION.md) |
+| Confirm adoption for bounded offline work | [S14.2 adoption](S14_2_ADOPTION_V1.md) |
+| Inspect the independent design review | [Scope review](INDEPENDENT_DESIGN_REVIEW.md) |
 
-A registered office and a branch at the same supplied address get the same geographic result given the same geographic evidence. A literal PO box alone supplies no street number. A matched street number alone cannot justify a rooftop coordinate. Keep source records and the raw geocoder result traceable even when fine-scale point use is withheld.
+The five design documents retain their original proposal wording and exact
+hashes. The separate adoption and implementation records establish the later
+bounded scope. S14.2 supersedes S14.1. The implementation record maps all 49
+cases and the 18 paired checks, applying six transformations to three cases.
+
+Address identity and coordinate precision are separate decisions. A matched
+street number alone cannot justify a rooftop coordinate. Preserve candidates,
+source links and reasons when a match or research point is withheld. The
+[handover](../../../HANDOVER.md#shortest-route-to-real-work) identifies the real
+inputs and evaluation still needed.

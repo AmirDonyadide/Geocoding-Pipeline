@@ -1,10 +1,16 @@
 # Stage 12B verify-catalog v1 · operator handoff
 
-**Local candidate only. Do not request a controlled allocation yet.** The Stage 12A
+**Standalone verification checkpoint, 17 December 2026.** The Stage 12A
 [accepted completion and consumer design](STAGE12B_OFFLINE_CATALOGUE_READINESS.md)
 stand. The 2026-12-17 instruction authorized implementation and synthetic
 qualification only. This revision gives the proposed operation its own command.
 It issues no release, registration, consumer grant or scientific decision.
+
+The later [registered planning route](STAGE12B_REGISTERED_PLAN_V1.md)
+combines the first required catalogue verification with planning. It avoids
+a separate verification job where the reviewed operation fits. Read the
+[native diagnostic record](../stages/STAGE12B_NATIVE_BOUNDARY.md) for the
+subsequent B and POST_B implementation boundary.
 
 ## Executable boundary
 
@@ -196,4 +202,4 @@ No manual success, resumed marker, replacement or refund is implied.
 **Next decision** — establish whether the institution can provide the
 preauthorized collector, independent issuer and parent coverage for this
 exact zero-service topology within unchanged limits. Without them the
-controlled route stays closed. No job is active.
+controlled route stays closed. This guide contains no live job-status check.

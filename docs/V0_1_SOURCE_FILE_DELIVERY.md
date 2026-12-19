@@ -1,5 +1,10 @@
 # Source-file delivery v0.1
 
+For the integrated scoring and matching example, use the
+[main quickstart](../README.md#offline-quickstart). This guide documents the
+earlier source-file interface. See the [runbook index](runbooks/README.md)
+to choose another workflow.
+
 This workflow produces inspectable Parquet for a selected set of complete source
 files. The [local examples](#run-and-resume-the-example) use synthetic fixtures.
 The [completed Goethe pilot](V0_1_COLLEAGUE_HANDOFF.md) verified 148,582
@@ -19,7 +24,7 @@ requests remain a separate scope.
 | Stages 10–11 | Builds exact full-text intents for available standard and native candidates with an explicitly selected source-country allowlist checked against the existing ISO alpha-2 asset. Uses the frozen semantic core and ID functions. | The query subset is specific to v0.1. Exact semantic IDs are compatible when the full cores agree. Stage 7–9 evidence, the full Stage 10 families and Stage 11 snapshot totals require their own accepted inputs. |
 | Stage 12 | Uses retrieval materialization and execution ID helpers for the synthetic provider. | Synthetic results have their own service, index, policy and effective-behavior bindings. The real-data pilot mode plans requests offline. |
 
-The branch adds a delivery entry point, schemas, fixtures and tests. Existing
+The delivery entry point includes schemas, fixtures and tests. Existing
 stages and historical acceptance records retain their original code and scope.
 The retained 12A catalog and its validator are outside this execution path.
 The workflow validates each committed chunk and file coverage independently
@@ -28,7 +33,7 @@ claims still require complete coverage and scientific review.
 
 ## Run and resume the example
 
-From a checkout of the delivery branch, set `V01_PYTHON` to an existing Python
+From the repository checkout, set `V01_PYTHON` to an existing Python
 with the repository dependencies. The example uses PyArrow and ftfy from the
 existing environment.
 
@@ -153,9 +158,10 @@ Each chunk's Parquet files are written, synced and read back for exact equality
 before the SQLite transaction commits its receipt and registry changes.
 Per-source manifests publish only after whole-file coverage. A single writer
 uses an exclusive lock with SQLite rollback journaling. Resume rereads the
-selected shards. Local process interruption was tested. Filesystem behavior,
-cross-node recovery, power-loss durability and large production throughput
-need validation on the intended storage and runtime.
+selected shards. Local interruption and both synthetic recovery boundaries
+passed on PanFS for job `1829317`. Cross-node recovery, power-loss durability
+and large production throughput still need validation on the intended storage
+and runtime.
 
 The source-file command supports synthetic responses and offline planning.
 The [response adapter](V0_1_RESPONSE_ADAPTER.md) creates a separate publication

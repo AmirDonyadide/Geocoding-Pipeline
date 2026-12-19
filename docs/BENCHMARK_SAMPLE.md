@@ -11,9 +11,10 @@ All 1,405 source files are represented. The benchmark fingerprint is
 
 ## Purpose and boundary
 
-`BENCHMARK_SAMPLE_V1` is the fixed protected real-data benchmark for comparing
-library-first preprocessing Stages 3–19. It is a selection product, not Stage 2
-and not an address transformation. The selected rows retain all 15 decoded
+`BENCHMARK_SAMPLE_V1` fixes the protected population for evaluating the
+[pipeline](PIPELINE.md). The original plan referred to Stages 3–19. See
+[the current numbering](PIPELINE.md#current-safe-pelias-boundary).
+Selection precedes Stage 2 and leaves address values intact. The selected rows retain all 15 decoded
 source strings byte-for-byte in their Python/Arrow UTF-8 representation. The
 workflow performs no cleaning, Unicode normalization, whitespace repair,
 reconstruction, deduplication, parsing, correction, or geocoding.

@@ -1,5 +1,10 @@
 # Stage 12B • Registered 12A planning v1
 
+This guide covers the integrated first consumer of accepted Stage 12A
+evidence. It follows the [standalone verification design](STAGE12B_VERIFY_CATALOG_V1.md).
+For subsequent no-service B and POST_B work, use the
+[native diagnostic record](../stages/STAGE12B_NATIVE_BOUNDARY.md).
+
 ## Decision of 17 December 2026
 
 Amir directly adopted the three clauses and release tests on lines 26–32 of the

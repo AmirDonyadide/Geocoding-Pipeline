@@ -1,5 +1,12 @@
 # v0.1 response delivery
 
+The fixture capture and replay example below is runnable locally. The
+[integrated per-file quickstart](../README.md#offline-quickstart) adds scoring
+and matching. For real use, read the [observational implementation record](#observational-pilot-adoption-and-local-implementation)
+and its [controlled preflight requirements](#controlled-preflight-handoff).
+Protected dispatch remains closed. The earlier immutable-profile bridge is
+retained here as design and implementation history.
+
 The response adapter creates a separate publication linked to a completed
 offline source-file snapshot. It validates the offline manifest, per-source
 coverage, exact Stage 11 cores, request links, stable identities and committed
@@ -117,9 +124,9 @@ catalog and the reviewed calibration selection. The authority check
 matches the exact retained work row, attempt ordinal and operational state
 before dispatch. The runner also verifies the retained transport profile and
 the reviewed interval closure.
-[Installed runtime port](../src/safe_geocoding_pipeline/preprocessing/stages/s12_b2_runtime.py#L854)
-· [Accepted catalog binding](../src/safe_geocoding_pipeline/preprocessing/stages/s12_b2_catalog.py#L805)
-· [Workload membership](../src/safe_geocoding_pipeline/preprocessing/stages/s12_b2_planning.py#L153)
+[Installed runtime port](../src/safe_geocoding_pipeline/preprocessing/stages/s12_b2_runtime.py)
+· [Accepted catalog binding](../src/safe_geocoding_pipeline/preprocessing/stages/s12_b2_catalog.py)
+· [Workload membership](../src/safe_geocoding_pipeline/preprocessing/stages/s12_b2_planning.py)
 
 The v0.1 input is a selected Stage 1 source-file delivery and a deterministic
 prefix of that delivery's semantic requests. Its workload digest and scope
@@ -133,8 +140,9 @@ open.
 
 ## Proposed four-request runner bridge
 
-**Decision requested.** Approve offline implementation and focused review of
-the following new Stage 12 input scope for the [completed job 1829317 snapshot](V0_1_COLLEAGUE_HANDOFF.md).
+**Historical design.** The [offline implementation record](#offline-implementation-record)
+documents adoption and implementation of this input scope for the
+[completed job 1829317 snapshot](V0_1_COLLEAGUE_HANDOFF.md).
 The design covers one separately authorized response run with one to four
 distinct standard/native country-bound full-text requests. It covers one
 attempt per request and at most four geocoder calls in total. Additional
@@ -312,8 +320,8 @@ protected preflight keeps its pinned runtime and execution-site checks.
   protected-input grant to job `1829317`'s receipt, published snapshot
   manifest and fresh private output. A reviewed revision published through
   the authorized Git route and allocation authority for that exact successor
-  are required before scheduling. The existing allocation is unused and was
-  approved for the earlier immutable runner revision.
+  are required before scheduling. The earlier immutable-runner allocation
+  approval does not authorize the observational successor.
 
 Institutional transfer and service logging permission, the live workload
 grant, the approved service window and postflight closure remain separate

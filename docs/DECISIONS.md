@@ -1,14 +1,21 @@
 # Decision register
 
-This register contains durable scientific and operational decisions for the
-active library-first pipeline. Entries retain their historical scope and status;
-later decisions supersede them explicitly. Use [current progress](DEVELOPMENT_PROGRESS.md)
-for today's repository state. Empirical reports do not authorize another stage.
+Decisions below retain their wording and scope at the time of review.
+Follow the [current progress record](DEVELOPMENT_PROGRESS.md) for subsequent
+implementation, approvals and known limits. A past execution decision applies
+only to its specified work.
 
-Key transitions: D012 preserves Stage 3 v1/v2 ancestry; D037 accepts Stage 7 as
-evidence only; D047 accepts Stage 8; D060 accepts Stage 9; D063 fixes the Stage
-10 design ceiling; D064–D066 record its later implementation authorization.
-Frozen design wording remains a snapshot, not the latest execution status.
+| Topic | Decisions |
+|---|---|
+| Present scope | [D094 · Geocode the supplied address](#d094--geocode-the-supplied-address) |
+| Retrieval and QA | [D092 · Current stage numbering](#d092--incorporate-stage-12-owner-review-and-reconcile-the-legacy-execution-gate) and [D093 · Stage 12 design freeze](#d093--owner-accepts-freezes-and-integrates-the-stage-12-design) |
+| Queries and deduplication | [D063 · Engineering ceiling](#d063--final-stage-10-q5q6-coexistence-and-engineering-ceiling-correction), [D085 · Stage 10](#d085--owner-accepts-and-freezes-remediated-stage-10-development) and [D090 · Stage 11](#d090--owner-accepts-and-freezes-complete-stage-11-semantic-request-deduplication) |
+| Evidence and reference checks | [D037 · Parser](#d037--accept-the-exact-stage-7-evidence-only-development-candidate), [D047 · Projection](#d047--accept-the-exact-stage-8-address-evidence-development-candidate) and [D060 · Stage 9](#d060--owner-acceptance-and-freeze-of-stage-9-offline-reference-evidence) |
+| Source and preprocessing | [D001 onward · Data and identity rules](#locked-decisions) and [D012 · Stage 3 history](#d012--stage-3-v1-rejected-v2-scientifically-identical-and-accepted) |
+
+The [open decisions](#open-decisions) section is a historical checkpoint.
+Later records include the [Stage 13 implementation](stages/STAGE13_OFFLINE_IMPLEMENTATION.md)
+and [Stage 14 adoption](stages/stage14/S14_2_ADOPTION_V1.md).
 
 ## Locked decisions
 

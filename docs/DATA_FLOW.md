@@ -2,82 +2,23 @@
 
 ## Governing idea
 
-Each source row persists through the pipeline. Stages add representations and
-evidence; they do not overwrite the source or replace source-row identity.
+Keep every logical source row and add evidence in linked records. A shared
+request can serve many occurrences. A row can have several representations
+and candidates, or none. Preserve it in every case.
 
-```text
-RAW CSV logical record
-  source fields
-        |
-        v
-Stage 1: lossless ingestion
-  same source fields
-  + source_file
-  + source_logical_record_number
-  + stable_source_row_id_v1
-  + source and parser/version provenance
-        |
-        v
-Stage 2: schema/provenance harmonization
-  all Stage 1 fields unchanged
-  + standard/native presence and non-empty-line counts
-        |
-        v
-Stage 3: safe text cleaning
-  all Stage 2 fields unchanged
-  + stage03_clean_* derived fields
-  + stage03_change_details
-  + stage03_row_changed
-        |
-        v
-Stage 4: lowercase canonical forms (accepted on DEVELOPMENT)
-  all Stage 3 fields unchanged
-  + 12 stage04_lower_* derived fields
-  + ordered changed-field and row-changed audit
-        |
-        v
-Stage 5: address reconstruction (accepted on DEVELOPMENT)
-  all Stage 4 fields unchanged
-  + separate clean and lowercase standard/native candidates
-  + availability, line count, and occupancy-mask evidence
-        |
-        v
-Stage 6: early exact deduplication (accepted on DEVELOPMENT)
-  all Stage 5 fields unchanged
-  + nullable standard/native exact-candidate IDs
-  + separate exact unique-candidate registry and occurrence counts
-        |
-        v
-Stage 7: libpostal parser evidence (accepted on DEVELOPMENT)
-  exact Stage 6 candidates + exact ordered raw parser evidence
-  + applicability/technical provenance + structural warnings
-  + complete occurrence map-back; no semantic/geographic truth guarantee
-        |
-        v
-Stage 8 lossless address-evidence projection (accepted on DEVELOPMENT)
-  exact Stage 7 candidate evidence + ordered long-form parser-evidence index
-  + source-candidate map + deterministic STANDARD/NATIVE occurrence view
-        |
-        v
-Stage 9: offline reference evidence (accepted on DEVELOPMENT)
-  scoped reference checks and witnesses; no address-validity decision
-        |
-        v
-Stage 10: address hypotheses and family decisions
-        |
-        v
-Stage 11: semantic request identities and complete source links
-        |
-        v
-Stage 12: geocoder candidates, original ranks and response evidence
-        |
-        v
-Stage 13: address evidence, ordering and ties
-        |
-        v
-Stage 14 (offline): geographic match, resolution, point quality or abstention
-  -> one decision linked to each source occurrence
-```
+| Object | Identity or linkage | Details |
+|---|---|---|
+| Source record | Original strings, filename, logical record number and stable ID | [Raw schema](#raw-source-record) and [provenance](#stable-source-identity-and-provenance) |
+| Representation | Source occurrence and standard or native role | [Structural flags](#stage-2-structural-fields), [cleaning](#stage-3-derived-clean-values), [lowercase](#stage-4-lowercase-representation) and [line reconstruction](#stage-5-reconstructed-line-body-candidates) |
+| Address text | Exact candidate linked back to every contributing occurrence | [Stage 6 registry](#stage-6-exact-candidate-map-and-registry) |
+| Component | Candidate and ordered parser evidence | [Stages 7–8](#stage-7-evidence-and-stage-8-projection) and [reference checks](#validation-evidence) |
+| Search plan | Context, hypothesis and full semantic request | [Query identity](#query-identity-and-map-back) |
+| Returned feature | Execution and original provider rank within a verified projection | [Retrieval contract](stages/STAGE12_DATA_CONTRACT.md) |
+| Decision | Source occurrence, ranked evidence, supported scope and point quality | [Scoring](stages/STAGE13_SCORING_CONTRACT.md) and [matching](stages/stage14/STAGE14_OUTPUT_CONTRACT.md) |
+
+Use the [per-file output guide](runbooks/PER_FILE_DELIVERY.md#reading-the-package)
+for concrete filenames and relations in the synthetic example. For accepted
+populations and current availability, see [DEVELOPMENT progress](DEVELOPMENT_PROGRESS.md).
 
 [Scope D094](DECISIONS.md#d094--geocode-the-supplied-address) treats the
 company-to-address association as an input. Record identifiers preserve lineage.
@@ -132,12 +73,12 @@ Stage 1 adds seven provenance fields:
 `stable_source_row_id_v1` is a 32-byte, domain-separated identity derived from
 the source-file SHA-256 and one-based logical record number. It deliberately
 does not use the provider `id`, which is not assumed globally unique. It also
-does not include the source path: exact duplicate source bytes at the same
-logical ordinal would collide and therefore fail validation instead of being
-silently disambiguated.
+does not include the source path. The accepted benchmark rejects duplicate
+source hashes. In the separate per-file example, identical files deliberately
+share stable IDs. Include the filename and logical record number there.
 
-The stable identity is the join key for same-row comparisons, review subsets,
-future candidate mappings, and final merge-back. Its formula and value are
+Within the benchmark the stable identity is the join key for comparisons,
+review subsets, candidate mappings and merge-back. Its formula and value are
 frozen; later stages must preserve it exactly.
 
 ## Stage 2 structural fields
@@ -288,9 +229,9 @@ Stage 8 source/representation occurrence -> Stage 10 query context
   -> the same hypothesis/context -> original occurrence/source row
 ```
 
-Stage 11 resolves every result-affecting parameter and globally deduplicates
-complete requests, preserving all context edges. Stage 12 additionally binds
-deployment/index/data identity. Stage 10 intent fingerprints are not final
+Stage 11 deduplicates the complete semantic search core and preserves
+every context link. Stage 12 additionally binds the result limit, retrieval
+policy, transport and deployment evidence for the approved route. Stage 10 intent fingerprints are not final
 query_semantic_id values. Contexts sharing candidate text cannot contaminate or
 suppress each other. Equal intents across contexts retain separate hypotheses
 until the request layer shares their execution. Final left joins retain

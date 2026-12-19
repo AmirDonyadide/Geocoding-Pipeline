@@ -1,5 +1,9 @@
 # Stage 12 local synthetic run
 
+Use this guide to inspect fixture calibration and retrieval-depth paths.
+For the simpler per-file example including scoring and matching, start with
+the [main quickstart](../../README.md#offline-quickstart).
+
 Use an isolated checkout with the project development environment, including
 pytest. Run from the checkout root. The command accepts no input location or
 provider configuration. The directory is a **new output** or the same trusted,

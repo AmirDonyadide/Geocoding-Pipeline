@@ -8,47 +8,20 @@ geography of that address. No stage verifies the company's presence, tenancy or
 activity. Labels, tests and usable coordinates depend only on address and
 geographic evidence.
 
-This is the authoritative conceptual specification for the library-first
-pipeline through retrieval, scoring and geographic decision. It states accepted
-boundaries and planned direction; it is not permission to implement or run a
-stage.
+This specification describes the scientific method. Check
+[DEVELOPMENT progress](DEVELOPMENT_PROGRESS.md) for the applicable population
+and [stage records](stages/README.md) for the exact contract at each step.
 
-- **ACCEPTED:** implemented, evaluated, independently reviewed, and frozen on
-  DEVELOPMENT.
-- **DESIGN READY — NOT IMPLEMENTED:** prospective scientific contract is
-  complete; implementation and execution still require explicit authorization.
-- **DESIGN FROZEN — NOT IMPLEMENTED:** owner-approved scientific architecture
-  and decision process are frozen; gated empirical parameters and separate
-  implementation/execution authorization remain required.
-- **IMPLEMENTATION READY — NOT EXECUTED:** the reviewed design is implemented
-  and synthetic/local gates pass; protected execution still requires separate
-  explicit authorization.
-- **PLANNED — NOT STARTED:** conceptual placement and likely technology only.
-  No accepted design or implementation exists.
+| Scope | Latest accepted work | Open work |
+|---|---|---|
+| DEVELOPMENT | Stages 0–11 and [12A catalogue and lineage](../reports/README.md#engineering-checkpoints) | Retrieval, operational depth, scoring and geographic validation |
+| Production | Inventory and ingestion for 1,411 files | Stage 2 onward |
 
-Stages 0–11 are accepted and frozen on DEVELOPMENT. Stage 10
-[owner acceptance](../reports/development/stage10.md), 2026-10-03, binds final
-split-workspace candidate **1785683** after independent rereview **1786959**:
-281 checks PASS, zero candidate defects. C01/C02, full publication, durable
-checkpoints and three scientific replays pass. Operating budget remains
-**UNSELECTED**. Historical candidate `1774362` failed review on Q4 provenance
-and publication naming; remediation `1781277` failed before registration/commit.
-Their [remediation](stages/STAGE10_REVIEW_REMEDIATION.md),
-[forensic](stages/STAGE10_PUBLICATION_FORENSICS.md) and earlier timeout/performance
-evidence remain preserved. Historical F01's exception remains unresolved.
-Stage 11 [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), 2026-10-08,
-freezes job 1788751 after independent review 1790315: 124 checks PASS, zero defects.
-Stage 12's design is [OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md). The later
-12A catalogue and lineage are accepted. The [offline candidate](../HANDOVER.md)
-integrates synthetic retrieval, scoring and strict geographic decisions.
-Production Stages 0–1 are accepted for the
-1,411-file population; production Stage 2 onward has not started.
-
-Use [current progress](DEVELOPMENT_PROGRESS.md) for status and the
-[stage reports](../reports/development/README.md) for exact execution/review
-identities and rejected attempts. Frozen design documents retain their original
-status wording; later authorization and execution records do not alter their
-scientific bytes.
+The [per-file example](../README.md#offline-quickstart) exercises parts of
+the method using synthetic responses. Original contracts preserve the
+state at their freeze. Use the [dated reports](../reports/development/README.md)
+and [checkpoint history](history/DEVELOPMENT_CHECKPOINTS.md) to trace
+failed candidates, repairs and later decisions.
 
 ## Cross-stage scientific rules
 
@@ -58,7 +31,7 @@ scientific bytes.
   a complete source-row map-back.
 - Postal codes remain strings; Unicode and native scripts are preserved.
 - Standard and native Orbis representations remain separate candidates.
-- All source lines are not blindly concatenated.
+- Combine nonempty address lines in their source order within each representation.
 - Stage 10 transliteration is a separate derived hypothesis; native text
   remains exact.
 - Absence from an open reference is not invalidity. `MISMATCH` requires strong
@@ -72,18 +45,16 @@ scientific bytes.
 
 ## Dependency flow
 
-```text
-0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7
-                                  |
-                                  v
-8 evidence projection -> 9 reference evidence -> 10 hypotheses
-                                                    |
-                                                    v
-11 query identity/QA -> 12 Pelias top-N -> 13 scoring -> 14 granularity/abstain
-```
+| Step | Scientific responsibility |
+|---|---|
+| [0–2](#stage-0--source-inventory) | Inventory the source, preserve decoded fields and record structural checks |
+| [3–6](#stage-3--safe-text-cleaning) | Clean, lowercase and reconstruct addresses. Share exact candidates and keep every occurrence. |
+| [7–9](#stage-7--libpostal-parsing) | Preserve the parser output, project evidence and check references |
+| [10–11](#stage-10--multi-hypothesis-query-plan-generation) | Construct hypotheses and identify shared requests |
+| [12](#stage-12--self-hosted-safe-pelias-top-n-retrieval) | Calibrate retrieval depth, retain responses and map candidates back |
+| [13](#stage-13--result-evidence-scoring-and-cross-query-convergence) | Score and order candidates for each source occurrence |
+| [14](#stage-14--final-match-granularity-and-abstention) | Decide resolution and point quality or abstain |
 
-Stages 8–11 are accepted and frozen. Stage 12A acceptance covers the catalogue
-and source lineage only.
 Each stage requires its own approved design,
 authorized execution, DEVELOPMENT evidence, independent review and owner
 acceptance, then stops. The [current geocoding gate](#current-safe-pelias-boundary)
@@ -417,179 +388,21 @@ the address supplied for each source occurrence.
 
 ## Legacy unstarted Stages 8–19 — superseded proposal
 
-The following decomposition was never implemented. It is retained as
-historical planning context. Compact Stages 8–11 above have since been accepted.
-Preserve lossless inputs, bounded matching, neutral handling of missing evidence,
-query deduplication and explicit review at their current stage boundaries.
-
-### Legacy Stage 8 — Internal component mapping
-
-- **Purpose:** Map libpostal output to a stable SAFE component schema.
-- **Input:** Accepted Stage 7 labels and candidates.
-- **Output:** SAFE component fields plus mapping and unresolved-label evidence.
-- **Primary libraries:** libpostal output plus SAFE mapping.
-- **Data effect:** Adds derived mapped components; parsed output remains intact.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Versioned mapping, complete/unmapped label
-  accounting, no silent component loss, DEVELOPMENT review, and acceptance.
-
-### Legacy Stage 9 — Component-aware abbreviation and linguistic normalization
-
-- **Purpose:** Normalize linguistic variants only when component, country,
-  language, and script make the operation defensible.
-- **Input:** Accepted Stage 8 components and representation metadata.
-- **Output:** Derived normalized components with rule/resource evidence.
-- **Primary libraries:** libpostal resources/dictionaries and SAFE
-  component-aware policy.
-- **Data effect:** Adds derived normalized components. Blind English rules on
-  native text are prohibited.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Pinned resources, component-scoped rules,
-  multilingual error analysis, raw/mapped preservation, and independent review.
-
-### Legacy Stage 10 — Country and subdivision normalization
-
-- **Purpose:** Resolve recognized country/subdivision codes and names without
-  inferring uncertain geography.
-- **Input:** Accepted Stage 9 components and source geography.
-- **Output:** Derived standardized geography plus ambiguity/unsupported status.
-- **Primary libraries:** pycountry.
-- **Data effect:** Adds derived geographic canonical forms; source values remain.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Pinned version, code-system policy, ambiguity and
-  historical-value handling, coverage metrics, and independent review.
-
-### Legacy Stage 11 — Country-specific address and postcode syntax validation
-
-- **Purpose:** Check component format against conservative country rules.
-- **Input:** Accepted Stage 10 geography and normalized components.
-- **Output:** Format evidence using the closed validation-status vocabulary.
-- **Primary libraries:** google-i18n-address and conservative country rules.
-- **Data effect:** Adds validation evidence; it does not correct values.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Pinned rules, supported-country declaration,
-  `INVALID_FORMAT` precision review, no absence-as-invalid inference, and
-  independent acceptance.
-
-### Legacy Stage 12 — Normalized/component-level deduplication
-
-- **Purpose:** Collapse scientifically equivalent normalized candidates while
-  preserving all representations and source mappings.
-- **Input:** Accepted Stages 9–11 components and evidence.
-- **Output:** Versioned normalized keys, unique component candidates, and full
-  map-back tables.
-- **Primary libraries:** DuckDB, Polars, and hashing.
-- **Data effect:** Deduplicates candidate representations, never source rows.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Key contract and collision tests, map-back and row
-  reconciliation, evidence retention, and independent acceptance.
-
-### Legacy Stage 13 — Geographic cross-validation
-
-- **Purpose:** Evaluate postcode/country/locality/region agreement using pinned
-  independent reference evidence.
-- **Input:** Accepted Stage 12 components and normalized geography.
-- **Output:** Component-level evidence and closed validation statuses.
-- **Primary libraries:** pinned direct GeoNames postal reference data and
-  DuckDB; pgeocode is optional proof-of-concept only.
-- **Data effect:** Adds evidence; no correction or invalidation by absence.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Approved download/license/vintage and pinning,
-  ambiguity semantics, strong-positive-evidence definition for `MISMATCH`,
-  coverage/bias evaluation, and independent acceptance.
-
-### Legacy Stage 14 — Street and house-number validation
-
-- **Purpose:** Seek positive evidence that street, house number, and geography
-  coexist plausibly.
-- **Input:** Accepted Stage 13 candidates and geographic blocking context.
-- **Output:** Street/house-number evidence with ambiguity and coverage status.
-- **Primary libraries:** Overture Maps Addresses, local GeoParquet, and DuckDB;
-  optional OSM fallback.
-- **Data effect:** Adds evidence; absence is not invalidity.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Approved spatial source/license/vintage, local
-  protected execution, precision-focused joins, coverage caveats, and review.
-
-### Legacy Stage 15 — Constrained fuzzy matching
-
-- **Purpose:** Compare plausible variants only inside strong geographic blocks.
-- **Input:** Accepted Stage 14 candidates and blocking evidence.
-- **Output:** Similarity evidence and bounded candidate sets.
-- **Primary libraries:** RapidFuzz after geographic blocking.
-- **Data effect:** Adds comparison evidence; no global fuzzy correction.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Approved blocking and thresholds, false-positive
-  analysis across countries/scripts, bounded candidate counts, and review.
-
-### Legacy Stage 16 — Conservative correction
-
-- **Purpose:** Accept only high-precision correction proposals supported by
-  multiple compatible evidence sources.
-- **Input:** Accepted validation and fuzzy evidence from Stages 11–15.
-- **Output:** Original value, proposal, evidence, reference/version, decision,
-  and corrected candidate where accepted.
-- **Primary libraries:** SAFE high-precision evidence/correction engine.
-- **Data effect:** Adds separate corrected candidates; originals remain intact.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Explicit correction policy and abstention rules,
-  precision evaluation, contradiction safeguards, qualitative review, and
-  independent acceptance.
-
-### Legacy Stage 17 — Geocoding-component selection
-
-- **Purpose:** Choose components appropriate for point-level geocoding while
-  avoiding recipient/person/floor/unit noise unless justified.
-- **Input:** Accepted original and corrected candidate components plus evidence.
-- **Output:** Versioned selected geocoding components and exclusion reasons.
-- **Primary libraries:** SAFE geocoding-component selection.
-- **Data effect:** Creates query-ready views; it does not alter prior candidates.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Approved inclusion/omission policy, country and
-  representation analysis, traceability, and independent review.
-
-### Legacy Stage 18 — Query generation
-
-- **Purpose:** Generate a small deterministic query plan for self-hosted SAFE
-  Pelias.
-- **Input:** Accepted Stage 17 components and representation/evidence lineage.
-- **Output:** Separate standard/native primary and controlled alternative
-  queries with versioned reasons.
-- **Primary libraries:** SAFE query generation.
-- **Data effect:** Adds query representations; source/candidate data is retained.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Approved structured-field policy and bounded query
-  ladder, privacy/authentication review, exact logging contract, and review
-  before any geocoder workload.
-
-### Legacy Stage 19 — Query deduplication and final QA
-
-- **Purpose:** Execute identical queries once, verify final workload integrity,
-  and preserve complete result map-back.
-- **Input:** Accepted Stage 18 query plans.
-- **Output:** Unique query identities, source/candidate/query maps, final QA
-  report, and separately authorizable SAFE workload.
-- **Primary libraries:** DuckDB, Polars, PyArrow, and hashing.
-- **Data effect:** Deduplicates query representations, never source records.
-- **Status:** **PLANNED — NOT STARTED**.
-- **Acceptance requirement:** Query-key/collision contract, exact map-back and
-  counts, no protected leakage, reviewed concurrency/workload plan, and
-  explicit acceptance before geocoding.
+The [original plan](history/LEGACY_STAGE_PLAN.md) explains the numbering in
+older reports. Use Stages 8–14 above for the current method.
 
 ## Current SAFE Pelias boundary
 
-Owner-directed D092 resolves the old Stage 19 reference as **stale architecture
-numbering**, not a typo or genuine later-stage dependency. Legacy Stage 19
-performed query deduplication/final QA; accepted Stage 11 now supplies semantic
-identity/map-back QA and Stage 12 owns executable/deployment/workload QA.
-Historical records remain intact.
+[Decision D092](DECISIONS.md#d092--incorporate-stage-12-owner-review-and-reconcile-the-legacy-execution-gate)
+resolves the old Stage 19 reference. Stage 11 checks semantic identity and
+map-back. Stage 12 checks the executable, deployment and workload.
 
 The active gate is accepted Stages 0–11, owner-frozen Stage 12 design, validated
 implementation and separate phase-specific exact-workload authorization.
 The public/synthetic probe needs explicit authority; protected calibration
 additionally needs the post-probe owner deployment/auth/operations/C/T freeze,
-offline preflight and exact workload approval. No Stage 13 dependency or
-implementation is introduced. This correction grants no current execution.
+offline preflight and exact workload approval. Stage 13 is downstream of retrieval.
+This guide grants no execution authority.
 
 The old size=1 preference cannot choose N or override accepted request modes.
 Stage 12 freezes explicit result limits by approved policy; final N is selected

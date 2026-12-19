@@ -1,24 +1,16 @@
-# Generated stage evidence
+# Frozen machine summaries
 
-This directory contains the nine frozen machine-readable summaries for
-Stages 0–8. For Stages 9–11 use the [review and acceptance index](../README.md#accepted-evidence).
-The absence of later JSON pairs is intentional.
+These nine JSON files record accepted DEVELOPMENT aggregates for Stages 0–8.
+Each has a corresponding [human report](../development/README.md).
+Stages 9–11 use their own [review and acceptance records](../README.md#accepted-evidence).
 
-- [Stage 00](stage00.json)
-- [Stage 01](stage01.json)
-- [Stage 02](stage02.json)
-- [Stage 03](stage03.json)
-- [Stage 04](stage04.json)
-- [Stage 05](stage05.json)
-- [Stage 06](stage06.json)
-- [Stage 07](stage07.json)
-- [Stage 08](stage08.json)
+| Stage | Summary | Stage | Summary | Stage | Summary |
+|---|---|---|---|---|---|
+| 0 | [Inventory](stage00.json) | 3 | [Cleaning](stage03.json) | 6 | [Deduplication](stage06.json) |
+| 1 | [Ingestion](stage01.json) | 4 | [Case](stage04.json) | 7 | [Parsing](stage07.json) |
+| 2 | [Schema](stage02.json) | 5 | [Reconstruction](stage05.json) | 8 | [Evidence](stage08.json) |
 
-The corresponding authoritative explanations are in
-[`../development/`](../development/README.md). No protected row-level data may
-be stored here.
-
-These are frozen acceptance summaries rather than recomputed scientific
-outputs. Validate their common schema, cross-stage bindings, and paired
-Markdown structure with `python3 scripts/validate_stage_reports.py` from the
-repository root.
+From the repository root, run `python3 scripts/validate_stage_reports.py` to
+check the exact report inventory, shared schema, cross-stage bindings and
+paired Markdown structure. Keep these frozen summaries intact. New execution
+logs and protected row-level outputs belong in their approved storage.

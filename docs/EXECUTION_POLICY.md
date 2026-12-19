@@ -129,7 +129,10 @@ insufficient free space fail closed.
 
 ## Validation modes
 
-Local-safe repository validation is:
+The broad test selection below excludes tests marked as needing the production
+transfer payload. It still includes exact-runtime and historical inventory
+checks. See [local validation](EXECUTION.md#local-safe-validation) for their
+prerequisites and the narrower synthetic demonstration.
 
 ```bash
 python3 -m pytest -m "not requires_production_transfer_payload"

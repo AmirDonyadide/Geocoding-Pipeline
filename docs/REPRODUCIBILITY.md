@@ -1,16 +1,23 @@
 # Reproducibility
 
+| What to verify | Start here |
+|---|---|
+| A local demonstration | [Checkout and receipt](#offline-candidate) |
+| A published scientific result | [Fingerprints](#fingerprints), [immutable runs](#manifests-and-immutable-runs) and [review decisions](#accepted-and-rejected-evidence) |
+| A population or review subset | [Benchmark](#benchmark-and-fixed-review-identity) or [production](#production-identity) |
+| A historical revision | [Commit identities](#exact-git-sha) and [milestones](DEVELOPMENT_PROGRESS.md#working-branches) |
+
 ## Offline candidate
 
 Use the [checkout quickstart](../README.md#offline-quickstart) and record
-`git rev-parse HEAD HEAD^{tree}`. Retain the issued digest independently.
+`git rev-parse HEAD 'HEAD^{tree}'`. Retain the issued digest independently.
 The reader binds the local Git files backend, Python sources, contracts,
 runtime, absolute output root and campaign window. A plain source archive,
 installed wheel or moved result cannot substitute for that checkout and run.
 Fresh windows have different digests. Compare occurrence keys, alternative
 ranks, decisions and counts across runs. Verify exact bytes within each run.
-The historical B2 replay additionally needs the original producer history
-and private synthetic inputs. These are outside the small handover.
+The [historical B2 replay](runbooks/STAGE12_14_OFFLINE.md) additionally
+needs the original producer history and private synthetic inputs.
 
 ## Reproducibility model
 

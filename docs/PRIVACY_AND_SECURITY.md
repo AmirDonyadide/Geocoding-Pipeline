@@ -1,5 +1,10 @@
 # Privacy and security
 
+For colleague discussions, use [sanitized reports](../reports/README.md)
+or [invented examples](INSPECTING_RESULTS.md#one-synthetic-record). Keep
+source values, row-level evidence and credentials in the approved environment.
+For suspected exposure, follow [incident response](#incident-response).
+
 ## Protected material
 
 The following are protected and must remain on controlled local or Goethe-NHR
@@ -101,7 +106,9 @@ SAFE Pelias credentials are supplied only through protected runtime
 configuration. They are never committed, echoed, included in command examples,
 or written to logs/manifests. Normal geocoder concurrency is 2–4 requests total
 across the full process. No geocoding workload is authorized by the existence
-of code or credentials.
+of code or credentials. Verify the approved transfer and service logging
+arrangement for the exact workload. Operator logs may contain queries.
+Keep service authorization separate from permission to process data locally.
 
 ## Incident response
 

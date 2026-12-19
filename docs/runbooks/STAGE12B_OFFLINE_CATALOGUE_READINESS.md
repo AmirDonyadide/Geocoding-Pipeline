@@ -1,5 +1,12 @@
 # Stage 12B offline catalogue verification
 
+**Initial catalogue rehearsal, 17 December 2026.** The phase and resource
+discussion below records that checkpoint. The later
+[verify-catalog command](STAGE12B_VERIFY_CATALOG_V1.md) and
+[integrated planning route](STAGE12B_REGISTERED_PLAN_V1.md) retain their own
+versions. For the later B and POST_B release boundary, use the
+[native diagnostic record](../stages/STAGE12B_NATIVE_BOUNDARY.md).
+
 Stage 12A is accepted for the exact DEVELOPMENT completion
 `2cb6c1a2302a6598b8f0f8f1ee753fd0e10b2f72881e983b135cf43c7971a910`. Its
 local owner decision is `61472f4bb860e2956e69a4b468e61e4b5ae887e33625b46d17748b639ca07eb3`.
@@ -45,7 +52,7 @@ the report. It needs no generic calibration scratch-opener directory. The
 wait fixture uses a genuine empty local child. Live process supervision,
 kernel observations, PanFS behaviour and cadence remain unqualified.
 
-The current CLI and frozen RA-G1 command graph have no catalogue-only
+At this rehearsal checkpoint, the CLI and frozen RA-G1 graph had no catalogue-only
 phase. `plan-calibration`, `offline-preflight`, and the final `reopen`
 have other scientific prerequisites. The minimum inactive extension is
 a separately versioned catalogue-only phase and exact offline
@@ -59,7 +66,8 @@ The approved runtime cannot currently bind that phase. The qualifier
 must review the executable closure, proposed phase/graph version and
 resource selection together. The old roster, schemas, allocations,
 precharge, failure and authority gates remain intact. This checkout
-does not register that phase or contain an eligible live command.
+did not register that phase or contain an eligible live command. The later
+standalone implementation is recorded in the linked verify-catalog guide.
 
 ## Records for the first controlled verification
 

@@ -1,5 +1,9 @@
 # DEVELOPMENT workflow
 
+For current status see [DEVELOPMENT progress](DEVELOPMENT_PROGRESS.md).
+Jump to [batch jobs](#goethe-nhr-batch-jobs),
+[local tools](#local-development-tools) or [Git workflow](#repository-workflow).
+
 ## One scientific stage at a time
 
 The project maintains one active scientific stage workflow at a time. A later
@@ -19,7 +23,9 @@ design
   -> stop
 ```
 
-Stages 0–11 are accepted on DEVELOPMENT under their stage-specific review gates.
+DEVELOPMENT acceptance covers Stages 0–11 and the
+[Stage 12A catalogue and lineage](../reports/README.md#engineering-checkpoints).
+Later retrieval and evaluation require separate decisions.
 Stage 9's frozen aggregate/public/synthetic review required no protected human
 address inspection; its acceptance does not authorize such inspection or a rerun.
 Rejected scientific candidates and review-harness failures remain distinct in

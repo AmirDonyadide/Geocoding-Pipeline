@@ -182,31 +182,20 @@ a real request or rebuild the accepted catalogue for a downstream fault.
 
 ## Handoff and limits
 
-| Stage | Interface to preserve | Verified scope and remaining gate |
-|---|---|---|
-| 0 | Frozen file inventory and file hash | DEVELOPMENT and production accepted |
-| 1 | Lossless CSV, original ID, filename and logical record, stable ID | Both accepted |
-| 2 | Schema and provenance spine | DEVELOPMENT accepted, production pending here and below |
-| 3 | Unicode-safe clean fields alongside originals, string postal codes | DEVELOPMENT accepted |
-| 4 | Derived lowercase forms | DEVELOPMENT accepted |
-| 5 | Separate reconstructed standard/native address bodies and source masks | DEVELOPMENT accepted |
-| 6 | Global exact candidate reuse with complete row map | DEVELOPMENT accepted |
-| 7 | Pinned parser and provenance, including conflicting context | DEVELOPMENT accepted |
-| 8 | Reversible component evidence and representation links | DEVELOPMENT accepted |
-| 9 | Frozen offline references, attempts, limitations and ancestry | DEVELOPMENT accepted, street and house excluded, accepted Python 3.14.3 requirement unchanged |
-| 10 | Role-specific contexts, family decisions including NONE | DEVELOPMENT accepted |
-| 11 | Complete semantic core and many-to-many links | DEVELOPMENT accepted |
-| 12 | Accepted 12A catalogue, retrieval and final projection | 12A accepted, final retrieval and operational N outstanding |
-| 13 | All six comparisons, ties and original ranks | Offline implementation, provisional weights and empirical evaluation open |
-| 14 | Decisions, assessments and retained scope by file | S14.2 provisional, synthetic only, real authorities and validation open |
+Use the [handover checklist](../../HANDOVER.md#stage-checklist) for current
+stage status and the [pipeline specification](../PIPELINE.md) for the full
+interfaces. The geographic workflow needs these links in particular.
 
-The [pipeline specification](../PIPELINE.md), Stage 9
-[exclusions](../stages/STAGE09_OFFLINE_REFERENCE_EVIDENCE.md), Stage 13
-[contract](../stages/STAGE13_SCORING_CONTRACT.md) and Stage 14
-[validation plan](../stages/stage14/STAGE14_VALIDATION_PLAN.md) control
-these interpretations. Preserve Benchmark V1 (1,405 files, 35,000
-DEVELOPMENT and 15,000 sealed HOLDOUT) separately from production (1,411
-files and 141,048,582 rows).
+| Boundary | Required evidence |
+|---|---|
+| Stage 8 to scoring | Original representation and parser-component lineage, including reversible literal alignment |
+| Stage 9 to interpretation | The [frozen reference scope](../stages/STAGE09_OFFLINE_REFERENCE_EVIDENCE.md) and its exclusions of street and house references |
+| Stage 12 to ranking | Accepted catalogue, authorized final projection, operational N, raw response provenance and complete map-back |
+| Stage 13 to Stage 14 | All six comparisons, original ranks, ties, suppression and the [scoring contract](../stages/STAGE13_SCORING_CONTRACT.md) |
+| Stage 14 to evaluation | Admissible geographic controls and the [independent validation plan](../stages/stage14/STAGE14_VALIDATION_PLAN.md) |
+
+Benchmark V1 covers 1,405 files with 35,000 DEVELOPMENT and 15,000 sealed
+HOLDOUT records. Production covers 1,411 files and 141,048,582 rows.
 
 **Future sequence, requiring separate authority.** Confirm current site,
 storage and deployment permissions after service returns. Resolve the real

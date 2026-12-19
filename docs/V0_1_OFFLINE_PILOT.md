@@ -1,14 +1,14 @@
 # Bounded v0.1 offline Stage 1 pilot
 
-**Completed pilot.** Job `1829317` published all 148,582 selected rows with
-planned requests and made zero geocoder calls. For existing outputs, use
+**Completed pilot.** Job `1829317` verified all 148,582 selected rows.
+52,657 rows had planned requests. The job made zero geocoder calls. For existing outputs, use
 the [inspection guide](V0_1_COLLEAGUE_HANDOFF.md). See the
 [exact pair](#exact-148582-row-pilot) for the approved exception to the
-original row ceiling. Neither run grants permission for another submission.
+original row ceiling. No prior run grants permission for another submission.
 
 ## Original 20,000-row preflight
 
-This run publishes cleaned complete source files with planned requests.
+The original selector required both complete files to fit the row limit.
 The selection comes from the accepted production Stage 1 manifest, after
 verifying its SHA-256 and matching success record. Order eligible nonempty
 PASS files with equal source and staging row counts by `(source_rows, source_file)`.
@@ -26,10 +26,15 @@ of the pipeline's supported scientific method.
 
 ## Scheduler and inputs
 
-Use the exact reviewed and pushed pilot commit. In the following block,
+The commands below document the pilot procedure. A fresh submission needs
+its own authorization. Use the exact reviewed and pushed pilot commit.
+In the following block,
 `V01_COMMIT` and `V01_TAG` are operator-supplied variables. The tag is unique
 for a new pilot and remains fixed for a resume. Run these orchestration
-commands on the Goethe login node.
+commands on the Goethe login node only when authorized. The three-argument
+launcher below uses the **20,000-row default** and would stop before opening
+the approved pair. Job `1829317` used a separately authorized fourth argument,
+`--approved-148582-pair`. See the [submission and stop rules](DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
 
 ```bash
 set -euo pipefail
@@ -59,8 +64,10 @@ screen. Job `1829317` passed the revised singleton recovery check on PanFS.
 Neither filesystem free space nor chunk limits certify storage quota or
 native decoding peak.
 
-For an authorized resume, use the same detached checkout and campaign
-directory and repeat the active-job check and `sbatch` command. The new
+For a separately authorized resume, first reconcile the original job and
+delivery state. Use the same detached checkout, campaign directory and exact
+original arguments, including the pair selection if applicable. Check for an
+active job before any submission. The new
 allocation writes its own preflight artifacts and verification report.
 The original selection and committed data are reopened. Using the newer
 response-integration worktree for an older offline resume can fail the

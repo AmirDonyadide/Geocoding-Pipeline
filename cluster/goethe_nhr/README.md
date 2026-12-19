@@ -5,6 +5,16 @@ They are execution provenance, not permission to rerun or general-purpose
 production scripts. Inspect each launcher's required variables and fixed paths
 before a separately authorized submission.
 
+| Looking for | Start here |
+|---|---|
+| Current runnable example | [Mac quickstart](../../README.md#offline-quickstart) |
+| Choose a workflow or trace a historical checkpoint | [Runbook index](../../docs/runbooks/README.md) |
+| Accepted Stage 12A outcome | [Verified job history](../../reports/README.md#engineering-checkpoints) |
+| Later no-service diagnostic and export | [B and POST_B boundary](../../docs/stages/STAGE12B_NATIVE_BOUNDARY.md) |
+| Proposed per-file Linux trial | [Inactive trial specification](#offline-candidate-trial) |
+
+## Stage-specific assets
+
 | Assets | Purpose and scope |
 |---|---|
 | [stage00_inventory.sbatch](stage00_inventory.sbatch), [stage01_adopt.sbatch](stage01_adopt.sbatch) | Inventory/adoption of frozen source-foundation artifacts; the Stage 1 launcher binds the historical 206-file run, not a new CSV conversion or the later 1,411-file population |
