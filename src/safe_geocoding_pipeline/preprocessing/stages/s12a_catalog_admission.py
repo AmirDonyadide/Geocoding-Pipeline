@@ -267,6 +267,7 @@ def open_stage12a(path, config, binding, records, authority, digest):
     registration_id = grant["registration_sha256"]
     original = RegisteredOriginal(
         path, registration_id, registration, authority, fixture=fixture, invocation=invocation,
+        reuse_hashes=config.get("schema_version") == "stage12b_registered_plan_configuration_v1",
     )
     envelope = local.ArtifactEnvelope(
         path.parent, producer, expected_catalog_sha256=result["catalog_sha256"],

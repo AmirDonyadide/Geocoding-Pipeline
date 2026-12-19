@@ -4,6 +4,7 @@ from copy import deepcopy
 import hashlib
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -32,7 +33,7 @@ _SECRET_METHODS = {
 }
 
 
-def model(world, first_duration_ms=None, inventory_rows=None):
+def model(world: World, first_duration_ms: int | None = None, inventory_rows: int | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     original, selected = strict_envelope(world)
     result = {k: deepcopy(v) for k, v in original.items() if k not in g._REMOVED}
     result.update(
@@ -988,8 +989,11 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
         config, out, scratch, old_authority = lp1_configuration(world)
     if integrated is not None:
         import stage12b_plan_fixture as integrated_fixture
+        from safe_geocoding_pipeline.preprocessing.stages import s12b_integrated_plan
+
         scratch = integrated_fixture.setup(world, config, scratch, integrated)
-    world.clock = RealClock()
+    # Do not reset the simulated UTC origin after the supervisor has started.
+    world.clock = integrated["clock"] if integrated is not None and "clock" in integrated else RealClock()
     r = config["runtime"]
     config.update(
         schema_version=contract.FIXTURE_HANDOFF_CONFIG,
@@ -1039,7 +1043,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     }
     ceiling["schema_version"] = g.CEILING
     value["slots"][0]["allocation_limit_ceiling_sha256"] = world.put(ceiling)
-    if integrated is not None:
+    if integrated is not None and len(value["slots"]) > 1:
         value["slots"][1]["allocation_limit_ceiling_sha256"] = world.put(
             ceiling | {"invocations":ceiling["invocations"]|{"SQLITE":20}})
     r.update(
@@ -1067,6 +1071,8 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
         input_bytes=world.catalog.path.stat().st_size,
     )
     selected["limits"]["application_counters"] = dict(allocation["invocations"])
+    if integrated is not None and value["schema_version"] == s12b_integrated_plan.STAGED:
+        selected["limits"]["creations"] = value["slots"][0]["creation_attempt_ceiling"]
     stage = selected["limits"]["stages"][0]
     stage.update(
         deadline_ms=95000,

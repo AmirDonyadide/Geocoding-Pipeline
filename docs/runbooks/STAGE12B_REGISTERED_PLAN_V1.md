@@ -1,11 +1,44 @@
-# Stage 12B • Registered 12A planning v1
+# Stage 12B • Registered 12A planning
 
 This guide covers the integrated first consumer of accepted Stage 12A
 evidence. It follows the [standalone verification design](STAGE12B_VERIFY_CATALOG_V1.md).
 For subsequent no-service B and POST_B work, use the
 [native diagnostic record](../stages/STAGE12B_NATIVE_BOUNDARY.md).
 
-## Decision of 17 December 2026
+## Current offline planning
+
+**R04 · Reserve at binding.** Use `stage12b_registered_offline_prefix_v2` for
+the registered offline planner. Keep the 11 scientific intents, including both
+N branches, and the same category names. Price only active categories.
+An omitted category must have zero budget and zero allocated units in
+every slot. Describe only `plan-calibration`
+and, optionally, the next `build-workload` reservation. The latter can be
+bound and independently reopened. Execution still stops after planning.
+No dispatch, selection of operational N or scientific publication is possible
+through this model.
+
+The first operation must fit the approved cumulative byte and creation
+ceilings. At each binding and replay, add all preceding charges, including
+unused or failed bindings. Require a successful predecessor before proceeding.
+Price partial writes and include 256 MiB and 4,096 creation attempts for
+safe closure in each reservation. Refuse an unaffordable next step before
+appending it. A smaller plan grants no extra resources, restart or refund.
+The full v1 graph remains available for its original consumers and records.
+
+**R03 · Verify once per immutable reader.** The integrated planner can reuse
+a digest inside one catalogue reader only when the operating system enforces
+content immutability on the registered file. The reader checks the opened
+file's identity and Linux fs-verity or the BSD system immutable flag under
+an unprivileged user. It never sets a flag. A read-only mode or matching
+filename alone is insufficient. A changed identity stops the reader.
+Without proof, use full hashes. Each independent reader starts from scratch.
+
+In the synthetic two-reader test, enforced immutability reduced nine full
+reads to two. Continue budgeting for nine. No production filesystem support
+or elapsed-time saving has been measured. The registration, admission,
+lineage checks, selection comparison and independent reopening still apply.
+
+## Original decision of 17 December 2026
 
 Amir directly adopted the three clauses and release tests on lines 26–32 of the
 first-consumer memo (SHA-256 `62ae2afc6af923bd3465582c833f1c3ce43129e0ea3292ac617ab039b0862d6f`)
@@ -18,7 +51,7 @@ and completion `2cb6c1a2302a6598b8f0f8f1ee753fd0e10b2f72881e983b135cf43c7971a910
 remain unchanged. This record supplies no runtime authority, workload,
 permission, release, scientific result or allocation.
 
-## Inactive contract
+## Original v1 contract
 
 * Use `stage12b_registered_plan_configuration_v1` with
   `stage12b_registered_plan_graph_ra_g1_v1` for the first required LP-1

@@ -128,6 +128,7 @@ class Catalog:
         b.validate(binding, "stage12_stage11_input_binding_b2_v1")
         self._check_identity = check_identity
         self._original = original
+        self._immutable_hash: str | None = None
         self._reauthorize = reauthorize
         self.recheck_admission()
         if original is not None:
@@ -159,11 +160,21 @@ class Catalog:
             **({"new_page_size": new_page_size} if new_page_size is not None else {}),
         )
 
-    def _hash(self, path):
+    def _hash(self, path: Path) -> str:
         if self._original is not None:
+            b.require(path == self._original.path, "S12A_ORIGINAL_READ_ONLY")
             self._original.check_identity()
+            reusable = self._original.immutable_hash_scope()
+            if reusable and self._immutable_hash is not None:
+                return self._immutable_hash
+            # A lapse in kernel enforcement ends the previous reuse interval.
+            self._immutable_hash = None
             self._original.charge_hash()
-            return self._original.hash_file()
+            digest: str = self._original.hash_file()
+            self._original.check_identity()
+            if reusable and self._original.immutable_hash_scope():
+                self._immutable_hash = digest
+            return digest
         return s11.sha256_file(path)
 
     def attach_input(self, db):

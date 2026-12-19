@@ -1,6 +1,7 @@
 """RA-G1 logical retention envelope and original-content append-only graph.
 
-Every selected command stays precharged, including unused or failed slots.
+Legacy graphs precharge every slot. The offline planning prefix charges each
+binding permanently before use, including a failed or unused binding.
 Native and physical maxima remain NOT_PROVEN. Genuine selected observations,
 original evidence and separate scientific/source/service grants remain required.
 """
@@ -15,6 +16,7 @@ import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
+from typing import Any
 
 from . import s12_b2_acceptance_graph as strict
 from . import s12_b2_resources as strict_resources
@@ -441,7 +443,7 @@ def runtime_model(port):
     from . import s12b_integrated_plan as integrated
     if integrated.selected(port.config):
         model = io.metadata(raw)
-        b.require(b.canonical(model) == raw and model.get("schema_version") == integrated.MODEL
+        b.require(b.canonical(model) == raw and model.get("schema_version") in integrated.MODELS
                   and model["population_scope"] == port.population_scope
                   and model["resource_assurance_selection_sha256"] == port.ra_binding["selection_sha256"]
                   and model["initial_capacity_observation_sha256"] == port.settings["phase_capacity_observation_sha256"],
@@ -460,7 +462,7 @@ def runtime_model(port):
     return model
 
 
-def validate_model(model):
+def validate_model(model: dict[str, Any]) -> dict[str, Any]:
     from . import s12b_verify_contract as verify
 
     if isinstance(model, dict) and model.get("schema_version") == verify.MODEL:
@@ -468,7 +470,8 @@ def validate_model(model):
         return _accounting(model, catalog_only=True)
     from . import s12b_integrated_plan as integrated
     required = rs.MANDATORY_COMMAND_PHASES
-    if model.get("schema_version") == integrated.MODEL:
+    staged = model.get("schema_version") == integrated.STAGED
+    if model.get("schema_version") in integrated.MODELS:
         integrated.validate_graph(model, MODEL_SCHEMA)
         required = required - {"build-catalog"}
     else:
@@ -520,7 +523,10 @@ def validate_model(model):
             )
     b.require(
         model["workload_sha256"] == envelope_workload_hash(model)
-        and all(budget[name] == rs.add(*(x[name] for x in members)) for name in COUNTS),
+        and all(
+            budget[name] == (0 if staged else rs.add(*(x[name] for x in members)))
+            for name in COUNTS
+        ),
         "B2_GRAPH_WORKLOAD",
     )
     b.require(
@@ -535,6 +541,10 @@ def validate_model(model):
         and [x["slot_id"] for x in slots] == list(range(1, len(slots) + 1)),
         "B2_GRAPH_SLOTS",
     )
+    if staged:
+        # The eleven scientific intents stay bound, but this prefix cannot
+        # execute any of them. There is no service or final publication slot.
+        return _accounting(model, catalog_only=False, staged=True)
     b.require(
         required <= {x["phase"] for x in slots},
         "B2_RS1_COMMAND_GRAPH",
@@ -658,15 +668,15 @@ def validate_model(model):
     return _accounting(model, catalog_only=False)
 
 
-def _accounting(model, *, catalog_only):
+def _accounting(model: dict[str, Any], *, catalog_only: bool, staged: bool = False) -> dict[str, Any]:
     members, slots, budget = model["member_envelopes"], model["slots"], model["limits"]
     ll = model["ledger_record_limits"]
     expected = {
-        "max_member_bindings": len(members),
+        "max_member_bindings": 0 if staged else len(members),
         "max_slot_bindings": len(slots),
         "max_begins": len(slots),
         "max_terminals": len(slots),
-        "max_branch_records": 0 if catalog_only else 1,
+        "max_branch_records": 0 if catalog_only or staged else 1,
     }
     b.require(
         all(ll[k] == n for k, n in expected.items())
@@ -678,8 +688,11 @@ def _accounting(model, *, catalog_only):
         "B2_RA_LEDGER_BOUND",
     )
     b.require(len(b.canonical(model)) <= b.MAX_METADATA, "B2_RA_ROOT_BOUND")
+    categories = sorted(
+        name for name, source in rs.COUNTS.items() if not staged or budget[source] > 0
+    )
     b.require(
-        [x["component_id"] for x in model["components"]] == sorted(rs.COUNTS),
+        [x["component_id"] for x in model["components"]] == categories,
         "B2_RS1_CATEGORY_COVERAGE",
     )
     total_bytes = total_creations = 0
@@ -783,12 +796,25 @@ def _accounting(model, *, catalog_only):
         == LEDGER_ALLOWANCE_BYTES,
         "B2_RA_LEDGER_ALLOWANCE",
     )
-    b.require(
-        model["logical_write_ceiling_bytes"] == total_bytes
-        and model["retained_logical_allowance_bytes"] == total_bytes
-        and model["creation_attempt_ceiling"] == total_creations,
-        "B2_RA_LOGICAL_TOTAL",
-    )
+    if staged:
+        from .s12b_integrated_plan import admitted_cost
+
+        # An authorized envelope may be smaller than the sum of all offers.
+        # Require the first one to fit. Recheck each binding on append and replay.
+        b.require(
+            model["logical_write_ceiling_bytes"]
+            == model["retained_logical_allowance_bytes"] <= total_bytes
+            and model["creation_attempt_ceiling"] <= total_creations,
+            "B2_RA_LOGICAL_TOTAL",
+        )
+        admitted_cost(model, 1)
+    else:
+        b.require(
+            model["logical_write_ceiling_bytes"] == total_bytes
+            and model["retained_logical_allowance_bytes"] == total_bytes
+            and model["creation_attempt_ceiling"] == total_creations,
+            "B2_RA_LOGICAL_TOTAL",
+        )
     for slot in slots:
         amounts = sum(
             (
@@ -850,17 +876,20 @@ def _accounting(model, *, catalog_only):
             "B2_RA_FULL_POPULATION_REQUIRED",
         )
     return {
-        "logical_write_bytes": total_bytes,
-        "application_creation_attempts": total_creations,
+        "logical_write_bytes": model["logical_write_ceiling_bytes"],
+        "application_creation_attempts": model["creation_attempt_ceiling"],
         "native_maximum": "NOT_PROVEN",
         "physical_maximum": "NOT_PROVEN",
     }
 
 
-def validate_plan_model(model, plan):
+def validate_plan_model(model: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    from .s12b_integrated_plan import STAGED
+
+    b.require(model.get("schema_version") != STAGED, "S12B_PLAN_OFFLINE_PREFIX")
     validate_model(model)
     actual = rs.member_workload(plan)
-    matches = [
+    matches: list[dict[str, Any]] = [
         x
         for x in model["member_envelopes"]
         if x["workload_kind"] == plan["workload_kind"]
@@ -1948,7 +1977,7 @@ class AcceptanceLedger:
             )
         return command, value
 
-    def reopen(self, *, allow_active=False):
+    def reopen(self, *, allow_active: bool = False) -> dict[str, int | str]:
         self._root_check()
         io.private_directory(self.root)
         before = self.root.stat()
@@ -2287,15 +2316,21 @@ class AcceptanceLedger:
         self.next_slot = len(terminals) + 1
         return self.accounting()
 
-    def accounting(self):
+    def accounting(self) -> dict[str, int | str]:
+        from .s12b_integrated_plan import STAGED, admitted_cost
+
+        reserved = len(self.model["slots"])
+        written = self.model["logical_write_ceiling_bytes"]
+        created = self.model["creation_attempt_ceiling"]
+        if self.model["schema_version"] == STAGED:
+            reserved = len(self.bindings)
+            written, created = admitted_cost(self.model, reserved)
         return {
-            "logical_write_bytes_precharged": self.model["logical_write_ceiling_bytes"],
-            "application_creation_attempts_precharged": self.model[
-                "creation_attempt_ceiling"
-            ],
+            "logical_write_bytes_precharged": written,
+            "application_creation_attempts_precharged": created,
             "native_maximum": "NOT_PROVEN",
             "physical_maximum": "NOT_PROVEN",
-            "reserved_slots": len(self.model["slots"]),
+            "reserved_slots": reserved,
             "terminal_slots": len(self.terminals),
             "skipped_slots": sum(
                 x["schema_version"] == SKIP for x in self.terminals.values()
@@ -2411,7 +2446,7 @@ class AcceptanceLedger:
         self.authority.require("resource_graph_binding", digest(row), row)
         return self._append(row)
 
-    def append_binding(self, row, config):
+    def append_binding(self, row: dict[str, Any], config: dict[str, Any]) -> str:
         b.require(
             not isinstance(self.originals, RuntimeOriginals), "B2_GRAPH_BINDER_REQUIRED"
         )
@@ -2432,7 +2467,8 @@ class AcceptanceLedger:
         )
         from .s12b_integrated_plan import check_history
         check_history(self,row,self.bindings,self.terminals)
-        return self._append(row)
+        result: str = self._append(row)
+        return result
 
     def append_branch(self, row):
         b.require(
@@ -3030,6 +3066,10 @@ def bind_runtime(port):
         slot,
     )
     aggregate = port.ra_selection["limits"]
+    from . import s12b_integrated_plan as integrated
+
+    if model["schema_version"] == integrated.STAGED:
+        integrated.check_phase_limits(model, pointer["command_id"], aggregate)
     if getattr(port, "monitored_handoff", False):
         stage = aggregate["stages"][1]
         b.require(

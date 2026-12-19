@@ -1,6 +1,9 @@
 """Unissued registered-original role for the offline 12A candidate."""
 
 from pathlib import Path
+import os
+import stat
+import sys
 
 from . import s11_semantic_contract as s11
 from . import s12_b2_allocation_limits as limits
@@ -19,7 +22,37 @@ RESOURCE_SCHEMA = {
 }
 
 
-def file_identity(info):
+def kernel_immutable(path: Path, identity: list[int]) -> bool:
+    """Inspect enforcement on the exact file; ordinary read-only mode is insufficient.
+
+    Linux fs-verity forbids content writes even by the file owner. BSD's
+    system immutable flag requires privilege to clear. Neither is enabled here.
+    Unsupported filesystems retain ordinary full-content verification.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        b.require(file_identity(info) == identity, "S12A_ORIGINAL_IDENTITY")
+        if sys.platform == "linux":
+            from array import array
+            import fcntl
+
+            flags = array("l", [0])
+            # Linux _IOR('f', 1, long), FS_IOC_GETFLAGS; see fs-verity UAPI.
+            request = (2 << 30) | (flags.itemsize << 16) | (ord("f") << 8) | 1
+            try:
+                fcntl.ioctl(fd, request, flags, True)
+            except OSError:
+                return False
+            return bool(flags[0] & 0x00100000)  # FS_VERITY_FL
+        return os.geteuid() != 0 and bool(
+            getattr(info, "st_flags", 0) & getattr(stat, "SF_IMMUTABLE", 0)
+        )
+    finally:
+        os.close(fd)
+
+
+def file_identity(info: os.stat_result) -> list[int]:
     return [info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_uid,
             info.st_nlink, info.st_mtime_ns, info.st_ctime_ns, info.st_blocks]
 
@@ -32,7 +65,8 @@ class Budget:
 class RegisteredOriginal:
     """One exact original. The generated namespace and counters stay in force."""
 
-    def __init__(self, path, registration_id, registration, authority, *, fixture, invocation=None):
+    def __init__(self, path, registration_id, registration, authority, *, fixture, invocation=None,
+                 reuse_hashes=False):
         self.path = path
         self.identity = registration["identity"]
         self.size = self.identity[2]
@@ -43,6 +77,7 @@ class RegisteredOriginal:
         self.invocation = invocation
         self.byte_verified = False
         self.envelope_check = None
+        self.reuse_hashes = reuse_hashes
         if self.resource is None:
             b.require(invocation is None, "S12A_ORIGINAL_REGISTRATION")
             b.require(
@@ -91,7 +126,7 @@ class RegisteredOriginal:
     def separate_main(self):
         return self.resource is not None
 
-    def check_monitor(self):
+    def check_monitor(self) -> None:
         if self.invocation is not None:
             session = getattr(self.port, "ra_resource_session", None)
             monitor = getattr(self.port, "ra_monitor", None)
@@ -100,7 +135,7 @@ class RegisteredOriginal:
                       and self.invocation.claimed, "S12A_ORIGINAL_MONITOR_REQUIRED")
             monitor.barrier()
 
-    def check_identity(self):
+    def check_identity(self) -> None:
         self.check_monitor()
         try:
             info = self.path.lstat()
@@ -116,7 +151,7 @@ class RegisteredOriginal:
             "S12A_ORIGINAL_IDENTITY",
         )
 
-    def charge_metadata(self, size):
+    def charge_metadata(self, size: int) -> None:
         if self.invocation is not None:
             self.invocation.debit(metadata_calls=1, metadata_bytes=size)
         elif self.separate_main:
@@ -142,6 +177,13 @@ class RegisteredOriginal:
         if self.original_read is not None:
             block = RA_HASH_BLOCK if self.invocation is not None else s11.SHA256_READ_BLOCK
             self.original_read((self.size + block - 1) // block + 1, self.size + 1)
+
+    def immutable_hash_scope(self) -> bool:
+        if not self.reuse_hashes:
+            return False
+        self.check_identity()
+        self.charge_metadata(8)
+        return kernel_immutable(self.path, self.identity)
 
     def hash_file(self):
         if self.invocation is None:

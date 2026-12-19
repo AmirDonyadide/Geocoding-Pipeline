@@ -145,6 +145,10 @@ def process_args(clock, role, fault="none"):
 
 def observe_worker(patch, config, fault):
     """Count original calls without changing their results or the phase clocks."""
+    if fault == "immutable":
+        from safe_geocoding_pipeline.preprocessing.stages import s12a_registered_original
+
+        patch.setattr(s12a_registered_original, "kernel_immutable", lambda path, identity: True)
     import pytest
     import sqlite3
     import time
@@ -269,7 +273,7 @@ def observe_worker(patch, config, fault):
             metrics["fixture_bytes"] = catalog_path.stat().st_size
             assert metrics["attach_ro"] == 2 and metrics["sqlite_claims"] == 7, metrics
             assert len(metrics["validate_relations"]) == len(metrics["select"]) == 2
-        assert len(hashes) == (9 if config.get("amendment_sha256") else 4)
+        assert len(hashes) == (2 if fault == "immutable" else (9 if config.get("amendment_sha256") else 4))
         assert metrics["native_temp_tables"] == 6 and metrics["ro"] == 2
         assert metrics["report_writes"] == 1 and not list(temporary.iterdir())
         assert len(frozen) == 1 and frozen[0] == inventory_names()
@@ -295,7 +299,7 @@ def observe_worker(patch, config, fault):
         if self.phase == 2:
             if integrated:
                 metrics["first_half_hashes"] = len(hashes)
-                assert len(hashes) == 4
+                assert len(hashes) == (1 if fault == "immutable" else 4)
             if fault == "worker_error":
                 raise RuntimeError("INTERRUPTED_BEFORE_OPEN")
             if fault == "temp_substitution":

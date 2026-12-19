@@ -1,7 +1,8 @@
 """Fictional, zero-service LP-1 graph with unissued successor slots."""
 
-from pathlib import Path
 from copy import deepcopy
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from safe_geocoding_pipeline.preprocessing import (
     stage12_development_runtime_port as loader,
@@ -15,8 +16,17 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s12_ra_g1_assurance as assurance,
 )
 
+if TYPE_CHECKING:
+    from test_stage12a_catalog_handoff import FixtureWorld
 
-def roster(value, allocation, cfg, world, data):
+
+def roster(
+    value: dict[str, Any],
+    allocation: dict[str, Any],
+    cfg: dict[str, Any],
+    world: "FixtureWorld",
+    data: dict[str, Any],
+) -> None:
     cfg.update(
         C=6,
         T=12,
@@ -80,9 +90,14 @@ def roster(value, allocation, cfg, world, data):
         )
         slots.append(slot)
 
-    for phase in ("plan-calibration", "build-workload", "offline-preflight"):
+    # Build the registered offline prefix directly. Never allocate a full
+    # service roster just to shave off its unissued suffix.
+    prefix = data.get("offline_slots", 2)
+    if prefix is not None:
+        assert prefix in (1, 2)
+    for phase in ("plan-calibration", "build-workload", "offline-preflight")[:prefix]:
         add(phase)
-    for i in range(1, 12):
+    for i in () if prefix else range(1, 12):
         direct = i == 11
         if direct:
             add("evaluate-calibration")
@@ -102,23 +117,25 @@ def roster(value, allocation, cfg, world, data):
         if not direct:
             add("publish", i)
             add("reopen", i)
-    for phase in ("close-window", "publish", "reopen", "reopen"):
-        add(phase)
-    add("reopen", condition="OPTIONAL_INDEPENDENT_REOPEN")
+    if not prefix:
+        for phase in ("close-window", "publish", "reopen", "reopen"):
+            add(phase)
+        add("reopen", condition="OPTIONAL_INDEPENDENT_REOPEN")
     n = len(slots)
     value["ledger_record_limits"].update(
-        max_member_bindings=11,
+        max_member_bindings=0 if prefix else 11,
+        max_branch_records=0 if prefix else 1,
         max_slot_bindings=n,
         max_begins=n,
         max_terminals=n,
         max_entries=18 + 3 * n,
     )
     limits = value["limits"]
-    limits.update({k: sum(m[k] for m in members) for k in g.COUNTS})
+    limits.update({k: 0 if prefix else sum(m[k] for m in members) for k in g.COUNTS})
     limits.update(
         commands=n,
         max_candidates_per_work=40,
-        publication_invocations=11,
+        publication_invocations=0 if prefix else 11,
         sqlite_invocations=7 + 20 * (n - 1),
         duckdb_invocations=0,
         native_invocations=7 + 20 * (n - 1),
@@ -133,7 +150,7 @@ def roster(value, allocation, cfg, world, data):
     for i, slot in enumerate(slots):
         a = slot["allocations"]
         a.update(
-            ACCOUNTING_LEDGER=3 + (12 if i == 0 else 0),
+            ACCOUNTING_LEDGER=3 + (12 if i == 0 and not prefix else 0),
             MONITOR_EVIDENCE=250,
             ADMINISTRATION=2000,
             DIRECTORIES=16,
@@ -167,20 +184,31 @@ def roster(value, allocation, cfg, world, data):
         component.update(count_cap=count, max_concurrent_invocations=count)
         if component["bound_kind"] == "CHECKED_LOGICAL_BYTES":
             component["application_creation_attempts_cap"] = count
+            if prefix and name == "CLOSURE_UNCERTAINTY":
+                component.update(
+                    logical_prewrite_limit=plan.CLOSURE_BYTES,
+                    application_creation_attempts_cap=plan.CLOSURE_CREATIONS * count,
+                )
             if name == "MONITOR_EVIDENCE":
                 component.update(
                     logical_prewrite_limit=16384,
                     application_creation_attempts_cap=2 * count + 28 * n,
                 )
+    if prefix:
+        value["components"] = [c for c in value["components"] if c["count_cap"]]
     previous = 0
     for slot in slots:
-        amount = creations = 0
+        amount = 0
+        creations = 0
         for component in value["components"]:
             if component["bound_kind"] != "CHECKED_LOGICAL_BYTES":
                 continue
             name, unit = component["component_id"], component["logical_prewrite_limit"]
             count = slot["allocations"][name]
-            creations += 2 * count + 28 if name == "MONITOR_EVIDENCE" else count
+            if prefix and name == "CLOSURE_UNCERTAINTY":
+                creations += plan.CLOSURE_CREATIONS * count
+            else:
+                creations += 2 * count + 28 if name == "MONITOR_EVIDENCE" else count
             if name == "ACCOUNTING_LEDGER":
                 amount += (
                     unit * (previous + count) // component["count_cap"]
@@ -213,7 +241,7 @@ def roster(value, allocation, cfg, world, data):
         limits={k: sum(x[k] for x in charges) for k in handoff.METERS},
     )
     value.update(
-        schema_version=plan.MODEL,
+        schema_version=plan.STAGED if prefix else plan.MODEL,
         original_plan=root,
         member_envelopes=members,
         slots=slots,
@@ -222,6 +250,9 @@ def roster(value, allocation, cfg, world, data):
         ),
         creation_attempt_ceiling=sum(x["creation_attempt_ceiling"] for x in slots),
     )
+    if prefix and data.get("cap_at_first"):
+        for key in ("logical_write_ceiling_bytes", "creation_attempt_ceiling"):
+            value[key] = slots[0][key]
     value["retained_logical_allowance_bytes"] = value["logical_write_ceiling_bytes"]
     value["workload_sha256"] = g.envelope_workload_hash(value)
     allocation["invocations"]["SQLITE"] = 7

@@ -46,7 +46,7 @@ class FakeClock:
         self.wall_offset_ns = wall_offset_ns
         self.lock = threading.RLock()
 
-    def now_ns(self):
+    def now_ns(self) -> int:
         with self.lock:
             return self.value
 
@@ -58,7 +58,7 @@ class FakeClock:
         with self.lock:
             self.value = max(self.value, ns)
 
-    def utc(self):
+    def utc(self) -> str:
         value = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(
             microseconds=(self.now_ns() + self.wall_offset_ns) // 1000
         )

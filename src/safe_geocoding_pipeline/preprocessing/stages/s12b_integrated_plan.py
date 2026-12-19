@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any
 import os
 
 from . import s12_b2_contract as b
@@ -12,6 +13,11 @@ from . import s12b_verify_contract as verify
 CONFIG = handoff.PLAN_CONFIG
 PHASE = "plan-calibration"
 MODEL = "stage12b_registered_plan_graph_ra_g1_v1"
+STAGED = "stage12b_registered_offline_prefix_v2"
+MODELS = (MODEL, STAGED)
+# Existing RA-G1 emergency allowance. Charge it once per admitted operation.
+CLOSURE_BYTES = 256 * 2**20
+CLOSURE_CREATIONS = 4096
 AMENDMENT = "62ae2afc6af923bd3465582c833f1c3ce43129e0ea3292ac617ab039b0862d6f"
 FIELDS = verify.FIELDS | {
     "C",
@@ -212,15 +218,57 @@ def require_release():
     b.require(False, "S12B_PLAN_RELEASE_UNISSUED")
 
 
+def admitted_cost(model: dict[str, Any], through: int) -> tuple[int, int]:
+    """Reconstruct irrevocable debits from the ordered, non-skippable bindings.
+
+    A slot price includes monitoring, partial writes and terminal work. Never
+    deduct unused capacity, including after an interruption or a failed BEGIN.
+    """
+    slots = model["slots"]
+    b.require(
+        model["schema_version"] == STAGED
+        and type(through) is int
+        and 0 <= through <= len(slots),
+        "S12B_PLAN_PREFIX",
+    )
+    written = sum(s["logical_write_ceiling_bytes"] for s in slots[:through])
+    created = sum(s["creation_attempt_ceiling"] for s in slots[:through])
+    b.require(
+        written <= model["logical_write_ceiling_bytes"]
+        and created <= model["creation_attempt_ceiling"],
+        "S12B_PLAN_CUMULATIVE_LIMIT",
+    )
+    return written, created
+
+
+def check_phase_limits(
+    model: dict[str, Any], command: int, limits: dict[str, Any]
+) -> None:
+    """Keep the entire selected phase and its shutdown reserve inside the debit."""
+    admitted_cost(model, command)
+    b.require(command > 0, "S12B_PLAN_PREFIX")
+    slot = model["slots"][command - 1]
+    b.require(
+        limits["attempts"] == 0
+        and limits["logical_write_bytes"] <= slot["logical_write_ceiling_bytes"]
+        and limits["creations"] <= slot["creation_attempt_ceiling"]
+        and limits["closure_reserve_bytes"] == CLOSURE_BYTES
+        and limits["closure_reserve_creations"] == CLOSURE_CREATIONS
+        and limits["processing_ms"] <= slot["max_duration_ms"],
+        "S12B_PLAN_CUMULATIVE_LIMIT",
+    )
+
+
 def validate_graph(model, schema):
     """External 12A evidence replaces only the builder in this version."""
     from . import s12_b2_ra_g1_graph as graph
+    from . import s12_b2_ra_g1_resources as resources
 
     graph.shape(
         model,
         schema
         | dict(
-            schema_version="=" + MODEL,
+            schema_version={"enum": list(MODELS)},
             original_plan={
                 "amendment_sha256": "=" + AMENDMENT,
                 "input_binding_sha256": "D",
@@ -257,6 +305,22 @@ def validate_graph(model, schema):
         "S12B_PLAN_ROOT_BUDGET",
     )
     members = model["member_envelopes"]
+    staged = model["schema_version"] == STAGED
+    if staged:
+        # Only the implemented offline prefix. A future dispatch, branch or
+        # publication cannot be appended to it or certified by its receipt.
+        b.require(
+            phases in ([PHASE], [PHASE, "build-workload"])
+            and all(
+                s["member_role"] == "NONE"
+                and s["member_id"] is None
+                and s["condition"] == "REQUIRED"
+                and s["predecessor_slot_id"] == i
+                for i, s in enumerate(slots)
+            )
+            and model["limits"]["publication_invocations"] == 0,
+            "S12B_PLAN_OFFLINE_PREFIX",
+        )
     grid = (1, 3, 5, plan["C"])
     intents = [("FULL_C", plan["C"], 0), ("TAIL", plan["T"], 0), ("TAIL", plan["T"], 1)]
     intents += [
@@ -285,24 +349,38 @@ def validate_graph(model, schema):
             and (kind != "DIRECT_N" or {1, 3, 5} <= set(m["permitted_result_limits"])),
             "S12B_PLAN_MEMBERS",
         )
+        if staged:
+            continue
         service = [
             s
             for s in slots
             if s["member_id"] == m["member_id"]
             and s["phase"] in ("run-campaign", "run-direct-n")
         ]
-        for component, source in graph.rs.COUNTS.items():
+        for component, source in resources.COUNTS.items():
             if source in graph.COUNTS:
                 b.require(
                     all(s["allocations"][component] > 0 for s in service if m[source])
                     and sum(s["allocations"][component] for s in service) == m[source],
                     "S12B_PLAN_PRECHARGE",
                 )
-    command_order(model)
-    b.require(
-        {x["component_id"] for x in model["components"]} == set(graph.rs.COUNTS),
-        "S12B_PLAN_PRECHARGE",
-    )
+    if not staged:
+        command_order(model)
+    active = {x["component_id"] for x in model["components"]}
+    if staged:
+        # Preserve the closed allocation vocabulary. Omitted categories must
+        # be zero both in the root budget and in every offered slot.
+        b.require(
+            {"CLOSURE_UNCERTAINTY", "MONITOR_EVIDENCE", "INVENTORIES"} <= active
+            and all(
+                s["allocations"][name] == 0
+                for name in resources.COUNTS.keys() - active
+                for s in slots
+            ),
+            "S12B_PLAN_UNPRICED",
+        )
+    else:
+        b.require(active == set(resources.COUNTS), "S12B_PLAN_PRECHARGE")
     monitor = next(
         x for x in model["components"] if x["component_id"] == "MONITOR_EVIDENCE"
     )
@@ -312,8 +390,36 @@ def validate_graph(model, schema):
         >= 2 * monitor["count_cap"] + 28 * len(slots),
         "S12B_PLAN_MONITOR",
     )
+    if staged:
+        closure = next(
+            c for c in model["components"] if c["component_id"] == "CLOSURE_UNCERTAINTY"
+        )
+        b.require(
+            (closure["logical_prewrite_limit"] or 0) >= CLOSURE_BYTES
+            and closure["application_creation_attempts_cap"]
+            == CLOSURE_CREATIONS * len(slots),
+            "S12B_PLAN_CLOSURE_RESERVE",
+        )
     for i, (s, reserve) in enumerate(zip(slots, plan["slots"], strict=True)):
         a = s["allocations"]
+        if staged:
+            # Include the stop path in every command's debit, including a
+            # command that never reaches successful publication.
+            b.require(
+                a["CLOSURE_UNCERTAINTY"] == a["PARTIAL_WRITES"] == 1
+                and a["ACCOUNTING_LEDGER"] == 3
+                and s["creation_attempt_ceiling"]
+                == CLOSURE_CREATIONS
+                + sum(
+                    2 * a[c["component_id"]] + 28
+                    if c["component_id"] == "MONITOR_EVIDENCE"
+                    else a[c["component_id"]]
+                    for c in model["components"]
+                    if c["bound_kind"] == "CHECKED_LOGICAL_BYTES"
+                    and c["component_id"] != "CLOSURE_UNCERTAINTY"
+                ),
+                "S12B_PLAN_CLOSURE_RESERVE",
+            )
         b.require(
             a["MONITOR_EVIDENCE"] >= (s["max_duration_ms"] + 499) // 500 + 10
             and a["ACCOUNTING_LEDGER"] >= 3
@@ -345,11 +451,11 @@ def validate_graph(model, schema):
 
 
 def check_slot(model, slot, budget, role, projection):
-    """Authenticate each slot against one immutable precharged root."""
+    """Authenticate the next operation against the same immutable root."""
     plan = model["original_plan"]
     ref = projection["handoff"]
     b.require(
-        model["schema_version"] == MODEL
+        model["schema_version"] in MODELS
         and 1 <= slot <= len(plan["slots"])
         and projection["catalog_source"]["family"] == "STAGE12A"
         and projection["runtime"]["phase"] == model["slots"][slot - 1]["phase"]
@@ -376,6 +482,8 @@ def check_slot(model, slot, budget, role, projection):
         ),
         "S12B_PLAN_SLOT_BINDING",
     )
+    if model["schema_version"] == STAGED:
+        admitted_cost(model, slot)
 
 
 def previous_success(model, terminals, command):
@@ -488,7 +596,7 @@ def recheck_finish(tail, report):
     root = Path(tail.settings["output_parent"]) / ("ra_g1_acceptance_" + model_id)
     io.private_directory(root)
     b.require(
-        model.get("schema_version") == MODEL and b.digest(model) == model_id,
+        model.get("schema_version") in MODELS and b.digest(model) == model_id,
         "S12B_PLAN_GRAPH",
     )
     # Two directory passes over the fixed first-slot model, OWNER, binding
@@ -637,7 +745,7 @@ def check_history(ledger, row, bindings, terminals):
     from . import s12_ra_g1_assurance as assurance
     from . import s12_ra_g1_monitor as monitor
 
-    if ledger.model["schema_version"] != MODEL:
+    if ledger.model["schema_version"] not in MODELS:
         return
     command = row["slot_id"]
     cfg = io.metadata(ledger.records.raw(row["configuration_scope_sha256"]))

@@ -248,7 +248,7 @@ class World:
             H,
         )
 
-    def put(self, obj):
+    def put(self, obj: object) -> str:
         raw = b.canonical(obj)
         h = b.sha(raw).hex()
         path = self.records.root / (h + ".json")

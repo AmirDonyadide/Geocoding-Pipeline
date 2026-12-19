@@ -2,12 +2,14 @@
 # ruff: noqa: F811 -- imported pytest fixture
 
 from pathlib import Path
+from typing import Any
+from collections.abc import Callable
 from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
 import pytest
 
 from stage12_b2_synthetic import H
 from stage12b_verify_fixture import process_args
-from test_stage12a_catalog_handoff import snapshot, world  # noqa: F401
+from test_stage12a_catalog_handoff import FixtureWorld, snapshot, world  # noqa: F401
 from test_stage12a_handoff_integration import successor
 from test_stage12_public_sampling_integration import RealClock
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -22,15 +24,26 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def exercise(world, monkeypatch, state, fault="none", case="valid"):
+def exercise(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    state: dict[str, Any],
+    fault: str = "none",
+    case: str = "valid",
+) -> dict[str, Any]:
     state["case"] = case
     clock = RealClock()
 
     def bind(facts):
         state["processes"] = facts
+        # The worker, supervisor and later ledger reader share this origin.
+        state["clock"] = clock
         path, native, (_, cfg, report, scratch) = successor(
             world, monkeypatch, case=case, integrated=state
         )
+        # The fixture clock can be the fake or real implementation.
+        fixture_clock: object = world.clock
+        assert fixture_clock is clock
         state.update(
             cfg=cfg, report=report, native=native, before=snapshot(path.parent)
         )
@@ -62,16 +75,20 @@ def exercise(world, monkeypatch, state, fault="none", case="valid"):
             str(scratch),
         ]
 
-    return command.rehearse_plan(
+    result: dict[str, Any] = command.rehearse_plan(
         clock=clock,
         process_args=lambda role: process_args(clock, role, fault),
         bind=bind,
     )
+    return result
 
 
-def test_integrated(world, monkeypatch):
-    state = {}
-    result = exercise(world, monkeypatch, state)
+@pytest.mark.parametrize(
+    "immutable,offline_slots", [(False, None), (False, 2), (True, 2), (False, 1)]
+)
+def test_integrated(world, monkeypatch, immutable, offline_slots):
+    state = {"offline_slots": offline_slots}
+    result = exercise(world, monkeypatch, state, "immutable" if immutable else "none")
     cfg = state["cfg"]
     print(result)
     assert state["path"].read_bytes() == world.catalog.path.read_bytes()
@@ -114,8 +131,9 @@ def test_integrated(world, monkeypatch):
     ] == [3, 1, 1, 1, 1, 4]
     print("map-back", counts)
     check_intervals(cfg)
-    continuation(world, cfg, result)
-    assert result["usage"]["hashes"] == 9
+    if offline_slots != 1:
+        continuation(world, cfg, result)
+    assert result["usage"]["hashes"] == (2 if immutable else 9)
     assert result["usage"]["opens"] == 4 and result["counters"]["SQLITE"] == 7
     assert state["before"] == snapshot(state["path"].parent)
     assert not list(state["native"].iterdir())
@@ -242,7 +260,13 @@ def test_no_site(monkeypatch):
         )
 
 
-def continuation(world, cfg, result):
+def continuation(
+    world: FixtureWorld,
+    cfg: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    insufficient: bool = False,
+) -> None:
     """Append a fictional second binding only. No BEGIN or second command execution."""
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_ra_g1_local as local,
@@ -399,6 +423,21 @@ def continuation(world, cfg, result):
         history_charge=lambda *a: charges.append(a),
         expected_head=row["previous_ledger_sha256"],
     )
+    staged = ledger.model["schema_version"] == plan.STAGED
+    before = ledger.accounting()
+    if staged:
+        assert before["reserved_slots"] == before["terminal_slots"] == 1
+        assert (
+            before["logical_write_bytes_precharged"]
+            == ledger.model["slots"][0]["logical_write_ceiling_bytes"]
+        )
+    if insufficient:
+        with pytest.raises(c.Stage12Error, match="S12B_PLAN_CUMULATIVE_LIMIT"):
+            ledger.append_binding(row, second)
+        assert ledger.reopen() == before
+        assert ledger.next_slot == 2 and 2 not in ledger.bindings
+        assert not (root / "000004.json").exists()
+        return
     plan.check_history(ledger, row, ledger.bindings, ledger.terminals)
     assert charges and ledger.next_slot == 2
     for change in (
@@ -425,13 +464,105 @@ def continuation(world, cfg, result):
                 ledger.terminals,
             )
     assert ledger.append_binding(row, second) == b.digest(row)
-    ledger.reopen()
+    after = ledger.reopen()
+    if staged:
+        # A binding is permanently charged even without a second BEGIN.
+        assert after["reserved_slots"] == 2 and after["terminal_slots"] == 1
+        assert (
+            after["logical_write_bytes_precharged"]
+            == ledger.model["logical_write_ceiling_bytes"]
+        )
+        assert (
+            after["application_creation_attempts_precharged"]
+            == ledger.model["creation_attempt_ceiling"]
+        )
+        with pytest.raises(c.Stage12Error, match="B2_GRAPH_BINDING_ORDER"):
+            ledger.append_binding(row, second)
+        assert ledger.reopen() == after
     assert ledger.next_slot == 2 and ledger.active is None
     counter = Path(pending["resource_evidence_root"]) / "worker_counters.record"
     counter.write_bytes(b.canonical(result["counters"] | {"root_attempts": 1}))
     with pytest.raises(c.Stage12Error, match="S12B_PLAN_PREFIX"):
         ledger.reopen()
     assert not (command.completion_path(cfg) / "000002.pending.json").exists()
+
+
+def test_next_operation_needs_remaining_budget(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {"offline_slots": 2, "cap_at_first": True}
+    result = exercise(world, monkeypatch, state)
+    continuation(world, state["cfg"], result, insufficient=True)
+
+
+def test_staged_budget_preserves_intents_and_refuses_unpriced_work(world: Any) -> None:
+    from copy import deepcopy
+    import stage12b_plan_fixture as fixture
+    from test_stage12_b2_ra_g1 import model
+
+    def build(count: int | None) -> dict[str, Any]:
+        value, allocation = model(world, first_duration_ms=120000, inventory_rows=64)
+        fixture.roster(
+            value,
+            allocation,
+            dict(input_binding_sha256=H, catalog_file_sha256=H),
+            world,
+            dict(
+                path=world.catalog.path,
+                identity=[1] * 9,
+                full=105805,
+                offline_slots=count,
+            ),
+        )
+        assert isinstance(value, dict)
+        graph.validate_model(value)
+        return value
+
+    legacy = build(None)
+    staged = build(2)
+    assert staged["workload_sha256"] == legacy["workload_sha256"]
+    assert staged["member_envelopes"] == legacy["member_envelopes"]
+    assert len(staged["slots"]) == 2
+    assert len(staged["components"]) < len(legacy["components"])
+    assert all(c["count_cap"] > 0 for c in staged["components"])
+    assert plan.admitted_cost(staged, 0) == (0, 0)
+    assert plan.admitted_cost(staged, 2) == (
+        staged["logical_write_ceiling_bytes"],
+        staged["creation_attempt_ceiling"],
+    )
+    with pytest.raises(c.Stage12Error, match="S12B_PLAN_OFFLINE_PREFIX"):
+        graph.validate_plan_model(staged, {})
+    for key in ("logical_write_ceiling_bytes", "creation_attempt_ceiling"):
+        smaller = deepcopy(staged)
+        smaller[key] -= 1
+        smaller["retained_logical_allowance_bytes"] = smaller[
+            "logical_write_ceiling_bytes"
+        ]
+        graph.validate_model(smaller)
+        plan.admitted_cost(smaller, 1)
+        with pytest.raises(c.Stage12Error, match="S12B_PLAN_CUMULATIVE_LIMIT"):
+            plan.admitted_cost(smaller, 2)
+        smaller[key] = staged["slots"][0][key] - 1
+        smaller["retained_logical_allowance_bytes"] = smaller[
+            "logical_write_ceiling_bytes"
+        ]
+        with pytest.raises(c.Stage12Error, match="S12B_PLAN_CUMULATIVE_LIMIT"):
+            graph.validate_model(smaller)
+
+    changes: tuple[Callable[[dict[str, Any]], object], ...] = (
+        lambda s: s["slots"][1].update(phase="run-campaign"),
+        lambda s: s["slots"][1].update(predecessor_slot_id=0),
+        lambda s: s["slots"][0]["allocations"].update(DATA_RAW=1),
+        lambda s: s["slots"][0]["allocations"].update(PARTIAL_WRITES=0),
+        lambda s: s["slots"][0]["allocations"].update(CLOSURE_UNCERTAINTY=0),
+        lambda s: s["slots"][0]["allocations"].update(MONITOR_EVIDENCE=1),
+        lambda s: s["components"].pop(),
+    )
+    for change in changes:
+        damaged = deepcopy(staged)
+        change(damaged)
+        with pytest.raises(c.Stage12Error):
+            graph.validate_model(damaged)
 
 
 def test_maximum_graph_and_proof_order(world):
@@ -445,7 +576,9 @@ def test_maximum_graph_and_proof_order(world):
         allocation,
         dict(input_binding_sha256=H, catalog_file_sha256=H),
         world,
-        dict(path=world.catalog.path, identity=[1] * 9, full=105805),
+        dict(
+            path=world.catalog.path, identity=[1] * 9, full=105805, offline_slots=None
+        ),
     )
     graph.validate_model(value)
     slots = value["slots"]
@@ -454,7 +587,7 @@ def test_maximum_graph_and_proof_order(world):
     assert len([s for s in slots if s["phase"] == "run-campaign"]) == 110
     assert len([s for s in slots if s["phase"] == "run-direct-n"]) == 90
     assert graph.required_prerequisites(slots[0], None) == {"LOCAL_AUTHORITY"}
-    for change in (
+    changes: tuple[Callable[[dict[str, Any]], object], ...] = (
         lambda m: m["slots"][0].update(phase="build-catalog"),
         lambda m: m["slots"][1].update(predecessor_slot_id=0),
         lambda m: m["slots"][0]["allocations"].update(MAPBACK=0),
@@ -466,7 +599,8 @@ def test_maximum_graph_and_proof_order(world):
         lambda m: m["slots"][-1].update(condition="REQUIRED"),
         lambda m: m["slots"][0]["allocations"].update(MONITOR_EVIDENCE=1),
         lambda m: m["slots"][0]["allocations"].update(SQLITE_INDEX=6),
-    ):
+    )
+    for change in changes:
         bad = deepcopy(value)
         change(bad)
         with pytest.raises(c.Stage12Error):
