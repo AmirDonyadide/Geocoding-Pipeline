@@ -40,6 +40,13 @@ skills-lock.json
 /.serena/
 /graphify-out/
 /.codex/
+/.claude/
+/AGENTS.md
+/CLAUDE.md
+/LOCAL_AGENT_TOOLS.md
+/.graphifyignore
+/scripts/refresh_code_graph.py
+/tests/test_refresh_code_graph.py
 
 # Raw, protected, and generated datasets
 # These explicit controlled paths document the security boundary; the broader

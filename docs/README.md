@@ -34,5 +34,5 @@ to see why the top-ranked result can still be unsuitable for research.
 For a new result, link the dated evidence and update the
 [progress record](DEVELOPMENT_PROGRESS.md). Preserve previous reports and
 frozen contracts. A successful test does not grant permission to access
-protected inputs or contact a service. Check [privacy](PRIVACY_AND_SECURITY.md),
-[execution rules](EXECUTION_POLICY.md) and [repository instructions](../AGENTS.md).
+protected inputs or contact a service. Check [privacy](PRIVACY_AND_SECURITY.md) and
+[execution rules](EXECUTION_POLICY.md).

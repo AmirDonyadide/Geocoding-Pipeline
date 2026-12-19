@@ -2,7 +2,8 @@
 
 For current status see [DEVELOPMENT progress](DEVELOPMENT_PROGRESS.md).
 Jump to [batch jobs](#goethe-nhr-batch-jobs),
-[local tools](#local-development-tools) or [Git workflow](#repository-workflow).
+[macOS offline tests](#conditional-offline-tests-on-macos) or
+[Git workflow](#repository-workflow).
 
 ## One scientific stage at a time
 
@@ -149,103 +150,7 @@ Production Stage 2 onward has not started. Before production Stage 2 can
 run, its exact launcher, commit, population binding, resources, output paths,
 and validation plan require separate review and authorization.
 
-## Local development tools
-
-[AGENTS.md](../AGENTS.md#local-tools-for-planners-and-executors) defines the
-policy. The planner identifies the target worktree and directs the executor to
-that policy. The executor checks the active root before acting, including
-after switching branches or worktrees. Keep relay fields, permissions and
-scientific stop points intact. Apply these tools on the development machine.
-Keep batch scripts, cluster dependencies and original receipts independent.
-These tools grant no data access or execution authority.
-
-Include this instruction in every Planner → Executor implementation prompt
-and in any automation that constructs one, preserving the existing format.
-
-> Follow the target worktree's AGENTS.md and local development workflow.
-> Verify Serena for coding, use Graphify for cross-module impact and refresh
-> after code changes, and use RTK once for supported routine output. Preserve
-> original evidence, all tests, independent review and stop gates. Report
-> material fallbacks briefly.
-
-### Codex profiles
-
-Check the active `CODEX_HOME` in each client. Skills, global instructions,
-hooks and trust can differ between clients. Start a fresh session after
-setup. Keep existing sessions and scheduled jobs running.
-
-### Symbols and impact
-
-1. **Serena**. At the start of coding, use the configured Codex MCP server's
-   initial instructions and verify its active project. Activate the absolute
-   checkout path if necessary. Find the symbol, read only the required bodies
-   and references, and use precise edits or reference-aware refactoring.
-   In a trusted checkout, the optional local file `.codex/config.toml`
-   can register one stdio server named `serena` with `--project-from-cwd`.
-   Confirm it with `codex mcp get serena` and a symbol lookup such as
-   `require_goethe_nhr_slurm` in `src/safe_geocoding_pipeline/execution_policy.py`.
-   Serena 2.1.0 may expose `s.lsp.find_symbol` through `serena_repl`.
-   Keep Git ignores enabled and scope lookups to approved code.
-2. **Graphify**. From the checkout root, use the existing graph for structural
-   questions. Prefer `graphify importers MODULE`, `graphify affected SYMBOL`
-   or a small `graphify query "topic" --budget 400`. Check the original source
-   for ambiguous, dynamic or missing edges and excluded paths such as
-   `review/` and `cluster/`. Graphs are local to each worktree. Check that
-   Graphify appears once in the client's skills and is available on PATH.
-   The project scope below takes precedence over general skill defaults.
-
-### Local code graph
-
-Review new paths, including untracked code, against
-[.graphifyignore](../.graphifyignore) before indexing. Only source under
-`src/`, `scripts/` and `tests/` is eligible. Keep credentials, fixtures,
-datasets, logs, generated artifacts and protected values out. Never use
-generic skill ingestion, semantic indexing, external backends or uploads.
-
-From the root, run the [refresh helper](../scripts/refresh_code_graph.py)
-once for a missing graph, after relevant edits or branch switches, or when
-freshness is uncertain. Reuse a current graph for subsequent queries.
-
-```sh
-python3 scripts/refresh_code_graph.py
-graphify affected execution_policy.py --depth 1
-```
-
-With Graphify 0.9.130 the helper uses local AST extraction
-(`extract . --code-only --no-cluster --max-workers 2`) and then incremental
-`update . --no-cluster`. It checks for linked code, files over 1 MiB and
-nested ignore overrides before invoking Graphify. On failure, review scope
-and use original code until resolved. Never force a rebuild to silence a
-warning. Keep `graphify-out/` and `.serena/` out of Git. Avoid extra hooks
-or watchers.
-
-### Terminal output and evidence
-
-Use the single global Codex RTK hook for supported local Git, test, build and
-log summaries. Check registration with `rtk init -g --codex --show` and
-the rewrite rule with `rtk hook check --agent codex git status --short`.
-Neither proves live interception. Check the single Bash PreToolUse entry
-`rtk hook codex` under `/hooks` in each client. Only the user should approve
-hook trust. Never bypass it or change permission modes. Compare a
-plain `git status --short --branch` with `rtk git status --short --branch`
-and `rtk bypass git status --short --branch` in the active client. If the
-client returns native output (for example via a direct `exec_command`
-surface), invoke RTK explicitly once, e.g. `rtk git diff --stat`. Do not
-pipe an already condensed result through a second filter.
-
-For original evidence, capture the native output and exit status at the
-source before summarizing. Use `rtk bypass` for unfiltered, non-sensitive
-diagnostics. Keep credentials, protected payloads and private logs out of
-RTK tracking, graphs, agent context and Git. Reviewers verify the originals
-in their approved environment. A filter cache is never an audit record.
-
-Use `rtk gain --project --format json` for aggregate filter estimates where
-available. Compare like-for-like work using client-reported input, cached
-input and output tokens, elapsed time, repeated calls, test results and task
-completion when available. Cached input is a subset of input. Report missing
-measurements as unknown. Keep tool estimates separate from session usage.
-
-### Conditional offline tests on macOS
+## Conditional offline tests on macOS
 
 Use `python -m pytest -rs` to see the reason for each skip. Set fixture
 variables only for the relevant test process. Keep historical artifacts and
