@@ -6,6 +6,9 @@ and the installed production Python audit. Only native seccomp/cgroup and wall
 clock are explicit fixtures. This is not timing or Goethe qualification.
 """
 
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -30,23 +33,29 @@ H = "b" * 64
 G = "a" * 40
 
 
-def load_gate():
+def load_gate() -> Any:
     spec = importlib.util.spec_from_file_location(
         "actual_environment_gate", ROOT / "scripts/stage12_ra_g1_environment_launch.py"
     )
+    assert spec is not None and spec.loader is not None
     loaded = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(loaded)
     return loaded
 
 
-def original(controller, path, value):
+def original(controller: Any, path: Path, value: Any) -> str:
     raw = controller.canonical(value)
     path.write_bytes(raw)
     path.chmod(0o600)
     return hashlib.sha256(raw).hexdigest()
 
 
-def setup_gate(controller, selected, source, records):
+def setup_gate(
+    controller: Any,
+    selected: Any,
+    source: Any,
+    records: Any,
+) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any]:
     gate = load_gate()
     rows = selected["source_files"]
     for required in gate.REQUIRED_SOURCE:
@@ -112,14 +121,16 @@ def setup_gate(controller, selected, source, records):
 
 
 @pytest.fixture
-def case(world):  # noqa: F811  # noqa: F811
+def case(world: Any) -> tuple[Any, Any, Any, Any, Any, Any]:  # noqa: F811  # noqa: F811
     gate, selected, binding, value, identity = setup_gate(
         world.m, deepcopy(world.s), world.source, world.records
     )
     return world, gate, selected, binding, value, identity
 
 
-def test_closed_gate_at_inclusive_declared_window_boundary(case):
+def test_closed_gate_at_inclusive_declared_window_boundary(
+    case: tuple[Any, Any, Any, Any, Any, Any],
+) -> None:
     _, gate, selected, binding, value, _ = case
     exact = (
         gate.epoch_ns(value["valid_until"]) - gate.REQUIRED_REMAINING_SECONDS * 10**9
@@ -149,7 +160,11 @@ def test_closed_gate_at_inclusive_declared_window_boundary(case):
         ("outer_window_end", "2026-11-12T19:13:21.620987Z"),
     ],
 )
-def test_mixed_stale_wrong_grant_or_scope_rejected(case, field, value):
+def test_mixed_stale_wrong_grant_or_scope_rejected(
+    case: tuple[Any, Any, Any, Any, Any, Any],
+    field: str,
+    value: Any,
+) -> None:
     _, gate, selected, binding, chosen, _ = case
     chosen = deepcopy(chosen)
     chosen[field] = value
@@ -162,7 +177,7 @@ def test_mixed_stale_wrong_grant_or_scope_rejected(case, field, value):
         )
 
 
-def test_no_unknown_or_missing_fields_or_relaxed_history(case):
+def test_no_unknown_or_missing_fields_or_relaxed_history(case: tuple[Any, Any, Any, Any, Any, Any]) -> None:
     _, gate, selected, binding, chosen, _ = case
     for change in ("extra", "missing", "history", "budget"):
         value = deepcopy(chosen)
@@ -183,14 +198,17 @@ def test_no_unknown_or_missing_fields_or_relaxed_history(case):
             )
 
 
-def attach(run, gate, identity, parser):
+def attach(run: Any, gate: Any, identity: Any, parser: Any) -> None:
     run.environment_gate_sha256 = identity
     run.environment_gate_module = gate
     # The caller supplies the actual source-owned production parser.
     run.environment_gate_parser = parser
 
 
-def test_actual_ready_fresh_originals_and_gate_recheck(case, monkeypatch):
+def test_actual_ready_fresh_originals_and_gate_recheck(
+    case: tuple[Any, Any, Any, Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world, gate, selected, _, _, identity = case
     monkeypatch.setattr(
         gate.time, "time_ns", lambda: gate.epoch_ns("2026-01-01T12:00:00.000000Z")
@@ -212,8 +230,8 @@ def test_actual_ready_fresh_originals_and_gate_recheck(case, monkeypatch):
 
 @pytest.mark.parametrize("change", ["gate", "review", "expired", "poisoned"])
 def test_between_stage_changes_and_uncertainty_never_late_pass(
-    case, monkeypatch, change
-):
+    case: tuple[Any, Any, Any, Any, Any, Any], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
     world, gate, selected, _, _, identity = case
     clock = [gate.epoch_ns("2026-01-01T12:00:00.000000Z")]
     monkeypatch.setattr(gate.time, "time_ns", lambda: clock[0])
@@ -242,8 +260,8 @@ def test_between_stage_changes_and_uncertainty_never_late_pass(
 
 
 def test_selection_hash_is_exact_and_bounded_before_encoder_materialization(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     gate = load_gate()
     value = {
         "Unicode": ["😀", 'quote"\\', None, False, 18446744073709551615],
@@ -252,7 +270,7 @@ def test_selection_hash_is_exact_and_bounded_before_encoder_materialization(
     assert gate.selection_digest(value) == gate.digest(value)
 
     class NeverEncode:
-        def __init__(self, **kwargs):
+        def __init__(self, **kwargs: Any) -> None:
             raise AssertionError("oversized input reached encoder")
 
     monkeypatch.setattr(gate.json, "JSONEncoder", NeverEncode)
@@ -260,15 +278,15 @@ def test_selection_hash_is_exact_and_bounded_before_encoder_materialization(
         gate.selection_digest({"oversized": "x" * 1025})
 
 
-def test_legacy_ready_without_gate_remains_supported(world):  # noqa: F811
+def test_legacy_ready_without_gate_remains_supported(world: Any) -> None:  # noqa: F811
     with world.run("ready") as run:
         assert world.m.ready(run)
         assert not hasattr(run, "environment_gate_initial")
 
 
 def test_real_installed_audit_exact_companion_and_connected_ready(
-    production, monkeypatch
-):  # noqa: F811
+    production: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: F811
     case = production
     # The existing production fixture's old placeholders are explicitly upgraded
     # to satisfy actual ready(), never presented as genuine human authority.
@@ -306,7 +324,7 @@ def test_real_installed_audit_exact_companion_and_connected_ready(
     secret.chmod(0o600)
     native_install = case.controller.install_denials
 
-    def selected_install(s, **kwargs):
+    def selected_install(s: Any, **kwargs: Any) -> Any:
         return native_install(s, **kwargs, environment_gate_sha256=identity)
 
     monkeypatch.setattr(case.controller, "install_denials", selected_install)
@@ -334,8 +352,8 @@ def test_real_installed_audit_exact_companion_and_connected_ready(
 
 
 def test_install_rejects_changed_review_before_any_companion_permission(
-    production, monkeypatch
-):  # noqa: F811
+    production: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:  # noqa: F811
     case = production
     _, selected, _, _, identity = setup_gate(
         case.controller, case.allocation, case.source, case.records
@@ -345,7 +363,7 @@ def test_install_rejects_changed_review_before_any_companion_permission(
     path.write_bytes(path.read_bytes() + b" ")
     native_install = case.controller.install_denials
 
-    def selected_install(s, **kwargs):
+    def selected_install(s: Any, **kwargs: Any) -> Any:
         return native_install(s, **kwargs, environment_gate_sha256=identity)
 
     monkeypatch.setattr(case.controller, "install_denials", selected_install)
@@ -358,7 +376,7 @@ def test_install_rejects_changed_review_before_any_companion_permission(
         run.close()
 
 
-def setup_collection_gate(world):
+def setup_collection_gate(world: Any) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any, Any]:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     from test_stage12_ra_g1_terminal_verify import invented_qualification
     bundle, expected = invented_qualification()
@@ -413,7 +431,10 @@ def setup_collection_gate(world):
     return gate,selected,binding,value,identity,bundle
 
 
-def test_collection_first_actual_ready_and_fresh_0644_verifier(world,monkeypatch):
+def test_collection_first_actual_ready_and_fresh_0644_verifier(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     gate,selected,_,_,identity,_=setup_collection_gate(world)
     (world.source/"scripts").chmod(0o755)
@@ -433,7 +454,10 @@ def test_collection_first_actual_ready_and_fresh_0644_verifier(world,monkeypatch
     finally:run.close()
 
 
-def test_collection_first_requires_gate_and_rejects_historical_grant(world,monkeypatch):
+def test_collection_first_requires_gate_and_rejects_historical_grant(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     gate,selected,binding,value,_,bundle=setup_collection_gate(world)
     monkeypatch.setattr(world.m,"now",lambda:windows.WINDOW_START)

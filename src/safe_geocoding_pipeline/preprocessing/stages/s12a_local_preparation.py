@@ -6,7 +6,10 @@ The witness interpretation is UNKNOWN throughout; memberships are diagnostics.
 """
 
 from __future__ import annotations
+from . import s12_b2_catalog as catalog
 
+from typing import Any, Callable, Generator, Iterable, TYPE_CHECKING
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_input
 import json
 import hashlib
 import os
@@ -19,12 +22,17 @@ import sys
 import time
 from contextlib import nullcontext
 
+if TYPE_CHECKING:
+    from typing import Mapping
+    from . import s12a_profiling as profiling_module
+
 from ...execution_policy import require_goethe_nhr_slurm
-from . import s11_semantic_input as accepted10
-from . import s12_b2_catalog as catalog
+from . import s11_semantic_input as _export_accepted10
 from . import s12_b2_contract as b
-from . import s12_b2_lineage as lineage
+from . import s12_b2_lineage as _export_lineage
 from . import s12_storage as io
+accepted10 = _export_accepted10
+lineage = _export_lineage
 
 VERSION = "stage12a_catalog_lineage_local_v1"
 OPERATION = "BUILD_VALIDATE_REOPEN"
@@ -107,7 +115,7 @@ EXPECTED_COUNTS = {
 }
 
 
-def selected_operating_policy(config):
+def selected_operating_policy(config: dict[str, Any]) -> Any:
     """Only an explicit closed successor selects the longer finite operation."""
     if "operating_policy" not in config:
         return None
@@ -154,7 +162,7 @@ def selected_operating_policy(config):
     return value
 
 
-def validate_operating_entry(config, environment):
+def validate_operating_entry(config: dict[str, Any], environment: Mapping[str, str]) -> None:
     policy = selected_operating_policy(config)
     b.require(
         (
@@ -179,7 +187,7 @@ def validate_operating_entry(config, environment):
     )
 
 
-def validate_config(value):
+def validate_config(value: Any) -> dict[str, Any]:
     b.require(
         type(value) is dict
         and set(value)
@@ -360,19 +368,20 @@ def validate_config(value):
         >= 2 * resources["max_generated_disk_bytes"],
         "S12A_RESOURCE_SCOPE",
     )
-    return value
+    validated_result: dict[str, Any] = (value)
+    return validated_result
 
 
-def check_duration(started, maximum):
+def check_duration(started: float, maximum: int) -> Any:
     now = time.monotonic()
     b.require(now - started < maximum, "S12A_RUNTIME_LIMIT")
     return now
 
 
-def remember_guard_failure(check, first):
+def remember_guard_failure(check: Callable[..., Any], first: Any) -> Callable[..., Any]:
     """Keep at most one initiating guard exception until this run unwinds."""
 
-    def guarded(*args, **kwargs):
+    def guarded(*args: Any, **kwargs: Any) -> Any:
         try:
             return check(*args, **kwargs)
         except BaseException as error:
@@ -383,7 +392,7 @@ def remember_guard_failure(check, first):
     return guarded
 
 
-def restore_sqlite_guard(error, first):
+def restore_sqlite_guard(error: BaseException, first: Any) -> None:
     """SQLite wraps callback errors; restore only an observed INTERRUPT's guard."""
     original = first[0] if first else None
     first.clear()
@@ -396,7 +405,7 @@ def restore_sqlite_guard(error, first):
 class Progress:
     """At most 32 closed records; same run origin, private durable journal."""
 
-    def __init__(self, path, *, started, check, output=None):
+    def __init__(self, path: Path, *, started: float, check: Callable[[], None], output: Callable[[dict[str, Any]], None] | None=None) -> None:
         self.started, self.check, self.count = started, check, 0
         self.path, self.bytes = path, 0
         self.emitted_sha256 = hashlib.sha256()
@@ -410,10 +419,10 @@ class Progress:
             else output
         )
         io.write(path, b"")
-        self.fd = os.open(path, os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW)
+        self.fd: int | None = os.open(path, os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW)
         self.identity = os.fstat(self.fd)
 
-    def __call__(self, label):
+    def __call__(self, label: str) -> None:
         self.check()
         b.require(
             self.count < len(PROGRESS_LABELS) and label == PROGRESS_LABELS[self.count],
@@ -432,7 +441,9 @@ class Progress:
             len(raw) <= 512 and self.bytes + len(raw) <= MAX_PROGRESS_BYTES,
             "S12A_PROGRESS_BOUNDARY",
         )
+        assert self.fd is not None
         b.require(os.write(self.fd, raw) == len(raw), "S12A_PROGRESS_WRITE")
+        assert self.fd is not None
         os.fsync(self.fd)
         self.emitted_sha256.update(raw)
         self.count += 1
@@ -440,9 +451,10 @@ class Progress:
         self.output(row)
         self.check()
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         self.check()
         b.require(self.count == len(PROGRESS_LABELS), "S12A_PROGRESS_INCOMPLETE")
+        assert self.fd is not None
         os.fsync(self.fd)
         info = self.path.lstat()
         b.require(
@@ -500,7 +512,7 @@ class Progress:
             "lifetime": "PRESERVE_WITH_RUN",
         }
 
-    def close(self):
+    def close(self) -> None:
         if self.fd is not None:
             descriptor, self.fd = self.fd, None
             os.close(descriptor)
@@ -509,13 +521,13 @@ class Progress:
 class Authority:
     """Exact 12A binding; no service or downstream operation is expressible."""
 
-    def __init__(self, config, guard, check):
+    def __init__(self, config: dict[str, Any], guard: Any, check: Callable[[], None]) -> None:
         self.config = validate_config(config)
         self.guard, self.check = guard, check
-        self.projection = None
-        self.context = None
+        self.projection: lineage.LineageProjection | None = None
+        self.context: tuple[Any, str] | None = None
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: str, context: dict[str, Any]) -> None:
         self.guard.assert_active()
         self.check()
         allowed = {
@@ -543,12 +555,13 @@ class Authority:
                 and context == {"input": self.config["input_binding"]},
                 "S12A_LINEAGE_BINDING",
             )
+            assert self.projection is not None
         else:
             b.require(
                 self.context == (digest, b.digest(context)), "S12A_LINEAGE_BINDING"
             )
 
-    def bind_projection(self, projection):
+    def bind_projection(self, projection: lineage.LineageProjection) -> None:
         b.require(
             type(projection) is lineage.LineageProjection
             and projection.population_scope == b.DEVELOPMENT,
@@ -557,7 +570,7 @@ class Authority:
         self.projection = projection
         original = projection.rows
 
-        def rows():
+        def rows() -> Generator[Any, None, None]:
             for row in original():
                 self.context = (row["origin_sha256"], b.digest({**row, "channels": []}))
                 try:
@@ -565,10 +578,10 @@ class Authority:
                 finally:
                     self.context = None
 
-        projection.rows = rows
+        setattr(projection, "rows", rows)
 
 
-def _tree_bytes(root, *, profiling=None, disk_scan=None):
+def _tree_bytes(root: Path, *, profiling: profiling_module.Recorder | None=None, disk_scan: Any=None) -> Any:
     total = 0
     with profiling.span("TREE_SCAN") if profiling is not None else nullcontext():
         for directory, dirs, files in os.walk(
@@ -594,16 +607,18 @@ def _tree_bytes(root, *, profiling=None, disk_scan=None):
     return total
 
 
-def _generated_disk_bytes(out, scratch, maximum, *, profiling=None):
+def _generated_disk_bytes(out: Path, scratch: Path, maximum: int, *, profiling: profiling_module.Recorder | None=None) -> Any:
     """One existing guard traversal; optional diagnostics reuse its exact stats."""
     disk = getattr(profiling, "disk", None) if profiling is not None else None
     scan = disk.begin(out, scratch, _STAGE, maximum) if disk is not None else None
     try:
+        _optional_keywords_6: dict[str, Any] = ({"profiling": profiling} if profiling is not None else {})
+        _optional_keywords_7: dict[str, Any] = ({"disk_scan": scan} if scan is not None else {})
         generated = sum(
             _tree_bytes(
                 path,
-                **({"profiling": profiling} if profiling is not None else {}),
-                **({"disk_scan": scan} if scan is not None else {}),
+                **(_optional_keywords_6),
+                **(_optional_keywords_7),
             )
             for path in (out, scratch)
             if path.exists()
@@ -625,7 +640,7 @@ def _generated_disk_bytes(out, scratch, maximum, *, profiling=None):
     return generated
 
 
-def authorization_record(config):
+def authorization_record(config: dict[str, Any]) -> dict[str, Any]:
     """Concrete session grant binding; generated only after source review/commit."""
     return {
         "schema_version": "stage12a_local_authorization_v1",
@@ -646,7 +661,7 @@ def authorization_record(config):
     }
 
 
-def artifact_seal(config, catalog_sha, provenance_sha):
+def artifact_seal(config: dict[str, Any], catalog_sha: str, provenance_sha: str) -> dict[str, Any]:
     return {
         "schema_version": VERSION,
         "catalog_sha256": catalog_sha,
@@ -656,7 +671,7 @@ def artifact_seal(config, catalog_sha, provenance_sha):
     }
 
 
-def validate_provenance(provenance, config):
+def validate_provenance(provenance: dict[str, Any], config: dict[str, Any]) -> None:
     if config["input_binding"]["population_scope"] == b.SYNTHETIC:
         b.require(provenance == {"SYNTHETIC_ONLY": True}, "S12A_PROVENANCE")
         return
@@ -677,7 +692,7 @@ def validate_provenance(provenance, config):
         and all(
             p[k]["manifest_sha256"] == v
             for k, v in {
-                "stage08": lineage.inputs.accepted8.STAGE08_MANIFEST_SHA256,
+                "stage08": s09_reference_input.STAGE08_MANIFEST_SHA256,
                 "stage09": lineage.inputs.STAGE09_MANIFEST,
                 "stage06_row_map": lineage.inputs.STAGE06_MANIFEST,
             }.items()
@@ -707,7 +722,7 @@ def validate_provenance(provenance, config):
     )
 
 
-def input_graph(provenance):
+def input_graph(provenance: dict[str, Any]) -> Any:
     """Manifest-listed validated payload/summary graph, with no source rows.
 
     Governing manifests, success/commit seals and registration controls are
@@ -716,7 +731,7 @@ def input_graph(provenance):
     """
     result = []
 
-    def add(stage, root, files):
+    def add(stage: str, root: str, files: Iterable[Any]) -> None:
         for item in files:
             result.append(
                 {
@@ -765,8 +780,8 @@ class ArtifactEnvelope:
 
     MEMBERS = {"catalog.sqlite", "binding.json", "accepted_inputs.json", "_COMMITTED"}
 
-    def __init__(self, root, config, *, expected_catalog_sha256=None,
-                 expected_provenance=None, charge=lambda size: None):
+    def __init__(self, root: Path, config: dict[str, Any], *, expected_catalog_sha256: str | None=None,
+                 expected_provenance: dict[str, Any] | None=None, charge: Callable[..., Any]=lambda size: None) -> None:
         self.root = Path(root)
         self.charge = charge
         self.before = self.identities()
@@ -790,6 +805,7 @@ class ArtifactEnvelope:
         self.seal = io.metadata(self.originals["_COMMITTED"])
         self.catalog_sha256 = self.seal.get("catalog_sha256")
         b.validate_type(self.catalog_sha256, "D")
+        assert self.catalog_sha256 is not None
         if expected_catalog_sha256 is not None:
             b.require(self.catalog_sha256 == expected_catalog_sha256, "S12A_ARTIFACT_SEAL")
         b.require(
@@ -799,7 +815,7 @@ class ArtifactEnvelope:
             "S12A_ARTIFACT_SEAL",
         )
 
-    def identities(self):
+    def identities(self) -> Any:
         root = self.root
         io.private_directory(root)
         b.require({p.name for p in root.iterdir()} == self.MEMBERS, "S12A_ARTIFACT_MEMBERSHIP")
@@ -819,13 +835,13 @@ class ArtifactEnvelope:
             )
         return result
 
-    def metadata_bytes(self, name, limit):
+    def metadata_bytes(self, name: str, limit: int) -> bytes:
         size = self.before[name][2]
         b.require(size <= limit, "S12A_ARTIFACT_METADATA_SIZE")
         self.charge(size + 1)
         return io.read(self.root / name, limit=size)
 
-    def verify_identity(self):
+    def verify_identity(self) -> None:
         b.require(
             self.before == self.identities()
             and all(self.metadata_bytes(name, len(raw)) == raw
@@ -835,14 +851,14 @@ class ArtifactEnvelope:
 
 
 def reopen_artifact(
-    root,
-    config,
+    root: Path,
+    config: dict[str, Any],
     *,
-    expected_counts=EXPECTED_COUNTS,
-    check=lambda: None,
-    expected_catalog_sha256=None,
-    configure_connection=None,
-):
+    expected_counts: dict[str, int] | None=EXPECTED_COUNTS,
+    check: Callable[[], None]=lambda: None,
+    expected_catalog_sha256: str | None=None,
+    configure_connection: Callable[..., Any] | None=None,
+) -> dict[str, Any]:
     """Read-only complete artifact opener, including original seal and binding."""
     root = Path(root)
     envelope = ArtifactEnvelope(root, config, expected_catalog_sha256=expected_catalog_sha256)
@@ -875,7 +891,7 @@ def reopen_artifact(
     return {"catalog_sha256": envelope.catalog_sha256, "counts": counts}
 
 
-def run(config, *, repository, profiling=None):
+def run(config: dict[str, Any], *, repository: Path, profiling: profiling_module.Recorder | None=None) -> Any:
     """One native invocation; preserves failed attempts and never resumes them."""
     global _STAGE
     entry_started = time.monotonic()
@@ -904,10 +920,10 @@ def run(config, *, repository, profiling=None):
     out, scratch = Path(config["output_path"]), Path(config["scratch_path"])
     bounds = config["resources"]
     last_disk_check = [0.0]
-    parent_identities = {}
-    first_guard_failure = []
+    parent_identities: dict[Path, Any] = {}
+    first_guard_failure: list[Any] = []
 
-    def check(force=False):
+    def check(force: bool=False) -> None:
         now = check_duration(started, bounds["max_duration_seconds"])
         if force or now - last_disk_check[0] >= 10:
             last_disk_check[0] = now
@@ -1012,13 +1028,15 @@ def run(config, *, repository, profiling=None):
         check(True)
         if policy is not None:
             progress = Progress(out / "progress.jsonl", started=started, check=check)
-        project_progress = progress
+        project_progress: Callable[[str], None] | None = progress
         if profiling is not None:
 
-            def project_progress(label):
+            def profile_progress(label: str) -> None:
                 profiling.boundary(label)
                 if progress is not None:
                     progress(label)
+
+            project_progress = profile_progress
 
         authority = Authority(config, guard, check)
         roots = {k: Path(v) for k, v in config["accepted_roots"].items()}
@@ -1028,6 +1046,12 @@ def run(config, *, repository, profiling=None):
                 from .s12a_public_object_validation import PublicObjectValidation
 
                 public_validation = PublicObjectValidation(config["source_git_sha"])
+            _optional_keywords_1: dict[str, Any] = ({"public_object_validation": public_validation}
+                    if public_validation is not None
+                    else {})
+            _optional_keywords_2: dict[str, Any] = ({"progress": project_progress}
+                    if project_progress is not None
+                    else {})
             projection = lineage.LineageProjection.open(
                 stage08_root=roots["stage08"],
                 stage09_root=roots["stage09"],
@@ -1038,23 +1062,20 @@ def run(config, *, repository, profiling=None):
                 interpretation=INTERPRETATION,
                 interpretation_sha256=b.digest(INTERPRETATION),
                 **(
-                    {"public_object_validation": public_validation}
-                    if public_validation is not None
-                    else {}
+                    _optional_keywords_1
                 ),
                 **(
-                    {"progress": project_progress}
-                    if project_progress is not None
-                    else {}
+                    _optional_keywords_2
                 ),
             )
             projection.freeze_reference_inputs(
                 scratch / "lineage", bounds["duckdb_memory_bytes"]
             )
             if "reference_lookup" in config:
+                _optional_keywords_8: dict[str, Any] = ({"hot_path": True} if "hot_path" in config else {})
                 projection.index_reference_objects(
                     scratch / "lineage",
-                    **({"hot_path": True} if "hot_path" in config else {}),
+                    **(_optional_keywords_8),
                 )
             authority.bind_projection(projection)
             if profiling is not None:
@@ -1064,6 +1085,9 @@ def run(config, *, repository, profiling=None):
             io.reserve(pending)
             if progress is not None:
                 progress("CATALOG_BUILD_BEGIN")
+            _optional_keywords_3: dict[str, Any] = ({"new_page_size": 8192} if "catalog_layout" in config else {})
+            _optional_keywords_4: dict[str, Any] = ({"reuse_channel_body": True} if "hot_path" in config else {})
+            _optional_keywords_5: dict[str, Any] = ({"profiling": profiling} if profiling is not None else {})
             built = catalog.build_accepted(
                 pending / "catalog.sqlite",
                 roots["stage11"],
@@ -1073,9 +1097,9 @@ def run(config, *, repository, profiling=None):
                 authority=authority,
                 scratch=scratch / "stage10",
                 memory_bytes=bounds["duckdb_memory_bytes"],
-                **({"new_page_size": 8192} if "catalog_layout" in config else {}),
-                **({"reuse_channel_body": True} if "hot_path" in config else {}),
-                **({"profiling": profiling} if profiling is not None else {}),
+                **(_optional_keywords_3),
+                **(_optional_keywords_4),
+                **(_optional_keywords_5),
             )
             if progress is not None:
                 progress("CATALOG_BUILD_END")
@@ -1191,7 +1215,7 @@ def run(config, *, repository, profiling=None):
         )
 
 
-def finish(values, guard, old_umask, primary):
+def finish(values: Iterable[Any], guard: Any, old_umask: int, primary: Any) -> None:
     global _STAGE
     failure = None
     try:
@@ -1209,7 +1233,7 @@ def finish(values, guard, old_umask, primary):
         raise failure
 
 
-def safe_failure(error, stage):
+def safe_failure(error: BaseException, stage: str) -> dict[str, Any]:
     classes = {
         "Stage12Error",
         "Stage11Error",
@@ -1315,7 +1339,7 @@ def safe_failure(error, stage):
     }
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)

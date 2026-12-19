@@ -3,6 +3,7 @@
 Use only the checked private source export and synthetic calls. This module is
 outside the deployment roster. It cannot authorize a worker or POST_B.
 """
+from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
@@ -23,7 +24,11 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s12_ra_g1_public as app,
     s12_ra_g1_rep_coverage_contract as coverage,
     s12_storage as storage,
+    s12_retrieval_contract as contract,
 )
+
+from typing import Any
+from collections.abc import Callable
 
 need = native.need
 REMEDY = "d4fc5b4305af6baf7c605854e47400d6969ea26e16c995d29c0215aad5c79af2"
@@ -46,7 +51,7 @@ class Phase:
     sampling_entries: int
     creation_cap: int
 
-    def prefix(self, samples, acks, ordinary, terminals, inventories):
+    def prefix(self, samples: list[Any], acks: Any, ordinary: Any, terminals: Any, inventories: Any) -> tuple[Any, Any, Any]:
         """Counts include stopped attempts. The other F-only slots stay reserved."""
         for n in (samples, acks, ordinary, terminals, inventories):
             compiler.uint(n)
@@ -63,7 +68,7 @@ class Phase:
         return common, event_only, sampling_only
 
 
-def compile_phases(allocation, data, resource_raw, inventory, *, source_digest, operations_digest):
+def compile_phases(allocation: Any, data: dict[str, Any], resource_raw: Any, inventory: dict[str, Any], *, source_digest: Any, operations_digest: Any) -> Any:
     """Recompute the original compiler rows and require independently supplied pins."""
     native.allocation.validate_selection(allocation)
     selected = native.resource_original(allocation, resource_raw)
@@ -105,6 +110,7 @@ def compile_phases(allocation, data, resource_raw, inventory, *, source_digest, 
         post,
         post.direct,
     ):
+        assert module.__file__ is not None
         path = Path(module.__file__).resolve()
         name = path.relative_to(base).as_posix()
         raw = path.read_bytes()
@@ -177,7 +183,7 @@ def compile_phases(allocation, data, resource_raw, inventory, *, source_digest, 
     return tuple(phases)
 
 
-def _child(code, name):
+def _child(code: Any, name: str) -> Any:
     return next(c for c in code.co_consts if type(c) is CodeType and c.co_name == name)
 
 
@@ -191,7 +197,7 @@ _CHAIN = (
     _child(_EVENT, "append_unleased"),
     _child(_EVENT, "append"),
 )
-_DIAGNOSTIC_EVENT = _child(diagnostic.instrumentation.__wrapped__.__code__, "event")
+_DIAGNOSTIC_EVENT = _child(getattr(diagnostic.instrumentation, "__wrapped__").__code__, "event")
 _SERVICE = sampling.Sampler._service.__code__
 _DISPATCH = sampling.Sampler.service.__code__
 
@@ -203,9 +209,12 @@ class EventCounter(app.ApplicationControls):
     event. One instance spans phases. Each writer owns just one phase.
     """
 
+    _owner: Any
+    _pending: Any
+    _sampler: Any
     def __init__(
-        self, allocation, data, resource_raw, inventory, *, source_digest, operations_digest, check
-    ):
+        self, allocation: Any, data: dict[str, Any], resource_raw: Any, inventory: dict[str, Any], *, source_digest: Any, operations_digest: Any, check: Callable[[], None]
+    ) -> None:
         self.phases = compile_phases(
             allocation,
             data,
@@ -229,10 +238,10 @@ class EventCounter(app.ApplicationControls):
         self._gate = threading.Lock()
 
     @property
-    def counts(self):
+    def counts(self) -> Any:
         return tuple(tuple(row) for row in self._counts)
 
-    def bind(self, log):
+    def bind(self, log: Any) -> None:
         with self._gate:
             index = self._position + 1
             need(
@@ -264,13 +273,15 @@ class EventCounter(app.ApplicationControls):
             self._root = log.writer.root
             self._sampler = None
 
-    def _classify(self, frame):
+    def _classify(self, frame: Any) -> tuple[Any, None] | tuple[Any, tuple[Any, Any, Any, str]]:
         log = self._owner
         need(log is not None and not self.stopped, "R5_CLOSED")
+        assert log is not None
         phase = self.phases[self._position]
         log.writer.assert_owner()
         for code in _CHAIN:
             need(frame is not None and frame.f_code is code, "R5_WRITER")
+            assert frame is not None
             if code is storage.write.__code__:
                 path, raw = frame.f_locals["path"], frame.f_locals["raw"]
             if code is _CHAIN[3]:
@@ -289,7 +300,7 @@ class EventCounter(app.ApplicationControls):
             and obj["epoch_id"] == phase.epoch
             and obj["seq"] == log.seq + 1
             and obj["previous_event_sha256"] == log.last_hash
-            and raw == journal.c.canonical(obj),
+            and raw == contract.canonical(obj),
             "R5_IDENTITY",
         )
         kind = obj["kind"]
@@ -301,10 +312,12 @@ class EventCounter(app.ApplicationControls):
             frame is not None and frame.f_code is _EVENT and frame.f_locals["writer_inline"],
             "R5_INLINE",
         )
+        assert frame is not None
         frame = frame.f_back
         if frame is not None and frame.f_code is _DIAGNOSTIC_EVENT:
             frame = frame.f_back
         need(frame is not None and frame.f_code is _SERVICE, "R5_PRODUCER")
+        assert frame is not None
         sampler = log.writer.sampling
         need(
             type(sampler) is sampling.Sampler
@@ -321,6 +334,7 @@ class EventCounter(app.ApplicationControls):
             and log.ap_inventory_limit == 8,
             "R5_SAMPLER",
         )
+        assert frame.f_back is not None
         self._sampler = sampler
         i = frame.f_locals["i"]
         observation = frame.f_locals["value"]
@@ -338,7 +352,7 @@ class EventCounter(app.ApplicationControls):
             and observation["segment_id"] == 1
             and observation["epoch_id"] == phase.epoch
             and sampler.arena[start : start + sampler.lengths[i]]
-            == journal.c.canonical(observation)
+            == contract.canonical(observation)
             and body["observation_sha256"] == sha,
             "R5_SLOT",
         )
@@ -353,7 +367,7 @@ class EventCounter(app.ApplicationControls):
         )
         return k, None
 
-    def claim(self, role, size=0):
+    def claim(self, role: Any, size: int=0) -> Any:
         if role != "EVENT_FILE":
             return super().claim(role, size)
         with self._gate:
@@ -364,13 +378,13 @@ class EventCounter(app.ApplicationControls):
                 self.phases[self._position].prefix(*row, self._owner.ap_inventory_calls)
                 super().claim(role, size)
                 self._counts[self._position] = row
-                self._pending = pending
+                setattr(self, '_pending', pending)
             except BaseException:
                 self.stopped = True
                 raise
 
 
-def union_quote(counter):
+def union_quote(counter: Any) -> dict[str, Any]:
     """A positive intersection is a paired debit, never a successful file count."""
     need(type(counter) is EventCounter, "R5_UNTRUSTED")
     totals = [0, 0, 0]
@@ -404,10 +418,10 @@ def union_quote(counter):
     )
 
 
-def verification_slice():
+def verification_slice() -> dict[str, Any]:
     """One conditional binder comparison. No replication count or access implied."""
 
-    def bound(sizes, extra):
+    def bound(sizes: Any, extra: Any) -> tuple[Any, Any, Any]:
         calls = sum(compiler.stream_bound(n)["read_calls"] for n in sizes)
         return calls, calls, 3 * calls + 2 * len(sizes) + extra
 
@@ -419,7 +433,7 @@ def verification_slice():
     )
 
 
-def native_record(size, maximum):
+def native_record(size: int, maximum: int) -> dict[str, Any]:
     """One coverage Run.write_raw and readback. A later original is separate."""
     need(type(size) is int and type(maximum) is int and 0 < size <= maximum <= 4 * M, "R5_SIZE")
     return dict(
@@ -432,11 +446,11 @@ def native_record(size, maximum):
     )
 
 
-def _reads(n):
+def _reads(n: int) -> Any:
     return (n + 65535) // 65536 + 1
 
 
-def direct_sources(rows, inventory_sha):
+def direct_sources(rows: list[Any], inventory_sha: str) -> dict[str, Any]:
     """Read-only arithmetic on the already selected inventory. No path access."""
     need(type(rows) is list and native.digest(rows) == inventory_sha == PROJECTION, "R5_SOURCE")
     consumers = [r for r in rows if r["path"] in post.direct.DIRECT_CONSUMER_PATHS]
@@ -456,7 +470,7 @@ def direct_sources(rows, inventory_sha):
     )
 
 
-def pre_export_refusal(rows, inventory_sha):
+def pre_export_refusal(rows: list[Any], inventory_sha: str) -> None:
     """Necessary condition before any export spend. Never approves a submission.
 
     Even the seven mandatory source hashes alone can exhaust the reader.
@@ -467,13 +481,13 @@ def pre_export_refusal(rows, inventory_sha):
     raise RuntimeError("R5_CUSTODY_MEMBERSHIP_AND_GRANT_UNPROVED")
 
 
-def publication_suffix(role, size, failure_size):
+def publication_suffix(role: Any, size: int, failure_size: Any) -> dict[str, Any]:
     """Cost of a final write, substituted readback and subsequent failure attempt.
 
     For a precise failure price take len(tc.canonical(actual_failure)). This does
     not reserve or publish a failure. No failure writer performs a readback.
     """
-    caps = {"export": 65536, "transfer": M, "reopen": 65536}
+    caps: dict[str, Any] = {"export": 65536, "transfer": M, "reopen": 65536}
     need(
         role in caps
         and type(size) is int
@@ -494,7 +508,7 @@ def publication_suffix(role, size, failure_size):
     )
 
 
-def reopen_envelope(rows, inventory_sha):
+def reopen_envelope(rows: list[Any], inventory_sha: str) -> dict[str, Any]:
     """Successful logical bounds for the fixed POST_B reader, never native maxima."""
     src = direct_sources(rows, inventory_sha)
     cap = post.direct.parent.PRACTICAL

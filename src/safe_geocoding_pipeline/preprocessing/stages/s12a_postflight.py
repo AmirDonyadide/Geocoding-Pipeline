@@ -10,6 +10,10 @@ import re
 import shlex
 import subprocess
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+
 from . import s12a_local_preparation as local
 from . import s12a_public_object_validation as public
 from . import s12a_reconciliation as rr
@@ -158,25 +162,25 @@ fi
 """
 
 
-def require(condition, reason):
+def require(condition: object, reason: str) -> None:
     if not condition:
         raise ValueError(reason)
 
 
-def read_bounded(path, maximum=MAX_CAPTURE):
+def read_bounded(path: Path, maximum: int=MAX_CAPTURE) -> bytes:
     with path.open("rb") as stream:
         raw = stream.read(maximum + 1)
     require(len(raw) <= maximum, "metadata exceeds the bound")
     return raw
 
 
-def expected_provenance(config, assets):
+def expected_provenance(config: dict[str, Any], assets: Path) -> dict[str, Any]:
     raw10 = read_bounded(assets / STAGE10_MANIFEST, 1024 * 1024)
     raw11 = read_bounded(assets / STAGE11_MANIFEST, 1024 * 1024)
     return provenance_from_originals(config, raw10, raw11)
 
 
-def provenance_from_originals(config, raw10, raw11, *, fixture=False):
+def provenance_from_originals(config: dict[str, Any], raw10: Any, raw11: Any, *, fixture: bool=False) -> dict[str, Any]:
     require(
         max(len(raw10), len(raw11)) <= 1024 * 1024
         and (fixture or rr.b.sha(raw10).hex() == local.accepted10.MANIFEST_SHA)
@@ -215,7 +219,7 @@ FIXTURE_JOB = 42
 FIXTURE_SOURCE = "a" * 40
 
 
-def load_control(root):
+def load_control(root: Path) -> tuple[Any, ...]:
     paths = (
         root / "REPLACEMENT_RECEIPT.record",
         root / "RUN_BINDING.record",
@@ -227,11 +231,14 @@ def load_control(root):
         / "validation-inspection-20261213T193800Z" / "result-read"
         / "originals" / "result.original",
     )
-    return control_from_originals(*(read_bounded(path) for path in paths[:-1]),
+    receipt_raw, binding_raw, configuration_raw, authority_raw, original_raw = (
+        read_bounded(path) for path in paths[:-1]
+    )
+    return control_from_originals(receipt_raw, binding_raw, configuration_raw, authority_raw, original_raw,
                                   lambda: read_bounded(paths[-1]))
 
 
-def control_from_originals(receipt_raw, binding_raw, raw, authority, original_raw, proof_raw):
+def control_from_originals(receipt_raw: bytes, binding_raw: bytes, raw: bytes, authority: bytes, original_raw: bytes, proof_raw: bytes | Callable[[], bytes]) -> tuple[Any, ...]:
     require(max(map(len, (receipt_raw, binding_raw, raw, authority, original_raw)))
             <= MAX_CAPTURE, "control original exceeds the bound")
     receipt = json.loads(receipt_raw)
@@ -276,7 +283,7 @@ def control_from_originals(receipt_raw, binding_raw, raw, authority, original_ra
     return binding, config, proof
 
 
-def fixture_control_from_originals(receipt_raw, binding_raw, raw, authority, original_raw, proof_raw):
+def fixture_control_from_originals(receipt_raw: bytes, binding_raw: bytes, raw: bytes, authority: bytes, original_raw: bytes, proof_raw: bytes) -> tuple[Any, ...]:
     """Same control-file roles, with deliberately disjoint fixture identities."""
     b, io = rr.b, rr.io
     receipt, binding, config = map(io.metadata, (receipt_raw, binding_raw, raw))
@@ -312,10 +319,11 @@ def fixture_control_from_originals(receipt_raw, binding_raw, raw, authority, ori
     return binding, config, proof
 
 
-def parse_capture(raw):
+def parse_capture(raw: bytes) -> dict[str, Any]:
     require(len(raw) <= MAX_CAPTURE, "capture exceeds the bound")
-    result = {kind: {} for kind in ("ACCOUNTING", "MEMBER", "DIGEST", "RECEIPT")}
+    result: dict[str, Any] = {kind: {} for kind in ("ACCOUNTING", "MEMBER", "DIGEST", "RECEIPT")}
     result["PROGRESS"] = []
+    value: str | dict[str, Any]
     for line in raw.decode("utf-8").splitlines():
         kind, data = line.split("|", 1)
         if kind == "PROGRESS":
@@ -354,7 +362,7 @@ def parse_capture(raw):
     return result
 
 
-def validate_phases(evidence, common, config, scheduler_ms):
+def validate_phases(evidence: dict[str, Any], common: dict[str, Any], config: dict[str, Any], scheduler_ms: int) -> dict[str, Any]:
     phases = {}
     last_finish = 0
     encountered_gap = False
@@ -430,11 +438,11 @@ def validate_phases(evidence, common, config, scheduler_ms):
     return phases
 
 
-def verify(raw, job, config, proof, provenance):
+def verify(raw: bytes, job: int, config: dict[str, Any], proof: dict[str, Any], provenance: dict[str, Any]) -> Any:
     return _verify(raw, job, config, proof, provenance, rr.EVIDENCE, retained.EXPECTED["bytes"])
 
 
-def verify_fixture(raw, config, proof, provenance):
+def verify_fixture(raw: bytes, config: dict[str, Any], proof: dict[str, Any], provenance: dict[str, Any]) -> dict[str, Any]:
     require(
         config["population_scope"] == rr.b.SYNTHETIC
         and config["source_git_sha"] == FIXTURE_SOURCE
@@ -448,7 +456,7 @@ def verify_fixture(raw, config, proof, provenance):
     return _verify(raw, FIXTURE_JOB, config, proof, provenance, evidence, size)
 
 
-def _verify(raw, job, config, proof, provenance, relation_evidence, catalog_bytes):
+def _verify(raw: bytes, job: int, config: dict[str, Any], proof: dict[str, Any], provenance: dict[str, Any], relation_evidence: dict[str, Any], catalog_bytes: int) -> dict[str, Any]:
     ev = parse_capture(raw)
     rows = ev["ACCOUNTING"]
     require(
@@ -501,6 +509,7 @@ def _verify(raw, job, config, proof, provenance, relation_evidence, catalog_byte
     progress = ev["PROGRESS"]
     require(len(progress) <= len(PASSES), "extra accepted-input progress")
     last_ms = 0
+    expected: str | dict[str, Any]
     for event, expected in zip(progress, PASSES):
         when = event.get("elapsed_ms")
         require(
@@ -646,7 +655,7 @@ def _verify(raw, job, config, proof, provenance, relation_evidence, catalog_byte
     }
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> Any:
     command = argparse.ArgumentParser(description=__doc__)
     command.add_argument("--controls", type=Path, required=True)
     evidence = command.add_mutually_exclusive_group(required=True)

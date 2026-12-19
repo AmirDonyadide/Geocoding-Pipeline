@@ -1,4 +1,6 @@
 """Exact source-read delta; no service or live execution authority is issued."""
+from __future__ import annotations
+from typing import Any
 import hashlib
 import importlib.util
 import json
@@ -6,23 +8,26 @@ import os
 from pathlib import Path
 
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_checkpoints
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from test_stage12_ra_g1_production_binding import (  # noqa: F401
     private_source, production, installed_production_audit,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("source_read_diagnostic_under_test", ROOT / "scripts/stage12_ra_g1_diagnostic.py")
+assert SPEC is not None and SPEC.loader is not None
 d = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(d)
 H = "1" * 64
 
 
-def row(path, raw):
+def row(path: str, raw: bytes) -> dict[str, Any]:
     return dict(path=path, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
 
 
 @pytest.fixture
-def source(tmp_path):
+def source(tmp_path: Path) -> tuple[Path, list[Any]]:
     selected = tmp_path / "source"
     selected.mkdir(mode=0o700)
     rows = []
@@ -37,17 +42,17 @@ def source(tmp_path):
     return selected, rows
 
 
-def policy(root, rows):
+def policy(root: Path, rows: Any) -> Any:
     return d._ReviewedSourceReads(root, rows, d.digest(rows))
 
 
-def allowed(root, path, view=None, *, write=False):
+def allowed(root: Path, path: Path, view: Any=None, *, write: bool=False) -> Any:
     output = root.parent / "allocation" / "diagnostic"
     return d.open_allowed(path, write=write, source=root, output=output,
         input_path=output.parent / "input.json", evidence=output.parent / "binding", source_reads=view)
 
 
-def test_new_domains_require_exact_bound_regular_file_membership(source):
+def test_new_domains_require_exact_bound_regular_file_membership(source: tuple[Path, list[Any]]) -> None:
     root, rows = source
     view = policy(root, rows)
     for name in (".gitignore", "README.md", "AGENTS.md", "docs/PROJECT.md"):
@@ -64,7 +69,10 @@ def test_new_domains_require_exact_bound_regular_file_membership(source):
 
 
 @pytest.mark.parametrize("name", [".git/config", ".ssh/config", ".config/token", "credentials/key", ".env", ".env.example", "docs/bad\nname", "docs/bad\x7fname"])
-def test_incompatible_selected_secret_and_control_names_reject_at_bind(source, name):
+def test_incompatible_selected_secret_and_control_names_reject_at_bind(
+    source: tuple[Path, list[Any]],
+    name: str,
+) -> None:
     root, rows = source
     extra = row(name, b"never opened")
     rows = sorted([*rows, extra], key=lambda value: value["path"])
@@ -73,7 +81,9 @@ def test_incompatible_selected_secret_and_control_names_reject_at_bind(source, n
     assert not allowed(root, root / name)
 
 
-def test_aliases_directories_and_missing_files_cannot_use_new_read_delta(source):
+def test_aliases_directories_and_missing_files_cannot_use_new_read_delta(
+    source: tuple[Path, list[Any]],
+) -> None:
     root, rows = source
     view = policy(root, rows)
     selected = root / "README.md"
@@ -92,7 +102,9 @@ def test_aliases_directories_and_missing_files_cannot_use_new_read_delta(source)
     assert not allowed(root, alias / "AGENTS.md", view)
 
 
-def test_immutable_membership_has_no_filesystem_or_hash_acceptance_cache(source):
+def test_immutable_membership_has_no_filesystem_or_hash_acceptance_cache(
+    source: tuple[Path, list[Any]],
+) -> None:
     root, rows = source
     view = policy(root, rows)
     original = root / "README.md"
@@ -109,7 +121,10 @@ def test_immutable_membership_has_no_filesystem_or_hash_acceptance_cache(source)
 
 
 @pytest.mark.parametrize("name", ["é" * 254 + ".md", "𐀀" * 126 + ".md", "quote\"slash\\.txt"])
-def test_streaming_catalog_hash_matches_full_canonical_escaped_bytes(source, name):
+def test_streaming_catalog_hash_matches_full_canonical_escaped_bytes(
+    source: tuple[Path, list[Any]],
+    name: str,
+) -> None:
     root, rows = source
     rows = sorted([*rows, row(name, b"")], key=lambda value: value["path"])
     view = policy(root, rows)
@@ -118,7 +133,9 @@ def test_streaming_catalog_hash_matches_full_canonical_escaped_bytes(source, nam
     assert tuple(value["path"] for value in rows) == view[1]
 
 
-def test_oversized_and_noncanonical_catalogs_reject_without_permission(source):
+def test_oversized_and_noncanonical_catalogs_reject_without_permission(
+    source: tuple[Path, list[Any]],
+) -> None:
     root, rows = source
     for bad in ([*rows, row("x" * 513,b"")], [row("docs/../README.md",b"")],
                 [row("docs//bad.md",b"")], [row("/absolute.md",b"")], rows[::-1], [rows[0],rows[0]]):
@@ -129,7 +146,7 @@ def test_oversized_and_noncanonical_catalogs_reject_without_permission(source):
     assert not view.permits(huge, huge)
 
 
-def test_streamed_frozen_review_hash_matches_actual_shape(source):
+def test_streamed_frozen_review_hash_matches_actual_shape(source: tuple[Path, list[Any]]) -> None:
     root, rows = source
     metadata = dict(version=d.REVIEW_VERSION, scope=d.SCOPE, disposition="PASS",
         configuration_sha256=H, report_sha256=H, resource_evidence={"adoptions":(H,)})
@@ -141,11 +158,11 @@ def test_streamed_frozen_review_hash_matches_actual_shape(source):
         d._ReviewedSourceReads(root, rows, d.digest(rows), metadata=metadata, review_sha256="0" * 64)
 
 
-def test_actual_894_catalog_and_original_files_remain_exact():
-    work = os.environ.get("STAGE12_SOURCE_READ_TEST_WORK")
-    if work is None:
+def test_actual_894_catalog_and_original_files_remain_exact() -> None:
+    work_dir = os.environ.get("STAGE12_SOURCE_READ_TEST_WORK")
+    if work_dir is None:
         pytest.skip("explicit retained original package required for this integration fixture")
-    work = Path(work)
+    work = Path(work_dir)
     rows = json.loads((work / "BASELINE_SOURCE_INVENTORY.record").read_bytes())
     root = work / "core-author/baseline-private/source"
     assert len(rows) == 894 and sum(value["bytes"] for value in rows) == 15027919
@@ -157,7 +174,7 @@ def test_actual_894_catalog_and_original_files_remain_exact():
     assert not allowed(root, root, view)
 
 
-def test_real_caller_binds_only_after_predecessor_and_before_full_source_fence():
+def test_real_caller_binds_only_after_predecessor_and_before_full_source_fence() -> None:
     import ast
     tree = ast.parse((ROOT / "scripts/stage12_ra_g1_diagnostic.py").read_text())
     node = next(node for node in ast.walk(tree) if isinstance(node,ast.FunctionDef)
@@ -166,7 +183,10 @@ def test_real_caller_binds_only_after_predecessor_and_before_full_source_fence()
     assert calls == ["handoff['verify_before_data']()", "guard.bind_reviewed_source_reads(original, bound)", "original.source_fence()"]
 
 
-def test_actual_controller_installed_legacy_callback_keeps_its_signature(request, monkeypatch):
+def test_actual_controller_installed_legacy_callback_keeps_its_signature(
+    request: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Actual narrowed controller guard, including the real diagnostic hook.
 
     Native Linux enforcement and proc membership are explicit Mac fixtures in
@@ -195,13 +215,16 @@ def test_actual_controller_installed_legacy_callback_keeps_its_signature(request
 
 
 @pytest.mark.parametrize("rep_admin", [False, True])
-def test_real_ra_assets_use_frozen_common_wire_identity_without_fictional_ra_file(monkeypatch, rep_admin):
+def test_real_ra_assets_use_frozen_common_wire_identity_without_fictional_ra_file(
+    monkeypatch: pytest.MonkeyPatch,
+    rep_admin: bool,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as contract
     from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_timing as wire
     actual_read = Path.read_bytes
     opened = []
-    def read(path):
+    def read(path: Path) -> Any:
         opened.append(path.name)
         assert path.name != wire.RA_SCHEMA + ".json"
         return actual_read(path)
@@ -212,20 +235,23 @@ def test_real_ra_assets_use_frozen_common_wire_identity_without_fictional_ra_fil
     assert wire.RA_SCHEMA not in contract.descriptors(rep_admin_successor=rep_admin)
 
 
-def test_non_ra_actual_asset_verification_and_frozen_descriptor_remain_unchanged():
+def test_non_ra_actual_asset_verification_and_frozen_descriptor_remain_unchanged() -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
     from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_timing as wire
     runtime.verify_successor_assets(ROOT)
     raw = (ROOT / "docs/scientific_assets" / (wire.SCHEMA + ".json")).read_bytes()
     value = wire.descriptor()
-    assert raw == runtime.c.canonical(value)
+    assert raw == s12_retrieval_contract.canonical(value)
     assert value["descriptor_version"] == wire.SCHEMA
     assert value["header_schema"]["schema"] == "=" + wire.SCHEMA
     assert value["accounting"]["maximum_files"] == 1500
 
 
 @pytest.mark.parametrize("target", ["common_wire", "selected_ra"])
-def test_real_asset_reader_rejects_tampered_selected_or_shared_originals(tmp_path, target):
+def test_real_asset_reader_rejects_tampered_selected_or_shared_originals(
+    tmp_path: Path,
+    target: str,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as contract
     from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_timing as wire
@@ -238,7 +264,7 @@ def test_real_asset_reader_rejects_tampered_selected_or_shared_originals(tmp_pat
     name = wire.SCHEMA if target == "common_wire" else contract.PROFILE
     path = directory / (name + ".json")
     path.write_bytes(path.read_bytes() + b" ")
-    with pytest.raises(runtime.c.Stage12Error, match="S12_ASSET_MISMATCH"):
+    with pytest.raises(s12_retrieval_contract.Stage12Error, match="S12_ASSET_MISMATCH"):
         runtime.verify_successor_assets(tmp_path, contract=contract, rep_admin_successor=True)
 
 
@@ -247,13 +273,18 @@ def test_real_asset_reader_rejects_tampered_selected_or_shared_originals(tmp_pat
     ("stage12_public_path_timing_ra_g1_v1", "stage12_public_sampling_policy_ra_g1_v1", 2980),
     ("stage12_public_path_timing_ra_g1_v1", "stage12_development_sampling_policy_b2_ap_ra_g1_v1", 1500),
 ])
-def test_actual_instance_policy_pairs_and_file_caps_stay_separate(tmp_path, schema, policy, maximum):
+def test_actual_instance_policy_pairs_and_file_caps_stay_separate(
+    tmp_path: Path,
+    schema: str,
+    policy: str,
+    maximum: int,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_timing as wire
     assert wire.selected_max_files(schema, policy) == maximum
     other = wire.RA_POLICY if schema == wire.SCHEMA else wire.POLICY_VERSION
-    with pytest.raises(wire.cp.CheckpointError):
+    with pytest.raises(s12_public_checkpoints.CheckpointError):
         wire.validate_policy_version(other, schema=schema)
-    with pytest.raises(wire.cp.CheckpointError, match="CHECKPOINT_LIMIT_INVALID"):
+    with pytest.raises(s12_public_checkpoints.CheckpointError, match="CHECKPOINT_LIMIT_INVALID"):
         wire.Checkpoints(tmp_path / "over-cap", timing_binding=dict(policy_sha256=H, source_sha256=H, task_sha256=H),
             phase_windows=[dict(phase_id=1, selected_phase_ms=20000)], cumulative_deadline_ns=100000000000,
             timing_schema=schema, timing_policy_version=policy, max_files=maximum + 1)
@@ -261,7 +292,7 @@ def test_actual_instance_policy_pairs_and_file_caps_stay_separate(tmp_path, sche
 
 
 
-def _actual_runtime_comparison_gate(actual, expected):
+def _actual_runtime_comparison_gate(actual: Any, expected: Any) -> None:
     """Execute the unchanged comparison statement from the real runner source."""
     import ast
     tree = ast.parse((ROOT / "scripts/stage12_ra_g1_diagnostic.py").read_text())
@@ -278,51 +309,54 @@ def _actual_runtime_comparison_gate(actual, expected):
                 "data": {"runtime_inventory": expected}})
 
 
-def test_runtime_inventory_json_native_rows_preserve_legacy_canonical_bytes(monkeypatch):
+def test_runtime_inventory_json_native_rows_preserve_legacy_canonical_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
     distributions = [SimpleNamespace(metadata={"Name": "Zebra"}, version="2.0"),
                      SimpleNamespace(metadata={"Name": "Álpha"}, version="1.0")]
     monkeypatch.setenv("SLURM_JOB_ID", "TEST_ONLY_NOT_A_LIVE_JOB")
-    monkeypatch.setattr(runtime.importlib.metadata, "distributions", lambda: iter(distributions))
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: iter(distributions))
     value = runtime.runtime_inventory(H)
     assert all(type(pair) is list and all(type(item) is str for item in pair)
                for pair in value["packages"])
-    parsed = json.loads(runtime.c.canonical(value))
+    parsed = json.loads(s12_retrieval_contract.canonical(value))
     assert value == parsed
     legacy = {**value, "packages": sorted((item.metadata["Name"], item.version)
                                           for item in distributions)}
     assert value["packages"] == [["Zebra", "2.0"], ["Álpha", "1.0"]]
-    assert runtime.c.canonical(legacy) == runtime.c.canonical(value)
-    assert hashlib.sha256(runtime.c.canonical(legacy)).hexdigest() == hashlib.sha256(runtime.c.canonical(value)).hexdigest()
+    assert s12_retrieval_contract.canonical(legacy) == s12_retrieval_contract.canonical(value)
+    assert hashlib.sha256(s12_retrieval_contract.canonical(legacy)).hexdigest() == hashlib.sha256(s12_retrieval_contract.canonical(value)).hexdigest()
     _actual_runtime_comparison_gate(value, parsed)
 
 
 @pytest.mark.parametrize("field", ["package_version", "python_version", "backend_sha256"])
-def test_fresh_runtime_fields_and_full_native_hashes_still_reject_changes(monkeypatch, field):
+def test_fresh_runtime_fields_and_full_native_hashes_still_reject_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
     from types import SimpleNamespace
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
     version = ["1.0"]
     monkeypatch.setenv("SLURM_JOB_ID", "TEST_ONLY_NOT_A_LIVE_JOB")
-    monkeypatch.setattr(runtime.importlib.metadata, "distributions", lambda: iter([
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: iter([
         SimpleNamespace(metadata={"Name": "SyntheticVersionFixture"}, version=version[0])]))
     counts = {"calls": 0, "bytes": 0, "checks": 0}
     names = []
-    def charge(calls, size):
+    def charge(calls: Any, size: int) -> None:
         counts["calls"] += calls
         counts["bytes"] += size
-    def check():
+    def check() -> None:
         counts["checks"] += 1
     actual_reader = assurance.bounded_backend_reader(charge)
-    def reader(name, path, checkpoint):
+    def reader(name: str, path: Path, checkpoint: Any) -> Any:
         names.append(name)
         return actual_reader(name, path, checkpoint)
-    def fresh():
+    def fresh() -> Any:
         return runtime.runtime_inventory(H, successor=True, resource_assurance="RA-G1-r1",
             environment_observation_sha256=H, backend_reader=reader, check=check)
     initial = fresh()
-    expected = json.loads(runtime.c.canonical(initial))
+    expected = json.loads(s12_retrieval_contract.canonical(initial))
     before = dict(counts)
     if field == "package_version":
         version[0] = "2.0"

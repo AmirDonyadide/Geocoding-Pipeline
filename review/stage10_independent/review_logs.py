@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
 import json
 import os
 from pathlib import Path
 import sys
 
-import review
-from common import file_sha
-from operations import oracle as operations
+if TYPE_CHECKING:
+    from review.stage10_independent import review
+    from review.stage10_independent.common import file_sha
+    from review.stage10_independent.operations import oracle as operations
+else:
+    import review
+    from common import file_sha
+    from operations import oracle as operations
 
 PRIOR_SHA = "2f9ddf84f389eb9edc26880b091e6cd9b0ece15f"
 PRIOR_JOB = "1780706"
@@ -18,7 +24,7 @@ COMPLETED = "6ffa7b7335c16ef48356009f527b617a2d01a131459477b4896f79682fa64462"
 INPUT_PROGRESS = "f00fbdd5296c1578c88db71bdc473c21b314cff83470162c8a2d8e53b423e0bc"
 
 
-def legacy_timers(report, completed):
+def legacy_timers(report: Any, completed: Any) -> bool:
     return all(
         set(report.get(k, {})) <= set(completed["progress"][k])
         and all(
@@ -30,7 +36,7 @@ def legacy_timers(report, completed):
     )
 
 
-def main():
+def main() -> None:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("stage10-independent-review-log-correction")

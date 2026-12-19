@@ -1,9 +1,13 @@
 """AP history packing, fresh private validation, and bounded failure evidence."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import hashlib
 
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_history as h
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery as recovery
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -14,7 +18,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from test_stage12_public_operations_v2 import offline, H  # noqa: F401
 
 
-def source(tmp_path):
+def source(tmp_path: Path) -> Path:
     root = tmp_path / "root"
     io.reserve(root)
     for name in ["b", "a.json", "a", "work", "events"]:
@@ -28,7 +32,7 @@ def source(tmp_path):
     return root
 
 
-def test_packed_order_matches_path_order_and_membership(tmp_path):
+def test_packed_order_matches_path_order_and_membership(tmp_path: Path) -> None:
     root = source(tmp_path)
     with_index = h.Index(root)
     try:
@@ -48,7 +52,7 @@ def test_packed_order_matches_path_order_and_membership(tmp_path):
     "change",
     ["content", "missing", "extra", "type", "symlink", "mode", "directory", "ancestor"],
 )
-def test_fresh_changes_fail_and_release_all_buffers(tmp_path, change):
+def test_fresh_changes_fail_and_release_all_buffers(tmp_path: Path, change: str) -> None:
     root = source(tmp_path)
     with pytest.raises((c.Stage12Error, OSError)):
         with h.Fresh(root) as stage:
@@ -77,7 +81,7 @@ def test_fresh_changes_fail_and_release_all_buffers(tmp_path, change):
     assert not io.has_read_view() and h._backing == 0
 
 
-def test_fresh_independent_stages_outputs_cache_and_nested_ownership(tmp_path):
+def test_fresh_independent_stages_outputs_cache_and_nested_ownership(tmp_path: Path) -> None:
     root = source(tmp_path)
     with h.Fresh(root, outputs={"ledger"}) as stage:
         io.write(root / "ledger", b"[]\n")
@@ -95,8 +99,8 @@ def test_fresh_independent_stages_outputs_cache_and_nested_ownership(tmp_path):
 
 
 def test_preallocation_cap_below_at_above_and_no_uncounted_sorting(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = source(tmp_path)
     first = h.Index(root)
     needed = first._reserved
@@ -117,7 +121,10 @@ def test_preallocation_cap_below_at_above_and_no_uncounted_sorting(
     assert h._backing == 0
 
 
-def test_entry_path_boundary_and_population_has_no_per_file_maps(tmp_path, monkeypatch):
+def test_entry_path_boundary_and_population_has_no_per_file_maps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = tmp_path / "many"
     io.reserve(root)
     for i in range(1024):
@@ -136,16 +143,19 @@ def test_entry_path_boundary_and_population_has_no_per_file_maps(tmp_path, monke
     assert h._backing == 0
 
 
-def test_original_hash_is_streaming_and_detects_midread_mutation(tmp_path, monkeypatch):
+def test_original_hash_is_streaming_and_detects_midread_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = source(tmp_path)
     p = root / "large"
     raw = b"x" * 70000
     io.write(p, raw)
     assert h.hash_file(p) == hashlib.sha256(raw).hexdigest()
-    read = h.os.read
+    read = os.read
     calls = []
 
-    def changed(fd, size):
+    def changed(fd: int, size: int) -> Any:
         assert size <= 4096
         result = read(fd, size)
         calls.append(size)
@@ -153,13 +163,13 @@ def test_original_hash_is_streaming_and_detects_midread_mutation(tmp_path, monke
             p.write_bytes(b"y" * 70000)
         return result
 
-    monkeypatch.setattr(h.os, "read", changed)
+    monkeypatch.setattr(os, "read", changed)
     with pytest.raises(c.Stage12Error):
         h.hash_file(p)
     assert len(calls) > 1
 
 
-def test_fallback_retains_unknowns_sorted_fresh_rows_and_no_parallel_lists(tmp_path):
+def test_fallback_retains_unknowns_sorted_fresh_rows_and_no_parallel_lists(tmp_path: Path) -> None:
     root = source(tmp_path)
     io.reserve(root / "attempts")
     io.write(root / "attempts" / "invented_begin.json", c.canonical({"attempt": 1}))
@@ -182,7 +192,7 @@ def test_fallback_retains_unknowns_sorted_fresh_rows_and_no_parallel_lists(tmp_p
 
 
 @pytest.mark.parametrize("change", ["missing", "extra", "symlink", "reordered"])
-def test_event_names_enumerate_exact_numeric_members_and_originals(tmp_path, change):
+def test_event_names_enumerate_exact_numeric_members_and_originals(tmp_path: Path, change: str) -> None:
     root = tmp_path / "events"
     io.reserve(root)
     for n in (2, 1, 3):
@@ -213,14 +223,14 @@ def test_event_names_enumerate_exact_numeric_members_and_originals(tmp_path, cha
 # Regressions derived from the independent candidate01 findings.
 @pytest.mark.parametrize("size", [65537, 2**20 + 1])
 def test_generated_output_registration_uses_streaming_original_hash(
-    tmp_path, monkeypatch, size
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
     root = tmp_path / "root"
     io.reserve(root)
     seen = []
     original = io.original_read
 
-    def bounded(path, *, limit=64 * 2**20):
+    def bounded(path: Path, *, limit: int=64 * 2**20) -> Any:
         raw = original(path, limit=limit)
         seen.append(len(raw))
         assert len(raw) <= 65536, "generated output materialized beyond64KiB scratch"
@@ -237,8 +247,8 @@ def test_generated_output_registration_uses_streaming_original_hash(
 
 
 def test_expiry_after_known_construction_releases_history_reservation(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_recovery as recovery,
     )
@@ -250,18 +260,18 @@ def test_expiry_after_known_construction_releases_history_reservation(
     armed = [False]
     captured = []
 
-    def failed_comparison(self):
+    def failed_comparison(self: Any) -> Any:
         if self.root.name == "attempts":
             raise c.Stage12Error("S12_PUBLIC_SOURCE_CHANGED")
         return original_enter(self)
 
-    def reconcile(*args, **kwargs):
+    def reconcile(*args: Any, **kwargs: Any) -> Any:
         result = original_reconcile(*args, **kwargs)
         captured.append(result["known_files"])
         armed[0] = True
         return result
 
-    def deadline_check(self):
+    def deadline_check(self: Any) -> Any:
         if armed[0]:
             armed[0] = False
             raise recovery.FinalizationExpired()

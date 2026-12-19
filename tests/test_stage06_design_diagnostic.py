@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Sequence
 import json
 import subprocess
 from pathlib import Path
@@ -16,7 +17,7 @@ from safe_geocoding_pipeline.preprocessing.stages.s06_design_diagnostic import (
 
 
 def _input_table(
-    rows: list[tuple[bytes, str | None, str | None, str | None, str | None]],
+    rows: Sequence[tuple[bytes, str | None, str | None, str | None, str | None]],
 ) -> pa.Table:
     return pa.table(
         {
@@ -34,7 +35,7 @@ def _input_table(
 
 
 def _metrics(
-    rows: list[tuple[bytes, str | None, str | None, str | None, str | None]],
+    rows: Sequence[tuple[bytes, str | None, str | None, str | None, str | None]],
     *,
     threads: int = 1,
 ) -> dict[str, object]:

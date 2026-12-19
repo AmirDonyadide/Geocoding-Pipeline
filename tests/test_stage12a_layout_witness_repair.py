@@ -1,11 +1,19 @@
 """Invented matched 12A layout/witness repairs, never native forecasts."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Iterator
 import json
 import time
 from unittest.mock import patch
 
 import pytest
 
+import duckdb
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+import os
+import sqlite3
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage12_b2_lineage import project
@@ -27,13 +35,13 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 class CountingDB:
     """TEST_ONLY scalar counts, no query/argument/result retained."""
 
-    def __init__(self, db, counts):
+    def __init__(self, db: Any, counts: Any) -> None:
         self.db, self.counts = db, counts
 
-    def cursor(self):
+    def cursor(self) -> CountingDB:
         return CountingDB(self.db.cursor(), self.counts)
 
-    def execute(self, sql, *args, **kwargs):
+    def execute(self, sql: str, *args: Any, **kwargs: Any) -> Any:
         for token, name in (
             ("EXECUTE b2_point_objects", "point_object_execute"),
             ("FROM stage10_members", "member_execute"),
@@ -44,14 +52,14 @@ class CountingDB:
         assert result is self.db
         return self
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self.db, name)
 
 
 @pytest.mark.parametrize("fanout", [64, 384, 768])
 def test_matched_real_highfanout_final_lookup_and_layout(
-    synthetic_inputs, tmp_path, fanout
-):
+    synthetic_inputs: Any, tmp_path: Path, fanout: int
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     accesses = []
     try:
@@ -76,18 +84,18 @@ def test_matched_real_highfanout_final_lookup_and_layout(
         indexed = p.access
         original = p.db
         measurements, expected = [], None
-        build = catalog.Catalog.build.__func__
+        build = getattr(catalog.Catalog.build, "__func__")
         for name, access in (
             ("current", lineage._PointReferenceAccess(original)),
             ("indexed_8192", indexed),
         ):
-            counts = {}
+            counts: dict[str, Any] = {}
             p.db = CountingDB(original, counts)
             access.db, p.access = p.db, access
             accesses.append(access)
             path = tmp_path / (name + ".sqlite")
 
-            def selected(cls, *args, **kwargs):
+            def selected(cls: Any, *args: Any, **kwargs: Any) -> Any:
                 return build(
                     cls,
                     *args,
@@ -153,7 +161,7 @@ def test_matched_real_highfanout_final_lookup_and_layout(
         p.close()
 
 
-def prepare(synthetic_inputs, tmp_path, *, fanout=16):
+def prepare(synthetic_inputs: Any, tmp_path: Path, *, fanout: int=16) -> Any:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     add_country_shape(p)
     add_fanout(p, fanout)
@@ -162,7 +170,7 @@ def prepare(synthetic_inputs, tmp_path, *, fanout=16):
     return p
 
 
-def test_named_optional_pair_is_closed_and_authorization_bound(tmp_path):
+def test_named_optional_pair_is_closed_and_authorization_bound(tmp_path: Path) -> None:
     old = configuration(tmp_path)
     assert local.validate_config(old) is old
     new = {
@@ -179,14 +187,14 @@ def test_named_optional_pair_is_closed_and_authorization_bound(tmp_path):
 
 
 @pytest.mark.parametrize("page", [True, 4096, 16384, "8192", 0])
-def test_new_layout_rejects_unknown_sizes_before_creation(tmp_path, page):
+def test_new_layout_rejects_unknown_sizes_before_creation(tmp_path: Path, page: Any) -> None:
     path = tmp_path / "new.sqlite"
     with pytest.raises(Exception, match="B2_CATALOG_NEW_LAYOUT"):
         catalog.connect(path, new_page_size=page)
     assert not path.exists()
 
 
-def test_new_layout_preserves_default_and_selected_byte_caps(tmp_path):
+def test_new_layout_preserves_default_and_selected_byte_caps(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     ordinary = catalog.connect(tmp_path / "default.sqlite")
     original_ceiling = (
@@ -217,7 +225,7 @@ def test_new_layout_preserves_default_and_selected_byte_caps(tmp_path):
         try:
             assert db.execute("pragma max_page_count").fetchone()[0] * 8192 == 65536
             db.execute("create table data(value blob)")
-            with pytest.raises(catalog.sqlite3.OperationalError):
+            with pytest.raises(sqlite3.OperationalError):
                 db.execute("insert into data values(?)", (b"x" * 65536,))
         finally:
             db.close()
@@ -225,16 +233,16 @@ def test_new_layout_preserves_default_and_selected_byte_caps(tmp_path):
 
 
 def test_selected_layout_actual_artifact_reopen_and_wrong_layout_rejection(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
-    build = catalog.Catalog.build.__func__
+    build = getattr(catalog.Catalog.build, "__func__")
     retained = []
     try:
         artifact = tmp_path / "artifact"
         io.reserve(artifact)
 
-        def selected(cls, *args, **kwargs):
+        def selected(cls: Any, *args: Any, **kwargs: Any) -> Any:
             result = build(cls, *args, **kwargs, new_page_size=8192)
             retained.append(result)
             return result
@@ -247,14 +255,14 @@ def test_selected_layout_actual_artifact_reopen_and_wrong_layout_rejection(
             "source_git_sha": "a" * 40,
             "catalog_layout": local.CATALOG_LAYOUT,
         }
-        io.write(artifact / "binding.json", lineage.b.canonical(built.binding))
-        provenance = lineage.b.canonical({"SYNTHETIC_ONLY": True})
+        io.write(artifact / "binding.json", s12_b2_contract.canonical(built.binding))
+        provenance = s12_b2_contract.canonical({"SYNTHETIC_ONLY": True})
         io.write(artifact / "accepted_inputs.json", provenance)
         io.write(
             artifact / "_COMMITTED",
-            lineage.b.canonical(
+            s12_b2_contract.canonical(
                 local.artifact_seal(
-                    config, built.file_sha256, lineage.b.sha(provenance).hex()
+                    config, built.file_sha256, s12_b2_contract.sha(provenance).hex()
                 )
             ),
         )
@@ -276,8 +284,8 @@ def test_selected_layout_actual_artifact_reopen_and_wrong_layout_rejection(
 
 
 def test_index_material_payloads_and_uncovered_keys_are_exact(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = prepare(synthetic_inputs, tmp_path)
     try:
         index = p.access.object_lookup
@@ -310,8 +318,8 @@ def test_index_material_payloads_and_uncovered_keys_are_exact(
 
 @pytest.mark.parametrize("which", ["record", "payload", "weight"])
 def test_explicit_optimization_caps_fallback_without_omitting_science(
-    synthetic_inputs, tmp_path, monkeypatch, which
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
     name = {
         "record": "MAX_RECORD_BYTES",
         "payload": "MAX_PAYLOAD_BYTES",
@@ -345,8 +353,8 @@ def test_explicit_optimization_caps_fallback_without_omitting_science(
 
 @pytest.mark.parametrize("multiplicity", [0, 2])
 def test_missing_or_duplicate_requested_objects_keep_original_exact_error(
-    synthetic_inputs, tmp_path, multiplicity
-):
+    synthetic_inputs: Any, tmp_path: Path, multiplicity: int
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         row = next(
@@ -364,12 +372,12 @@ def test_missing_or_duplicate_requested_objects_keep_original_exact_error(
             p.db.execute(
                 "delete from stage10_objects where reference_object_id=?", [key]
             )
-        with pytest.raises(contexts.c.Stage10Error) as expected:
+        with pytest.raises(s10_query_contract.Stage10Error) as expected:
             lineage._PointReferenceAccess(p.db).object(key)
         p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
         p.index_reference_objects(tmp_path / "projection")
         assert p.access.object_lookup.get_or_none(key) is None
-        with pytest.raises(contexts.c.Stage10Error) as actual:
+        with pytest.raises(s10_query_contract.Stage10Error) as actual:
             p.access.object(key)
         assert (
             actual.value.args
@@ -383,8 +391,8 @@ def test_missing_or_duplicate_requested_objects_keep_original_exact_error(
 
 @pytest.mark.parametrize("name", ["index", "payload"])
 def test_mutated_lookup_never_falls_back_and_closes_all_handles(
-    synthetic_inputs, tmp_path, name
-):
+    synthetic_inputs: Any, tmp_path: Path, name: str
+) -> None:
     p = prepare(synthetic_inputs, tmp_path)
     item = p.access.object_lookup
     key = item.key(0)
@@ -401,8 +409,8 @@ def test_mutated_lookup_never_falls_back_and_closes_all_handles(
 
 
 def test_cached_hit_does_not_hide_full_content_closure_failure(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = prepare(synthetic_inputs, tmp_path)
     item = p.access.object_lookup
     key = item.key(0)
@@ -416,7 +424,7 @@ def test_cached_hit_does_not_hide_full_content_closure_failure(
     p.close()
 
 
-def test_reference_generation_and_fresh_directory_are_bound(synthetic_inputs, tmp_path):
+def test_reference_generation_and_fresh_directory_are_bound(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         with pytest.raises(Exception, match="B2_REFERENCE_LOOKUP_SCOPE"):
@@ -427,14 +435,18 @@ def test_reference_generation_and_fresh_directory_are_bound(synthetic_inputs, tm
         p.index_reference_objects(tmp_path / "projection")
         with pytest.raises(Exception, match="B2_REFERENCE_LOOKUP_SCOPE"):
             p.index_reference_objects(tmp_path / "projection")
-        with pytest.raises(lineage.sqlio.base.duckdb.Error):
+        with pytest.raises(duckdb.Error):
             p.db.execute("delete from stage10_objects")
     finally:
         p.close()
 
 
 @pytest.mark.parametrize("case", ["ordinal", "count"])
-def test_witness_order_and_count_guards_are_identical(synthetic_inputs, tmp_path, case):
+def test_witness_order_and_count_guards_are_identical(
+    synthetic_inputs: Any,
+    tmp_path: Path,
+    case: str,
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         add_country_shape(p)
@@ -444,7 +456,7 @@ def test_witness_order_and_count_guards_are_identical(synthetic_inputs, tmp_path
             [match, 0 if case == "ordinal" else count - 1],
         )
 
-        def consume():
+        def consume() -> None:
             stream = p.rows()
             try:
                 for row in stream:
@@ -452,10 +464,10 @@ def test_witness_order_and_count_guards_are_identical(synthetic_inputs, tmp_path
             finally:
                 stream.close()
 
-        def outcome():
+        def outcome() -> tuple[Any, Any]:
             try:
                 consume()
-            except contexts.c.Stage10Error as error:
+            except s10_query_contract.Stage10Error as error:
                 return type(error), error.args
             pytest.fail("Witness corruption must be rejected")
 
@@ -467,18 +479,18 @@ def test_witness_order_and_count_guards_are_identical(synthetic_inputs, tmp_path
         p.close()
 
 
-def test_lookup_failure_keeps_first_error_even_when_cleanup_fails():
+def test_lookup_failure_keeps_first_error_even_when_cleanup_fails() -> None:
     primary = OSError("SECRET_PRIMARY")
 
     class Broken:
-        def get_or_none(self, key):
+        def get_or_none(self, key: str) -> None:
             raise primary
 
-        def close(self):
+        def close(self) -> None:
             raise ValueError("SECRET_CLEANUP")
 
     access = lineage._PointReferenceAccess(None)
-    access.object_lookup = Broken()
+    setattr(access, "object_lookup", Broken())
     with pytest.raises(OSError) as actual:
         access.object(bytes(32))
     assert actual.value is primary and access.object_lookup is None
@@ -486,28 +498,28 @@ def test_lookup_failure_keeps_first_error_even_when_cleanup_fails():
 
 
 def test_builder_failure_is_distinct_from_point_cardinality_and_preserves_primary(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
     primary = OSError("SECRET_BUILD")
-    original_rows = lookup.contexts.sql_rows
-    original_open = lookup.os.fdopen
+    original_rows = contexts.sql_rows
+    original_open = os.fdopen
     closed = []
 
     class BrokenClose:
-        def __init__(self, stream):
+        def __init__(self, stream: Any) -> None:
             self.stream = stream
 
-        def __getattr__(self, name):
+        def __getattr__(self, name: str) -> Any:
             return getattr(self.stream, name)
 
-        def close(self):
+        def close(self) -> None:
             self.stream.close()
             closed.append(True)
             raise ValueError("SECRET_CLOSE")
 
-    def failed(*args, **kwargs):
+    def failed(*args: Any, **kwargs: Any) -> Iterator[Any]:
         stream = original_rows(*args, **kwargs)
         try:
             yield next(stream)
@@ -516,9 +528,9 @@ def test_builder_failure_is_distinct_from_point_cardinality_and_preserves_primar
             stream.close()
 
     try:
-        monkeypatch.setattr(lookup.contexts, "sql_rows", failed)
+        monkeypatch.setattr(contexts, "sql_rows", failed)
         monkeypatch.setattr(
-            lookup.os, "fdopen", lambda *a, **kw: BrokenClose(original_open(*a, **kw))
+            os, "fdopen", lambda *a, **kw: BrokenClose(original_open(*a, **kw))
         )
         with pytest.raises(OSError) as actual:
             p.index_reference_objects(tmp_path / "projection")
@@ -532,15 +544,15 @@ def test_builder_failure_is_distinct_from_point_cardinality_and_preserves_primar
 
 
 def test_decode_failure_is_not_treated_as_uncovered(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
     monkeypatch.setattr(lookup, "bounded_material", lambda row: b"invalid")
     p.index_reference_objects(tmp_path / "projection")
     item = p.access.object_lookup
     try:
-        with pytest.raises(contexts.c.Stage10Error, match="STAGE10_REFERENCE_CACHE"):
+        with pytest.raises(s10_query_contract.Stage10Error, match="STAGE10_REFERENCE_CACHE"):
             p.access.object(item.key(0))
         assert item.closed and p.access.object_lookup is None and p.access.point is None
     finally:
@@ -548,8 +560,8 @@ def test_decode_failure_is_not_treated_as_uncovered(
 
 
 def test_full_content_hash_is_checked_even_if_metadata_check_is_injected_away(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = prepare(synthetic_inputs, tmp_path)
     item = p.access.object_lookup
     raw = (item.root / "payload").read_bytes()
@@ -562,8 +574,8 @@ def test_full_content_hash_is_checked_even_if_metadata_check_is_injected_away(
 
 
 def test_all_typed_edge_bytes_and_boundary_blob_keys_roundtrip(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     item = None
     try:
@@ -594,7 +606,7 @@ def test_all_typed_edge_bytes_and_boundary_blob_keys_roundtrip(
             actual = item.get_or_none(key)
             assert actual == expected
             assert (
-                contexts.encoded(contexts.c.ordered_values(actual[0], item.schema))
+                contexts.encoded(s10_query_contract.ordered_values(actual[0], item.schema))
                 == actual[1]
             )
     finally:
@@ -604,50 +616,53 @@ def test_all_typed_edge_bytes_and_boundary_blob_keys_roundtrip(
 
 
 def test_new_layout_preserves_initiating_failure_when_close_also_fails(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tmp_path.chmod(0o700)
     primary = OSError("SECRET_CAP")
-    real_connect = catalog.sqlite3.connect
+    real_connect = sqlite3.connect
 
     class BrokenClose:
-        def __init__(self, db):
+        def __init__(self, db: Any) -> None:
             self.db = db
 
-        def __getattr__(self, name):
+        def __getattr__(self, name: str) -> Any:
             return getattr(self.db, name)
 
-        def close(self):
+        def close(self) -> None:
             self.db.close()
             raise ValueError("SECRET_CLOSE")
 
     monkeypatch.setattr(
-        catalog.sqlite3, "connect", lambda *a, **kw: BrokenClose(real_connect(*a, **kw))
+        sqlite3, "connect", lambda *a, **kw: BrokenClose(real_connect(*a, **kw))
     )
 
-    def failed(db):
+    def failed(db: Any) -> None:
         raise primary
 
-    monkeypatch.setattr(catalog.limits, "sqlite_cap", failed)
+    monkeypatch.setattr(limits, "sqlite_cap", failed)
     with pytest.raises(OSError) as actual:
         catalog.connect(tmp_path / "selected.sqlite", new_page_size=8192)
     assert actual.value is primary
 
 
-def test_new_layout_never_adopts_an_intervening_file(tmp_path, monkeypatch):
+def test_new_layout_never_adopts_an_intervening_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     path = tmp_path / "intervening.sqlite"
-    original = catalog.limits.sqlite_before
+    original = limits.sqlite_before
     saved = []
 
-    def intervening(selected):
+    def intervening(selected: Path) -> None:
         original(selected)
         selected.touch(mode=0o600)
         saved.append(selected.stat().st_ino)
 
-    monkeypatch.setattr(catalog.limits, "sqlite_before", intervening)
+    monkeypatch.setattr(limits, "sqlite_before", intervening)
     monkeypatch.setattr(
-        catalog.sqlite3,
+        sqlite3,
         "connect",
         lambda *a, **kw: pytest.fail("Existing file must never be opened"),
     )
@@ -656,7 +671,7 @@ def test_new_layout_never_adopts_an_intervening_file(tmp_path, monkeypatch):
     assert path.stat().st_ino == saved[0] and path.read_bytes() == b""
 
 
-def test_lookup_requires_the_current_frozen_database(synthetic_inputs, tmp_path):
+def test_lookup_requires_the_current_frozen_database(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
     try:
@@ -670,25 +685,25 @@ def test_lookup_requires_the_current_frozen_database(synthetic_inputs, tmp_path)
 
 
 def test_short_write_is_a_build_failure_before_any_lookup_is_installed(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
-    original = lookup.os.fdopen
+    original = os.fdopen
 
     class ShortWrite:
-        def __init__(self, stream):
+        def __init__(self, stream: Any) -> None:
             self.stream = stream
 
-        def __getattr__(self, name):
+        def __getattr__(self, name: str) -> Any:
             return getattr(self.stream, name)
 
-        def write(self, raw):
+        def write(self, raw: bytes) -> Any:
             return self.stream.write(raw[:-1])
 
     try:
         monkeypatch.setattr(
-            lookup.os, "fdopen", lambda *a, **kw: ShortWrite(original(*a, **kw))
+            os, "fdopen", lambda *a, **kw: ShortWrite(original(*a, **kw))
         )
         with pytest.raises(Exception, match="B2_REFERENCE_GENERATION"):
             p.index_reference_objects(tmp_path / "projection")

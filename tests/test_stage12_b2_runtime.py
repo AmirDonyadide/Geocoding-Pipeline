@@ -1,12 +1,18 @@
 """Invented runtime records only: no institutional, operator or workload authority."""
 
+from __future__ import annotations
+from typing import Any
 from pathlib import Path
 from types import SimpleNamespace
 import os
 import socket
 
 import pytest
-from stage12_b2_synthetic import World, H, KEY, offline as offline
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog
+from test_stage12_public_operations_v2 import inputs as _fixture_inputs
+import platform
+import sqlite3
+from stage12_b2_synthetic import World as World, H, KEY, offline as offline
 from test_stage12_b2_evidence import gate_fixture
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -21,10 +27,10 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 
 class Grants:
-    def __init__(self):
-        self.items = []
+    def __init__(self) -> None:
+        self.items: list[Any] = []
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: Any, context: Any) -> None:
         if purpose == "permission_current":
             context = {"permission": context["permission"], "until": context["until"]}
         value = {
@@ -36,7 +42,7 @@ class Grants:
             self.items.append(value)
 
 
-def historical_catalog_origin(w, config, grants):
+def historical_catalog_origin(w: Any, config: dict[str, Any], grants: Any) -> None:
     config.setdefault("lineage_binding_sha256", H)
     builder = {
         "catalog_file_sha256": config["catalog_file_sha256"],
@@ -55,8 +61,8 @@ def historical_catalog_origin(w, config, grants):
 
 
 def configuration(
-    w, phase="plan-calibration", *, gate=None, mode="OFFLINE_ONLY", grants=None
-):
+    w: Any, phase: str="plan-calibration", *, gate: Any=None, mode: str="OFFLINE_ONLY", grants: Any=None
+) -> tuple[dict[str, Any], Any, Any]:
     gate = gate or getattr(w, "_runtime_constructor_gate", None) or gate_fixture(w)[0]
     w._runtime_constructor_gate = gate
     source = w.root / "invented_runtime_source.py"
@@ -167,7 +173,7 @@ def configuration(
     return config, gate, grants
 
 
-def pin(w, config, grants):
+def pin(w: Any, config: dict[str, Any], grants: Any) -> dict[str, Any]:
     runtime = config["runtime"]
     grants.require(
         "resources",
@@ -211,7 +217,7 @@ def pin(w, config, grants):
     return config
 
 
-def prep_grants(w, config, gate, grants):
+def prep_grants(w: Any, config: dict[str, Any], gate: Any, grants: Any) -> None:
     decision = w.records.get(gate.scientific_hash, "scientific_decision")
     grants.require("scientific_decision", gate.scientific_hash, decision)
     e.privacy(
@@ -232,7 +238,7 @@ def prep_grants(w, config, gate, grants):
     )
 
 
-def port(w, config):
+def port(w: Any, config: Any) -> Any:
     return r.RuntimePort(
         config,
         _test={
@@ -245,7 +251,7 @@ def port(w, config):
     )
 
 
-def test_preparation_core_real_entrypoint_needs_no_future_window(tmp_path):
+def test_preparation_core_real_entrypoint_needs_no_future_window(tmp_path: Path) -> None:
     w = World(tmp_path, count=4)
     config, gate, grants = configuration(w)
     prep_grants(w, config, gate, grants)
@@ -267,7 +273,10 @@ def test_preparation_core_real_entrypoint_needs_no_future_window(tmp_path):
     assert len(runtime.authority.pending_nonsecret) == 0
 
 
-def test_preparation_missing_privacy_still_blocks_before_catalog(tmp_path, monkeypatch):
+def test_preparation_missing_privacy_still_blocks_before_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w)
     prep_grants(w, config, gate, grants)
@@ -289,7 +298,7 @@ def test_preparation_missing_privacy_still_blocks_before_catalog(tmp_path, monke
     assert runtime._closed
 
 
-def test_offline_provider_network_and_process_denied_and_cleanup(tmp_path):
+def test_offline_provider_network_and_process_denied_and_cleanup(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w)
     pin(w, config, grants)
@@ -309,7 +318,7 @@ def test_offline_provider_network_and_process_denied_and_cleanup(tmp_path):
 
 
 @pytest.mark.parametrize("change", ["scope", "grant", "record", "phase", "expiry"])
-def test_exact_registry_failures(tmp_path, change):
+def test_exact_registry_failures(tmp_path: Path, change: str) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w)
     prep_grants(w, config, gate, grants)
@@ -344,7 +353,7 @@ def test_exact_registry_failures(tmp_path, change):
         runtime.close()
 
 
-def test_installed_factory_rejects_test_population(tmp_path):
+def test_installed_factory_rejects_test_population(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, _, grants = configuration(w)
     pin(w, config, grants)
@@ -352,7 +361,7 @@ def test_installed_factory_rejects_test_population(tmp_path):
         r.create_port(config)
 
 
-def workfile(w, count=None):
+def workfile(w: Any, count: int | None=None) -> tuple[Any, Any]:
     values = w.inputs()
     rows = values[-1]
     path = w.root / "works.jsonl"
@@ -361,7 +370,7 @@ def workfile(w, count=None):
     return r.WorkFile(path, b.sha(raw).hex(), values[1]), rows
 
 
-def test_workfile_original_rows_and_exact_manifest(tmp_path):
+def test_workfile_original_rows_and_exact_manifest(tmp_path: Path) -> None:
     w = World(tmp_path, count=80)
     index, rows = workfile(w)
     assert (
@@ -378,7 +387,7 @@ def test_workfile_original_rows_and_exact_manifest(tmp_path):
 @pytest.mark.parametrize(
     "change", ["content", "append", "truncate", "reorder", "symlink", "replace", "mode"]
 )
-def test_workfile_rejects_changed_originals(tmp_path, change):
+def test_workfile_rejects_changed_originals(tmp_path: Path, change: str) -> None:
     w = World(tmp_path, count=3)
     index, rows = workfile(w)
     p = index.path
@@ -406,8 +415,8 @@ def test_workfile_rejects_changed_originals(tmp_path, change):
 
 
 def test_close_preserves_primary_and_cannot_turn_cleanup_failure_into_success(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     p = SimpleNamespace(
         close=lambda: (_ for _ in ()).throw(RuntimeError("cleanup fixture"))
     )
@@ -424,7 +433,7 @@ def test_close_preserves_primary_and_cannot_turn_cleanup_failure_into_success(
         cli.execute("preflight", session)
 
 
-def test_deadline_source_mutation_and_no_credential_echo(tmp_path):
+def test_deadline_source_mutation_and_no_credential_echo(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, _, grants = configuration(w)
     pin(w, config, grants)
@@ -440,7 +449,7 @@ def test_deadline_source_mutation_and_no_credential_echo(tmp_path):
     assert runtime._closed and r._AUDIT_ACTIVE == 0
 
 
-def test_window_closure_marker_blocks_future_dispatch_state(tmp_path):
+def test_window_closure_marker_blocks_future_dispatch_state(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w, phase="close-window")
     grants.require(
@@ -464,7 +473,7 @@ def test_window_closure_marker_blocks_future_dispatch_state(tmp_path):
         runtime.close()
 
 
-def test_control_adapter_exact_separation_and_payload_hash():
+def test_control_adapter_exact_separation_and_payload_hash() -> None:
     recipe = {"recipe_sha256": H, "implementation_contract_sha256": H}
     value = {
         "version": "stage12_runtime_exact_control_v1",
@@ -485,7 +494,15 @@ def test_control_adapter_exact_separation_and_payload_hash():
             r.ExactControl({**value, "target_ascii": target}, recipe)
 
 
-def campaign_port(w, phase, values, *, output, closure=None, publication=None):
+def campaign_port(
+    w: Any,
+    phase: Any,
+    values: Any,
+    *,
+    output: Any,
+    closure: Any=None,
+    publication: Any=None,
+) -> tuple[Any, Any]:
     """Runtime adapters are real; external issuer/clock/service are invented here."""
     config, constructor_gate, grants = configuration(
         w,
@@ -499,8 +516,8 @@ def campaign_port(w, phase, values, *, output, closure=None, publication=None):
     inv = {
         "version": "stage12_development_runtime_inventory_v1",
         "population_scope": b.SYNTHETIC,
-        "python_version": r.platform.python_version(),
-        "platform": r.platform.system(),
+        "python_version": platform.python_version(),
+        "platform": platform.system(),
         "source_inventory_sha256": b.digest(config["runtime"]["source_files"]),
         "continuous_service_state": "NOT_VERIFIED",
         "resource_sampling_is_service_monitoring": False,
@@ -558,7 +575,7 @@ def campaign_port(w, phase, values, *, output, closure=None, publication=None):
     runtime.notice = lambda: None  # explicit synthetic external-notice adapter
     original_postflight = runtime.postflight_records
 
-    def postflight(info):
+    def postflight(info: Any) -> Any:
         record_list = []
         for i, raw in enumerate(w._close_records(info)):
             path = w.root / ("postflight_record_" + str(i) + ".json")
@@ -593,7 +610,7 @@ def campaign_port(w, phase, values, *, output, closure=None, publication=None):
 
     runtime.postflight_records = postflight
 
-    def send(target, profile, key, operations, *, hooks):
+    def send(target: Any, profile: Any, key: str, operations: Any, *, hooks: Any) -> Any:
         row = next(
             row
             for row in rows
@@ -612,8 +629,8 @@ def campaign_port(w, phase, values, *, output, closure=None, publication=None):
 
 
 def test_runtime_entrypoints_capture_publish_reopen_exact_originals(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_publication as pub
 
     w = World(tmp_path, count=2)
@@ -623,8 +640,8 @@ def test_runtime_entrypoints_capture_publish_reopen_exact_originals(
     w.runtime = {
         "version": "stage12_development_runtime_inventory_v1",
         "population_scope": b.SYNTHETIC,
-        "python_version": r.platform.python_version(),
-        "platform": r.platform.system(),
+        "python_version": platform.python_version(),
+        "platform": platform.system(),
         "source_inventory_sha256": b.digest(config["runtime"]["source_files"]),
         "continuous_service_state": "NOT_VERIFIED",
         "resource_sampling_is_service_monitoring": False,
@@ -632,7 +649,7 @@ def test_runtime_entrypoints_capture_publish_reopen_exact_originals(
     }
     import stage12_b2_synthetic as fixture_module
 
-    original_public_inputs = fixture_module.public_inputs
+    original_public_inputs = _fixture_inputs
     transport_hash = w.put(
         {
             "origin": "https://geocode.safe-frankfurt.de",
@@ -643,7 +660,7 @@ def test_runtime_entrypoints_capture_publish_reopen_exact_originals(
         }
     )
 
-    def exact_transport_inputs(count):
+    def exact_transport_inputs(count: int) -> Any:
         result = original_public_inputs(count)
         result[0]["transport_profile_sha256"] = transport_hash
         return result
@@ -726,15 +743,15 @@ def test_runtime_entrypoints_capture_publish_reopen_exact_originals(
 
 
 def test_generation_bound_rejects_success_and_keeps_partial_files(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w)
     config["runtime"]["phase_generation_bound_bytes"] = 8192
     pin(w, config, grants)
     runtime = port(w, config)
 
-    def create_too_much(phase, session, resources):
+    def create_too_much(phase: Any, session: Any, resources: Any) -> dict[str, Any]:
         session.require(phase)
         io.write(session.output, b"invented" * 2048)
         return {"would_be_success": True}
@@ -748,7 +765,7 @@ def test_generation_bound_rejects_success_and_keeps_partial_files(
     assert (tmp_path / "output").stat().st_size == 16384 and runtime._closed
 
 
-def test_generation_checkpoint_and_temporary_directory_are_bounded(tmp_path):
+def test_generation_checkpoint_and_temporary_directory_are_bounded(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w)
     config["runtime"]["phase_generation_bound_bytes"] = 8192
@@ -760,7 +777,7 @@ def test_generation_checkpoint_and_temporary_directory_are_bounded(tmp_path):
     import tempfile
 
     with tempfile.TemporaryFile():
-        assert r.sqlite3.connect(":memory:").execute(
+        assert sqlite3.connect(":memory:").execute(
             "pragma temp_store_directory"
         ).fetchone() == (config["runtime"]["temporary_root"],)
     io.write(tmp_path / "output", b"x" * 16384)
@@ -772,13 +789,16 @@ def test_generation_checkpoint_and_temporary_directory_are_bounded(tmp_path):
     assert runtime._closed and r._AUDIT_ACTIVE == 0
 
 
-def test_catalog_opening_boundary_checks_permission_before_bytes(tmp_path, monkeypatch):
+def test_catalog_opening_boundary_checks_permission_before_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w, phase="close-campaign")
     pin(w, config, grants)
     runtime = port(w, config)
     monkeypatch.setattr(
-        r.catalogs,
+        s12_b2_catalog,
         "Catalog",
         lambda *a, **k: pytest.fail("catalog opened before permission/authority"),
     )
@@ -794,7 +814,7 @@ def test_catalog_opening_boundary_checks_permission_before_bytes(tmp_path, monke
         runtime.close()
 
 
-def test_transport_original_binding_checked_before_provider(tmp_path):
+def test_transport_original_binding_checked_before_provider(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(
         w, phase="run-campaign", mode="EXACT_AUTHORIZED_DISPATCH"
@@ -822,7 +842,7 @@ def test_transport_original_binding_checked_before_provider(tmp_path):
         runtime.close()
 
 
-def test_phase_expiry_and_low_memory_fail_closed(tmp_path):
+def test_phase_expiry_and_low_memory_fail_closed(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, gate, grants = configuration(w)
     pin(w, config, grants)
@@ -837,7 +857,7 @@ def test_phase_expiry_and_low_memory_fail_closed(tmp_path):
         port(w, config)
 
 
-def test_catalog_indexes_preserve_results_and_reduce_actual_sqlite_steps(tmp_path):
+def test_catalog_indexes_preserve_results_and_reduce_actual_sqlite_steps(tmp_path: Path) -> None:
     """Bounded128-row same bytes; VM work measured, no population timing claim."""
     import sqlite3
 
@@ -849,10 +869,10 @@ def test_catalog_indexes_preserve_results_and_reduce_actual_sqlite_steps(tmp_pat
     query = "select distinct c.metadata from context c join hypothesis h on h.u=c.u join mapping m on m.h=h.h where m.q=? order by c.u"
     ids = [row["query_semantic_id"] for row in w.catalog.semantics()]
 
-    def measure():
+    def measure() -> tuple[Any, list[Any]]:
         steps = [0]
 
-        def tick():
+        def tick() -> int:
             steps[0] += 1
             return 0
 
@@ -869,7 +889,7 @@ def test_catalog_indexes_preserve_results_and_reduce_actual_sqlite_steps(tmp_pat
     w.catalog.verify()
 
 
-def test_live_unlinked_spill_and_sqlite_sibling_count_toward_generation(tmp_path):
+def test_live_unlinked_spill_and_sqlite_sibling_count_toward_generation(tmp_path: Path) -> None:
     import tempfile
 
     w = World(tmp_path)
@@ -894,17 +914,17 @@ def test_live_unlinked_spill_and_sqlite_sibling_count_toward_generation(tmp_path
             runtime.close()
 
 
-def test_sqlite_phase_callback_interrupts_long_query(tmp_path):
+def test_sqlite_phase_callback_interrupts_long_query(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
-    db = r.catalogs.connect(tmp_path / "bounded.sqlite")
+    db = s12_b2_catalog.connect(tmp_path / "bounded.sqlite")
     seen = []
 
-    def stop():
+    def stop() -> None:
         seen.append(True)
         raise c.Stage12Error("B2_RUNTIME_DEADLINE")
 
     try:
-        with io.cooperative_io(stop), pytest.raises(r.sqlite3.OperationalError):
+        with io.cooperative_io(stop), pytest.raises(sqlite3.OperationalError):
             db.execute(
                 "with recursive n(x) as(select 1 union all select x+1 from n where x<100000) select sum(x) from n"
             ).fetchone()
@@ -913,7 +933,7 @@ def test_sqlite_phase_callback_interrupts_long_query(tmp_path):
         db.close()
 
 
-def test_prepare_bootstrap_entrypoint_returns_actual_hash_without_admission(tmp_path):
+def test_prepare_bootstrap_entrypoint_returns_actual_hash_without_admission(tmp_path: Path) -> None:
     w = World(tmp_path)
     values = w.inputs()
     profile, plan, start, _, admission, _ = values
@@ -955,23 +975,26 @@ def test_prepare_bootstrap_entrypoint_returns_actual_hash_without_admission(tmp_
     assert runtime._key is None and runtime._closed
 
 
-def test_temp_directory_assertion_failure_restores_global_state(tmp_path, monkeypatch):
+def test_temp_directory_assertion_failure_restores_global_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     w = World(tmp_path)
     config, _, grants = configuration(w)
     pin(w, config, grants)
     runtime = port(w, config)
-    original = r.sqlite3.connect
+    original = sqlite3.connect
     probe = original(":memory:")
     before = probe.execute("pragma temp_store_directory").fetchone()
     probe.close()
     closed = []
 
     class FaultingConnection:
-        def __init__(self):
+        def __init__(self) -> None:
             self.db = original(":memory:")
             self.queries = 0
 
-        def execute(self, query):
+        def execute(self, query: Any) -> Any:
             cursor = self.db.execute(query)
             if query == "pragma temp_store_directory":
                 self.queries += 1
@@ -979,11 +1002,11 @@ def test_temp_directory_assertion_failure_restores_global_state(tmp_path, monkey
                     return SimpleNamespace(fetchone=lambda: ("invented mismatch",))
             return cursor
 
-        def close(self):
+        def close(self) -> None:
             self.db.close()
             closed.append(True)
 
-    monkeypatch.setattr(r.sqlite3, "connect", lambda *_: FaultingConnection())
+    monkeypatch.setattr(sqlite3, "connect", lambda *_: FaultingConnection())
     try:
         with pytest.raises(c.Stage12Error, match="B2_RUNTIME_TEMP_DIRECTORY"):
             runtime.bind_session(
@@ -996,40 +1019,43 @@ def test_temp_directory_assertion_failure_restores_global_state(tmp_path, monkey
     probe.close()
 
 
-def test_failed_sqlite_restore_still_restores_python_tempdir(tmp_path, monkeypatch):
+def test_failed_sqlite_restore_still_restores_python_tempdir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import tempfile
 
     w = World(tmp_path)
     config, _, grants = configuration(w)
     pin(w, config, grants)
     runtime = port(w, config)
-    original = r.sqlite3.connect
+    original = sqlite3.connect
     probe = original(":memory:")
     previous = probe.execute("pragma temp_store_directory").fetchone()
     probe.close()
     python_before = tempfile.tempdir
 
     class RestoreFault:
-        def __init__(self):
+        def __init__(self) -> None:
             self.db = original(":memory:")
             self.sets = 0
 
-        def execute(self, query):
+        def execute(self, query: Any) -> Any:
             if query.startswith("pragma temp_store_directory="):
                 self.sets += 1
                 if self.sets == 2:
-                    raise r.sqlite3.OperationalError("invented cleanup failure")
+                    raise sqlite3.OperationalError("invented cleanup failure")
             return self.db.execute(query)
 
-        def close(self):
+        def close(self) -> None:
             self.db.close()
 
-    monkeypatch.setattr(r.sqlite3, "connect", lambda *_: RestoreFault())
+    monkeypatch.setattr(sqlite3, "connect", lambda *_: RestoreFault())
     try:
         runtime.bind_session(
             "plan-calibration", config, tmp_path / "output", tmp_path / "scratch", H
         )
-        with pytest.raises(r.sqlite3.OperationalError):
+        with pytest.raises(sqlite3.OperationalError):
             runtime.close()
         assert tempfile.tempdir == python_before and runtime._closed
     finally:

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
 import hashlib
 import json
 import struct
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -195,7 +195,7 @@ def test_projection_cannot_repair_upstream_and_policies_stable() -> None:
             c.project({**intent, **change}, s10.MODE)
     for status in ("TOP_N", "BUDGETED", "", None):
         with pytest.raises(c.Stage11Error):
-            c.project(intent, status)
+            c.project(intent, cast(str, status))
     core = full()
     assert core["language_policy"] == "NO_REQUEST_LANGUAGE_OVERRIDE"
     assert core["layers_policy"] == core["sources_policy"] == "OMITTED_API_SELECTION"

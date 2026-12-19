@@ -1,13 +1,15 @@
 """Prospective RA-G1 mechanics use invented inputs only, never live grants."""
 
+from __future__ import annotations
+from typing import Any, Callable, cast
 from copy import deepcopy
 import hashlib
 import os
 from pathlib import Path
-from typing import Any
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12b_verify_contract
 from stage12_b2_synthetic import World, H
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 from test_stage12_b2_acceptance_graph import envelope as strict_envelope
@@ -33,7 +35,11 @@ _SECRET_METHODS = {
 }
 
 
-def model(world: World, first_duration_ms: int | None = None, inventory_rows: int | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+def model(
+    world: World,
+    first_duration_ms: int | None = None,
+    inventory_rows: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     original, selected = strict_envelope(world)
     result = {k: deepcopy(v) for k, v in original.items() if k not in g._REMOVED}
     result.update(
@@ -200,7 +206,7 @@ def model(world: World, first_duration_ms: int | None = None, inventory_rows: in
     return result, selected
 
 
-def finish(paths):
+def finish(paths: Any) -> dict[str, Any]:
     return dict(
         schema_version=g.FINISH,
         envelope_sha256=H,
@@ -218,7 +224,7 @@ def finish(paths):
     )
 
 
-def test_explicit_versions_and_exact_ledger_arithmetic(tmp_path):
+def test_explicit_versions_and_exact_ledger_arithmetic(tmp_path: Path) -> None:
     world = World(tmp_path)
     value, selected = model(world)
     totals = g.validate_model(value)
@@ -247,7 +253,7 @@ def test_explicit_versions_and_exact_ledger_arithmetic(tmp_path):
         "small_actual_population",
     ],
 )
-def test_model_near_misses_fail(tmp_path, change):
+def test_model_near_misses_fail(tmp_path: Path, change: str) -> None:
     world = World(tmp_path)
     value, selected = model(world)
     if change == "native_zero":
@@ -271,7 +277,7 @@ def test_model_near_misses_fail(tmp_path, change):
         g.validate_model(value)
 
 
-def test_streamed_finish_full_original_and_narrow_reader(tmp_path):
+def test_streamed_finish_full_original_and_narrow_reader(tmp_path: Path) -> None:
     root = tmp_path / "controlled"
     root.mkdir(mode=0o700)
     # Escaped Unicode approaches the full successor format size with modest input.
@@ -293,7 +299,7 @@ def test_streamed_finish_full_original_and_narrow_reader(tmp_path):
 @pytest.mark.parametrize(
     "change", ["truncate", "append", "duplicate", "noncanonical", "replace"]
 )
-def test_finish_mutations_reject_complete_original(tmp_path, change):
+def test_finish_mutations_reject_complete_original(tmp_path: Path, change: str) -> None:
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
     path = root / "finish.json"
@@ -320,7 +326,10 @@ def test_finish_mutations_reject_complete_original(tmp_path, change):
             rs.read_finish(path)
 
 
-def test_prewrite_and_partial_write_keep_full_charge(tmp_path, monkeypatch):
+def test_prewrite_and_partial_write_keep_full_charge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = World(tmp_path)
     _, selected = model(world)
     selected["max_python_write_bytes"] = 65536
@@ -331,7 +340,7 @@ def test_prewrite_and_partial_write_keep_full_charge(tmp_path, monkeypatch):
     original = os.write
     calls = 0
 
-    def failing(fd, raw):
+    def failing(fd: int, raw: bytes) -> Any:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -350,7 +359,7 @@ def test_prewrite_and_partial_write_keep_full_charge(tmp_path, monkeypatch):
     assert controls.usage()["native_maximum"] == "NOT_PROVEN"
 
 
-def test_exact_successor_descriptor_and_local_service_denial():
+def test_exact_successor_descriptor_and_local_service_denial() -> None:
     contract.verify_descriptors()
     assert operations.for_profile({"schema_version": contract.PROFILE}) is contract
     assert contract.ASSURANCE_METHOD == "LOGICAL_LIMITS_AND_SCOPED_MONITORING"
@@ -366,7 +375,7 @@ def test_exact_successor_descriptor_and_local_service_denial():
         )
 
 
-def ledger_and_binding(world):
+def ledger_and_binding(world: World) -> tuple[Any, dict[str, Any], Any]:
     from test_stage12_b2_acceptance_graph import NoScientificOriginals
 
     value, selected = model(world)
@@ -430,7 +439,7 @@ def ledger_and_binding(world):
     return ledger, cfg, selected
 
 
-def test_successful_slot_reopens_all_originals_and_keeps_full_precharge(tmp_path):
+def test_successful_slot_reopens_all_originals_and_keeps_full_precharge(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, cfg, _ = ledger_and_binding(world)
     ledger.begin(cfg, cfg["runtime"]["resource_retention"]["slot_binding_sha256"])
@@ -451,13 +460,16 @@ def test_successful_slot_reopens_all_originals_and_keeps_full_precharge(tmp_path
         ledger.reopen()
 
 
-def test_uncertain_finish_blocks_root_and_preserves_active(tmp_path, monkeypatch):
+def test_uncertain_finish_blocks_root_and_preserves_active(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = World(tmp_path)
     ledger, cfg, _ = ledger_and_binding(world)
     ledger.begin(cfg, cfg["runtime"]["resource_retention"]["slot_binding_sha256"])
     original = rs.write_finish
 
-    def fail(path, row, **kwargs):
+    def fail(path: Path, row: Any, **kwargs: Any) -> None:
         original(path, row, **kwargs)
         raise OSError("synthetic post-write uncertainty")
 
@@ -471,7 +483,7 @@ def test_uncertain_finish_blocks_root_and_preserves_active(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("N", [1, 5])
-def test_ra_original_scientific_owner_N_branches_and_mutations(tmp_path, N):
+def test_ra_original_scientific_owner_N_branches_and_mutations(tmp_path: Path, N: int) -> None:
     from test_stage12_b2_publication import publish_world
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_calibration as cal
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -621,7 +633,7 @@ def test_ra_original_scientific_owner_N_branches_and_mutations(tmp_path, N):
             ]
             skip.update(reason="CAMPAIGN_ALREADY_COMPLETE", branch_record_sha256=None)
         completed = 0
-        for segment in range(2, 91):
+        for _segment in range(2, 91):
             for phase in ("prepare-bootstrap", "preflight", "run-direct-n"):
                 slot = dict(
                     condition="CONTINUATION_CAPACITY",
@@ -656,11 +668,12 @@ def test_ra_original_scientific_owner_N_branches_and_mutations(tmp_path, N):
                 wrong_branch,
                 [dict(record_kind="N_DECISION", sha256=branch["N_decision_sha256"])],
             )
-        for mutation in (
+        mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
             lambda x: x.update(N=3),
             lambda x: x.update(adequacy_report_sha256=H),
             lambda x: x.update(branch="DIRECT_N" if N == 5 else "REUSE_FULL_C"),
-        ):
+        )
+        for mutation in mutations:
             changed = deepcopy(row)
             mutation(changed)
             with pytest.raises(c.Stage12Error):
@@ -673,7 +686,7 @@ def test_ra_original_scientific_owner_N_branches_and_mutations(tmp_path, N):
             reader.close()
 
 
-def ra_pipeline_inputs(world):
+def ra_pipeline_inputs(world: World) -> tuple[Any, Any, Any, Any, Any, Any]:
     """Invented RA records over actual protected pipeline/response algorithms."""
     from test_s12_ra_g1_core import binding, selection, capacity, facts
     from test_stage12_public_sampling_integration import RealClock
@@ -881,8 +894,8 @@ def ra_pipeline_inputs(world):
 
 
 def test_actual_ra_protected_pipeline_closed_report_and_original_reopen(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_recovery as recovery
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_audit as audit
 
@@ -938,7 +951,7 @@ def test_actual_ra_protected_pipeline_closed_report_and_original_reopen(
 
 
 @pytest.mark.parametrize("failure", ["strict_warning", "unknown_delivery"])
-def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failure):
+def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path: Path, failure: str) -> None:
     import json
     from stage12_synthetic import body
 
@@ -946,7 +959,7 @@ def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     inputs = ra_pipeline_inputs(world)
     calls = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(work["work_id"])
         if failure == "unknown_delivery":
             hooks.started(world.clock.now_ns())
@@ -966,7 +979,16 @@ def test_ra_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     assert (world.root / "segment_telemetry").exists()
 
 
-def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_bytes=8 * 2**20, catalog_only=False, catalog_case=None, integrated=None):
+def ra_lp_runtime(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    configure_handoff: Any=None,
+    sqlite_main_bytes: int=8 * 2**20,
+    catalog_only: bool=False,
+    catalog_case: Any=None,
+    integrated: Any=None,
+) -> tuple[Any, dict[str, Any], Path, Path]:
     """Real RuntimePort/Gate/ledger, synthetic issuers and kernel originals only."""
     import stat
     from types import SimpleNamespace
@@ -1145,7 +1167,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
         membership="0::/selected",
     )
 
-    def raw(text):
+    def raw(text: Any) -> dict[str, Any]:
         return {
             "text": text,
             "identity": [1, 2, stat.S_IFREG | 0o444, 0, 0],
@@ -1170,8 +1192,8 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     facts_hash = world.put(facts)
     assurance.validate_environment_originals(facts, kernel)
     bound = sample_binding(selected)
-    for key, spec in assurance.SCHEMA.items():
-        if spec == "D":
+    for key, descriptor in assurance.SCHEMA.items():
+        if descriptor == "D":
             bound[key] = H
     bound.update(
         selection_sha256=selected_hash,
@@ -1184,7 +1206,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     )
     # Native runtime inventory is observed on this host; its kernel record is
     # labelled synthetic and cannot issue an ACCEPTED_DEVELOPMENT binding.
-    fake = SimpleNamespace(
+    fake: Any = SimpleNamespace(
         population_scope=b.SYNTHETIC,
         settings=r,
         ra_enabled=True,
@@ -1229,7 +1251,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     r["resource_retention"]["allocation_limits_sha256"] = world.put(allocation)
     authority = {
         **old_authority,
-        "schema_version": fixture.verify.AUTHORITY if catalog_only else local.DESCRIPTOR,
+        "schema_version": s12b_verify_contract.AUTHORITY if catalog_only else local.DESCRIPTOR,
         "local_controller_scope_sha256": world.put(
             {"schema_version": "SYNTHETIC_ONLY_LOCAL_CONTROLLER_REFERENCE"}
         ),
@@ -1242,7 +1264,7 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     current_path = Path(r["local_preparation_current_path"])
     current = io.metadata(io.read(current_path))
     current.update(
-        schema_version=fixture.verify.CURRENT if catalog_only else "stage12_local_preparation_current_b2_ra_g1_v1",
+        schema_version=s12b_verify_contract.CURRENT if catalog_only else "stage12_local_preparation_current_b2_ra_g1_v1",
         authority_sha256=r["local_preparation_authority_sha256"],
     )
     current_path.unlink()
@@ -1307,7 +1329,14 @@ def ra_lp_runtime(world, monkeypatch, *, configure_handoff=None, sqlite_main_byt
     return runtime.RuntimePort(config, _test=test_context), config, out, scratch
 
 
-def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff_records):
+def fictional_context(
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Any,
+    config: dict[str, Any],
+    selected: Any,
+    facts: Any,
+    exact_handoff_records: Any,
+) -> dict[str, Any]:
     """Existing isolated kernel/issuer boundary, also usable by a fresh interpreter."""
     from test_s12_ra_g1_core import observation, original_observation
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -1316,7 +1345,7 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
 
     original_require = runtime.Authority.require
 
-    def provision(self, purpose, digest, context):
+    def provision(self: Any, purpose: str, digest: Any, context: Any) -> Any:
         assert self.config["runtime"]["population_scope"] == b.SYNTHETIC
         if digest in exact_handoff_records or (config["runtime"]["phase"] == "verify-catalog"
                                                and purpose == "protected_input"):
@@ -1345,12 +1374,20 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
     if not config.get("amendment_sha256"):
         monkeypatch.setattr(runtime.Authority, "require", provision)
 
-    def resource_session(port, charge, root, deadline, phase, binding, cls):
+    def resource_session(
+        port: Any,
+        charge: Any,
+        root: Path,
+        deadline: Any,
+        phase: Any,
+        binding: Any,
+        cls: Any,
+    ) -> Any:
         invocation = getattr(port, "ra_original_invocation", None)
         role = invocation.role if phase == 2 and invocation is not None else None
 
-        def observer_factory(retain):
-            def acquire(kind):
+        def observer_factory(retain: Any) -> Any:
+            def acquire(kind: str) -> dict[str, Any]:
                 at = port.clock.now_ns()
                 row = observation(selected, enter=at, kind=kind)
                 row["counters"] = port.resource_monitor_counters()
@@ -1373,7 +1410,7 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
 
             return acquire
 
-        pids = (os.getpid(),)
+        pids: tuple[int, ...] = (os.getpid(),)
         if config.get("amendment_sha256"):
             pids += (os.getppid(), port.authority.registered_plan_processes["parent"])
         return cls(
@@ -1395,7 +1432,7 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
             scope_start_ns=port.started_ns if phase == 1 else port.ra_command_entry_ns,
         )
 
-    def factory(port, charge):
+    def factory(port: Any, charge: Any) -> Any:
         return resource_session(
             port,
             charge,
@@ -1406,7 +1443,7 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
             execution.PhaseSession,
         )
 
-    def setup_factory(port, charge, root, deadline):
+    def setup_factory(port: Any, charge: Any, root: Path, deadline: Any) -> Any:
         bound = port.ra_binding
         binding = dict(
             schema_version=execution.ADMIN_BINDING,
@@ -1446,7 +1483,7 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
     )
     for name in ("runtime", "private_file"):
         method = (
-            classmethod(strict_local._PROVIDER_WRAPPERS[name])
+            classmethod(cast(Callable[..., Any], strict_local._PROVIDER_WRAPPERS[name]))
             if name in strict_local._PROVIDER_WRAPPERS
             else _SECRET_METHODS[name]
         )
@@ -1462,17 +1499,17 @@ def fictional_context(monkeypatch, clock, config, selected, facts, exact_handoff
 
 
 def test_actual_ra_local_cli_opener_final_monitor_and_pending_no_refund(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 
     world = World(tmp_path, count=1)
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
 
     original_source = runtime.RuntimePort._source_check
-    scopes = []
+    scopes: list[int] = []
 
-    def watched_source(port):
+    def watched_source(port: Any) -> Any:
         if isinstance(port, runtime.RuntimePort) and port.ra_enabled:
             assert port.ra_monitor is not None
             assert port.ra_monitor.coverage.seq >= 1
@@ -1507,8 +1544,8 @@ def test_actual_ra_local_cli_opener_final_monitor_and_pending_no_refund(
 
 
 def test_ra_delayed_initialization_keeps_earliest_entry_and_rejects_first_start(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
 
@@ -1517,12 +1554,12 @@ def test_ra_delayed_initialization_keeps_earliest_entry_and_rejects_first_start(
     source = runtime.RuntimePort._source_check
     verified = []
 
-    def delayed(port, config, **kwargs):
+    def delayed(port: Any, config: Any, **kwargs: Any) -> Any:
         assert kwargs["direct_entry_ns"] <= time.monotonic_ns()
         time.sleep(1.05)
         return initial(port, config, **kwargs)
 
-    def source_check(port):
+    def source_check(port: Any) -> Any:
         if isinstance(port, runtime.RuntimePort):
             verified.append(True)
         return source(port)
@@ -1534,7 +1571,7 @@ def test_ra_delayed_initialization_keeps_earliest_entry_and_rejects_first_start(
     assert verified == []
 
 
-def test_actual_finish_writer_keeps_only_fixed_digests_and_one_encoded_path(tmp_path):
+def test_actual_finish_writer_keeps_only_fixed_digests_and_one_encoded_path(tmp_path: Path) -> None:
     import gc
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_history as history,
@@ -1567,8 +1604,8 @@ def test_actual_finish_writer_keeps_only_fixed_digests_and_one_encoded_path(tmp_
 
 
 def test_ra_local_missing_controller_stops_before_catalog_and_never_releases(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 
     world = World(tmp_path, count=1)
@@ -1597,8 +1634,8 @@ def test_ra_local_missing_controller_stops_before_catalog_and_never_releases(
 
 
 def test_ra_pending_release_needs_actual_return_and_fresh_monitor_originals(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import sys
     from types import SimpleNamespace
     from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
@@ -1611,10 +1648,10 @@ def test_ra_pending_release_needs_actual_return_and_fresh_monitor_originals(
     cli.execute("plan-calibration", cli.Session(port, config, out, scratch, H))
     session = port.ra_resource_session
 
-    def guard():
+    def guard() -> None:
         b.require(world.clock.now_ns() < port.deadline, "RA_G1_DEADLINE")
 
-    def original(name):
+    def original(name: str) -> Any:
         return io.metadata(io.read(session.root / (name + ".record"), limit=8192))
 
     protocol = monitor.reopen_phase_protocol(
@@ -1644,7 +1681,7 @@ def test_ra_pending_release_needs_actual_return_and_fresh_monitor_originals(
     io.write(child_path, b.canonical(child))
     terminal_path = session.root / "phase_terminal.record"
 
-    def persist(value, check):
+    def persist(value: Any, check: Callable[..., Any]) -> Any:
         check()
         io.write(terminal_path, b.canonical(value))
         check()
@@ -1728,7 +1765,7 @@ def test_ra_pending_release_needs_actual_return_and_fresh_monitor_originals(
         read_charge=port.charge_ra_original_read,
     )
     assert charged == [(8192, 1)]
-    historical = SimpleNamespace(
+    historical: Any = SimpleNamespace(
         settings=port.settings,
         resource_binding=port.resource_binding,
         records=port.records,

@@ -16,6 +16,12 @@ import sys
 import threading
 import time
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Generator
+    from . import s12_b2_lineage as lineage_module
+    from . import s12a_profiling as profiling_module
+
 from ...execution_policy import require_goethe_nhr_slurm
 from . import s12_b2_contract as b
 from . import s12_storage as io
@@ -80,7 +86,7 @@ class ProfileStop(Exception):
     """Intentional incomplete measurement stop, not scientific success."""
 
 
-def validate_profile_config(value):
+def validate_profile_config(value: Any) -> dict[str, Any]:
     """Pure exact schema/path/limit check; opens no files and starts no work."""
     b.require(
         type(value) is dict
@@ -140,7 +146,8 @@ def validate_profile_config(value):
             and config.get("catalog_layout") == local.CATALOG_LAYOUT,
             "S12A_PROFILE_CONFIGURATION",
         )
-    return value
+    validated_result: dict[str, Any] = (value)
+    return validated_result
 
 
 class Recorder:
@@ -154,21 +161,21 @@ class Recorder:
 
     def __init__(
         self,
-        path,
+        path: Path,
         *,
-        started,
-        limits=LIMITS,
-        clock=time.monotonic,
-        terminate=lambda: os.kill(os.getpid(), signal.SIGTERM),
-        disk_attribution=None,
-        work_attribution=None,
-    ):
+        started: float,
+        limits: Any=LIMITS,
+        clock: Callable[[], float]=time.monotonic,
+        terminate: Callable[..., Any]=lambda: os.kill(os.getpid(), signal.SIGTERM),
+        disk_attribution: Any=None,
+        work_attribution: Any=None,
+    ) -> None:
         self.path, self.started, self.limits = Path(path), started, dict(limits)
         self.clock, self.terminate = clock, terminate
         self.lock = threading.RLock()
         self.done = threading.Event()
-        self.thread = None
-        self.stack = []
+        self.thread: Any = None
+        self.stack: list[list[Any]] = []
         self.metrics = {
             name: {
                 "entered": 0,
@@ -185,18 +192,19 @@ class Recorder:
             for name in CATEGORIES
         }
         self.phase = "PROFILE_ENTRY"
-        self.reason = None
-        self.stop_at = None
-        self.context_started = None
+        self.reason: str | None = None
+        self.stop_at: float | None = None
+        self.context_started: float | None = None
         self.contexts_drained = self.operations = self.guard_max_depth = 0
         self.tree_entries = self.scan_batches = self.consecutive_scans = 0
-        self.scan_started = self.scan_returned = None
+        self.scan_started: float | None = None
+        self.scan_returned: float | None = None
         self.last_scan_duration = 0.0
         self.records = self.bytes = self.write_ns = self.write_calls = 0
         self.snapshot_ns = self.bookkeeping_ns = 0
-        self.first_categories = set()
-        self.source_failure = None
-        self.sqlite_connections = []
+        self.first_categories: set[str] = set()
+        self.source_failure: Any = None
+        self.sqlite_connections: list[Any] = []
         self.sqlite_connections_closed = 0
         self.work = None
         if work_attribution is not None:
@@ -206,6 +214,7 @@ class Recorder:
                 work_attribution == work_version and disk_attribution is not None,
                 "S12A_PROFILE_CONFIGURATION",
             )
+            assert disk_attribution is not None
             self.work = Work(self)
         self.disk = None
         if disk_attribution is not None:
@@ -220,7 +229,7 @@ class Recorder:
         io.fsync_directory(self.path.parent)
         self.snapshot()
 
-    def _identity(self):
+    def _identity(self) -> tuple[Any, ...]:
         info = os.fstat(self.fd)
         b.require(
             stat.S_ISREG(info.st_mode)
@@ -231,18 +240,18 @@ class Recorder:
         )
         return info.st_dev, info.st_ino, info.st_uid, info.st_mode
 
-    def elapsed_ns(self, now=None):
+    def elapsed_ns(self, now: float | None=None) -> int:
         return max(
             0, int(((self.clock() if now is None else now) - self.started) * 1e9)
         )
 
-    def request_stop(self, reason):
+    def request_stop(self, reason: str) -> None:
         b.require(reason in REASONS, "S12A_PROFILE_CATEGORY")
         with self.lock:
             if self.reason is None:
                 self.reason, self.stop_at = reason, self.clock()
 
-    def check(self):
+    def check(self) -> None:
         now = self.clock()
         if now - self.started >= self.limits["application_seconds"]:
             self.request_stop("APPLICATION_DEADLINE")
@@ -255,7 +264,7 @@ class Recorder:
             raise ProfileStop(self.reason)
 
     @contextmanager
-    def span(self, category):
+    def span(self, category: str) -> Generator[Any, None, None]:
         bookkeeping_started = time.perf_counter_ns()
         b.require(category in self.metrics, "S12A_PROFILE_CATEGORY")
         self.check()
@@ -267,7 +276,7 @@ class Recorder:
                     self.request_stop("OPERATION_CAP")
                     raise ProfileStop(self.reason)
                 self.operations += 1
-            entry = [category, now, 0]
+            entry: list[Any] = [category, now, 0]
             self.stack.append(entry)
             self.metrics[category]["entered"] += 1
             if category == "GUARD":
@@ -298,7 +307,7 @@ class Recorder:
                     self.stack[-1][2] += duration
                 self.bookkeeping_ns += time.perf_counter_ns() - bookkeeping_started
 
-    def boundary(self, label):
+    def boundary(self, label: str) -> None:
         b.require(label in BOUNDARIES, "S12A_PROFILE_CATEGORY")
         with self.lock:
             self.phase = label
@@ -314,7 +323,7 @@ class Recorder:
         }:
             self.snapshot()
 
-    def scan_begin(self):
+    def scan_begin(self) -> None:
         with self.lock:
             now = self.clock()
             if (
@@ -326,16 +335,17 @@ class Recorder:
             self.scan_batches += 1
             self.scan_started = now
 
-    def scan_end(self):
+    def scan_end(self) -> None:
         with self.lock:
             self.scan_returned = self.clock()
+            assert self.scan_started is not None
             self.last_scan_duration = self.scan_returned - self.scan_started
 
-    def tree_entry(self):
+    def tree_entry(self) -> None:
         self.tree_entries += 1
         self.check()
 
-    def snapshot(self):
+    def snapshot(self) -> None:
         snapshot_started = time.perf_counter_ns()
         with self.lock:
             if self.records >= self.limits["max_snapshot_records"] - 1:
@@ -400,8 +410,8 @@ class Recorder:
             self.bytes += len(raw)
             self.snapshot_ns += time.perf_counter_ns() - snapshot_started
 
-    def start(self):
-        def monitor():
+    def start(self) -> None:
+        def monitor() -> None:
             next_snapshot = self.clock() + self.limits["snapshot_interval_seconds"]
             try:
                 while not self.done.wait(1):
@@ -430,7 +440,7 @@ class Recorder:
         )
         self.thread.start()
 
-    def close(self):
+    def close(self) -> None:
         failure = None
         try:
             if self.disk is not None:
@@ -473,15 +483,15 @@ class Recorder:
         if failure is not None:
             raise failure
 
-    def wrap_call(self, category, function):
-        def call(*args, **kwargs):
+    def wrap_call(self, category: str, function: Callable[..., Any]) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
             with self.span(category):
                 return function(*args, **kwargs)
 
         return call
 
-    def wrap_rows(self, category, function):
-        def rows(*args, **kwargs):
+    def wrap_rows(self, category: str, function: Callable[..., Any]) -> Any:
+        def rows(*args: Any, **kwargs: Any) -> Generator[Any, None, None]:
             stream = iter(function(*args, **kwargs))
             try:
                 while True:
@@ -503,7 +513,7 @@ class Recorder:
 
         return rows
 
-    def bind_projection(self, projection):
+    def bind_projection(self, projection: lineage_module.LineageProjection) -> None:
         if self.work is not None:
             self.work.bind_projection(projection)
         original = projection.rows
@@ -511,7 +521,7 @@ class Recorder:
             setattr(
                 projection, name, self.wrap_call(category, getattr(projection, name))
             )
-        projection.channels = self.wrap_rows("CHANNEL_PROJECT", projection.channels)
+        setattr(projection, "channels", self.wrap_rows("CHANNEL_PROJECT", projection.channels))
         for name in ("capability", "registry", "object"):
             setattr(
                 projection.access,
@@ -527,7 +537,7 @@ class Recorder:
 
         # The accepted constructor/validations use the original connection. This
         # transparent cursor wrapper begins only at actual context traversal.
-        def rows():
+        def rows() -> Generator[Any, None, None]:
             projection.db = Database(projection.db, self, sqlite=False)
             projection.access.db = projection.db
             stream = iter(original())
@@ -562,20 +572,21 @@ class Recorder:
                             if primary is None:
                                 raise
 
-        projection.rows = rows
+        setattr(projection, "rows", rows)
 
-    def sqlite(self, db):
+    def sqlite(self, db: Any) -> Any:
         b.require(len(self.sqlite_connections) < 2, "S12A_PROFILE_SIZE")
         self.sqlite_connections.append(db)
         if self.disk is not None:
             self.disk.bind_sqlite(db)
         return Database(db, self, sqlite=True)
 
-    def channel_body(self, value):
+    def channel_body(self, value: Any) -> Any:
+        assert self.work is not None
         with self.work.span("CHANNEL_CANONICAL"):
             return b.canonical(value)
 
-    def work_event(self, field, amount=1):
+    def work_event(self, field: str, amount: int=1) -> None:
         if self.work is not None:
             self.work.event(field, amount)
 
@@ -583,10 +594,10 @@ class Recorder:
 class Database:
     """Transparent private DB/cursor/Arrow protocol; no SQL or values retained."""
 
-    def __init__(self, value, recorder, *, sqlite):
+    def __init__(self, value: Any, recorder: profiling_module.Recorder, *, sqlite: Any) -> None:
         self.value, self.recorder, self.is_sqlite = value, recorder, sqlite
 
-    def category(self, sql=None):
+    def category(self, sql: str | None=None) -> Any:
         if self.is_sqlite:
             # Classification only; statement/parameters are never saved.
             kind = sql.lstrip().split(None, 1)[0].upper() if sql else "OTHER"
@@ -613,7 +624,7 @@ class Database:
             else "OCCURRENCE_SQL"
         )
 
-    def execute(self, sql, *args, **kwargs):
+    def execute(self, sql: str, *args: Any, **kwargs: Any) -> Any:
         category = self.category(sql)
         with self.recorder.span(category):
             self.recorder.metrics[category]["execute_calls"] += 1
@@ -633,32 +644,32 @@ class Database:
                             raise
         return Cursor(result, self.recorder, category, sqlite=self.is_sqlite)
 
-    def executescript(self, sql):
+    def executescript(self, sql: str) -> Any:
         with self.recorder.span("SQLITE_SETUP"):
             return self.value.executescript(sql)
 
-    def cursor(self):
+    def cursor(self) -> Any:
         return Database(self.value.cursor(), self.recorder, sqlite=self.is_sqlite)
 
-    def close(self):
+    def close(self) -> Any:
         return self.value.close()
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self.value, name)
 
 
 class Cursor(Database):
-    def __init__(self, value, recorder, category, *, sqlite):
+    def __init__(self, value: Any, recorder: profiling_module.Recorder, category: str, *, sqlite: Any) -> None:
         super().__init__(value, recorder, sqlite=sqlite)
         self.fixed_category = category
 
-    def category(self, sql=None):
+    def category(self, sql: str | None=None) -> Any:
         return self.fixed_category
 
-    def __iter__(self):
+    def __iter__(self) -> Any:
         return self
 
-    def __next__(self):
+    def __next__(self) -> Any:
         sentinel = object()
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
@@ -668,29 +679,29 @@ class Cursor(Database):
             raise StopIteration
         return value
 
-    def fetchone(self):
+    def fetchone(self) -> Any:
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
             self.recorder.work_event("fetch_calls")
             return self.value.fetchone()
 
-    def fetchall(self):
+    def fetchall(self) -> Any:
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
             self.recorder.work_event("fetch_calls")
             return self.value.fetchall()
 
-    def fetchmany(self, *args, **kwargs):
+    def fetchmany(self, *args: Any, **kwargs: Any) -> Any:
         with self.recorder.span(self.fixed_category):
             self.recorder.metrics[self.fixed_category]["fetch_calls"] += 1
             self.recorder.work_event("fetch_calls")
             return self.value.fetchmany(*args, **kwargs)
 
-    def to_arrow_reader(self, *args, **kwargs):
+    def to_arrow_reader(self, *args: Any, **kwargs: Any) -> Any:
         with self.recorder.span(self.fixed_category):
             reader = self.value.to_arrow_reader(*args, **kwargs)
 
-        def batches():
+        def batches() -> Generator[Any, None, None]:
             for batch in self.recorder.wrap_rows(self.fixed_category, lambda: reader)():
                 with self.recorder.lock:
                     metric = self.recorder.metrics[self.fixed_category]
@@ -703,7 +714,7 @@ class Cursor(Database):
         return batches()
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> None:
     import argparse
 
     started = time.monotonic()

@@ -24,7 +24,9 @@ import threading
 import time
 
 
-def main():
+from typing import Any
+from collections.abc import Callable
+def main() -> Any:
     parser = argparse.ArgumentParser()
     for name in ("source", "fixture", "input", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
@@ -65,13 +67,13 @@ def main():
     assert data["profile"]["resource_sample_period_ms"] == 100
     assert data["profile"]["resources"]["writer_guard_ms"] == 5000
     epoch = time.monotonic_ns()
-    metrics = {}
+    metrics: dict[str, Any] = {}
     stage = "SETUP"
     gate = threading.Lock()
     local = threading.local()
     stages = {}
     active = False
-    records = deque(maxlen=8192)
+    records: deque[Any] = deque(maxlen=8192)
     dropped = 0
     record_struct = struct.Struct("<6Q4I")
     stage_codes = {
@@ -97,10 +99,10 @@ def main():
         )
     )
 
-    def denied(*a, **k):
+    def denied(*a: Any, **k: Any) -> None:
         raise PermissionError("SYNTHETIC_DIAGNOSTIC_ACCESS_DENIED")
 
-    def metric(name, elapsed, amount=0):
+    def metric(name: str, elapsed: Any, amount: int=0) -> None:
         with gate:
             cell = metrics.setdefault(stage, {}).setdefault(name, [0, 0, 0, 0])
             cell[0] += 1
@@ -108,7 +110,7 @@ def main():
             cell[2] = max(cell[2], elapsed)
             cell[3] += amount
 
-    def audit_guard(event, values):
+    def audit_guard(event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(("socket.", "subprocess.")) or event in (
             "os.system",
             "os.fork",
@@ -137,12 +139,12 @@ def main():
         setattr(socket.socket, name, denied)
     for name in ("Popen", "run", "call", "check_output", "check_call"):
         setattr(subprocess, name, denied)
-    transport.Secret.runtime = denied
-    transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     network_guard = deny_linux_network()
     sys.addaudithook(audit_guard)
 
-    def check():
+    def check() -> None:
         assert time.monotonic_ns() - epoch < 300 * 10**9, "PROFILE_PROCESS_DEADLINE"
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         assert (rss if sys.platform == "darwin" else rss * 1024) < 768 * 2**20, (
@@ -156,7 +158,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_FSIZE, (128 * 2**20, 128 * 2**20))
     watchdog_stop = threading.Event()
 
-    def watchdog():
+    def watchdog() -> None:
         while not watchdog_stop.wait(0.25):
             rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             peak = rss if sys.platform == "darwin" else rss * 1024
@@ -179,14 +181,14 @@ def main():
         target=watchdog, name="bounded-profile-watchdog", daemon=True
     ).start()
 
-    def free_bytes():
+    def free_bytes() -> Any:
         info = os.statvfs(args.output)
         return info.f_bavail * info.f_frsize
 
-    def wrap(owner, name, label, size=False):
+    def wrap(owner: Any, name: str, label: str, size: bool=False) -> None:
         old = getattr(owner, name)
 
-        def call(*a, **k):
+        def call(*a: Any, **k: Any) -> Any:
             before = time.monotonic_ns()
             value = None
             try:
@@ -215,7 +217,7 @@ def main():
     # Bounded associations, not event evidence or substituted timestamps.
     oldevent, oldsubmit = j.Journal.event, j.Writer.submit
 
-    def event(self, kind, body, **kw):
+    def event(self: Any, kind: str, body: Any, **kw: Any) -> Any:
         if kind != "RESOURCE" or body["cause"] != "PERIODIC":
             return oldevent(self, kind, body, **kw)
         row = [
@@ -240,14 +242,15 @@ def main():
             row[9] |= 1
             raise
 
-    def submit(self, action, **kw):
+    def submit(self: Any, action: Callable[..., Any], **kw: Any) -> Any:
         row = getattr(local, "row", None)
         journal = getattr(local, "journal", None)
         if not kw.get("periodic") or row is None:
             return oldsubmit(self, action, **kw)
+        assert journal is not None
         row[1] = time.monotonic_ns()
 
-        def actual():
+        def actual() -> Any:
             row[2] = time.monotonic_ns()
             row[7] = stage_codes[stage]
             try:
@@ -262,11 +265,11 @@ def main():
 
         return oldsubmit(self, actual, **kw)
 
-    j.Journal.event = event
-    j.Writer.submit = submit
+    setattr(j.Journal, 'event', event)
+    setattr(j.Writer, 'submit', submit)
     oldsample, oldresource = sched.Coordinator.sample_if_due, sched.Coordinator.resource
 
-    def released():
+    def released() -> None:
         nonlocal dropped
         row = getattr(local, "row", None)
         if row is None:
@@ -278,37 +281,37 @@ def main():
             dropped += int(len(records) == records.maxlen)
             records.append(record_struct.pack(*row))
 
-    def sample(self, *a, **kw):
+    def sample(self: Any, *a: Any, **kw: Any) -> Any:
         try:
             return oldsample(self, *a, **kw)
         finally:
             released()
 
-    def resource_call(self, cause, *a, **kw):
+    def resource_call(self: Any, cause: Any, *a: Any, **kw: Any) -> Any:
         try:
             return oldresource(self, cause, *a, **kw)
         finally:
             if cause == "PERIODIC":
                 released()
 
-    sched.Coordinator.sample_if_due = sample
-    sched.Coordinator.resource = resource_call
+    setattr(sched.Coordinator, 'sample_if_due', sample)
+    setattr(sched.Coordinator, 'resource', resource_call)
 
     class Clock:
-        def now_ns(self):
+        def now_ns(self) -> int:
             return time.monotonic_ns()
 
-        def utc(self):
+        def utc(self) -> str:
             return (
                 datetime(2026, 1, 1, tzinfo=timezone.utc)
                 + timedelta(microseconds=(self.now_ns() - epoch) // 1000)
             ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-        def wait_until(self, ns):
+        def wait_until(self, ns: Any) -> None:
             time.sleep(max(0, ns - self.now_ns()) / 1e9)
 
     class SyntheticAuthority:
-        def require(self, purpose, identity, context):
+        def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> None:
             assert identity == data["synthetic_authority_sha256"]
 
     # Extract exact function bodies, never a replacement scheduler/validator.
@@ -326,14 +329,13 @@ def main():
             assert node.name not in selected
             selected[node.name] = node
     assert set(selected) == {"locate_attempt", "verify_at", "comparisons"}
-    function_hashes = {
-        name: hashlib.sha256(
-            ast.get_source_segment(source_text, node).encode()
-        ).hexdigest()
-        for name, node in selected.items()
-    }
+    function_hashes = {}
+    for name, node in selected.items():
+        segment = ast.get_source_segment(source_text, node)
+        assert segment is not None
+        function_hashes[name] = hashlib.sha256(segment.encode()).hexdigest()
 
-    def works():
+    def works() -> Any:
         return iter(runtime.plan_work(args.fixture, data["plan"]))
 
     index = WorkIndex(
@@ -373,7 +375,7 @@ def main():
     failure = None
     outcomes = {}
 
-    def stage_call(name, fn):
+    def stage_call(name: str, fn: Callable[..., Any]) -> Any:
         nonlocal stage, active
         stage = name
         active = True
@@ -414,7 +416,7 @@ def main():
         controller.writer.check_deadline = check
         controller.start_sampling()
 
-        def work():
+        def work() -> Any:
             digest = None
             for _ in range(120):
                 value = controller.writer.cooperative(
@@ -426,7 +428,7 @@ def main():
 
         outcomes["work_digest"] = stage_call("WORK120", work)
 
-        def comparison():
+        def comparison() -> Any:
             with (
                 io.cooperative_io(check),
                 fresh.FreshReads(args.fixture / "attempts", check=check),
@@ -447,7 +449,7 @@ def main():
         )
         outcomes["comparisons"] = len(actual)
 
-        def opener():
+        def opener() -> Any:
             with io.cooperative_io(check):
                 return runtime.reopen_completed(
                     args.fixture,
@@ -490,7 +492,7 @@ def main():
             else []
         )
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        payload = {
+        payload: dict[str, Any] = {
             "scope": "PARTIAL_PATH_PROFILE_NO_SERVICE_NOT_COMPLETION",
             "source": str(args.source),
             "input_sha256": args.input_sha256,

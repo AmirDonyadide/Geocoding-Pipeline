@@ -1,5 +1,7 @@
 """Public preparation uses invented originals and cannot issue live authority."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import importlib.util
 from pathlib import Path
@@ -23,11 +25,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "stage12_prepare_ra_g1_public", ROOT / "scripts/stage12_prepare_ra_g1_public.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 builder = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(builder)
 
 
-def synthetic_inputs():
+def synthetic_inputs() -> tuple[Any, dict[str, Any], dict[str, Any], dict[str, Any]]:
     template = configuration()
     template["public_validation_sha256"] = contract.digest(
         validation.descriptor(validation.CORPUS_VERSION)
@@ -137,7 +140,7 @@ def synthetic_inputs():
     return template, allocation, bootstrap, kwargs
 
 
-def public_accounting(sources, *, shared_lease_successor=True):
+def public_accounting(sources: Any, *, shared_lease_successor: bool=True) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
 
     backends = [
@@ -157,14 +160,14 @@ def public_accounting(sources, *, shared_lease_successor=True):
     )
 
 
-def prepared():
+def prepared() -> tuple[Any, Any]:
     template, allocation, bootstrap, kwargs = synthetic_inputs()
     return template, builder.prepare(
         c.canonical(template), allocation, bootstrap, **kwargs
     )
 
 
-def review(value):
+def review(value: dict[str, Any]) -> dict[str, Any]:
     return dict(
         schema_version="stage12_resource_bound_review_ra_g1_v1",
         scope=builder.SCOPE,
@@ -174,7 +177,7 @@ def review(value):
     )
 
 
-def test_public_compiler_exact_complete_roster_and_no_native_claims():
+def test_public_compiler_exact_complete_roster_and_no_native_claims() -> None:
     template = configuration()
     compiled = builder.compile_budget(template)
     assert compiled["totals"]["timing_chunks"] == 2980
@@ -202,7 +205,7 @@ def test_public_compiler_exact_complete_roster_and_no_native_claims():
     assurance.validate_selection(selected)
 
 
-def test_public_prepare_preserves_every_work_and_ordinary_budget_acyclic():
+def test_public_prepare_preserves_every_work_and_ordinary_budget_acyclic() -> None:
     template, value = prepared()
     config = value["configuration"]
     assert value["status"] == "UNISSUED_REQUIRES_EXACT_TECHNICAL_REVIEW"
@@ -235,7 +238,7 @@ def test_public_prepare_preserves_every_work_and_ordinary_budget_acyclic():
     assert value["bound_subject"]["native_component_guarantee"] == "NOT_CLAIMED"
 
 
-def test_public_finalize_actual_new_parser_and_exact_independent_review():
+def test_public_finalize_actual_new_parser_and_exact_independent_review() -> None:
     _, value = prepared()
     result = builder.finalize(value, review(value))
     assert result["status"] == "UNISSUED"
@@ -274,7 +277,7 @@ def test_public_finalize_actual_new_parser_and_exact_independent_review():
         "bootstrap",
     ],
 )
-def test_public_missing_real_bindings_cannot_prepare(mutation):
+def test_public_missing_real_bindings_cannot_prepare(mutation: str) -> None:
     template, allocation, bootstrap, kwargs = synthetic_inputs()
     if mutation == "source":
         kwargs["representative_outcome"]["source_git_sha"] = "3" * 40
@@ -295,7 +298,7 @@ def test_public_missing_real_bindings_cannot_prepare(mutation):
 
 
 @pytest.mark.parametrize("mutation", ["bytes", "work", "ordinary", "warning"])
-def test_public_historical_template_mutations_reject(mutation):
+def test_public_historical_template_mutations_reject(mutation: str) -> None:
     template = configuration()
     if mutation == "work":
         template["campaigns"][0]["work"].pop()
@@ -312,7 +315,7 @@ def test_public_historical_template_mutations_reject(mutation):
         builder.read_template(c.canonical(configuration()))
 
 
-def test_current_public_uses_shared512_model_and_all_exact_liabilities():
+def test_current_public_uses_shared512_model_and_all_exact_liabilities() -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as public
 
@@ -362,7 +365,7 @@ def test_current_public_uses_shared512_model_and_all_exact_liabilities():
         prepared_value["descriptor_inventory"])
 
 
-def test_real_current_scratch_guard_reaches_closed_fact_gate_without_issuing_authority():
+def test_real_current_scratch_guard_reaches_closed_fact_gate_without_issuing_authority() -> None:
     _, value = prepared()
     finalized = builder.finalize(value, review(value))
 
@@ -372,11 +375,11 @@ def test_real_current_scratch_guard_reaches_closed_fact_gate_without_issuing_aut
     class Probe:
         calls = 0
 
-        def charge_identity_check(self, record):
+        def charge_identity_check(self, record: Any) -> None:
             self.calls += 1
             raise CurrentFactsRemainClosed("SYNTHETIC_CURRENT_FACTS_NOT_SUPPLIED")
 
-        def resource_facts(self, record):
+        def resource_facts(self, record: Any) -> None:
             raise AssertionError("no kernel fact or permission may be fabricated")
 
     probe = Probe()
@@ -407,7 +410,7 @@ def test_real_current_scratch_guard_reaches_closed_fact_gate_without_issuing_aut
     "old_model", "read_calls", "check_calls", "stage_reads", "stage_checks",
     "bootstrap_proof", "representative_model", "old_outer",
 ])
-def test_current_public_rejects_mixed_or_underfunded_accounting(mutation):
+def test_current_public_rejects_mixed_or_underfunded_accounting(mutation: str) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
 
     template, allocation, bootstrap, kwargs = synthetic_inputs()
@@ -438,7 +441,7 @@ def test_current_public_rejects_mixed_or_underfunded_accounting(mutation):
 
 
 @pytest.mark.parametrize("mutation", ["scratch", "arena", "total"])
-def test_current_public_finalize_rejects_rebound_underfunded_subject(mutation):
+def test_current_public_finalize_rejects_rebound_underfunded_subject(mutation: str) -> None:
     _, value = prepared()
     changed = deepcopy(value)
     bound = changed["bound_subject"]
@@ -460,7 +463,7 @@ def test_current_public_finalize_rejects_rebound_underfunded_subject(mutation):
         builder.finalize(changed, review(changed))
 
 
-def test_current_public_descriptor_registration_is_idempotent_and_exact(monkeypatch):
+def test_current_public_descriptor_registration_is_idempotent_and_exact(monkeypatch: pytest.MonkeyPatch) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as public
 
     before = builder.public_descriptor_inventory()

@@ -6,10 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
 import json
 import threading
 import sys
+
+if TYPE_CHECKING:
+    from typing import Any
+    from . import s12_public_operations as public
+    from . import s12_transport as transport
 
 from . import s12_b2_contract as b
 from . import s12_b2_operations as o
@@ -32,10 +37,10 @@ from . import s12_storage as io
 class ResponseRules:
     layers: frozenset[str]
     sources: frozenset[str]
-    expected_echo: Callable[[dict], dict]
+    expected_echo: Callable[[dict[str, Any]], dict[str, Any]]
     evidence_sha256: str
 
-    def kwargs(self):
+    def kwargs(self) -> dict[str, Any]:
         return {
             "layers": self.layers,
             "sources": self.sources,
@@ -43,7 +48,7 @@ class ResponseRules:
         }
 
 
-def acquisition_bounds(records, profile, phase):
+def acquisition_bounds(records: evidence.Records, profile: dict[str, Any], phase: str) -> dict[str, Any]:
     admin = profile["administrative"]
     contract = records.get(
         admin["acquisition_contract_sha256"], "bounded_acquisition_contract"
@@ -57,7 +62,7 @@ def acquisition_bounds(records, profile, phase):
     }
 
 
-def reserve_administration(records, profile, plan, spent, *, preflight):
+def reserve_administration(records: evidence.Records, profile: dict[str, Any], plan: dict[str, Any], spent: dict[str, int], *, preflight: bool) -> Any:
     phases = ("preflight", "postflight") if preflight else ("postflight",)
     bounds = [acquisition_bounds(records, profile, x) for x in phases]
     b.require(
@@ -72,7 +77,7 @@ def reserve_administration(records, profile, plan, spent, *, preflight):
     return bounds[0]
 
 
-def bootstrap_spent(records, bootstrap_hash, plan, profile, start):
+def bootstrap_spent(records: evidence.Records, bootstrap_hash: str, plan: dict[str, Any], profile: dict[str, Any], start: dict[str, Any]) -> dict[str, Any]:
     """Cumulative exactly-once administrative accounting from immutable begins."""
     chain = []
     seen = set()
@@ -182,31 +187,31 @@ def bootstrap_spent(records, bootstrap_hash, plan, profile, start):
 
 def run_segment(
     output: Path,
-    profile,
-    plan,
-    start,
-    scientific_start,
-    admission,
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    start: dict[str, Any],
+    scientific_start: dict[str, Any],
+    admission: dict[str, Any],
     *,
-    catalog,
-    work_factory,
-    gate,
-    clock,
-    dispatch,
-    runtime_inventory,
+    catalog: catalog_module.Catalog,
+    work_factory: Callable[..., Any],
+    gate: Any,
+    clock: scheduler.Clock,
+    dispatch: Callable[..., Any],
+    runtime_inventory: dict[str, Any],
     key: bytes,
     rules: ResponseRules,
-    control_adapters: dict,
-    free_bytes: Callable,
+    control_adapters: dict[int, Any],
+    free_bytes: Callable[..., Any],
     writer_release_evidence: str,
-    close_segment: Callable,
+    close_segment: Callable[..., Any],
     predecessor: Path | None = None,
-    pause_requested: Callable | None = None,
-    notice: Callable | None = None,
+    pause_requested: Callable[..., Any] | None = None,
+    notice: Callable[..., Any] | None = None,
     phase_check: Callable[[], None] | None = None,
     phase_remaining_seconds: Callable[[], float] | None = None,
-    timing_observer=None,
-):
+    timing_observer: Any=None,
+) -> Any:
     """No defaults for authority, live resource values, response rules or transport.
 
     close_segment imports actually reviewed pre/post/account/closure records;
@@ -288,7 +293,7 @@ def run_segment(
     recipes = {x["recipe_id"]: x for x in plan["control_recipes"]}
     b.require(set(control_adapters) == set(recipes), "B2_CONTROL_ADAPTER_REQUIRED")
 
-    def target(row):
+    def target(row: Any) -> bytes:
         if row["kind"] == "DATA":
             return c.materialize(
                 catalog.core(row["query_semantic_id"]),
@@ -296,7 +301,8 @@ def run_segment(
                 c.policy(row["result_limit"]),
                 target_limit=resource_limits["pending_request_bytes"],
             )[0]
-        return control_adapters[row["recipe_id"]].target(recipes[row["recipe_id"]])
+        validated_result: bytes = (control_adapters[row["recipe_id"]].target(recipes[row["recipe_id"]]))
+        return validated_result
 
     bound = 0
     for row in o.work_rows(work_factory(), plan):
@@ -311,8 +317,8 @@ def run_segment(
         del value
     b.require(bound > 0, "B2_EMPTY_WORKLOAD")
 
-    def locate(work_id, ordinal):
-        node = output
+    def locate(work_id: int, ordinal: int) -> Any:
+        node: Path | None = output
         while node is not None:
             path = node / "attempts" / f"{work_id:020d}_{ordinal:02d}"
             if path.exists():
@@ -320,7 +326,7 @@ def run_segment(
             node = predecessor if node == output else journal.predecessor_root(node)
         b.require(False, "B2_RECEIPT_MISSING")
 
-    def verify_receipt(row, event):
+    def verify_receipt(row: Any, event: Any) -> Any:
         root = locate(row["work_id"], event["attempt"])
         b.require(
             b.sha(io.read(root / "receipt.json")).hex()
@@ -405,20 +411,21 @@ def run_segment(
     b.require(remaining_ms > 0, "B2_PHASE_DEADLINE")
     phase_deadline_ns = phase_entered_ns + remaining_ms * 1_000_000
 
-    def cumulative_check():
+    def cumulative_check() -> None:
         b.require(clock.now_ns() < phase_deadline_ns, "B2_PHASE_DEADLINE")
         if phase_check is not None:
             phase_check()
 
-    def cumulative_remaining():
+    def cumulative_remaining() -> int:
         remaining = max(0, phase_deadline_ns - clock.now_ns()) / 1e9
         if phase_remaining_seconds is not None:
             remaining = min(remaining, phase_remaining_seconds())
-        return remaining
+        validated_result: int = (remaining)
+        return validated_result
 
     owned_timing = False
     timing_meter = {"bytes": 0, "creations": 0}
-    timing_log = [None]
+    timing_log: list[Any] = [None]
     timing_lock = threading.Lock()
     if getattr(o, "AP_ENABLED", False) and timing_observer is None:
         from .s12_public_timing import SamplingTiming
@@ -426,7 +433,7 @@ def run_segment(
 
         controls = io.current_allocation_controls()
 
-        def charge_timing(size):
+        def charge_timing(size: int) -> None:
             with timing_lock:
                 b.require(
                     timing_meter["bytes"] + size <= 50200576
@@ -512,7 +519,7 @@ def run_segment(
         log.external_bytes = timing_meter["bytes"]
         administrative_bytes = [0]
 
-        def charge_external(path, size):
+        def charge_external(path: Path, size: int) -> None:
             b.require(
                 path.parent == gate.records.root
                 and path.name.endswith(".json")
@@ -528,7 +535,7 @@ def run_segment(
     records = {}
     last_response = clock.utc()
 
-    def events():
+    def events() -> Any:
         return recovery.events(output, start, plan)
 
     checkpoints = ExitStack()
@@ -545,12 +552,13 @@ def run_segment(
         writer.call(lambda: log.write("profile.json", profile))
         writer.call(lambda: log.write("plan.json", plan))
         for retained in (profile, plan, start, scientific_start, admission):
-            writer.call(
-                lambda retained=retained: gate.records.put(
-                    b.canonical(retained),
-                    owner=writer.assert_owner,
+            def retain_record(retained: dict[str, Any] = retained) -> Any:
+                return gate.records.put(
+                    b.canonical(retained), owner=writer.assert_owner,
                     secret_guard=lambda raw: response.secret_guard(raw, key),
                 )
+            writer.call(
+                retain_record
             )
         metadata.stream_array(log, "work.json", o.work_rows(work_factory(), plan), plan)
         log.event(
@@ -563,7 +571,7 @@ def run_segment(
             },
         )
 
-        def begin(pending):
+        def begin(pending: scheduler.Pending) -> str:
             row = pending.work
             root = output / "attempts" / f"{row['work_id']:020d}_{pending.attempt:02d}"
             gate.before_dispatch()
@@ -579,7 +587,7 @@ def run_segment(
                     now=clock.utc(),
                     core=catalog.core(row["query_semantic_id"]),
                 )
-            return audit.begin_control(
+            validated_result: str = (audit.begin_control(
                 root,
                 {
                     "schema_version": o.CONTROL_BEGIN,
@@ -593,10 +601,11 @@ def run_segment(
                     "request_target_sha256": b.sha(pending.target).hex(),
                     "started_utc": clock.utc(),
                 },
-            )
+            ))
+            return validated_result
 
-        def worker(slot):
-            def record_hash(capture):
+        def worker(slot: scheduler.Slot) -> None:
+            def record_hash(capture: transport.Capture) -> str:
                 record = transport_audit.transport_record(
                     slot.pending.work, slot.key[1], capture, clock.utc()
                 )
@@ -604,16 +613,16 @@ def run_segment(
                 records[slot.key] = record
                 return b.digest(record)
 
-            def persist():
+            def persist() -> None:
                 io.write(
                     locate(*slot.key) / "transport.json", b.canonical(records[slot.key])
                 )
 
             is_control = slot.pending.work["kind"] == "SERVICE_CONTROL"
-            timing = {}
+            timing: dict[str, Any] = {}
             original_persist = persist
 
-            def persist_control():
+            def persist_control() -> None:
                 original_persist()
                 if is_control:
                     io.write(
@@ -623,7 +632,7 @@ def run_segment(
             hooks = ctl.hooks(slot, record_hash, persist_control)
 
             class SafeHooks:
-                def attempt_deadline_ns(self, started, maximum):
+                def attempt_deadline_ns(self, started: int, maximum: int) -> int:
                     return (
                         min(
                             maximum,
@@ -635,28 +644,28 @@ def run_segment(
                         else maximum
                     )
 
-                def control_deadline(self):
+                def control_deadline(self) -> None | int:
                     if is_control and slot.started_ns is not None:
-                        return (
-                            slot.started_ns
+                        validated_result: None | int = (slot.started_ns
                             + recipes[slot.pending.work["recipe_id"]]["max_duration_ms"]
-                            * 1_000_000
-                        )
+                            * 1_000_000)
+                        return validated_result
                     return None
 
-                def started(self, mono):
+                def started(self, mono: int) -> None:
                     hooks.started(mono)
 
-                def signal(self, *args):
+                def signal(self, *args: Any) -> None:
                     hooks.signal(*args)
 
-                def completed(self, capture):
+                def completed(self, capture: transport.Capture) -> None:
                     if is_control:
                         ended = clock.now_ns()
                         b.require(
                             slot.started_ns is not None and ended >= slot.started_ns,
                             "B2_CONTROL_TIMING",
                         )
+                        assert slot.started_ns is not None
                         timing.update(
                             schema_version="stage12_control_timing_b2_v1",
                             begin_sha256=slot.begin_hash,
@@ -667,20 +676,22 @@ def run_segment(
                                 "max_duration_ms"
                             ],
                         )
+                        control_deadline = self.control_deadline()
+                        assert control_deadline is not None
                         if (
-                            ended > self.control_deadline()
+                            ended > control_deadline
                             or capture.elapsed_ms > timing["max_duration_ms"]
                         ):
                             ctl.terminal("TERMINAL", "TIMEOUT")
                     hooks.completed(capture)
 
-                def emit(self, write, deadline):
-                    def guarded_write():
+                def emit(self, write: Callable[..., Any], deadline: Callable[[], None]) -> None:
+                    def guarded_write() -> None:
                         gate.before_dispatch()
                         write()
                         gate.emitted()
 
-                    def bounded_deadline():
+                    def bounded_deadline() -> None:
                         deadline()
                         cap = self.control_deadline()
                         b.require(cap is None or clock.now_ns() < cap, "TIMEOUT")
@@ -693,6 +704,7 @@ def run_segment(
                     slot.capture == capture and slot.ticket is not None,
                     "B2_UNACCOUNTED_DELIVERY",
                 )
+                assert slot.ticket is not None
             except BaseException:
                 with ctl.safety:
                     ctl.state, ctl.stop_reason = (
@@ -703,13 +715,14 @@ def run_segment(
                     ctl.wake.set()
                 raise
 
-        def finish(slot):
+        def finish(slot: scheduler.Slot) -> Any:
             nonlocal last_response
             gate.check()
             row = slot.pending.work
             root = locate(*slot.key)
             last_response = max(last_response, records[slot.key]["finished_utc"])
             if row["kind"] == "DATA":
+                assert slot.capture is not None
                 return audit.finish(
                     root,
                     records[slot.key],
@@ -718,6 +731,7 @@ def run_segment(
                     now=clock.utc(),
                     **rules.kwargs(),
                 )
+            assert slot.capture is not None
             return audit.finish_control(
                 root,
                 records[slot.key],
@@ -737,7 +751,7 @@ def run_segment(
                 )
             resume_index.commit()
 
-        def old(row):
+        def old(row: Any) -> Any:
             saved = (
                 resume_index.execute(
                     "select body from prior where id=?", (row["work_id"],)
@@ -747,7 +761,7 @@ def run_segment(
             )
             return json.loads(saved[0]) if saved else None
 
-        def pending(row):
+        def pending(row: Any) -> Any:
             previous = old(row)
             n = (
                 previous["charged_ordinals"][-1] + 1
@@ -841,7 +855,10 @@ def run_segment(
                 )
                 if next_slot is not None:
                     futures.pop(next_slot.key).result()
-                    retry = ctl.finalize(next_slot, lambda slot=next_slot: finish(slot))
+                    def finalize_ready(slot: scheduler.Slot | None = next_slot) -> Any:
+                        assert slot is not None
+                        return finish(slot)
+                    retry = ctl.finalize(next_slot, finalize_ready)
                     records.pop(next_slot.key, None)
                     if retry is not None:
                         ctl.queue(retry)
@@ -1151,7 +1168,7 @@ def run_segment(
         o.validate(snapshot, o.SNAPSHOT)
         if ctl.ap_enabled:
 
-            def validate_prepared():
+            def validate_prepared() -> None:
                 cumulative_check()
                 for name, expected in (
                     ("profile.json", profile),
@@ -1269,22 +1286,22 @@ def run_segment(
 
 
 def prepare_bootstrap(
-    root,
+    root: Path,
     *,
-    records,
-    raw_factory,
-    clock,
-    profile,
-    plan,
-    start,
-    segment_nonce,
-    epoch_id,
-    authority,
-    authority_hash,
-    writer_release_evidence,
-    secret_guard,
-    previous_hash=None,
-):
+    records: evidence.Records,
+    raw_factory: Callable[..., Any],
+    clock: scheduler.Clock,
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    start: dict[str, Any],
+    segment_nonce: str,
+    epoch_id: str,
+    authority: public.Authority,
+    authority_hash: str,
+    writer_release_evidence: str,
+    secret_guard: Callable[[bytes], None],
+    previous_hash: str | None=None,
+) -> str:
     """Acquire fresh local preflight bytes before opening the campaign writer."""
     o.validate_plan(plan, profile)
     authority.require(

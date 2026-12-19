@@ -1,5 +1,7 @@
 """Supplementary capture ownership only; connected readiness is tested separately."""
 
+from __future__ import annotations
+from typing import Any, Never, cast
 import ast
 import importlib.util
 from pathlib import Path
@@ -16,22 +18,23 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as storage
 
 
 class Clock:
-    def __init__(self, value=100):
+    def __init__(self, value: int=100) -> None:
         self.value = value
 
-    def now_ns(self):
+    def now_ns(self) -> Any:
         return self.value
 
 
-def runner():
+def runner() -> Any:
     path = Path(__file__).resolve().parents[1] / "scripts/stage12_ra_g1_diagnostic.py"
     spec = importlib.util.spec_from_file_location("capture_diagnostics_runner", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def result_from_actual_source(owner, *, failed=True, monitor=None, cleanup=None):
+def result_from_actual_source(owner: Any, *, failed: bool=True, monitor: Any=None, cleanup: Any=None) -> Any:
     """Execute the actual supplementary result expression, not campaign validators."""
     module = runner()
     tree = ast.parse(Path(module.__file__).read_text())
@@ -64,7 +67,7 @@ def result_from_actual_source(owner, *, failed=True, monitor=None, cleanup=None)
     return eval(compile(ast.Expression(node.value), module.__file__, "eval"), namespace)
 
 
-def test_actual_capture_call_owns_existing_failures():
+def test_actual_capture_call_owns_existing_failures() -> None:
     """A wiring assertion, not a replacement for real Authority/admission tests."""
     module = runner()
     tree = ast.parse(Path(module.__file__).read_text())
@@ -81,10 +84,10 @@ def test_actual_capture_call_owns_existing_failures():
         and any(isinstance(target, ast.Name) and target.id == "capture_failures" for target in node.targets)
     ]
     assert len(owners) == 1
-    assert isinstance(owners[0].value, ast.Call) and owners[0].value.func.id == "Failures"
+    assert isinstance(owners[0].value, ast.Call) and isinstance(owners[0].value.func, ast.Name) and owners[0].value.func.id == "Failures"
 
 
-def test_earlier_capture_survives_later_monitor_and_cleanup():
+def test_earlier_capture_survives_later_monitor_and_cleanup() -> None:
     clock = Clock(100)
     owner = diagnostics.Failures(clock)
     owner.record("SAMPLER", TimeoutError("invented secret response text"))
@@ -104,9 +107,9 @@ def test_earlier_capture_survives_later_monitor_and_cleanup():
 
 
 @pytest.mark.parametrize("kind", ["ordinary", "stage12", "subclass"])
-def test_unknown_and_secret_bearing_exceptions_stay_redacted(kind):
+def test_unknown_and_secret_bearing_exceptions_stay_redacted(kind: str) -> None:
     class Hostile(contract.Stage12Error):
-        def __str__(self):
+        def __str__(self) -> str:
             raise AssertionError("must never format this exception")
 
     error = {
@@ -121,7 +124,7 @@ def test_unknown_and_secret_bearing_exceptions_stay_redacted(kind):
     assert owner.snapshot()["first_initiating_failure"]["code"] is None
 
 
-def test_expected_negative_diagnostics_are_not_a_new_acceptance_gate():
+def test_expected_negative_diagnostics_are_not_a_new_acceptance_gate() -> None:
     owner = diagnostics.Failures(Clock())
     owner.rejected("RESPONSE_CONTRACT_INVALID")
     owner.record("CAPTURE_FINALIZE", contract.Stage12Error("RESPONSE_CONTRACT_INVALID"))
@@ -130,14 +133,14 @@ def test_expected_negative_diagnostics_are_not_a_new_acceptance_gate():
     assert result["capture_failure_diagnostics"]["earlier_response_rejection"] == "RESPONSE_CONTRACT_INVALID"
 
 
-def test_snapshot_survives_uncertain_writer_without_writer_reuse(tmp_path):
+def test_snapshot_survives_uncertain_writer_without_writer_reuse(tmp_path: Path) -> None:
     owner = diagnostics.Failures(Clock())
     writer = journal.Writer(tmp_path / "campaign", 1, 30, lambda: None)
     writer.failures = owner
     release = threading.Event()
     entered = threading.Event()
 
-    def blocked_action():
+    def blocked_action() -> None:
         entered.set()
         release.wait(1)
 
@@ -158,7 +161,7 @@ def test_snapshot_survives_uncertain_writer_without_writer_reuse(tmp_path):
         assert not writer.thread.is_alive()
 
 
-def test_first_owner_is_independent_of_saturated_startup_trace():
+def test_first_owner_is_independent_of_saturated_startup_trace() -> None:
     module = runner()
     allocation = module.importlib.util.spec_from_file_location(
         "capture_trace_controller", Path(module.__file__).with_name("stage12_ra_g1_allocation.py")
@@ -174,13 +177,13 @@ def test_first_owner_is_independent_of_saturated_startup_trace():
     assert trace.snapshot()["truncated"] is True
 
 
-def test_legacy_supplementary_summary_remains_readable():
+def test_legacy_supplementary_summary_remains_readable() -> None:
     old = {"version": "stage12_ra_g1_rep_admin_budget_representative_input_v1",
            "complete": False, "initiating_failure": None, "attempts": 0}
     assert storage.metadata(contract.canonical(old)) == old
 
 
-def test_closure_successor_is_opt_in_and_preserves_historical_snapshot():
+def test_closure_successor_is_opt_in_and_preserves_historical_snapshot() -> None:
     owner = diagnostics.Failures(Clock())
     before = owner.snapshot()
     owner.closure_boundary("SNAPSHOT_PERSIST")
@@ -191,7 +194,7 @@ def test_closure_successor_is_opt_in_and_preserves_historical_snapshot():
     assert storage.metadata(contract.canonical(before)) == before
 
 
-def test_closure_fixed_boundaries_preserve_primary_and_prepoison_state():
+def test_closure_fixed_boundaries_preserve_primary_and_prepoison_state() -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_recovery import Deadline
 
     clock = Clock(100)
@@ -222,16 +225,16 @@ def test_closure_fixed_boundaries_preserve_primary_and_prepoison_state():
     assert b"secret" not in contract.canonical(actual)
 
 
-def test_closure_boundary_invalid_values_are_uncertain_and_never_formatted():
+def test_closure_boundary_invalid_values_are_uncertain_and_never_formatted() -> None:
     owner = diagnostics.Failures(Clock(), closure=True)
     owner.closure_boundary("private arbitrary path text")
-    owner.closure_boundary(object())
+    owner.closure_boundary(cast(Any, object()))
     assert owner.snapshot()["closure_boundary"]["retention_uncertain"]
     assert owner.snapshot()["closure_boundary"]["observation_faults"] == 2
     assert b"private" not in contract.canonical(owner.snapshot())
 
 
-def test_closure_deadline_identity_detects_in_place_change_without_reset():
+def test_closure_deadline_identity_detects_in_place_change_without_reset() -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_recovery import Deadline
 
     clock = Clock(100)
@@ -247,16 +250,16 @@ def test_closure_deadline_identity_detects_in_place_change_without_reset():
     assert deadline.end_ns == 2000  # telemetry did not mutate the actual deadline
 
 
-def test_closure_cleanup_only_does_not_claim_an_initiating_closure_failure():
+def test_closure_cleanup_only_does_not_claim_an_initiating_closure_failure() -> None:
     owner = diagnostics.Failures(Clock(), closure=True)
     owner.closure_boundary("T3_CLOSE")
     owner.record("CLEANUP", OSError(5, "private content"))
     assert owner.snapshot()["closure_boundary"]["first_failure"] is None
 
 
-def test_closure_boundary_recorder_fault_does_not_retain_arbitrary_objects():
+def test_closure_boundary_recorder_fault_does_not_retain_arbitrary_objects() -> None:
     class BrokenClock:
-        def now_ns(self):
+        def now_ns(self) -> Never:
             raise RuntimeError("private content")
 
     owner = diagnostics.Failures(BrokenClock(), closure=True)
@@ -266,12 +269,12 @@ def test_closure_boundary_recorder_fault_does_not_retain_arbitrary_objects():
     assert b"private" not in contract.canonical(state)
 
 
-def test_actual_earlier_writer_failure_is_not_relabelled_as_closure_cause(tmp_path):
+def test_actual_earlier_writer_failure_is_not_relabelled_as_closure_cause(tmp_path: Path) -> None:
     owner = diagnostics.Failures(Clock(), closure=True)
     writer = journal.Writer(tmp_path / "writer", 1, 5000, lambda: None)
     writer.failures = owner
 
-    def failing_action():
+    def failing_action() -> None:
         raise OSError(5, "INVENTED_PRIVATE_DETAILS")
 
     try:
@@ -291,7 +294,7 @@ def test_actual_earlier_writer_failure_is_not_relabelled_as_closure_cause(tmp_pa
         assert not writer.thread.is_alive()
 
 
-def test_closure_actual_original_scalar_guard_and_invalid_kind_redaction():
+def test_closure_actual_original_scalar_guard_and_invalid_kind_redaction() -> None:
     owner = diagnostics.Failures(Clock(), closure=True)
     original = 123456789012345
     owner.closure_boundary("T3_REREAD", deadline_ns=original, guard="GLOBAL_TASK")

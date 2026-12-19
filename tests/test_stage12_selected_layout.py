@@ -3,6 +3,8 @@
 Mac filesystem backing never supplies a Goethe preparation or B PASS.  Native
 command bytes and logical /panfs paths remain unchanged in retained artifacts.
 """
+from __future__ import annotations
+from typing import Any, Never
 from copy import deepcopy
 import ast
 import hashlib
@@ -20,17 +22,18 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT = PurePosixPath("/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline")
 CONTROLLED = PROJECT / "derived/controlled/stage12/client_diagnostics"
 
-def module(name, folder="scripts"):
+def module(name: str, folder: str="scripts") -> Any:
     path = ROOT / folder / (name + ".py")
     spec = importlib.util.spec_from_file_location("selected_layout_" + name, path)
+    assert spec is not None and spec.loader is not None
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)+"\n").encode()
 
-def put(path, raw):
+def put(path: Path, raw: bytes) -> dict[str, Any]:
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600)
@@ -41,7 +44,7 @@ def put(path, raw):
         os.close(fd)
     return {"path":str(path), "sha256":hashlib.sha256(raw).hexdigest()}
 
-def corrected_paths():
+def corrected_paths() -> dict[str, Any]:
     root = CONTROLLED / ("ra_g1_" + "a"*32)
     records = CONTROLLED / ("selected_records_" + "b"*32) / "records"
     source = PROJECT / "integration_stage12/selected_fixture"
@@ -56,14 +59,14 @@ def corrected_paths():
     return result
 
 @pytest.fixture
-def commands():
+def commands() -> Any:
     return module("b_nonwaiting_commands", "scripts/stage12_ra_g1_task_assets")
 
 @pytest.fixture
-def producer():
+def producer() -> Any:
     return module("prepare_current_native", "scripts/stage12_ra_g1_task_assets")
 
-def test_selected_producer_and_actual_command_helpers_agree(commands,producer):
+def test_selected_producer_and_actual_command_helpers_agree(commands: Any,producer: Any) -> None:
     paths=corrected_paths()
     a=producer.selected_native_layout(paths["allocation_root"],paths["records"],paths["source"])
     b=commands.selected_native_layout(paths)
@@ -74,7 +77,7 @@ def test_selected_producer_and_actual_command_helpers_agree(commands,producer):
 @pytest.mark.parametrize("case",["nested_old","shared_records","records_under_allocation",
     "source_under_allocation","input_sibling","binding_alias","output_wrong","log_wrong",
     "double_slash","relative","empty_nonce","public","dotdot"])
-def test_selected_layout_rejects_unsafe_or_incompatible_paths(commands,producer,case):
+def test_selected_layout_rejects_unsafe_or_incompatible_paths(commands: Any,producer: Any,case: str) -> None:
     paths=corrected_paths()
     if case=="nested_old":
         old=CONTROLLED/"old_private"
@@ -116,9 +119,12 @@ def test_selected_layout_rejects_unsafe_or_incompatible_paths(commands,producer,
         with pytest.raises((RuntimeError,ValueError)):
             producer.selected_native_layout(paths["allocation_root"],paths["records"],paths["source"])
 
-def test_materialized_exact_setup_and_submission_do_not_create_allocation(commands,tmp_path):
+def test_materialized_exact_setup_and_submission_do_not_create_allocation(
+    commands: Any,
+    tmp_path: Path,
+) -> None:
     paths=corrected_paths()
-    selection={"source_sha":"a"*40,"scope":"REPRESENTATIVE_NO_SERVICE","paths":paths,
+    selection: dict[str, Any] = {"source_sha":"a"*40,"scope":"REPRESENTATIVE_NO_SERVICE","paths":paths,
                "accounting_inventory":{"backends":[{"path":"/runtime/lib"+str(n)}for n in range(5)]}}
     sr=put(tmp_path/"SELECTION.record",canonical(selection))
     ur=put(tmp_path/"UPLOADS.record",canonical([]))
@@ -150,10 +156,10 @@ def test_materialized_exact_setup_and_submission_do_not_create_allocation(comman
     if target:
         put(Path(target)/"ACTUAL_NATIVE_COMMANDS_TEST_ONLY.record",canonical(result|{"submission":submit}))
 
-def test_pretrace_mapper_exact_type_secret_safe():
+def test_pretrace_mapper_exact_type_secret_safe() -> None:
     d=module("stage12_ra_g1_diagnostic")
     class SecretEq:
-        def __eq__(self,other):raise AssertionError("MUST_NOT_COMPARE")
+        def __eq__(self,other: Any) -> Never:raise AssertionError("MUST_NOT_COMPARE")
     class Subclass(RuntimeError):pass
     assert d.safe_failure(RuntimeError("RA_G1_DIAGNOSTIC_PATH_SCOPE"))["code"]=="RA_G1_DIAGNOSTIC_PATH_SCOPE"
     for exc in (RuntimeError(SecretEq()),Subclass("RA_G1_DIAGNOSTIC_PATH_SCOPE"),
@@ -161,13 +167,13 @@ def test_pretrace_mapper_exact_type_secret_safe():
         assert "secret" not in json.dumps(d.safe_failure(exc)).lower()
         assert d.safe_failure(exc)["code"]!="RA_G1_DIAGNOSTIC_PATH_SCOPE"
 
-def test_actual_execute_connected_selected_startup(tmp_path):
+def test_actual_execute_connected_selected_startup(tmp_path: Path) -> None:
     """Real caller/Authority/audit/START, controlled stop before CAPTURE."""
     import subprocess,time
-    evidence=os.environ.get("STAGE12_LAYOUT_EVIDENCE")
-    if not evidence:
+    evidence_path=os.environ.get("STAGE12_LAYOUT_EVIDENCE")
+    if not evidence_path:
         pytest.skip("Explicit retained fixture asset selection required")
-    evidence=Path(evidence)
+    evidence=Path(evidence_path)
     fixture=evidence/"selected_startup_fixture.py"
     old=Path(os.environ["STAGE12_LAYOUT_OLD_SELECTION"])
     root=tmp_path/"actual_connected";root.mkdir(mode=0o700)
@@ -248,7 +254,11 @@ def test_actual_execute_connected_selected_startup(tmp_path):
         original_selection_sha256=hashlib.sha256(old.read_bytes()).hexdigest())))
 
 @pytest.mark.parametrize("case",["mode","symlink","file","owner"])
-def test_actual_private_layout_guard_rejects_unsafe_directory(tmp_path,monkeypatch,case):
+def test_actual_private_layout_guard_rejects_unsafe_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
     d=module("stage12_ra_g1_diagnostic")
     controlled=tmp_path/"controlled";controlled.mkdir(mode=0o700)
     root=controlled/"ra_g1_fixture";root.mkdir(mode=0o700)
@@ -262,9 +272,12 @@ def test_actual_private_layout_guard_rejects_unsafe_directory(tmp_path,monkeypat
     elif case=="owner":monkeypatch.setattr(os,"geteuid",lambda:root.stat().st_uid+1)
     assert not d.public_input_layout(root/"input.json",bundle,controlled)
 
-def test_materializer_rejects_changed_bound_original_before_native_command(commands,tmp_path):
+def test_materializer_rejects_changed_bound_original_before_native_command(
+    commands: Any,
+    tmp_path: Path,
+) -> None:
     paths=corrected_paths()
-    allocation={"source_sha":"a"*40,"scope":"REPRESENTATIVE_NO_SERVICE","paths":paths,
+    allocation: dict[str, Any] = {"source_sha":"a"*40,"scope":"REPRESENTATIVE_NO_SERVICE","paths":paths,
       "accounting_inventory":{"backends":[{"path":"/runtime/lib"+str(n)}for n in range(5)]}}
     sr=put(tmp_path/"SELECTION.record",canonical(allocation))
     ur=put(tmp_path/"UPLOADS.record",canonical([]))

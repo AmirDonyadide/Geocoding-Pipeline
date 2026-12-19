@@ -248,7 +248,7 @@ REP_COVERAGE_OUTCOME_SCHEMA = {
 }
 
 
-def validate_rep_coverage_outcome(value):
+def validate_rep_coverage_outcome(value: dict[str, Any]) -> dict[str, Any]:
     """Conditional-public recognition only; never issues workload authority."""
     from . import s12_ra_g1_rep_coverage_contract as contract
     shape(value, REP_COVERAGE_OUTCOME_SCHEMA)
@@ -259,7 +259,7 @@ def validate_rep_coverage_outcome(value):
     return value
 
 
-def validate_rep_coverage_adoption(value, selected):
+def validate_rep_coverage_adoption(value: dict[str, Any], selected: dict[str, Any]) -> dict[str, Any]:
     from . import s12_ra_g1_rep_coverage_contract as contract
     from . import s12_ra_g1_rep_fair_contract as prior
     shape(value, REP_COVERAGE_ADOPTION_SCHEMA)
@@ -283,7 +283,7 @@ def validate_rep_coverage_adoption(value, selected):
     return value
 
 
-def validate_rep_fair_adoption(value, selected):
+def validate_rep_fair_adoption(value: dict[str, Any], selected: dict[str, Any]) -> dict[str, Any]:
     from . import s12_ra_g1_rep_fair_contract as contract
     shape(value, REP_FAIR_ADOPTION_SCHEMA)
     c.require(value["prospective_only"] is True and value["actual_ack_age_retained"] is True
@@ -299,7 +299,7 @@ def validate_rep_fair_adoption(value, selected):
     return value
 
 
-def validate_rep_ack_adoption(value, selected):
+def validate_rep_ack_adoption(value: dict[str, Any], selected: dict[str, Any]) -> dict[str, Any]:
     from . import s12_ra_g1_rep_ack_contract as contract
     shape(value, REP_ACK_ADOPTION_SCHEMA)
     c.require(value["prospective_only"]is True and value["actual_ack_age_retained"]is True
@@ -657,14 +657,14 @@ def validate_selection(record: Any) -> Any:
     if record["schema_version"] in REP512_SELECTIONS:
         c.require(record["rep_first64_512_policy_sha256"] == old.digest(rep512_policy_descriptor()), "RA_G1_SELECTION_BINDING")
     if record["schema_version"] == REP_ACK_SELECTION:
-        from . import s12_ra_g1_rep_ack_contract as contract
-        c.require(record["rep_ack_policy_sha256"]==contract.POLICY_SHA,"RA_G1_SELECTION_BINDING")
+        from . import s12_ra_g1_rep_ack_contract as ack_contract
+        c.require(record["rep_ack_policy_sha256"]==ack_contract.POLICY_SHA,"RA_G1_SELECTION_BINDING")
     if record["schema_version"] == REP_FAIR_SELECTION:
-        from . import s12_ra_g1_rep_fair_contract as contract
-        c.require(record["rep_fair_policy_sha256"] == contract.POLICY_SHA, "RA_G1_SELECTION_BINDING")
+        from . import s12_ra_g1_rep_fair_contract as fair_contract
+        c.require(record["rep_fair_policy_sha256"] == fair_contract.POLICY_SHA, "RA_G1_SELECTION_BINDING")
     if record["schema_version"] == REP_COVERAGE_SELECTION:
-        from . import s12_ra_g1_rep_coverage_contract as contract
-        c.require(record["rep_coverage_policy_sha256"] == contract.POLICY_SHA, "RA_G1_SELECTION_BINDING")
+        from . import s12_ra_g1_rep_coverage_contract as coverage_contract
+        c.require(record["rep_coverage_policy_sha256"] == coverage_contract.POLICY_SHA, "RA_G1_SELECTION_BINDING")
     c.require(record["valid_from"] < record["valid_until"], "RA_G1_EXPIRED")
     limits = record["limits"]
     validate_scope_ceilings(record)

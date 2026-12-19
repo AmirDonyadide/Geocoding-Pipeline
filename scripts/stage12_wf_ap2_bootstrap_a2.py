@@ -13,12 +13,15 @@ import stat
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
 
 STARTED_NS = time.monotonic_ns()
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "a2_strict_original", ROOT / "scripts/stage12_wf_ap2_allocation.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 s = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(s)
 
@@ -37,7 +40,7 @@ REQUIRED = s.REQUIRED_SOURCE_FILES | {
     "cluster/goethe_nhr/stage12_wf_ap2_bootstrap_a2.sbatch",
     ASSET,
 }
-POLICY = {
+POLICY: dict[str, Any] = {
     "version": "stage12_bootstrap_a_best_effort_policy_v1",
     "scope": SCOPE,
     "assurance": "OWNER_REPORTED_APPROVAL_BOUNDED_BEST_EFFORT",
@@ -79,17 +82,17 @@ POLICY = {
 POLICY_SHA = s.digest(POLICY)
 
 
-def need(value, code="A2_INVALID"):
+def need(value: object, code: str="A2_INVALID") -> None:
     s.need(value, code)
 
 
-def selection_scope(value):
+def selection_scope(value: Any) -> Any:
     copy = dict(value)
     copy.pop("owner_sha256")
     return s.digest(copy)
 
 
-def validate_selection(value):
+def validate_selection(value: Any) -> None:
     s.fields(
         value,
         (
@@ -170,13 +173,13 @@ def validate_selection(value):
         accounting.validate(value["accounting_inventory"], rows)
 
 
-def verify_source(value, check=lambda: None, *, ledger=None, root=None):
+def verify_source(value: Any, check: Callable[[], None]=lambda: None, *, ledger: Any=None, root: Path | None=None) -> Any:
     if ledger is not None:
         return ledger.sources(value, check, root)
     return s.verify_source(value, check)
 
 
-def load_selection(path, token):
+def load_selection(path: Path, token: Any) -> Any:
     raw = s.original(path)
     need(s.sha(raw) == token, "A2_SELECTION_CHANGED")
     value = s.parse(raw)
@@ -184,7 +187,7 @@ def load_selection(path, token):
     return value
 
 
-def owner(value, records, now):
+def owner(value: Any, records: Any, now: Any) -> Any:
     s.check_window(value, now)
     row = records.get(value["owner_sha256"])
     s.fields(
@@ -234,13 +237,13 @@ def owner(value, records, now):
     return row
 
 
-def directory_binding(path):
+def directory_binding(path: Path) -> tuple[Any, Any, Any, Any, Any]:
     s.private_directory(path)
     info = Path(path).stat(follow_symlinks=False)
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
 
-def mount_type(path):
+def mount_type(path: Any) -> Any:
     with Path("/proc/self/mountinfo").open("rb") as stream:
         raw = stream.read(65537)
     need(len(raw) <= 65536 and raw.count(b"\n") <= 2048, "A2_ACCOUNTING_UNKNOWN")
@@ -254,7 +257,7 @@ def mount_type(path):
     return max(matches)[1]
 
 
-def filesystem_probe(parent):
+def filesystem_probe(parent: Any) -> dict[str, Any]:
     """Shared snapshot rejection check, not physical entitlement or guarantee."""
     parent = Path(parent)
     before = directory_binding(parent)
@@ -317,7 +320,7 @@ def filesystem_probe(parent):
         os.close(fd)
 
 
-def ready(value, records, now, *, probe=filesystem_probe, check=lambda: None, ledger=None):
+def ready(value: Any, records: Any, now: Any, *, probe: Callable[..., Any]=filesystem_probe, check: Callable[[], None]=lambda: None, ledger: Any=None) -> tuple[Any, Any]:
     validate_selection(value)
     own = owner(value, records, now)
     verify_source(value, check, ledger=ledger)
@@ -333,7 +336,8 @@ def ready(value, records, now, *, probe=filesystem_probe, check=lambda: None, le
 class MetadataWriter:
     """One daemon owner, one outstanding call, no reuse after uncertain I/O."""
 
-    def __init__(self, check, *, guard_seconds=5):
+    queue: Any
+    def __init__(self, check: Callable[[], None], *, guard_seconds: int=5) -> None:
         self.check, self.guard = check, guard_seconds
         self.poisoned = threading.Event()
         self.queue = queue.Queue(maxsize=1)
@@ -344,11 +348,11 @@ class MetadataWriter:
         self.closed = False
         self.inflight = threading.Lock()
 
-    def health(self):
+    def health(self) -> None:
         need(not self.poisoned.is_set() and not self.closed, "A2_UNCERTAIN_IO")
         self.check()
 
-    def work(self):
+    def work(self) -> None:
         while True:
             item = self.queue.get()
             if item is None:
@@ -364,13 +368,13 @@ class MetadataWriter:
             else:
                 future.set_result(result)
 
-    def call(self, action):
+    def call(self, action: Callable[..., Any]) -> Any:
         if not self.inflight.acquire(blocking=False):
             self.poisoned.set()
             need(False, "A2_WRITER_CONCURRENT_CALL")
         try:
             self.health()
-            future = Future()
+            future: Future[Any] = Future()
             self.queue.put_nowait((action, future))
             result = future.result(timeout=self.guard)
             self.health()
@@ -381,7 +385,7 @@ class MetadataWriter:
         finally:
             self.inflight.release()
 
-    def close(self):
+    def close(self) -> None:
         self.health()
         self.queue.put_nowait(None)
         self.thread.join(self.guard)
@@ -389,7 +393,7 @@ class MetadataWriter:
         self.health()
         self.closed = True
 
-    def abandon(self):
+    def abandon(self) -> None:
         self.poisoned.set()
         try:
             self.queue.put_nowait(None)
@@ -397,10 +401,15 @@ class MetadataWriter:
             pass
 
 
-class GuardedBudget(s.Budget):
+if TYPE_CHECKING:
+    from stage12_wf_ap2_allocation import Budget as _TypedBudget
+else:
+    _TypedBudget = s.Budget
+
+class GuardedBudget(_TypedBudget):
     """Same precharge/exclusive grammar, with poison checks at every I/O edge."""
 
-    def sync(self, path):
+    def sync(self, path: Path) -> None:
         self.check()
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -410,7 +419,7 @@ class GuardedBudget(s.Budget):
         finally:
             os.close(fd)
 
-    def write_raw(self, name, raw):
+    def write_raw(self, name: str, raw: bytes) -> Any:
         path = self.path(name)
         s.private_directory(path.parent)
         need(type(raw) is bytes and len(raw) <= s.MAX_READ, "A2_WRITE_BOUND")
@@ -443,7 +452,7 @@ class GuardedBudget(s.Budget):
         return s.sha(raw)
 
 
-def global_deadline():
+def global_deadline() -> None:
     """The carried original boot epoch applies during all original rereads too."""
     epoch, boot = (
         os.environ.get("STAGE12_EPOCH_START", ""),
@@ -459,7 +468,7 @@ def global_deadline():
     current_boot = raw.decode("ascii").strip()
     need(current_boot == boot, "A2_BOOT_CHANGED")
     need(hasattr(time, "CLOCK_BOOTTIME"), "A2_BOOT_CLOCK_REQUIRED")
-    now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    now = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME"))
     start = int(epoch) * 10**7
     need(start <= now < start + 8160 * 10**9, "A2_GLOBAL_DEADLINE")
     stage_end = os.environ.get("STAGE12_A2_STAGE_END_CS", "")
@@ -470,8 +479,8 @@ def global_deadline():
 
 
 def phase_checks(
-    value, start, seconds, clock=time.monotonic_ns, thread_reader=s.native_threads, *, stage="collect"
-):
+    value: Any, start: int, seconds: int, clock: Callable[[], int]=time.monotonic_ns, thread_reader: Callable[..., Any]=s.native_threads, *, stage: str="collect"
+) -> tuple[Any, Any, Any]:
     global _ACTIVE_LEDGER
     if value["version"] == VERSION2:
         from safe_geocoding_pipeline.preprocessing.stages import s12_a2_accounting as accounting
@@ -483,11 +492,11 @@ def phase_checks(
     ledger = _ACTIVE_LEDGER
     end = start + seconds * 10**9
     lock = threading.Lock()
-    marks = dict(
+    marks: dict[str, Any] = dict(
         checks=0, maximum_observed_rss_bytes=0, maximum_observed_native_threads=0
     )
 
-    def check():
+    def check() -> None:
         global_deadline()
         need(clock() < end, "A2_PHASE_DEADLINE")
         s.check_window(value, s.now_utc())
@@ -516,8 +525,10 @@ def phase_checks(
     return check, marks, end
 
 
-def write_budget(value, stage, check, end, writer):
-    if value["version"] == VERSION2: _ACTIVE_LEDGER.op(6)
+def write_budget(value: Any, stage: Any, check: Callable[[], None], end: Any, writer: Any) -> Any:
+    if value["version"] == VERSION2:
+        assert _ACTIVE_LEDGER is not None
+        _ACTIVE_LEDGER.op(6)
     selected = value["limits"]["stages"][stage]
     path = value["paths"]["bootstrap" if stage == "A" else "final"]
     return writer.call(
@@ -531,7 +542,7 @@ def write_budget(value, stage, check, end, writer):
     )
 
 
-def verify_bootstrap(root, value, token, *, check=lambda: None):
+def verify_bootstrap(root: Path, value: Any, token: Any, *, check: Callable[..., Any]=lambda: None) -> tuple[Any, Any]:
     if value["version"] == VERSION2 and _ACTIVE_LEDGER is not None and check is getattr(_ACTIVE_LEDGER, "guard", None): _ACTIVE_LEDGER.op(7)
     check()
     manifest = s.verify_stage(root, expected_status=COLLECTED)
@@ -614,17 +625,17 @@ def verify_bootstrap(root, value, token, *, check=lambda: None):
 
 
 def collect(
-    value,
-    selection_path,
-    token,
+    value: Any,
+    selection_path: Path,
+    token: Any,
     *,
-    clock=time.monotonic_ns,
-    kernel_reader=s.observe_kernel,
-    inventory_reader=None,
-    probe=filesystem_probe,
-    thread_reader=s.native_threads,
-    install_guard=True,
-):
+    clock: Callable[[], int]=time.monotonic_ns,
+    kernel_reader: Callable[..., Any]=s.observe_kernel,
+    inventory_reader: Callable[..., Any] | None=None,
+    probe: Callable[..., Any]=filesystem_probe,
+    thread_reader: Any=s.native_threads,
+    install_guard: bool=True,
+) -> dict[str, Any]:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("A2 best-effort metadata bootstrap")
@@ -635,16 +646,16 @@ def collect(
     _, before = ready(value, records, s.now_utc(), probe=probe, check=check, ledger=ledger)
     initial_check = check
 
-    def check():
+    def checked_clock() -> None:
         initial_check()
         need(
             list(directory_binding(s.PARENT)) == before["parent_identity"],
             "A2_PARENT_CHANGED",
         )
 
-    if ledger: ledger.guard = check
+    if ledger: setattr(ledger, "guard", checked_clock)
 
-    def bound_probe():
+    def bound_probe() -> Any:
         row = probe(s.PARENT)
         need(row["parent_identity"] == before["parent_identity"], "A2_PARENT_CHANGED")
         return row
@@ -656,38 +667,38 @@ def collect(
             records.root,
             selection_path,
         )
-    writer = MetadataWriter(check)
+    writer = MetadataWriter(checked_clock)
     try:
-        budget = write_budget(value, "A", check, end, writer)
+        budget = write_budget(value, "A", checked_clock, end, writer)
 
-        def persist(name, obj):
+        def persist(name: str, obj: Any) -> Any:
             if ledger: ledger.op(6)
-            check()
+            checked_clock()
             bound_probe()
             return writer.call(lambda: budget.write(name, obj))
 
         persist("storage_before.json", before)
         if ledger: ledger.enter("KERNEL_PRE")
         if ledger: ledger.op(5)
-        kernel = kernel_reader(check=check)
+        kernel = kernel_reader(check=checked_clock)
         persist("kernel.json", kernel)
         if ledger: ledger.enter("RUNTIME")
         if inventory_reader is None:
             from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime
 
             inventory_reader = s12_public_runtime.runtime_inventory
-        options = dict(successor=True, check=check)
+        options: dict[str, Any] = dict(successor=True, check=checked_clock)
         if ledger: options["backend_reader"] = ledger.backend
         runtime = inventory_reader(s.PUBLIC_VALIDATOR, **options)
         persist("runtime.json", runtime)
         if ledger: ledger.enter("KERNEL_POST")
         if ledger: ledger.op(5)
-        after = kernel_reader(check=check)
+        after = kernel_reader(check=checked_clock)
         for key in ("boot_id", "namespaces", "membership", "leaf_identity", "leaf"):
             need(kernel[key] == after[key], "A2_DOMAIN_CHANGED")
         persist("kernel_after.json", after)
         if ledger: ledger.enter("SOURCE")
-        verify_source(value, check, ledger=ledger)
+        verify_source(value, checked_clock, ledger=ledger)
         persist("storage_after.json", bound_probe())
         if ledger: ledger.enter("CAPTURE_CLOSE")
         persist(
@@ -714,10 +725,10 @@ def collect(
         )
         writer.call(lambda: budget.close(COLLECTED))
         if ledger: ledger.enter("CAPTURE_OPEN")
-        verify_bootstrap(budget.root, value, token, check=check)
+        verify_bootstrap(budget.root, value, token, check=checked_clock)
         if ledger: ledger.op(8)
         writer.close()
-        check()
+        checked_clock()
         if ledger: ledger.enter("FINISHED")
         if ledger: ledger.op(9)
         return dict(
@@ -732,14 +743,14 @@ def collect(
 
 
 def verify_review(
-    value,
-    token,
+    value: Any,
+    token: Any,
     *,
-    bootstrap_root=None,
-    records_root=None,
-    acceptance_centiseconds=None,
-    check=lambda: None,
-):
+    bootstrap_root: Any=None,
+    records_root: Any=None,
+    acceptance_centiseconds: Any=None,
+    check: Callable[..., Any]=lambda: None,
+) -> tuple[Any, Any, Any]:
     paths = value["paths"]
     root = Path(bootstrap_root or paths["bootstrap"])
     records_path = Path(records_root or paths["records"])
@@ -841,18 +852,18 @@ def verify_review(
 
 
 def open_completed(
-    value,
-    token,
+    value: Any,
+    token: Any,
     *,
-    bootstrap_root=None,
-    records_root=None,
-    final_root=None,
-    probe=filesystem_probe,
-    check=lambda: None,
-    ledger=None,
-    source_root=None,
-    mirror_only=False,
-):
+    bootstrap_root: Any=None,
+    records_root: Any=None,
+    final_root: Any=None,
+    probe: Callable[..., Any]=filesystem_probe,
+    check: Callable[..., Any]=lambda: None,
+    ledger: Any=None,
+    source_root: Path | None=None,
+    mirror_only: bool=False,
+) -> Any:
     if value["version"] == VERSION2:
         from safe_geocoding_pipeline.preprocessing.stages import s12_a2_accounting as accounting
         if ledger is None:
@@ -931,14 +942,14 @@ def open_completed(
 
 
 def finalize(
-    value,
-    selection_path,
-    token,
+    value: Any,
+    selection_path: Path,
+    token: Any,
     *,
-    thread_reader=s.native_threads,
-    install_guard=True,
-    probe=filesystem_probe,
-):
+    thread_reader: Any=s.native_threads,
+    install_guard: bool=True,
+    probe: Callable[..., Any]=filesystem_probe,
+) -> dict[str, Any]:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("A2 original metadata closure")
@@ -957,16 +968,16 @@ def finalize(
     )
     initial_check = check
 
-    def check():
+    def checked_clock() -> None:
         initial_check()
         need(
             list(directory_binding(s.PARENT)) == before["parent_identity"],
             "A2_PARENT_CHANGED",
         )
 
-    if ledger: ledger.guard = check
+    if ledger: setattr(ledger, "guard", checked_clock)
 
-    verify_source(value, check, ledger=ledger)
+    verify_source(value, checked_clock, ledger=ledger)
     if install_guard:
         s.collection_guard(
             Path(value["paths"]["source"]),
@@ -975,14 +986,14 @@ def finalize(
             selection_path,
             extra_reads=(Path(value["paths"]["bootstrap"]),),
         )
-    review, facts, accepted = verify_review(value, token, check=check)
+    review, facts, accepted = verify_review(value, token, check=checked_clock)
     if ledger:
         runtime = s.parse(s.original(Path(value["paths"]["bootstrap"]) / "runtime.json"))
-        ledger.verify_backends(runtime, check)
+        ledger.verify_backends(runtime, checked_clock)
     need(facts["job_id"] == os.environ["SLURM_JOB_ID"], "A2_JOB_CHANGED")
-    writer = MetadataWriter(check)
+    writer = MetadataWriter(checked_clock)
     try:
-        budget = write_budget(value, "final", check, end, writer)
+        budget = write_budget(value, "final", checked_clock, end, writer)
         if ledger: ledger.enter("FINAL_WRITE")
         if ledger: ledger.op(6)
         writer.call(
@@ -1005,24 +1016,24 @@ def finalize(
         )
         if ledger: ledger.enter("FINAL_RECHECK")
         fresh, _, _ = verify_review(
-            value, token, acceptance_centiseconds=accepted, check=check
+            value, token, acceptance_centiseconds=accepted, check=checked_clock
         )
         if ledger:
-            ledger.verify_backends(runtime, check)
+            ledger.verify_backends(runtime, checked_clock)
         need(s.digest(fresh) == s.digest(review), "A2_REVIEW_CHANGED")
         need(
             probe(s.PARENT)["parent_identity"] == before["parent_identity"],
             "A2_PARENT_CHANGED",
         )
-        verify_source(value, check, ledger=ledger)
+        verify_source(value, checked_clock, ledger=ledger)
         if ledger: ledger.enter("FINAL_CLOSE")
         if ledger: ledger.op(6)
         writer.call(lambda: budget.close(FINALIZED))
         if ledger: ledger.op(8)
         writer.close()
         if ledger: ledger.enter("FINAL_OPEN")
-        result = open_completed(value, token, check=check, probe=probe, ledger=ledger)
-        check()
+        result = open_completed(value, token, check=checked_clock, probe=probe, ledger=ledger)
+        checked_clock()
         if ledger: ledger.enter("FINISHED")
         if ledger: ledger.op(9)
         return dict(
@@ -1034,7 +1045,7 @@ def finalize(
         raise
 
 
-def validate_storage_observation(row):
+def validate_storage_observation(row: dict[str, Any]) -> None:
     s.fields(
         row,
         (
@@ -1092,7 +1103,7 @@ def validate_storage_observation(row):
     s.uint(row["observed_mono_ns"], True)
 
 
-def validate_stage_counters(root, manifest, limits):
+def validate_stage_counters(root: Path, manifest: dict[str, Any], limits: dict[str, Any]) -> None:
     need(manifest["directories"] == [], "A2_SURPLUS_DIRECTORY")
     size = sum(row["bytes"] for row in manifest["inventory"])
     entries = 1 + len(manifest["inventory"])
@@ -1110,12 +1121,12 @@ def validate_stage_counters(root, manifest, limits):
     )
 
 
-def boot_centiseconds():
+def boot_centiseconds() -> Any:
     need(hasattr(time, "CLOCK_BOOTTIME"), "A2_BOOT_CLOCK_REQUIRED")
-    return time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 10**7 + 1
+    return time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME")) // 10**7 + 1
 
 
-def validate_environment(value, selection_path, selection_hash):
+def validate_environment(value: Any, selection_path: Path, selection_hash: Any) -> None:
     need(Path(value["paths"]["source"]) == ROOT, "A2_EXECUTED_SOURCE_ROOT")
     environment = {
         "source": "STAGE12_AP2_SOURCE",
@@ -1134,7 +1145,7 @@ def validate_environment(value, selection_path, selection_hash):
     )
 
 
-def main():
+def main() -> int:
     global _ACTIVE_LEDGER
     _ACTIVE_LEDGER = None
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,4 +1,6 @@
 """TEST_ONLY invented scheduler rows through real local children/EOF/owners."""
+from __future__ import annotations
+from typing import Any
 import copy
 import importlib.util
 from pathlib import Path
@@ -14,6 +16,7 @@ import stage12_ra_g1_nonwaiting_submit as shared
 spec = importlib.util.spec_from_file_location(
     "first_terminal_commands", ROOT / "scripts/stage12_ra_g1_task_assets/b_nonwaiting_commands.py"
 )
+assert spec is not None and spec.loader is not None
 commands = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(commands)
 
@@ -24,13 +27,19 @@ SELECTION = "c" * 64
 
 
 @pytest.fixture(autouse=True)
-def test_only_window(monkeypatch):
+def test_only_window(monkeypatch: pytest.MonkeyPatch) -> None:
     # A synthetic future authority window; production's immutable cutoff is not
     # changed. Real process/monotonic clocks and the selected envelopes remain.
     monkeypatch.setattr(commands, "WINDOW_END_NS", time.time_ns() + 86_400 * 10**9)
 
 
-def query_original(tmp_path, *, state="COMPLETED", code="0:0", partial=False):
+def query_original(
+    tmp_path: Path,
+    *,
+    state: str="COMPLETED",
+    code: str="0:0",
+    partial: bool=False,
+) -> tuple[Any, Any, Any, Any]:
     root = tmp_path / ("job_" + str(JOB))
     root.mkdir(mode=0o700)
     schedule = commands.terminal_schedule(
@@ -58,7 +67,7 @@ def query_original(tmp_path, *, state="COMPLETED", code="0:0", partial=False):
     return result, op, bound, schedule
 
 
-def validate(op, bound):
+def validate(op: Any, bound: Any) -> Any:
     return shared.validate_first_terminal_original(
         op, bound, job_id=JOB, nonce=NONCE, source_sha=SOURCE,
         selection_sha256=SELECTION, uid=60099,
@@ -66,7 +75,12 @@ def validate(op, bound):
 
 
 @pytest.mark.parametrize("state,code,successful", [("COMPLETED", "0:0", True), ("FAILED", "1:0", False)])
-def test_first_real_query_qualifies_success_and_failure(tmp_path, state, code, successful):
+def test_first_real_query_qualifies_success_and_failure(
+    tmp_path: Path,
+    state: str,
+    code: str,
+    successful: bool,
+) -> None:
     facts, op, bound, schedule = query_original(tmp_path, state=state, code=code)
     checked = validate(op, bound)
     assert checked["operation"] == "TERMINAL_QUERY_01"
@@ -82,7 +96,7 @@ def test_first_real_query_qualifies_success_and_failure(tmp_path, state, code, s
 
 
 @pytest.mark.parametrize("kind", ["partial", "nonterminal"])
-def test_partial_and_nonterminal_do_not_qualify(tmp_path, kind):
+def test_partial_and_nonterminal_do_not_qualify(tmp_path: Path, kind: str) -> None:
     facts, op, bound, _ = query_original(tmp_path, partial=kind == "partial",
                                         state="RUNNING" if kind == "nonterminal" else "COMPLETED")
     assert commands.first_terminal_disposition(facts, job_id=JOB, nonce=NONCE) == "INCOMPLETE"
@@ -91,7 +105,7 @@ def test_partial_and_nonterminal_do_not_qualify(tmp_path, kind):
 
 
 @pytest.mark.parametrize("mutation", ["nonce", "rows", "raw", "exit", "EOF", "join", "truncation", "cleanup", "legacy", "mixed", "label"])
-def test_changed_original_or_mixed_contract_rejected(tmp_path, mutation):
+def test_changed_original_or_mixed_contract_rejected(tmp_path: Path, mutation: str) -> None:
     _, original, binding, _ = query_original(tmp_path)
     op, bound = copy.deepcopy(original), copy.deepcopy(binding)
     if mutation == "nonce": bound["nonce"] = "d" * 32
@@ -108,7 +122,7 @@ def test_changed_original_or_mixed_contract_rejected(tmp_path, mutation):
     with pytest.raises(shared.Stop): validate(op, bound)
 
 
-def test_same_regular_poll_schedule_and_old_policy_distinction():
+def test_same_regular_poll_schedule_and_old_policy_distinction() -> None:
     schedule = commands.terminal_schedule(entry_mono_ns=1, entry_epoch_ns=1,
         absolute_window_end_epoch_ns=commands.WINDOW_END_NS)
     assert schedule["offset_seconds"] == list(range(0, 7801, 600)) + [8260, 8380]

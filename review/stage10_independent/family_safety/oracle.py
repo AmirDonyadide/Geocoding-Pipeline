@@ -52,7 +52,7 @@ def value_digest(value: Any) -> bytes:
 
 def _trace(
     index: int, name: str, before: Any, after: Any, asset: bytes | None = None
-) -> dict:
+) -> dict[str, Any]:
     return dict(
         ordinal=index,
         transform_id=name,
@@ -97,8 +97,8 @@ class ScriptTable:
     def eligible(self, value: str, check_marks: bool) -> str | None:
         target = None
         observed = set()
-        base = None
-        mark_bases = set()
+        base: str | None = None
+        mark_bases: set[str] = set()
         for char in value:
             script = self.script(char)
             category = unicodedata.category(char)
@@ -109,7 +109,7 @@ class ScriptTable:
                 if category[0] == "L":
                     target = script
             if check_marks and category[0] == "M" and script == "Inherited":
-                if base not in ("Greek", "Cyrillic"):
+                if base is None or base not in ("Greek", "Cyrillic"):
                     return None
                 mark_bases.add(base)
             if category[0] != "M":
@@ -128,8 +128,8 @@ class ScriptTable:
 class Expected:
     text: str | None
     reason: str | None = None
-    traces: tuple = ()
-    removed: tuple = ()
+    traces: tuple[dict[str, Any], ...] = ()
+    removed: tuple[Any, ...] = ()
     script: str | None = None
     attempted: bool = False
     # All failures remain suppressions. This records the narrowly ambiguous
@@ -307,7 +307,7 @@ def q6(text: str, scripts: ScriptTable, runtime: Any) -> Expected:
     return Expected(output, traces=tuple(traces), script=script, attempted=True)
 
 
-def _intent(text: str, country: str) -> dict:
+def _intent(text: str | None, country: str) -> dict[str, Any]:
     return dict(
         intent_version="stage10_query_intent_v1",
         endpoint="/v1/search",

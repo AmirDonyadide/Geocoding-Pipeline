@@ -12,6 +12,7 @@ import json
 from pathlib import PurePosixPath
 import stat
 from typing import Any
+from types import ModuleType
 
 VERSION = "stage12_ra_g1_accounting_inventory_v1"
 BOOTSTRAP_VERSION = "stage12_ra_g1_bootstrap30_accounting_inventory_v1"
@@ -906,7 +907,7 @@ def _compile_bootstrap_inventory(sources: Any, backends: Any, scope: str, *, boo
     need(scope == "REPRESENTATIVE_NO_SERVICE" and accounting is not None, "RA_G1_ACCOUNTING_SCOPE")
     inventory["schema_version"] = BOOTSTRAP_VERSION
     inventory["graph_id"] += "_BOOTSTRAP30"
-    def extra(stage, component, count, reads, size, checks, basis):
+    def extra(stage: int, component: str, count: int, reads: int, size: int, checks: int, basis: str) -> None:
         inventory["cost_rows"].append(dict(stage_id=stage, component=component, invocations=count,
             per_invocation_read_calls=reads, per_invocation_read_bytes=size, per_invocation_checks=checks,
             basis=basis, original_read_calls=mul(count,reads), original_read_bytes=mul(count,size), check_calls=mul(count,checks)))
@@ -954,6 +955,7 @@ def compile_inventory(sources: Any, backends: Any, scope: str, *,
                       fair_service_successor: bool = False,
                       coverage_successor: bool = False) -> tuple[dict[str, Any], Any]:
     """Explicit current writer primitive; historical grammars remain unchanged."""
+    contract: ModuleType
     need(not coverage_successor or fair_service_successor, "RA_G1_ACCOUNTING_SCOPE")
     need(not (ack_queue_successor and fair_service_successor), "RA_G1_ACCOUNTING_SCOPE")
     need(not (ack_queue_successor or fair_service_successor) or foreground_successor, "RA_G1_ACCOUNTING_SCOPE")
@@ -1056,11 +1058,14 @@ def compile_inventory(sources: Any, backends: Any, scope: str, *,
         inventory["proof_count"]["cost_rows"] = len(inventory["cost_rows"])
     if ack_queue_successor or fair_service_successor:
         if coverage_successor:
-            from . import s12_ra_g1_rep_coverage_contract as contract
+            from . import s12_ra_g1_rep_coverage_contract as _s12_ra_g1_rep_coverage_contract
+            contract = _s12_ra_g1_rep_coverage_contract
         elif fair_service_successor:
-            from . import s12_ra_g1_rep_fair_contract as contract
+            from . import s12_ra_g1_rep_fair_contract as _s12_ra_g1_rep_fair_contract
+            contract = _s12_ra_g1_rep_fair_contract
         else:
-            from . import s12_ra_g1_rep_ack_contract as contract
+            from . import s12_ra_g1_rep_ack_contract as _s12_ra_g1_rep_ack_contract
+            contract = _s12_ra_g1_rep_ack_contract
         inventory["schema_version"] = REP_COVERAGE_VERSION if coverage_successor else REP_FAIR_VERSION if fair_service_successor else REP_ACK_VERSION
         inventory["graph_id"] += "_AP_COVERAGE_DIRECT_SAFETY" if coverage_successor else "_FAIR_OUTER_CHECKPOINT_SERVICE" if fair_service_successor else "_ACK_QUEUE_NO500MS_ACCEPTANCE"
         inventory["rep_coverage_policy_sha256" if coverage_successor else "rep_fair_policy_sha256" if fair_service_successor else "rep_ack_policy_sha256"] = contract.POLICY_SHA
@@ -1208,9 +1213,11 @@ def descriptor(*, bootstrap_successor: bool = False,
                ack_queue_successor: bool = False,
                       fair_service_successor: bool = False,
                       coverage_successor: bool = False) -> dict[str, Any]:
+    contract: ModuleType
     if coverage_successor:
         need(fair_service_successor and not ack_queue_successor and foreground_successor and first64_512_successor, "RA_G1_ACCOUNTING_SCOPE")
-        from . import s12_ra_g1_rep_coverage_contract as contract
+        from . import s12_ra_g1_rep_coverage_contract as _s12_ra_g1_rep_coverage_contract
+        contract = _s12_ra_g1_rep_coverage_contract
         value = descriptor(first64_512_successor=True, foreground_successor=True, fair_service_successor=True)
         return {**value, "descriptor_version": REP_COVERAGE_VERSION,
             "outer_fields": [key for key in value["outer_fields"] if key != "rep_fair_policy_sha256"] + ["rep_coverage_policy_sha256", "rep_ap_coverage"],
@@ -1221,7 +1228,8 @@ def descriptor(*, bootstrap_successor: bool = False,
             "historical_families": "UNCHANGED_STRICT"}
     if fair_service_successor:
         need(not ack_queue_successor and foreground_successor and first64_512_successor, "RA_G1_ACCOUNTING_SCOPE")
-        from . import s12_ra_g1_rep_fair_contract as contract
+        from . import s12_ra_g1_rep_fair_contract as _s12_ra_g1_rep_fair_contract
+        contract = _s12_ra_g1_rep_fair_contract
         value = descriptor(first64_512_successor=True, foreground_successor=True)
         return {**value, "descriptor_version": REP_FAIR_VERSION,
             "outer_fields": [*value["outer_fields"], "rep_fair_policy_sha256", "rep_fair_service"],
@@ -1236,7 +1244,8 @@ def descriptor(*, bootstrap_successor: bool = False,
             "direct_gate_fresh_originals": {"passes":2,"stage_id":6,"proof_bytes":2**20,"review_bytes":65536,"validator_bytes":131072,"positive_one_byte_EOF_and_growth":True}}
     if ack_queue_successor:
         need(foreground_successor and first64_512_successor, "RA_G1_ACCOUNTING_SCOPE")
-        from . import s12_ra_g1_rep_ack_contract as contract
+        from . import s12_ra_g1_rep_ack_contract as _s12_ra_g1_rep_ack_contract
+        contract = _s12_ra_g1_rep_ack_contract
         value = descriptor(first64_512_successor=True, foreground_successor=True)
         return {**value, "descriptor_version": REP_ACK_VERSION,
             "outer_fields": [*value["outer_fields"], "rep_ack_policy_sha256"],

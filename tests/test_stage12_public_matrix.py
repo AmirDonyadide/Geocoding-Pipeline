@@ -1,9 +1,16 @@
 """Invented public matrix tests; network/process/credential access is denied."""
 
+from __future__ import annotations
+from typing import Any, Callable
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_assets
+from safe_geocoding_pipeline.preprocessing.stages import s12_transport
+import os
+import resource
+import subprocess
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_matrix as m
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as r
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations as o
@@ -30,7 +37,7 @@ from test_stage12_public_operational_audit import capture
 from stage12_synthetic import body
 
 
-def configuration():
+def configuration() -> Any:
     from test_stage12_public_runtime import config_test_only
 
     cfg = config_test_only()
@@ -53,7 +60,7 @@ def configuration():
     return cfg
 
 
-def test_matrix_exact_union_deep_ids_coverage_and_aggregate_bounds():
+def test_matrix_exact_union_deep_ids_coverage_and_aggregate_bounds() -> None:
     cfg = configuration()
     r.validate_config(cfg)
     assert len(cfg["campaigns"]) == 11
@@ -105,7 +112,7 @@ def test_matrix_exact_union_deep_ids_coverage_and_aggregate_bounds():
         "wrong_kind",
     ],
 )
-def test_matrix_rejects_exact_scope_and_budget_drift(mutation):
+def test_matrix_rejects_exact_scope_and_budget_drift(mutation: str) -> None:
     cfg = configuration()
     item = cfg["campaigns"][0]
     if mutation == "drop_case":
@@ -148,7 +155,7 @@ def test_matrix_rejects_exact_scope_and_budget_drift(mutation):
         r.validate_config(cfg)
 
 
-def test_extra_checks_exact_targets_and_omitted_boundary_stays_ineligible():
+def test_extra_checks_exact_targets_and_omitted_boundary_stays_ineligible() -> None:
     values = m.checks()
     assert "postalcode=02139" in values[0]["target_ascii"]
     assert "postalcode=SW1A%201AA" in values[1]["target_ascii"]
@@ -165,7 +172,7 @@ def test_extra_checks_exact_targets_and_omitted_boundary_stays_ineligible():
     assert len(probe.fixtures()) == 64
 
 
-def test_no_control_acquires_berlin_warning_exception():
+def test_no_control_acquires_berlin_warning_exception() -> None:
     from test_stage12_public_runtime import warning_body
 
     adapter = m.CheckAdapter(m.recipes(H)[0])
@@ -182,15 +189,15 @@ def test_no_control_acquires_berlin_warning_exception():
         adapter.target(changed)
 
 
-def test_global_envelope_attempts_time_and_both_pacers_span_fragments():
+def test_global_envelope_attempts_time_and_both_pacers_span_fragments() -> None:
     clock = FakeClock()
     e = r.Envelope(clock, 3, 5, matrix=True)
 
     class Hooks:
-        def started(self, ns):
+        def started(self, ns: int) -> None:
             pass
 
-        def emit(self, write, check):
+        def emit(self, write: Callable[..., Any], check: Callable[..., Any]) -> None:
             check()
             write()
 
@@ -219,7 +226,7 @@ def test_global_envelope_attempts_time_and_both_pacers_span_fragments():
         r.Envelope(FakeClock(), 2960, 7200)
 
 
-def test_control_capture_reopen_keyless_only_after_seal_and_secret_guard(tmp_path):
+def test_control_capture_reopen_keyless_only_after_seal_and_secret_guard(tmp_path: Path) -> None:
     recipe = m.recipes(H)[0]
     adapter = m.CheckAdapter(recipe)
     root = tmp_path / "control"
@@ -253,9 +260,9 @@ def test_control_capture_reopen_keyless_only_after_seal_and_secret_guard(tmp_pat
         a.reopen_control(root, adapter, key=None)
 
 
-def test_matrix_exit_requires_complete_closure_not_rate_qualification():
+def test_matrix_exit_requires_complete_closure_not_rate_qualification() -> None:
     cfg = configuration()
-    base = {
+    base: dict[str, Any] = {
         "full_frozen_capability_matrix_completed": True,
         "completed_phases": [x["label"] for x in cfg["campaigns"]],
         "qualified_public_rates": [],
@@ -270,7 +277,7 @@ def test_matrix_exit_requires_complete_closure_not_rate_qualification():
         assert entry.result_exit_status(cfg, changed) == 1
 
 
-def test_actual_control_phase_capture_report_seal_and_original_reopen(tmp_path):
+def test_actual_control_phase_capture_report_seal_and_original_reopen(tmp_path: Path) -> None:
     cfg = configuration()
     item = cfg["campaigns"][-1]
     p, plan, rows = item["profile"], item["plan"], item["work"]
@@ -285,7 +292,7 @@ def test_actual_control_phase_capture_report_seal_and_original_reopen(tmp_path):
     rebind(p, plan, start, rows)
 
     class Authority(FakeAuthority):
-        def require(self, purpose, evidence, context):
+        def require(self, purpose: str, evidence: Any, context: Any) -> None:
             if purpose == "control_recipe":
                 assert (
                     evidence == o.digest(m.check_descriptor())
@@ -298,7 +305,7 @@ def test_actual_control_phase_capture_report_seal_and_original_reopen(tmp_path):
 
     targets = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         assert target == m.CheckAdapter(
             plan["control_recipes"][work["recipe_id"] - 1]
         ).target(plan["control_recipes"][work["recipe_id"] - 1])
@@ -364,25 +371,25 @@ def test_actual_control_phase_capture_report_seal_and_original_reopen(tmp_path):
 
 @pytest.mark.parametrize("stop_at", [None, 0, 3, 10])
 def test_matrix_runtime_gates_reconciliation_and_shared_budget(
-    monkeypatch, tmp_path, stop_at
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stop_at: int | None
+) -> None:
     cfg = configuration()
     clock = FakeClock()
     cfg["output_directory"] = str(tmp_path / ("or2_" + H))
     monkeypatch.setattr(r, "OUTPUT_PARENT", tmp_path)
     monkeypatch.setattr(r, "require_goethe_nhr_slurm", lambda _: None)
-    monkeypatch.setattr(r.assets, "verify", lambda _: None)
+    monkeypatch.setattr(s12_assets, "verify", lambda _: None)
     monkeypatch.setattr(
-        r.subprocess,
+        subprocess,
         "check_output",
         lambda args, **kw: "a" * 40 if "rev-parse" in args else b"",
     )
-    monkeypatch.setattr(r.resource, "setrlimit", lambda *a: None)
+    monkeypatch.setattr(resource, "setrlimit", lambda *a: None)
     monkeypatch.setattr(
         r, "runtime_inventory", lambda *a: {"scope": "SYNTHETIC_TEST_ONLY"}
     )
     monkeypatch.setattr(
-        r.os,
+        os,
         "statvfs",
         lambda _: type("Stat", (), {"f_bavail": 2**50, "f_frsize": 1})(),
     )
@@ -412,32 +419,32 @@ def test_matrix_runtime_gates_reconciliation_and_shared_budget(
             {"path": "bundle/integration_review.md", "sha256": c.sha(review_raw).hex()}
         ],
     }
-    attempted = []
-    reopened = []
+    attempted: list[Any] = []
+    reopened: list[Any] = []
     charged = []
 
     class Hooks:
-        def started(self, ns):
+        def started(self, ns: int) -> None:
             pass
 
-        def signal(self, *a):
+        def signal(self, *a: Any) -> None:
             pass
 
-        def completed(self, *a):
+        def completed(self, *a: Any) -> None:
             pass
 
-        def emit(self, write, check):
+        def emit(self, write: Callable[..., Any], check: Callable[..., Any]) -> None:
             check()
             write()
 
-    def send(target, profile, key, ops, hooks):
+    def send(target: Any, profile: Any, key: str, ops: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
         hooks.emit(lambda: charged.append(target), lambda: None)
         return capture(body([]))
 
-    monkeypatch.setattr(r.transport, "send", send)
+    monkeypatch.setattr(s12_transport, "send", send)
 
-    def run(profile, plan, start, **kw):
+    def run(profile: Any, plan: Any, start: Any, **kw: Any) -> dict[str, Any]:
         index = len(attempted)
         attempted.append(index)
         io.reserve(kw["output"])
@@ -448,7 +455,7 @@ def test_matrix_runtime_gates_reconciliation_and_shared_budget(
 
     monkeypatch.setattr(cli, "run_operations_block", run)
 
-    def reopen(*args, **kw):
+    def reopen(*args: Any, **kw: Any) -> dict[str, Any]:
         index = len(reopened)
         reopened.append(index)
         return {"synthetic_block_index": index}
@@ -460,7 +467,7 @@ def test_matrix_runtime_gates_reconciliation_and_shared_budget(
     monkeypatch.setattr(m, "verify_controls", lambda *a: [])
     reconciled = []
 
-    def reconcile(*a):
+    def reconcile(*a: Any) -> dict[str, Any]:
         reconciled.append(True)
         return {"actual_attempts": 584}
 
@@ -472,7 +479,7 @@ def test_matrix_runtime_gates_reconciliation_and_shared_budget(
         review_hash=H,
         repository=tmp_path,
         git_sha="a" * 40,
-        key_provider=lambda: r.transport.Secret.checked(KEY),
+        key_provider=lambda: s12_transport.Secret.checked(KEY),
         clock=clock,
     )
     expected_phases = 11 if stop_at is None else stop_at + 1
@@ -491,8 +498,8 @@ def test_matrix_runtime_gates_reconciliation_and_shared_budget(
     "failure", [None, "receipt_change", "second_stage_mutation", "deadline"]
 )
 def test_global_reconciliation_fixed_pair_counts_and_fresh_boundaries(
-    tmp_path, monkeypatch, failure
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
     """Unit of aggregate joins; phase opener is an explicit checked test double.
 
     Actual production opener/control durability is exercised separately above.
@@ -546,21 +553,21 @@ def test_global_reconciliation_fixed_pair_counts_and_fresh_boundaries(
             a_root = phase / "attempts" / name
             io.reserve(a_root)
             io.write(a_root / (name + ".zst"), compressed)
-            receipt = c.canonical({"test_only_work": w["work_id"]})
-            io.write(a_root / (name + "_receipt.json"), receipt)
+            receipt_bytes = c.canonical({"test_only_work": w["work_id"]})
+            io.write(a_root / (name + "_receipt.json"), receipt_bytes)
             events.append(
                 {
                     "kind": "ATTEMPT_FINALIZED",
                     "body": {
                         "work_id": w["work_id"],
                         "attempt": 1,
-                        "receipt_inventory_sha256": c.sha(receipt).hex(),
+                        "receipt_inventory_sha256": c.sha(receipt_bytes).hex(),
                     },
                 }
             )
         rows_by_root[str(phase)] = events
 
-    def reopen(phase, *a, **kw):
+    def reopen(phase: Any, *a: Any, **kw: Any) -> dict[str, Any]:
         opens.append(phase.name)
         if failure == "second_stage_mutation" and len(opens) > 11:
             raise c.Stage12Error("PUBLIC_PROBE_INPUT_IDENTITY_MISMATCH")
@@ -585,7 +592,7 @@ def test_global_reconciliation_fixed_pair_counts_and_fresh_boundaries(
     monkeypatch.setattr(m, "verify_controls", lambda *a: [])
     monkeypatch.setattr(j, "read_events", lambda p, *a: iter(rows_by_root[str(p)]))
 
-    def receipt(path, *a, **kw):
+    def receipt(path: Path, *a: Any, **kw: Any) -> dict[str, Any]:
         reads.append(path)
         if failure == "receipt_change" and len(reads) == 1:
             name = path.name
@@ -599,7 +606,7 @@ def test_global_reconciliation_fixed_pair_counts_and_fresh_boundaries(
 
     monkeypatch.setattr(data_audit, "reopen", receipt)
 
-    def check():
+    def check() -> None:
         ticks.append(1)
         if failure == "deadline" and len(ticks) > 20:
             raise c.Stage12Error("S12_PUBLIC_WINDOW_CLOSED")

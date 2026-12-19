@@ -1,5 +1,8 @@
 """Selected RS1 controls with invented records, small local files and denial."""
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator, cast
+from pathlib import Path
 from copy import deepcopy
 from array import array
 import errno
@@ -31,7 +34,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def selection(**changes):
+def selection(**changes: Any) -> dict[str, Any]:
     value = {
         "schema_version": limits.VERSION,
         "model_sha256": H,
@@ -52,24 +55,25 @@ def selection(**changes):
     return value
 
 
-def test_strict_selection_missing_unknown_and_bad_values():
+def test_strict_selection_missing_unknown_and_bad_values() -> None:
     base = selection()
     assert limits.parse(b.canonical(base)) == base
-    for mutate in (
+    mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
         lambda v: v.pop("sqlite_main_bytes"),
         lambda v: v.update(duckdb_spill_bytes=None),
         lambda v: v.update(max_python_write_bytes=0),
         lambda v: v.update(unselected=True),
         lambda v: v["invocations"].pop("SQLITE"),
         lambda v: v["invocations"].update(SQLITE=True),
-    ):
+    )
+    for mutate in mutations:
         value = deepcopy(base)
         mutate(value)
         with pytest.raises(contract.Stage12Error):
             limits.parse(b.canonical(value))
 
 
-def test_materialized_limits_enforced_before_persistence(tmp_path):
+def test_materialized_limits_enforced_before_persistence(tmp_path: Path) -> None:
     controls = limits.Controls(selection(max_compressed_frame_bytes=3))
     with storage.allocation_controls(controls):
         assert limits.compressed(b"invented", lambda _: b"123") == b"123"
@@ -93,7 +97,7 @@ def test_materialized_limits_enforced_before_persistence(tmp_path):
         assert controls.counts["CANDIDATE_BUFFER"] == 1
 
 
-def test_physical_boundary_and_failed_allocation_never_refunded(tmp_path):
+def test_physical_boundary_and_failed_allocation_never_refunded(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection())
     with storage.allocation_controls(controls):
@@ -113,13 +117,14 @@ def test_physical_boundary_and_failed_allocation_never_refunded(tmp_path):
         assert controls.counts["PARQUET_FILE"] == 2
 
 
-def test_typed_and_noncontiguous_views_obey_byte_not_element_limits(tmp_path):
+def test_typed_and_noncontiguous_views_obey_byte_not_element_limits(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     view = memoryview(array("I", [1]))
     assert view.nbytes == 4 > len(view)
     with limits.CappedBuffer(1) as sink:
         with pytest.raises(contract.Stage12Error, match="MATERIALIZED_BUFFER_LIMIT"):
             sink.write(view)
+        assert sink._data is not None
         assert len(sink._data) == 1 and sink.tell() == 0
     with limits.CappedBuffer(view.nbytes) as sink:
         assert sink.write(memoryview(array("I"))) == 0
@@ -129,28 +134,29 @@ def test_typed_and_noncontiguous_views_obey_byte_not_element_limits(tmp_path):
     with limits.CappedBuffer(4) as sink:
         with pytest.raises(contract.Stage12Error, match="NONCONTIGUOUS_BUFFER"):
             sink.write(noncontiguous)
+        assert sink._data is not None
         assert sink.tell() == 0 and len(sink._data) == 4
     controls = limits.Controls(selection())
     with storage.allocation_controls(controls):
-        sink = limits.PhysicalSink(tmp_path / "too_small", 1, "PARQUET_FILE")
+        physical = limits.PhysicalSink(tmp_path / "too_small", 1, "PARQUET_FILE")
         with pytest.raises(contract.Stage12Error, match="PARQUET_PHYSICAL_LIMIT"):
-            sink.write(view)
-        sink.close()
+            physical.write(view)
+        physical.close()
         assert (tmp_path / "too_small").stat().st_size == 0
-        sink = limits.PhysicalSink(tmp_path / "exact", view.nbytes, "PARQUET_FILE")
-        assert sink.write(memoryview(array("I"))) == 0
-        assert sink.write(view.toreadonly()) == view.nbytes
-        sink.close()
+        physical = limits.PhysicalSink(tmp_path / "exact", view.nbytes, "PARQUET_FILE")
+        assert physical.write(memoryview(array("I"))) == 0
+        assert physical.write(view.toreadonly()) == view.nbytes
+        physical.close()
         assert (tmp_path / "exact").read_bytes() == view.cast("B").tobytes()
-        sink = limits.PhysicalSink(tmp_path / "strided", 4, "PARQUET_FILE")
+        physical = limits.PhysicalSink(tmp_path / "strided", 4, "PARQUET_FILE")
         with pytest.raises(contract.Stage12Error, match="NONCONTIGUOUS_BUFFER"):
-            sink.write(noncontiguous)
-        assert sink.failed
+            physical.write(noncontiguous)
+        assert physical.failed
         sink.close()
         assert (tmp_path / "strided").stat().st_size == 0
 
 
-def test_footer_overflow_retains_partial_and_no_later_footer(tmp_path):
+def test_footer_overflow_retains_partial_and_no_later_footer(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection())
     path = tmp_path / "partial.parquet"
@@ -172,12 +178,15 @@ def test_footer_overflow_retains_partial_and_no_later_footer(tmp_path):
         assert controls.python_bytes == 256
 
 
-def test_partial_disk_full_is_poisoned_and_fully_charged(tmp_path, monkeypatch):
+def test_partial_disk_full_is_poisoned_and_fully_charged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     real_write = os.write
     calls = 0
 
-    def disk_full(fd, data):
+    def disk_full(fd: int, data: Any) -> Any:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -187,7 +196,7 @@ def test_partial_disk_full_is_poisoned_and_fully_charged(tmp_path, monkeypatch):
     controls = limits.Controls(selection())
     with storage.allocation_controls(controls):
         sink = limits.PhysicalSink(tmp_path / "partial", 32, "RAW_PACK_FILE")
-        monkeypatch.setattr(limits.os, "write", disk_full)
+        monkeypatch.setattr(os, "write", disk_full)
         with pytest.raises(OSError) as failure:
             sink.write(b"12345")
         assert failure.value.errno == errno.ENOSPC and sink.failed
@@ -196,7 +205,7 @@ def test_partial_disk_full_is_poisoned_and_fully_charged(tmp_path, monkeypatch):
         assert controls.python_bytes == 32
 
 
-def test_invocations_and_chunks_are_bounded_without_path_cache(tmp_path):
+def test_invocations_and_chunks_are_bounded_without_path_cache(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     value = selection(max_python_write_bytes=3)
     value["invocations"]["EXCLUSIVE_FILE"] = 1
@@ -212,7 +221,7 @@ def test_invocations_and_chunks_are_bounded_without_path_cache(tmp_path):
     assert set(controls.counts) == set(limits.ROLES)
 
 
-def test_materialized_and_arrow_batch_memory_have_separate_limits(tmp_path):
+def test_materialized_and_arrow_batch_memory_have_separate_limits(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection(max_arrow_batch_bytes=64))
     with storage.allocation_controls(controls):
@@ -226,7 +235,7 @@ def test_materialized_and_arrow_batch_memory_have_separate_limits(tmp_path):
         assert not writer.buffer and not writer.paths
 
 
-def test_relation_writer_failure_cannot_retry_or_emit_another_file(tmp_path):
+def test_relation_writer_failure_cannot_retry_or_emit_another_file(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection(max_parquet_file_bytes=8))
     with storage.allocation_controls(controls):
@@ -246,7 +255,10 @@ def test_relation_writer_failure_cannot_retry_or_emit_another_file(tmp_path):
         assert controls.counts["PARQUET_FILE"] == 1
 
 
-def test_relation_fsync_uncertainty_poison_is_sticky(tmp_path, monkeypatch):
+def test_relation_fsync_uncertainty_poison_is_sticky(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection())
     with storage.allocation_controls(controls):
@@ -257,7 +269,7 @@ def test_relation_fsync_uncertainty_poison_is_sticky(tmp_path, monkeypatch):
         writer.flush()
         with monkeypatch.context() as fault:
             fault.setattr(
-                limits.os,
+                os,
                 "fsync",
                 lambda _: (_ for _ in ()).throw(
                     OSError(errno.EIO, "synthetic uncertain fsync")
@@ -274,11 +286,14 @@ def test_relation_fsync_uncertainty_poison_is_sticky(tmp_path, monkeypatch):
         assert len(writer.paths) == controls.counts["PARQUET_FILE"] == 1
 
 
-def test_header_failure_preserves_primary_despite_cleanup_fault(tmp_path, monkeypatch):
+def test_header_failure_preserves_primary_despite_cleanup_fault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection())
 
-    def partial_header(sink, *_args, **_kwargs):
+    def partial_header(sink: Any, *_args: Any, **_kwargs: Any) -> None:
         sink.write(b"PAR1")
         raise RuntimeError("SYNTHETIC_HEADER_PRIMARY")
 
@@ -288,9 +303,9 @@ def test_header_failure_preserves_primary_despite_cleanup_fault(tmp_path, monkey
         )
         writer.append({"x": 1})
         with monkeypatch.context() as fault:
-            fault.setattr(limits.pq, "ParquetWriter", partial_header)
+            fault.setattr(pq, "ParquetWriter", partial_header)
             fault.setattr(
-                limits.os,
+                os,
                 "fsync",
                 lambda _: (_ for _ in ()).throw(
                     OSError(errno.EIO, "synthetic secondary cleanup")
@@ -307,18 +322,21 @@ def test_header_failure_preserves_primary_despite_cleanup_fault(tmp_path, monkey
         assert controls.counts["PARQUET_FILE"] == 1
 
 
-def test_native_close_primary_survives_fsync_secondary(tmp_path, monkeypatch):
+def test_native_close_primary_survives_fsync_secondary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection())
 
     class Native:
-        def __init__(self, sink, *_args, **_kwargs):
+        def __init__(self, sink: Any, *_args: Any, **_kwargs: Any) -> None:
             sink.write(b"PAR1")
 
-        def write_table(self, table):
+        def write_table(self, table: str) -> None:
             pass
 
-        def close(self):
+        def close(self) -> None:
             raise RuntimeError("SYNTHETIC_NATIVE_CLOSE_PRIMARY")
 
     with storage.allocation_controls(controls):
@@ -327,10 +345,10 @@ def test_native_close_primary_survives_fsync_secondary(tmp_path, monkeypatch):
         )
         writer.append({"x": 1})
         with monkeypatch.context() as fault:
-            fault.setattr(limits.pq, "ParquetWriter", Native)
+            fault.setattr(pq, "ParquetWriter", Native)
             writer.flush()
             fault.setattr(
-                limits.os,
+                os,
                 "fsync",
                 lambda _: (_ for _ in ()).throw(
                     OSError(errno.EIO, "synthetic fsync secondary")
@@ -342,11 +360,11 @@ def test_native_close_primary_survives_fsync_secondary(tmp_path, monkeypatch):
         assert writer._physical.closed and writer._physical.fd is None
 
 
-def test_sink_checks_cumulative_deadline_before_write_and_closes_fd(tmp_path):
+def test_sink_checks_cumulative_deadline_before_write_and_closes_fd(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     expired = False
 
-    def check():
+    def check() -> None:
         if expired:
             raise contract.Stage12Error("B2_RUNTIME_DEADLINE")
 
@@ -364,7 +382,10 @@ def test_sink_checks_cumulative_deadline_before_write_and_closes_fd(tmp_path):
         assert controls.python_bytes == 64
 
 
-def test_raw_pack_primary_survives_uncertain_cleanup(tmp_path, monkeypatch):
+def test_raw_pack_primary_survives_uncertain_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     first = b"one invented public response"
     second = bytes(range(256)) * 8
@@ -375,10 +396,10 @@ def test_raw_pack_primary_survives_uncertain_cleanup(tmp_path, monkeypatch):
     value = selection(max_compressed_frame_bytes=len(first_frame))
     controls = limits.Controls(value)
 
-    def fragments():
+    def fragments() -> Iterator[tuple[bytes, Any, int, Any]]:
         yield b"1" * 32, tmp_path / "first.zst", len(first), b.sha(first)
         monkeypatch.setattr(
-            limits.os,
+            os,
             "fsync",
             lambda _: (_ for _ in ()).throw(
                 OSError(errno.EIO, "synthetic pack cleanup secondary")
@@ -393,7 +414,7 @@ def test_raw_pack_primary_survives_uncertain_cleanup(tmp_path, monkeypatch):
     assert not list((tmp_path / "packs").glob("*/_SEALED"))
 
 
-def test_canonical_event_admin_and_control_roles_remain_distinct(tmp_path):
+def test_canonical_event_admin_and_control_roles_remain_distinct(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     (tmp_path / "events").mkdir(mode=0o700)
     controls = limits.Controls(selection())
@@ -409,7 +430,7 @@ def test_canonical_event_admin_and_control_roles_remain_distinct(tmp_path):
         )
 
 
-def test_sqlite_selected_main_limit_and_surplus_invocation(tmp_path):
+def test_sqlite_selected_main_limit_and_surplus_invocation(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     value = selection(sqlite_main_bytes=65536)
     value["invocations"]["SQLITE"] = 1
@@ -429,7 +450,7 @@ def test_sqlite_selected_main_limit_and_surplus_invocation(tmp_path):
         assert not (tmp_path / "surplus.sqlite").exists()
 
 
-def test_duckdb_selected_spill_and_surplus_invocation(tmp_path):
+def test_duckdb_selected_spill_and_surplus_invocation(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     value = selection()
     value["invocations"]["DUCKDB"] = 1
@@ -451,7 +472,7 @@ def test_duckdb_selected_spill_and_surplus_invocation(tmp_path):
         assert not (tmp_path / "surplus").exists()
 
 
-def test_selected_scope_inherited_by_actual_single_writer(tmp_path):
+def test_selected_scope_inherited_by_actual_single_writer(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     controls = limits.Controls(selection())
     with storage.allocation_controls(controls):
@@ -462,7 +483,7 @@ def test_selected_scope_inherited_by_actual_single_writer(tmp_path):
     assert storage.current_allocation_controls() is None
 
 
-def test_selected_actual_b2_capture_publication_and_reopening(tmp_path):
+def test_selected_actual_b2_capture_publication_and_reopening(tmp_path: Path) -> None:
     world = World(tmp_path)
     controls = limits.Controls(selection())
     with storage.allocation_controls(controls):
@@ -488,7 +509,7 @@ def test_selected_actual_b2_capture_publication_and_reopening(tmp_path):
     assert usage["native_aggregate_prewrite_bound"] == "EXTERNAL_EVIDENCE_REQUIRED"
 
 
-def test_legacy_scope_does_not_install_or_use_selected_controls(tmp_path):
+def test_legacy_scope_does_not_install_or_use_selected_controls(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     assert storage.current_allocation_controls() is None
     storage.write(tmp_path / "legacy", b"unchanged")
@@ -505,7 +526,7 @@ def test_legacy_scope_does_not_install_or_use_selected_controls(tmp_path):
     writer.close()
 
 
-def test_limits_bind_real_runtime_command_and_lifetime(tmp_path):
+def test_limits_bind_real_runtime_command_and_lifetime(tmp_path: Path) -> None:
     """Invented model/authority only; real port binding and phase entrypoint."""
     world = World(tmp_path)
     config, gate, grants = configuration(world)
@@ -560,7 +581,7 @@ def test_limits_bind_real_runtime_command_and_lifetime(tmp_path):
     retained["capacity_inodes"] = retained["physical_inode_bound"]
     retained["source_inventory_sha256"] = b.digest(config["runtime"]["source_files"])
     inventory = runtime.RuntimePort._actual_runtime_inventory(
-        SimpleNamespace(population_scope=b.SYNTHETIC, settings=config["runtime"])
+        cast(runtime.RuntimePort, SimpleNamespace(population_scope=b.SYNTHETIC, settings=config["runtime"]))
     )
     retained["runtime_inventory_sha256"] = b.digest(inventory)
     target["scope_sha256"] = resources.command_scope(config)

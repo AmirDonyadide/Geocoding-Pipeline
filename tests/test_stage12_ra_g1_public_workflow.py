@@ -1,5 +1,7 @@
 """Finite public workflow tests use invented originals, never service grants."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -19,11 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "public_workflow", ROOT / "scripts/stage12_ra_g1_public_workflow.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 w = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(w)
 
 
-def inputs(tmp_path):
+def inputs(tmp_path: Path) -> tuple[dict[str, Any], Any, Any]:
     _, _, bootstrap, kwargs = synthetic_inputs()
     selected = deepcopy(bootstrap["capacity"])
     from test_stage12_ra_g1_public_preparation import builder
@@ -70,7 +73,7 @@ def inputs(tmp_path):
     start = datetime.now(timezone.utc) - timedelta(minutes=1)
     end = start + timedelta(days=1)
 
-    def stamp(x):
+    def stamp(x: Any) -> Any:
         return x.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
     selected.update(valid_from=stamp(start), valid_until=stamp(end))
@@ -93,14 +96,14 @@ def inputs(tmp_path):
     return s, selected, kwargs
 
 
-def run_at(tmp_path):
+def run_at(tmp_path: Path) -> Any:
     s, selected, _ = inputs(tmp_path)
     at = time.monotonic_ns()
     run = w.Run(s, selected, epoch_ns=at, role_entry_ns=at)
     return run
 
 
-def test_public_selection_exact_paths_limits_and_no_protected_scope(tmp_path):
+def test_public_selection_exact_paths_limits_and_no_protected_scope(tmp_path: Path) -> None:
     s, _, _ = inputs(tmp_path)
     w.validate_selection(s)
     for key in ("scope", "limits", "paths"):
@@ -116,8 +119,8 @@ def test_public_selection_exact_paths_limits_and_no_protected_scope(tmp_path):
 
 
 def test_public_original_one_byte_reads_charge_actual_bytes_and_eof(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
     path = root / "original.record"
@@ -140,8 +143,8 @@ def test_public_original_one_byte_reads_charge_actual_bytes_and_eof(
 
 
 def test_public_metadata_partial_write_is_poisoned_and_never_refunded(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run = run_at(tmp_path)
     root = Path(run.s["paths"]["allocation_root"])
     run.mkdir(root)
@@ -149,7 +152,7 @@ def test_public_metadata_partial_write_is_poisoned_and_never_refunded(
     real = os.write
     calls = []
 
-    def partial(fd, raw):
+    def partial(fd: int, raw: bytes) -> Any:
         calls.append(True)
         if len(calls) == 1:
             return real(fd, raw[:3])
@@ -171,12 +174,15 @@ def test_public_metadata_partial_write_is_poisoned_and_never_refunded(
         run.close()
 
 
-def test_public_source_stream_stops_at_captured_size_plus_eof(tmp_path, monkeypatch):
+def test_public_source_stream_stops_at_captured_size_plus_eof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     run = run_at(tmp_path)
     real = os.read
     requests = []
 
-    def one_byte(fd, size):
+    def one_byte(fd: int, size: int) -> Any:
         requests.append(size)
         return real(fd, min(size, 1))
 
@@ -198,7 +204,7 @@ def test_public_source_stream_stops_at_captured_size_plus_eof(tmp_path, monkeypa
         run.close()
 
 
-def test_public_provider_closed_until_explicit_runtime_opener(tmp_path):
+def test_public_provider_closed_until_explicit_runtime_opener(tmp_path: Path) -> None:
     guard = w.ProviderGuard(tmp_path)
     called = []
     try:
@@ -216,16 +222,16 @@ def test_public_provider_closed_until_explicit_runtime_opener(tmp_path):
         guard.close()
 
 
-def retain(run, role, raw, suffix):
+def retain(run: Any, role: str, raw: bytes, suffix: str) -> Path:
     identity = w.hashed(raw)
     run.s["records"][role] = identity
-    path = Path(run.s["paths"]["records"]) / (identity + suffix)
+    path: Path = Path(run.s["paths"]["records"]) / (identity + suffix)
     path.write_bytes(raw)
     path.chmod(0o600)
     return path
 
 
-def test_public_launch_gate_requires_retained_complete_source_exact_B(tmp_path):
+def test_public_launch_gate_requires_retained_complete_source_exact_B(tmp_path: Path) -> None:
     run = run_at(tmp_path)
     kwargs = synthetic_inputs()[3]
     try:
@@ -244,8 +250,8 @@ def test_public_launch_gate_requires_retained_complete_source_exact_B(tmp_path):
 
 
 def test_public_review_timeout_is_nonreset_and_no_fabricated_review(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run = run_at(tmp_path)
     run.mkdir(Path(run.s["paths"]["allocation_root"]))
     try:
@@ -258,7 +264,7 @@ def test_public_review_timeout_is_nonreset_and_no_fabricated_review(
         run.close()
 
 
-def test_public_wait_uses_actual_os_return_and_exact_worker_identity(tmp_path):
+def test_public_wait_uses_actual_os_return_and_exact_worker_identity(tmp_path: Path) -> None:
     # Tiny no-input child; this is a synthetic protocol test, never a live PASS.
     pid = os.posix_spawn(
         sys.executable, [sys.executable, "-c", "pass"], {"PATH": os.defpath}
@@ -290,8 +296,8 @@ def test_public_wait_uses_actual_os_return_and_exact_worker_identity(tmp_path):
 
 
 def test_public_setup_monitor_precedes_metadata_and_actual_source_open(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     run = run_at(tmp_path)
     run.mkdir(Path(run.s["paths"]["allocation_root"]))
     actual_start = e.start_administrative_session
@@ -305,9 +311,9 @@ def test_public_setup_monitor_precedes_metadata_and_actual_source_open(
         lambda pid, **kw: (dict(pid=pid, start_ticks=0, uid=os.getuid()), os.getppid()),
     )
 
-    def start(**kwargs):
-        def observer_factory(retain):
-            def acquire(kind):
+    def start(**kwargs: Any) -> Any:
+        def observer_factory(retain: Any) -> Any:
+            def acquire(kind: str) -> dict[Any, Any]:
                 row = observation(run.selected, enter=time.monotonic_ns(), kind=kind)
                 row["phase_id"] = 13
                 row["counters"] = run.counters()
@@ -337,7 +343,7 @@ def test_public_setup_monitor_precedes_metadata_and_actual_source_open(
         run.write(artifact, {"SYNTHETIC_ONLY": True})
         opened = []
 
-        def actual_open():
+        def actual_open() -> Any:
             run.sources()
             opened.append(True)
             return w.parse(run.read(artifact))
@@ -358,8 +364,8 @@ def test_public_setup_monitor_precedes_metadata_and_actual_source_open(
 
 
 def test_public_final_handoff_derives_only_successful_exact_suffix_and_tail_carry(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import (
         ApplicationControls,
     )
@@ -415,8 +421,8 @@ def test_public_final_handoff_derives_only_successful_exact_suffix_and_tail_carr
 
 
 def test_public_final_handoff_short_write_cannot_supply_a_qualified_prefix(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import (
         ApplicationControls,
     )
@@ -441,7 +447,7 @@ def test_public_final_handoff_short_write_cannot_supply_a_qualified_prefix(
         run.close()
 
 
-def test_public_shell_syntax_and_finite_source_roles(tmp_path):
+def test_public_shell_syntax_and_finite_source_roles(tmp_path: Path) -> None:
     shell = (
         ROOT / "cluster/goethe_nhr/stage12_ra_g1_public_allocation.sbatch"
     ).read_text()
@@ -457,8 +463,8 @@ def test_public_shell_syntax_and_finite_source_roles(tmp_path):
     ["public-worker", "public-verify", "representative", "public-metadata-missing"],
 )
 def test_isolated_actual_main_imports_own_checkout_and_keeps_genuine_prefix_available(
-    tmp_path, kind
-):
+    tmp_path: Path, kind: str
+) -> None:
     """Real installed metadata supplies version only; every code module is pinned."""
     s, selected, _ = inputs(tmp_path)
     clean = tmp_path / "clean_checkout"
@@ -689,7 +695,7 @@ else:
     assert not Path(s["paths"]["allocation_root"]).exists()
 
 
-def test_public_existing_distribution_version_matches_pinned_project():
+def test_public_existing_distribution_version_matches_pinned_project() -> None:
     import tomllib
 
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
@@ -697,7 +703,7 @@ def test_public_existing_distribution_version_matches_pinned_project():
     assert project["version"] == w.SOURCE_PROJECT_VERSION == "0.2.0"
 
 
-def test_current_public_outer_and_historical_parser_are_explicit(tmp_path):
+def test_current_public_outer_and_historical_parser_are_explicit(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as public
 
@@ -727,7 +733,7 @@ def test_current_public_outer_and_historical_parser_are_explicit(tmp_path):
 
 
 @pytest.mark.parametrize("mutation", ["proof3", "read_calls", "checks", "bootstrap_fields"])
-def test_current_public_outer_rejects_underfunding_and_rep_bootstrap(tmp_path, mutation):
+def test_current_public_outer_rejects_underfunding_and_rep_bootstrap(tmp_path: Path, mutation: str) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
     current, _, _ = inputs(tmp_path)
@@ -745,8 +751,8 @@ def test_current_public_outer_rejects_underfunding_and_rep_bootstrap(tmp_path, m
 
 @pytest.mark.parametrize("current_model", [True, False])
 def test_actual_public_main_current_model_gate_and_real_local_site_denial(
-    tmp_path, monkeypatch, current_model
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current_model: bool
+) -> None:
     """No child, kernel observation, B release or provider is supplied."""
     selection, selected, _ = inputs(tmp_path)
     selection["paths"]["source"] = str(ROOT)
@@ -767,12 +773,12 @@ def test_actual_public_main_current_model_gate_and_real_local_site_denial(
     created, guarded = [], []
     actual_run, actual_worker = w.Run, w.worker
 
-    def observe_run(*args, **kwargs):
+    def observe_run(*args: Any, **kwargs: Any) -> Any:
         result = actual_run(*args, **kwargs)
         created.append(result.s["version"])
         return result
 
-    def observe_worker(run):
+    def observe_worker(run: Any) -> Any:
         try:
             return actual_worker(run)
         except Exception as error:

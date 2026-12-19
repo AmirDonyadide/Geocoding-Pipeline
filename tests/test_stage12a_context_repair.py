@@ -1,5 +1,8 @@
 """Invented real-path lookup/SQLite regressions; no protected inputs or timing gate."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Iterator
 import json
 import sqlite3
 import time
@@ -7,6 +10,7 @@ import time
 import pyarrow as pa
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage12_b2_lineage import project
@@ -17,18 +21,17 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s11_semantic_contract as s11,
     s12_b2_catalog as catalog,
     s12_b2_contract as b,
-    s12_b2_lineage as lineage,
     s12_retrieval_contract as c,
     s12_storage as io,
     s12a_local_preparation as local,
 )
 
 
-def baseline_country(projection, code):
+def baseline_country(projection: Any, code: Any) -> tuple[None, None] | tuple[Any, Any]:
     """Preserved pre-repair Python projection used as the equivalence oracle."""
     if not isinstance(code, str) or not code:
         return None, None
-    wanted = lineage.s9.normalize(lineage.s9.ISO_NORM, code)
+    wanted = s09_reference_contract.normalize(s09_reference_contract.ISO_NORM, code)
     found = None
     for row in contexts.sql_rows(
         projection.db, "select * from stage10_objects where object_kind='ISO_COUNTRY'"
@@ -45,9 +48,9 @@ def baseline_country(projection, code):
     ) if namespace != "UNKNOWN" else None
 
 
-def baseline_capability(projection, country):
+def baseline_capability(projection: Any, country: str) -> list[Any]:
     vector = []
-    for question in lineage.s9.CATALOG:
+    for question in s09_reference_contract.CATALOG:
         for reference in question.references:
             if reference == "NONE":
                 vector.append(
@@ -86,8 +89,8 @@ def baseline_capability(projection, country):
 
 @pytest.mark.parametrize("namespace", ["UNKNOWN", "ISO_ALPHA2", "ISO_ALPHA3"])
 def test_country_sql_preserves_last_field_missing_null_and_ambiguity(
-    synthetic_inputs, tmp_path, namespace
-):
+    synthetic_inputs: Any, tmp_path: Path, namespace: str
+) -> None:
     p = project(synthetic_inputs, tmp_path, namespace)
     try:
         original = next(
@@ -102,7 +105,7 @@ def test_country_sql_preserves_last_field_missing_null_and_ambiguity(
         )
         atom = original["fields"][0]
 
-        def field(name, text):
+        def field(name: str, text: Any) -> dict[str, Any]:
             return {**atom, "field_name": name, "original_value": text}
 
         no_alpha = [
@@ -156,8 +159,8 @@ def test_country_sql_preserves_last_field_missing_null_and_ambiguity(
 
 
 def test_capability_batch_fresh_order_cardinality_and_bounded_rows(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         assert len(p.capability("DE")) == 19
@@ -165,7 +168,7 @@ def test_capability_batch_fresh_order_cardinality_and_bounded_rows(
         raw = contexts.sql_rows
         returned = []
 
-        def observed(db, query, parameters=(), **kwargs):
+        def observed(db: Any, query: Any, parameters: tuple[Any, ...]=(), **kwargs: Any) -> Iterator[Any]:
             for row in raw(db, query, parameters, **kwargs):
                 if "select req.ordinal" in query:
                     returned.append(row)
@@ -225,14 +228,14 @@ def test_capability_batch_fresh_order_cardinality_and_bounded_rows(
 
 @pytest.mark.parametrize("path", ["execute", "fetchall", "iteration"])
 @pytest.mark.parametrize("code", ["S12A_RUNTIME_LIMIT", "S12A_FREE_SPACE"])
-def test_actual_sqlite_callback_restores_first_guard_identity(tmp_path, path, code):
+def test_actual_sqlite_callback_restores_first_guard_identity(tmp_path: Path, path: str, code: str) -> None:
     tmp_path.chmod(0o700)
     db = catalog.connect(tmp_path / "guard.sqlite")
     expected = c.Stage12Error(code)
-    first = []
+    first: list[Any] = []
     armed = path == "execute"
 
-    def check():
+    def check() -> None:
         if armed:
             raise expected
 
@@ -268,8 +271,8 @@ def test_actual_sqlite_callback_restores_first_guard_identity(tmp_path, path, co
 
 
 def test_unrelated_sqlite_errors_and_unobserved_interrupt_are_not_guard_causes(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     tmp_path.chmod(0o700)
     db = catalog.connect(tmp_path / "unrelated.sqlite")
     first = [c.Stage12Error("S12A_RUNTIME_LIMIT")]
@@ -301,7 +304,7 @@ def test_unrelated_sqlite_errors_and_unobserved_interrupt_are_not_guard_causes(
 
 
 @pytest.mark.parametrize("value", [0, 9, 13, 65535, None, -1, 65536, True, "9", 9.0])
-def test_safe_sqlite_numeric_discriminator_is_exact_bounded_and_secret_free(value):
+def test_safe_sqlite_numeric_discriminator_is_exact_bounded_and_secret_free(value: Any) -> None:
     error = sqlite3.OperationalError("INVENTED_SECRET_SQL_CANARY")
     error.sqlite_errorcode = value
     error.sqlite_errorname = "INVENTED_SECRET_NAME_CANARY"
@@ -314,7 +317,7 @@ def test_safe_sqlite_numeric_discriminator_is_exact_bounded_and_secret_free(valu
     assert "sqlite_errorname" not in report
 
 
-def test_missing_and_non_sqlite_discriminators_are_unavailable():
+def test_missing_and_non_sqlite_discriminators_are_unavailable() -> None:
     assert (
         local.safe_failure(
             sqlite3.OperationalError("INVENTED_CANARY"), "CATALOG_BUILD"
@@ -322,17 +325,17 @@ def test_missing_and_non_sqlite_discriminators_are_unavailable():
         is None
     )
     other = ValueError("INVENTED_CANARY")
-    other.sqlite_errorcode = 13
+    setattr(other, "sqlite_errorcode", 13)
     assert local.safe_failure(other, "CATALOG_BUILD")["sqlite_errorcode"] is None
     sql = sqlite3.OperationalError("INVENTED_CANARY")
-    sql.sqlite_errorcode = 9.0
+    setattr(sql, "sqlite_errorcode", 9.0)
     first = [c.Stage12Error("S12A_RUNTIME_LIMIT")]
     with pytest.raises(sqlite3.OperationalError) as raised:
         local.restore_sqlite_guard(sql, first)
     assert raised.value is sql and first == []
 
 
-def build_invented_catalog(projection, path):
+def build_invented_catalog(projection: Any, path: Path) -> Any:
     intent = s10.full_intent("Invented profiling passage", "DE")
     core = s11.project(intent, s10.MODE)
     q = s11.semantic_id(s11.core_bytes(core))
@@ -398,8 +401,8 @@ def build_invented_catalog(projection, path):
 
 
 def test_bounded_many_country_real_catalog_equivalence_and_measurement(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         base = contexts.one(
@@ -438,7 +441,7 @@ def test_bounded_many_country_real_catalog_equivalence_and_measurement(
         p.db.register(
             "invented_countries",
             pa.Table.from_pylist(
-                rows, schema=lineage.s9.relation_schema("reference_object")
+                rows, schema=s09_reference_contract.relation_schema("reference_object")
             ),
         )
         p.db.execute("insert into stage10_objects select * from invented_countries")
@@ -463,7 +466,7 @@ def test_bounded_many_country_real_catalog_equivalence_and_measurement(
                 "evidence_queries": 0,
             }
 
-            def counted(db, query, parameters=(), **kwargs):
+            def counted(db: Any, query: Any, parameters: tuple[Any, ...]=(), **kwargs: Any) -> Iterator[Any]:
                 category = (
                     "capability_queries"
                     if "stage10_capabilities" in query and "stage10_registry" in query

@@ -5,6 +5,9 @@ score points in Stage 13 order, mandatory reason codes. Cases with two rows
 use input filename order. No expected values are computed by the matcher.
 """
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from collections import Counter
 import pytest
 
@@ -88,7 +91,7 @@ CLASS_CODES = dict(
 )
 
 
-def run(scratch, number, variant="", **kwargs):
+def run(scratch: Any, number: Any, variant: str="", **kwargs: Any) -> tuple[Any, list[Any]]:
     rows = example(number, variant, **kwargs)
     feed = fixture_feed(
         lambda: rows, "DIAGNOSTIC" if number in (13, 16, 48) else "SYNTHETIC"
@@ -104,7 +107,7 @@ def run(scratch, number, variant="", **kwargs):
     return rows, results
 
 
-def verify_case(scratch, number):
+def verify_case(scratch: Any, number: Any) -> list[Any]:
     rows, results = run(scratch, number)
     expected = [s for s in ORACLE if int(s[:2]) == number]
     assert len(rows) == len(results) == len(expected) > 0
@@ -245,7 +248,7 @@ def verify_case(scratch, number):
 
 
 @pytest.mark.parametrize("number", range(1, 50), ids=lambda n: f"{n:02}")
-def test_acceptance(tmp_path, number):
+def test_acceptance(tmp_path: Path, number: Any) -> None:
     verify_case(tmp_path, number)
 
 
@@ -269,7 +272,7 @@ def test_acceptance(tmp_path, number):
         (49, "pole", "X", "SPATIAL_CONFLICT"),
     ],
 )
-def test_variants(tmp_path, number, variant, tier, reason):
+def test_variants(tmp_path: Path, number: int, variant: str, tier: str, reason: str) -> None:
     rows, results = run(tmp_path, number, variant)
     for p, r in zip(rows, results, strict=True):
         d = r.decision
@@ -287,7 +290,7 @@ def test_variants(tmp_path, number, variant, tier, reason):
             assert d["manual_review"]
 
 
-def substantive(d):
+def substantive(d: Any) -> dict[Any, Any]:
     result = {
         k: v
         for k, v in d.items()
@@ -305,7 +308,7 @@ def substantive(d):
 @pytest.mark.parametrize(
     "change", ["remove", "role", "contradiction", "identity", "no_E", "no_G"]
 )
-def test_paired(tmp_path, number, change):
+def test_paired(tmp_path: Path, number: int, change: str) -> None:
     metadata = {
         "name": "Firm",
         "classification": "REGISTERED",
@@ -318,7 +321,7 @@ def test_paired(tmp_path, number, change):
     }
     (base,), (original,) = run(tmp_path, number, metadata=metadata)
     assert original.decision["point_usable"]
-    changes = {
+    changes: dict[str, list[dict[str, Any]]] = {
         "remove": [dict(metadata={})],
         "role": [
             dict(metadata={**metadata, "classification": role})

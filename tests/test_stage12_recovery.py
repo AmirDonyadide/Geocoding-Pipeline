@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import copy
 from pathlib import Path
 
@@ -15,7 +16,15 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transp
 from stage12_synthetic import HASH, NOW, body, extract, setup
 
 
-def run(root, binding, target, *, replies=None, previous=0, admission=None):
+def run(
+    root: Path,
+    binding: Any,
+    target: Any,
+    *,
+    replies: Any=None,
+    previous: int=0,
+    admission: Any=None,
+) -> tuple[Any, dict[str, Any]]:
     operations = ops.Operations()
     gate = admission or ops.Admission(operations)
     state = {"clock": 1000000, "dispatches": 0}
@@ -36,11 +45,11 @@ def run(root, binding, target, *, replies=None, previous=0, admission=None):
         ]
     )
 
-    def dispatch(_target):
+    def dispatch(_target: Any) -> Any:
         state["dispatches"] += 1
         return next(responses)
 
-    def wait(ms):
+    def wait(ms: Any) -> None:
         state["clock"] += ms
 
     result = runtime.execute_one(
@@ -61,7 +70,7 @@ def run(root, binding, target, *, replies=None, previous=0, admission=None):
     return result, state
 
 
-def case(tmp_path):
+def case(tmp_path: Path) -> tuple[Path, Any, Any]:
     tmp_path.chmod(0o700)
     binding, target = setup(tmp_path)
     workspace = tmp_path / "workspace"
@@ -69,7 +78,10 @@ def case(tmp_path):
     return workspace, binding, target
 
 
-def test_end_to_end_capture_checkpoint_resume_replay(tmp_path, monkeypatch):
+def test_end_to_end_capture_checkpoint_resume_replay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import socket
 
     monkeypatch.setattr(
@@ -89,6 +101,7 @@ def test_end_to_end_capture_checkpoint_resume_replay(tmp_path, monkeypatch):
         verified_interval_closure_sha256=HASH,
         reopen=extract,
     )
+    assert raw is not None
     replay = extract(
         raw, io.metadata(io.read(result.checkpoint / "capture.json"))["capture"]
     )
@@ -112,7 +125,7 @@ def test_end_to_end_capture_checkpoint_resume_replay(tmp_path, monkeypatch):
         "campaign_id",
     ],
 )
-def test_changed_bindings_prevent_adoption(tmp_path, key):
+def test_changed_bindings_prevent_adoption(tmp_path: Path, key: str) -> None:
     workspace, binding, target = case(tmp_path)
     result, _ = run(workspace, binding, target)
     changed = dict(binding)
@@ -128,15 +141,19 @@ def test_changed_bindings_prevent_adoption(tmp_path, key):
 
 
 @pytest.mark.parametrize("phase", ["raw_written", "before_seal"])
-def test_interrupted_write_never_adopted(tmp_path, monkeypatch, phase):
+def test_interrupted_write_never_adopted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
     workspace, binding, target = case(tmp_path)
     real_finish = io.finish
 
-    def fault(name):
+    def fault(name: str) -> None:
         if name == phase:
             raise OSError("invented power failure")
 
-    def finish(*args, **kwargs):
+    def finish(*args: Any, **kwargs: Any) -> Any:
         return real_finish(*args, **kwargs, fault=fault)
 
     monkeypatch.setattr(io, "finish", finish)
@@ -149,7 +166,7 @@ def test_interrupted_write_never_adopted(tmp_path, monkeypatch, phase):
     assert (units[0] / "begin.parquet").exists()
 
 
-def test_malformed_response_raw_retained_no_rank_compression(tmp_path):
+def test_malformed_response_raw_retained_no_rank_compression(tmp_path: Path) -> None:
     workspace, binding, target = case(tmp_path)
     raw = body().replace(b'"Point"', b'"LineString"', 1)
     result, state = run(
@@ -184,7 +201,7 @@ def test_malformed_response_raw_retained_no_rank_compression(tmp_path):
         io.validate(unit, binding, reopen=extract)
 
 
-def test_timeout_then_success_and_bounded_exhaustion(tmp_path):
+def test_timeout_then_success_and_bounded_exhaustion(tmp_path: Path) -> None:
     workspace, binding, target = case(tmp_path)
     timeout = transport.Capture(
         "TECHNICAL_FAILURE_RETRYABLE",
@@ -228,7 +245,7 @@ def test_timeout_then_success_and_bounded_exhaustion(tmp_path):
 @pytest.mark.parametrize(
     "status,reason", [(401, "AUTHENTICATION_FAILED"), (403, "AUTHORIZATION_FAILED")]
 )
-def test_auth_failure_no_retry(tmp_path, status, reason):
+def test_auth_failure_no_retry(tmp_path: Path, status: int, reason: str) -> None:
     workspace, binding, target = case(tmp_path)
     result, state = run(
         workspace,
@@ -251,18 +268,18 @@ def test_auth_failure_no_retry(tmp_path, status, reason):
     assert result.outcome == "TECHNICAL_FAILURE_FINAL" and state["dispatches"] == 1
 
 
-def test_primary_exception_not_masked():
-    def primary():
+def test_primary_exception_not_masked() -> None:
+    def primary() -> None:
         raise RuntimeError("primary")
 
-    def receipt():
+    def receipt() -> None:
         raise OSError("receipt")
 
     with pytest.raises(RuntimeError, match="primary"):
         io.record_failure_preserving_primary(primary, receipt)
 
 
-def test_segment_requires_closed_predecessor(tmp_path):
+def test_segment_requires_closed_predecessor(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     setup(tmp_path)
     root = tmp_path / "campaign"
@@ -307,10 +324,10 @@ def test_segment_requires_closed_predecessor(tmp_path):
     assert second.exists() and campaign.reopen(root, start) == c.sha(c.canonical(start))
 
 
-def build_publication(root: Path, *, incomplete=False):
+def build_publication(root: Path, *, incomplete: bool=False) -> dict[str, Any]:
     io.write(root / "synthetic_evidence.json", c.canonical({"invented": True}))
     inventory = io.file_inventory(root, ("synthetic_evidence.json",))
-    binding = {k: HASH.hex() for k in publication.BINDINGS if k != "manifest_sha256"}
+    binding: dict[str, Any] = {k: HASH.hex() for k in publication.BINDINGS if k != "manifest_sha256"}
     binding.update(
         executable_sha="1" * 40,
         owner_freeze_sha256=None,
@@ -328,11 +345,11 @@ def build_publication(root: Path, *, incomplete=False):
     }
 
 
-def validate_science(root, _manifest):
+def validate_science(root: Path, _manifest: Any) -> None:
     assert io.metadata(io.read(root / "synthetic_evidence.json")) == {"invented": True}
 
 
-def test_publication_full_reopen_and_no_overwrite(tmp_path):
+def test_publication_full_reopen_and_no_overwrite(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     destination = tmp_path / "publication"
     digest = publication.publish(
@@ -347,7 +364,7 @@ def test_publication_full_reopen_and_no_overwrite(tmp_path):
         )
 
 
-def test_incomplete_publication_cannot_seal(tmp_path):
+def test_incomplete_publication_cannot_seal(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     destination = tmp_path / "incomplete"
     with pytest.raises(c.Stage12Error, match="INCOMPLETE"):
@@ -359,11 +376,11 @@ def test_incomplete_publication_cannot_seal(tmp_path):
     assert not (destination / "_COMMITTED").exists()
 
 
-def test_uncertain_seal_requires_separate_authorization(tmp_path):
+def test_uncertain_seal_requires_separate_authorization(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     destination = tmp_path / "uncertain"
 
-    def fault(phase):
+    def fault(phase: str) -> None:
         if phase == "after_seal":
             raise OSError("invented fsync uncertainty")
 
@@ -377,8 +394,8 @@ def test_uncertain_seal_requires_separate_authorization(tmp_path):
     assert (destination / "_COMMITTED").exists()
 
 
-def test_forged_final_publication_or_missing_owner_freeze_rejected():
-    binding = {k: HASH.hex() for k in publication.BINDINGS}
+def test_forged_final_publication_or_missing_owner_freeze_rejected() -> None:
+    binding: dict[str, Any] = {k: HASH.hex() for k in publication.BINDINGS}
     binding["executable_sha"] = "1" * 40
     binding["owner_freeze_sha256"] = None
     with pytest.raises(c.Stage12Error):

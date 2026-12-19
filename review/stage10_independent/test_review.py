@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
 import os
 import hashlib
 import json
@@ -14,13 +15,22 @@ import pyarrow.parquet as pq
 
 import pytest
 
-import common
-import relations
-import lineage
-import structured
-import review
-from family_safety import oracle as safety
-from operations import oracle as operations
+if TYPE_CHECKING:
+    from review.stage10_independent import common
+    from review.stage10_independent import relations
+    from review.stage10_independent import lineage
+    from review.stage10_independent import structured
+    from review.stage10_independent import review
+    from review.stage10_independent.family_safety import oracle as safety
+    from review.stage10_independent.operations import oracle as operations
+else:
+    import common
+    import relations
+    import lineage
+    import structured
+    import review
+    from family_safety import oracle as safety
+    from operations import oracle as operations
 from test_stage10_materializer import catalog
 from test_stage10_query_families import SyntheticTransform
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract as s9
@@ -36,13 +46,13 @@ from test_stage10_query_evidence import fixture_rows
 from test_stage10_context_pipeline import complete
 
 
-class Checks(dict):
-    def __call__(self, name, good):
+class Checks(dict[str, bool]):
+    def __call__(self, name: str, good: Any) -> None:
         self[name] = self.get(name, True) and bool(good)
 
 
-def test_separate_input_and_workspace_timer_scope():
-    workspace = {
+def test_separate_input_and_workspace_timer_scope() -> None:
+    workspace: dict[str, Any] = {
         "timings_inclusive": {"workspace_preparation": {}},
         "sql_categories": {"SETUP_OR_OTHER": {}},
     }
@@ -85,7 +95,7 @@ def test_separate_input_and_workspace_timer_scope():
         )
 
 
-def test_portable_registration_and_frozen_bindings():
+def test_portable_registration_and_frozen_bindings() -> None:
     assets = Path(__file__).resolve().parents[2] / "docs/scientific_assets"
     manifest_path = assets / "stage10_development_manifest_1774362.json"
     manifest = json.loads(manifest_path.read_bytes())
@@ -104,7 +114,7 @@ def test_portable_registration_and_frozen_bindings():
     assert observed == expected
 
 
-def test_log_audit_with_independent_input_progress(tmp_path):
+def test_log_audit_with_independent_input_progress(tmp_path: Path) -> None:
     assets = Path(__file__).resolve().parents[2] / "docs/scientific_assets"
     manifest = json.loads(
         (assets / "stage10_development_manifest_1774362.json").read_bytes()
@@ -112,7 +122,7 @@ def test_log_audit_with_independent_input_progress(tmp_path):
     completed = json.loads(
         (assets / "stage10_development_completed_1774362.json").read_bytes()
     )
-    progress = {
+    progress: dict[str, Any] = {
         "operational_version": "stage10_progress_v2",
         "phase": "input_validation",
         "failed_phase": None,
@@ -161,7 +171,7 @@ def test_log_audit_with_independent_input_progress(tmp_path):
     "value",
     [None, False, True, 0, 2**64 - 1, "α\nΩ", b"\x00\xff", ("a", [None, True, 3])],
 )
-def test_spec_encoder(value):
+def test_spec_encoder(value: Any) -> None:
     assert common.identity("review-test:v1", value) == c.identity(
         "review-test:v1", value
     )
@@ -171,8 +181,8 @@ def test_spec_encoder(value):
 
 
 @pytest.mark.parametrize("country", ["US", "JP", None, ""])
-def test_source_argument_oracle(country):
-    source = {
+def test_source_argument_oracle(country: str) -> None:
+    source: dict[str, Any] = {
         "stable_source_row_id_v1": b"s" * 32,
         "stage06_standard_exact_candidate_id": b"c" * 32,
         "stage06_native_exact_candidate_id": None,
@@ -210,7 +220,7 @@ def test_source_argument_oracle(country):
 
 
 @pytest.mark.parametrize("synthetic_inputs", [True, False], indirect=True)
-def test_whole_synthetic_scientific_review(synthetic_inputs, tmp_path):
+def test_whole_synthetic_scientific_review(synthetic_inputs: Any, tmp_path: Path) -> None:
     work, artifact = catalog(synthetic_inputs, tmp_path / "workspace")
     checks = Checks()
     try:
@@ -276,7 +286,7 @@ def test_whole_synthetic_scientific_review(synthetic_inputs, tmp_path):
 
 
 @pytest.mark.parametrize("entry", ["review.py", "review_logs.py", "rereview.py"])
-def test_entry_fails_closed_without_slurm(entry):
+def test_entry_fails_closed_without_slurm(entry: str) -> None:
     env = dict(os.environ)
     env.pop("SLURM_JOB_ID", None)
     env.pop("SAFE_EXECUTION_SITE", None)
@@ -293,7 +303,7 @@ def test_entry_fails_closed_without_slurm(entry):
     assert result.stderr == ""
 
 
-def test_write_and_network_guard_in_isolated_process(tmp_path):
+def test_write_and_network_guard_in_isolated_process(tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
     source = """
@@ -335,10 +345,10 @@ else:
     assert not (tmp_path / "forbidden").exists()
 
 
-def test_q5_unique_boundary_safe_and_ambiguous():
+def test_q5_unique_boundary_safe_and_ambiguous() -> None:
     values = [(0, "house_number", "12"), (1, "road", "α road"), (2, "unit", "unit 5")]
 
-    def reader(reverse):
+    def reader(reverse: Any) -> Any:
         return iter(reversed(values) if reverse else values)
 
     safe = safety.q5(
@@ -359,7 +369,7 @@ def test_q5_unique_boundary_safe_and_ambiguous():
     assert mixed.reason == "FAMILY_INELIGIBLE"
 
 
-def test_script_oracle_and_runtime_error():
+def test_script_oracle_and_runtime_error() -> None:
     scripts = safety.ScriptTable()
     assert scripts.eligible("12 α road", True) == "Greek"
     assert scripts.eligible("12 я road", True) == "Cyrillic"
@@ -371,14 +381,14 @@ def test_script_oracle_and_runtime_error():
     class Broken:
         asset_binding = b"a" * 32
 
-        def transform(self, *args):
+        def transform(self, *args: Any) -> None:
             raise RuntimeError("SYNTHETIC_RUNTIME_FAILURE")
 
     with pytest.raises(RuntimeError, match="SYNTHETIC_RUNTIME_FAILURE"):
         safety.q6("12 α road", scripts, Broken())
 
 
-def test_checkpoint_oracle_all_paths(synthetic_inputs, tmp_path):
+def test_checkpoint_oracle_all_paths(synthetic_inputs: Any, tmp_path: Path) -> None:
     attempt = tmp_path / "attempt"
     attempt.mkdir(mode=0o700)
     work, artifact = catalog(synthetic_inputs, attempt / "workspace")
@@ -448,8 +458,8 @@ def test_checkpoint_oracle_all_paths(synthetic_inputs, tmp_path):
     ],
 )
 def test_structured_negative_and_absence_oracles(
-    synthetic_inputs, reference_view, tmp_path, postcode, country, gate, postal_state
-):
+    synthetic_inputs: Any, reference_view: Any, tmp_path: Path, postcode: str, country: str, gate: str | None, postal_state: str
+) -> None:
     candidate = next(common.parquet_rows(synthetic_inputs.paths["candidate_evidence"]))
     sources = list(common.parquet_rows(synthetic_inputs.paths["source_candidate_map"]))
     evidence = []

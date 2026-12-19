@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import os as os
 import re
 import stat
 from dataclasses import dataclass, replace

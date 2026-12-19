@@ -1,15 +1,20 @@
 """Full-population relational reconciliation; no candidate Stage 11 utilities."""
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator, TYPE_CHECKING
 import hashlib
 import re
 from collections import Counter
 
 import pyarrow as pa
 
-import oracle as o
+if TYPE_CHECKING:
+    from review.stage11_independent import oracle as o
+else:
+    import oracle as o
 
 
-def rows(db, sql):
+def rows(db: Any, sql: str) -> Iterator[Any]:
     cursor = db.cursor()
     try:
         for batch in cursor.execute(sql).to_arrow_reader(batch_size=1):
@@ -18,12 +23,12 @@ def rows(db, sql):
         cursor.close()
 
 
-def scalar(db, sql):
+def scalar(db: Any, sql: str) -> Any:
     return db.execute(sql).fetchone()[0]
 
 
-def ordered(row, schema):
-    def value(v, kind):
+def ordered(row: Any, schema: Any) -> list[Any]:
+    def value(v: Any, kind: pa.DataType) -> Any:
         if v is None:
             return None
         if pa.types.is_struct(kind):
@@ -35,7 +40,7 @@ def ordered(row, schema):
     return [value(row[f.name], f.type) for f in schema]
 
 
-def hypothesis_digest(db, schema, schema_sha, count):
+def hypothesis_digest(db: Any, schema: Any, schema_sha: Any, count: int) -> str:
     digest = hashlib.sha256(
         b"SAFE:stage10-relation:v1\0" + o.sequence([bytes.fromhex(schema_sha), count])
     )
@@ -53,7 +58,7 @@ def hypothesis_digest(db, schema, schema_sha, count):
     return digest.hexdigest()
 
 
-def scientific(db, check):
+def scientific(db: Any, check: Callable[..., Any]) -> dict[str, Any]:
     n = scalar(db, "SELECT count(*) FROM h")
     u = scalar(db, "SELECT count(*) FROM s")
     m = scalar(db, "SELECT count(*) FROM m")
@@ -88,6 +93,9 @@ def scientific(db, check):
     )
     invalid, id_bad, strings_bad, compared, collision = 0, 0, 0, 0, 0
     boundary_bad, policy_bad, encoding_bad = 0, 0, 0
+    policy_counts: Counter[tuple[str, ...]]
+    modes: Counter[str]
+    masks: Counter[tuple[str, str, *tuple[bool, ...]]]
     policy_counts, modes, masks = Counter(), Counter(), Counter()
     previous_id, previous_raw = None, None
     for row in rows(db, "SELECT * FROM s ORDER BY query_semantic_id"):
@@ -287,20 +295,20 @@ def scientific(db, check):
         db, "SELECT count(*) FROM h WHERE intent.boundary_country IS NULL"
     )
     combinations = []
-    for key, requests in sorted(masks.items()):
+    for mask_key, requests in sorted(masks.items()):
         condition = " AND ".join(
             f"core.{k} IS {'NOT ' if present else ''}NULL"
-            for k, present in zip(o.PAYLOAD[1:], key[2:])
+            for k, present in zip(o.PAYLOAD[1:], mask_key[2:])
         )
         hypotheses = scalar(
             db,
-            f"SELECT coalesce(sum(n),0) FROM s JOIN counts USING(query_semantic_id) WHERE core.search_mode='{key[1]}' AND {condition}",
+            f"SELECT coalesce(sum(n),0) FROM s JOIN counts USING(query_semantic_id) WHERE core.search_mode='{mask_key[1]}' AND {condition}",
         )
         combinations.append(
             {
-                "endpoint": key[0],
-                "search_mode": key[1],
-                "presence": dict(zip(o.PAYLOAD[1:], key[2:])),
+                "endpoint": mask_key[0],
+                "search_mode": mask_key[1],
+                "presence": dict(zip(o.PAYLOAD[1:], mask_key[2:])),
                 "requests": requests,
                 "hypotheses": hypotheses,
             }

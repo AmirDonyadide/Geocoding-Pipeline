@@ -1,3 +1,6 @@
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from dataclasses import replace
 import pytest
 from stage12_b2_synthetic import World, H, offline as offline
@@ -12,7 +15,12 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def fixture_decision(world, observations, report, fixture_n):
+def fixture_decision(
+    world: World,
+    observations: Any,
+    report: Any,
+    fixture_n: Any,
+) -> tuple[list[Any], dict[str, Any]]:
     inventory = sorted(
         [
             {
@@ -41,7 +49,7 @@ def fixture_decision(world, observations, report, fixture_n):
     return inventory, decision
 
 
-def close_window(world, campaigns, reuse, closure):
+def close_window(world: World, campaigns: Any, reuse: Any, closure: Any) -> Any:
     window = world.put(
         {
             "schema_version": "stage12_window_closure_b2_v1",
@@ -61,8 +69,8 @@ def close_window(world, campaigns, reuse, closure):
 
 
 def synthetic_final_publication(
-    tmp_path, world, *, check_final=None, fixture_n=1, check_depth=None
-):
+    tmp_path: Path, world: World, *, check_final: Any=None, fixture_n: int=1, check_depth: Any=None
+) -> Any:
     selection = cal.select(
         world.catalog,
         tmp_path / "selection.sqlite",
@@ -103,7 +111,7 @@ def synthetic_final_publication(
         publication_specs.append({"path": str(root), "manifest_sha256": expected.hex()})
     observations = [r.observation for r in readers]
 
-    def evaluate():
+    def evaluate() -> Any:
         return cal.evaluate(
             world.catalog,
             selection,
@@ -164,8 +172,8 @@ def synthetic_final_publication(
         )
     window = close_window(world, campaigns, reuse, closure)
 
-    def verify():
-        def receipt(work, event):
+    def verify() -> Any:
+        def receipt(work: Any, event: Any) -> Any:
             return audit.reopen(
                 segment / "attempts" / f"{work['work_id']:020d}_{event['attempt']:02d}",
                 **world.rules.kwargs(),
@@ -197,7 +205,7 @@ def synthetic_final_publication(
         control_adapters={},
     )
 
-    def retention():
+    def retention() -> Any:
         if reuse:
             return full_reader.validate()
         return cal.direct_n(
@@ -269,7 +277,7 @@ def synthetic_final_publication(
     if check_final is not None:
         reopen_ordinal = 0
 
-        def reopen_final():
+        def reopen_final() -> Any:
             nonlocal reopen_ordinal
             reopen_ordinal += 1
             return cli.execute(
@@ -356,8 +364,8 @@ def synthetic_final_publication(
     return selection
 
 
-def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
-    def assert_report(report):
+def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path: Path) -> None:
+    def assert_report(report: Any) -> None:
         assert report["status"] == "ELIGIBLE_FOR_OWNER_REVIEW"
         assert not report["scientific_N_selected"]
         assert (
@@ -402,7 +410,7 @@ def test_full_synthetic_calibration_direct_N_and_final_publication(tmp_path):
     assert selection["ordinary_observations"] == 16
 
 
-def test_depth_report_when_calibration_publications_are_missing(tmp_path):
+def test_depth_report_when_calibration_publications_are_missing(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_depth_report
 
     world = World(tmp_path)
@@ -421,7 +429,7 @@ def test_depth_report_when_calibration_publications_are_missing(tmp_path):
     assert len(report["missing_observations"]) == len(world.selection["intents"])
 
 
-def memory_observations(world, selection, mutation=None):
+def memory_observations(world: World, selection: dict[str, Any], mutation: str | None=None) -> list[Any]:
     """Actual v1 projection on tiny invented bytes; no publication/capacity claim."""
     from stage12_synthetic import body, feature
     from safe_geocoding_pipeline.preprocessing.stages import s12_response as response
@@ -434,7 +442,7 @@ def memory_observations(world, selection, mutation=None):
             else [r["query_semantic_id"].hex() for r in world.catalog.semantics()]
         )
 
-        def read(q, intent=intent, i=i):
+        def read(q: Any, intent: Any=intent, i: Any=i) -> tuple[Any, Any]:
             features = [feature()] * min(2, intent["size"])
             if mutation == "tail_novel" and intent["kind"] == "TAIL":
                 features = [feature() for _ in range(2)] + [feature()]
@@ -498,7 +506,7 @@ def memory_observations(world, selection, mutation=None):
         ("paired_loss", "ELIGIBLE_FOR_OWNER_REVIEW"),
     ],
 )
-def test_full_population_tail_and_pair_failures(tmp_path, mutation, disposition):
+def test_full_population_tail_and_pair_failures(tmp_path: Path, mutation: str, disposition: str) -> None:
     world = World(tmp_path)
     selection = world.selection
     result = cal.evaluate(
@@ -522,7 +530,7 @@ def test_full_population_tail_and_pair_failures(tmp_path, mutation, disposition)
     "mutation",
     ["missing_repeat", "partial_population", "changed_window", "missing_context"],
 )
-def test_calibration_rejects_missing_population_and_other_window(tmp_path, mutation):
+def test_calibration_rejects_missing_population_and_other_window(tmp_path: Path, mutation: str) -> None:
     world = World(tmp_path)
     selection = world.selection
     observations = memory_observations(world, selection)
@@ -552,10 +560,10 @@ def test_calibration_rejects_missing_population_and_other_window(tmp_path, mutat
         )
 
 
-def test_novel_candidate_first_beyond_c_stops_adequacy(tmp_path):
+def test_novel_candidate_first_beyond_c_stops_adequacy(tmp_path: Path) -> None:
     world = World(tmp_path)
     selection = world.selection
-    evidence = []
+    evidence: list[Any] = []
     result = cal.evaluate(
         world.catalog,
         selection,
@@ -586,8 +594,8 @@ def test_novel_candidate_first_beyond_c_stops_adequacy(tmp_path):
     "kind,complete", [("FULL_C", True), ("TAIL", True), ("DIRECT_N", False)]
 )
 def test_direct_n_cannot_relabel_calibration_or_use_an_incomplete_population(
-    tmp_path, kind, complete
-):
+    tmp_path: Path, kind: str, complete: bool
+) -> None:
     world = World(tmp_path)
     full = memory_observations(world, world.selection)[0]
     depth = 3
@@ -620,7 +628,7 @@ def test_direct_n_cannot_relabel_calibration_or_use_an_incomplete_population(
         )
 
 
-def test_witness_unknown_opaque_and_confidence_semantics(tmp_path):
+def test_witness_unknown_opaque_and_confidence_semantics(tmp_path: Path) -> None:
     from stage12_synthetic import body, feature
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_response as response,
@@ -632,7 +640,7 @@ def test_witness_unknown_opaque_and_confidence_semantics(tmp_path):
         world.catalog.contexts(next(world.catalog.semantics())["query_semantic_id"])
     )
 
-    def project(f):
+    def project(f: Any) -> Any:
         return response.extract(
             body([f]),
             bytes.fromhex(H),
@@ -671,7 +679,7 @@ def test_witness_unknown_opaque_and_confidence_semantics(tmp_path):
     assert cal.tokens(candidate, f, {**context, "channels": [channel]}) == original
 
 
-def test_all_context_joint_strata_and_zero_query_mapback(tmp_path):
+def test_all_context_joint_strata_and_zero_query_mapback(tmp_path: Path) -> None:
     import json
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_catalog as cat,

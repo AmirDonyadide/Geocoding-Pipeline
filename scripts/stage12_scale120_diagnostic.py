@@ -23,6 +23,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 
+from typing import Any
+from collections.abc import Callable, Iterator
 class ArtifactBudget:
     """Conservative logical bytes, no path cache or recurring directory scan.
 
@@ -32,7 +34,7 @@ class ArtifactBudget:
     never campaign evidence or a replacement for the client's storage checks.
     """
 
-    def __init__(self, limit=127 * 2**20):
+    def __init__(self, limit: int=127 * 2**20) -> None:
         if type(limit) is not int or limit < 0:
             raise ValueError("SYNTHETIC_ARTIFACT_ACCOUNTING_INVALID")
         self.limit = limit
@@ -40,7 +42,7 @@ class ArtifactBudget:
         self.exceeded = False
         self.lock = threading.Lock()
 
-    def charge(self, size):
+    def charge(self, size: int) -> None:
         if type(size) is not int or size < 0:
             raise ValueError("SYNTHETIC_ARTIFACT_ACCOUNTING_INVALID")
         with self.lock:
@@ -49,7 +51,7 @@ class ArtifactBudget:
                 raise RuntimeError("SYNTHETIC_ARTIFACT_LIMIT")
             self.charged += size
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "charged_upper_bytes": self.charged,
@@ -58,7 +60,7 @@ class ArtifactBudget:
             }
 
 
-def install_artifact_accounting(io, journal, budget):
+def install_artifact_accounting(io: Any, journal: Any, budget: Any) -> Any:
     """Cover actual source write paths in BOTH pinned client versions.
 
     io.write uses buffered file writes; stream_array uses os.write. The legacy
@@ -68,18 +70,18 @@ def install_artifact_accounting(io, journal, budget):
     """
     old_write, old_append, old_array = io.write, os.write, journal.Journal.write_array
 
-    def write(path, raw):
+    def write(path: Path, raw: bytes) -> Any:
         budget.charge(len(raw))
         return old_write(path, raw)
 
-    def append(fd, raw):
+    def append(fd: int, raw: bytes) -> Any:
         budget.charge(len(raw))
         return old_append(fd, raw)
 
-    def array(self, name, rows):
+    def array(self: Any, name: str, rows: list[Any]) -> Any:
         budget.charge(3)
 
-        def charged_rows():
+        def charged_rows() -> Iterator[Any]:
             for row in rows:
                 # Includes one conservative separator byte for the first row.
                 budget.charge(len(journal.c.canonical(row)))
@@ -87,11 +89,13 @@ def install_artifact_accounting(io, journal, budget):
 
         return old_array(self, name, charged_rows())
 
-    io.write, os.write, journal.Journal.write_array = write, append, array
+    setattr(io, 'write', write)
+    setattr(os, 'write', append)
+    setattr(journal.Journal, 'write_array', array)
     return old_write, old_append, old_array
 
 
-def deny_linux_network():
+def deny_linux_network() -> str:
     """Kernel guard for Goethe, in addition to Python audit/provider denial.
 
     No package/tool installation. Fail closed on an unsupported Linux ABI or
@@ -154,7 +158,7 @@ def deny_linux_network():
     return "LINUX_X86_64_SECCOMP_NETWORK_ERRNO_PLUS_PYTHON_AUDIT"
 
 
-def main():
+def main() -> Any:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
@@ -194,10 +198,10 @@ def main():
     guard_metrics = {"open_checks": 0, "realpath_ns": 0}
     guard_lock = threading.Lock()
 
-    def denied(*_a, **_k):
+    def denied(*_a: Any, **_k: Any) -> None:
         raise PermissionError("SYNTHETIC_DIAGNOSTIC_ACCESS_DENIED")
 
-    def audit(event, values):
+    def audit(event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(("socket.", "subprocess.")) or event in (
             "os.system",
             "os.fork",
@@ -243,8 +247,8 @@ def main():
         s12_retrieval_contract as c,
     )
 
-    transport.Secret.runtime = denied
-    transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     sys.addaudithook(audit)
     artifact_budget = ArtifactBudget()
     install_artifact_accounting(io, j, artifact_budget)
@@ -252,7 +256,7 @@ def main():
     watchdog_start = time.monotonic()
     watchdog_metrics = {"checks": 0, "storage_scans": 0}
 
-    def watchdog():
+    def watchdog() -> None:
         while not watchdog_stop.wait(0.25):
             rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             rss_bytes = rss if sys.platform == "darwin" else rss * 1024
@@ -281,11 +285,11 @@ def main():
     cpu0 = time.process_time_ns()
     attempts = 0
     lock = threading.Lock()
-    metrics = {}
+    metrics: dict[str, Any] = {}
     metric_overhead_ns = 0
     first_instrumented_error = None
 
-    def note_error(tag, error):
+    def note_error(tag: str, error: BaseException) -> None:
         nonlocal first_instrumented_error
         code = (
             error.args[0]
@@ -324,10 +328,10 @@ def main():
     finalizing = False
     reopening = False
     diagnostic_scanning = False
-    stage_metrics = {}
+    stage_metrics: dict[str, Any] = {}
     stage_local = threading.local()
 
-    def stage_call(tag, action, *a, **kw):
+    def stage_call(tag: str, action: Callable[..., Any], *a: Any, **kw: Any) -> Any:
         # Fixed static tags and a bounded nesting stack, never an event trace.
         stack = getattr(stage_local, "stack", [])
         stage_local.stack = stack
@@ -351,15 +355,15 @@ def main():
                 value[3] += wall - entry[2]
                 value[4] += cpu - entry[3]
 
-    def stage_wrap(owner, name, tag):
+    def stage_wrap(owner: Any, name: str, tag: str) -> None:
         original = getattr(owner, name)
 
-        def measured(*a, **kw):
+        def measured(*a: Any, **kw: Any) -> Any:
             return stage_call(tag, original, *a, **kw)
 
         setattr(owner, name, measured)
 
-    def add(tag, elapsed, items=0):
+    def add(tag: str, elapsed: Any, items: int=0) -> None:
         nonlocal metric_overhead_ns
         begin = time.monotonic_ns()
         bucket = (
@@ -379,11 +383,11 @@ def main():
             cell[3] += items
             metric_overhead_ns += time.monotonic_ns() - begin
 
-    def wrap(owner, name, tag, generator=False):
+    def wrap(owner: Any, name: str, tag: str, generator: bool=False) -> Any:
         original = getattr(owner, name)
         if generator:
 
-            def call(*a, **kw):
+            def call(*a: Any, **kw: Any) -> Any:
                 iterator = iter(original(*a, **kw))
                 while True:
                     t = time.monotonic_ns()
@@ -396,7 +400,7 @@ def main():
                     yield row
         else:
 
-            def call(*a, **kw):
+            def call(*a: Any, **kw: Any) -> Any:
                 t = time.monotonic_ns()
                 try:
                     return original(*a, **kw)
@@ -432,7 +436,7 @@ def main():
     wrap(os, "fsync", "file_fsync")
     oldread = io.read
 
-    def read(path, **kw):
+    def read(path: Path, **kw: Any) -> Any:
         tag = (
             "read_event"
             if path.parent.name == "events"
@@ -447,7 +451,7 @@ def main():
     io.read = read
     original_reader = io.original_read
 
-    def physical_read(path, **kw):
+    def physical_read(path: Path, **kw: Any) -> Any:
         t = time.monotonic_ns()
         raw = original_reader(path, **kw)
         add("physical_original_read_bytes", time.monotonic_ns() - t, len(raw))
@@ -457,14 +461,14 @@ def main():
     original_array, original_os_read = j.read_array, os.read
     array_local = threading.local()
 
-    def stream_read(fd, count):
+    def stream_read(fd: int, count: int) -> Any:
         t = time.monotonic_ns()
         raw = original_os_read(fd, count)
         if getattr(array_local, "active", False):
             add("array_stream_read_bytes", time.monotonic_ns() - t, len(raw))
         return raw
 
-    def array_reads(*a, **kw):
+    def array_reads(*a: Any, **kw: Any) -> Iterator[Any]:
         iterator = iter(original_array(*a, **kw))
         first = True
         while True:
@@ -494,14 +498,14 @@ def main():
 
     original_work_read = fresh_reads._work_read
 
-    def measured_work_read(path):
+    def measured_work_read(path: Path) -> Any:
         t = time.monotonic_ns()
         raw = original_work_read(path)
         add("physical_work_read_bytes", time.monotonic_ns() - t, len(raw))
         return raw
 
     fresh_reads._work_read = measured_work_read
-    for owner, name, tag in (
+    for stage_owner, name, tag in (
         (fresh_reads, "work_manifest_digest", "per_attempt_work_validation"),
         (FreshReads, "__enter__", "fresh_stage_load"),
         (FreshReads, "finish", "fresh_stage_finish"),
@@ -512,10 +516,10 @@ def main():
         (recovery, "snapshot_evidence", "snapshot_evidence"),
         (j.Journal, "reconcile_storage", "storage_reconciliation"),
     ):
-        stage_wrap(owner, name, tag)
+        stage_wrap(stage_owner, name, tag)
     oldwrite = io.write
 
-    def persisted(path, raw):
+    def persisted(path: Path, raw: bytes) -> Any:
         tag = {
             "snapshot.json": "snapshot_persistence",
             "block_report.json": "block_report_persistence",
@@ -534,16 +538,16 @@ def main():
     periodic_count = 0
     oldinit = sched.Coordinator.__init__
 
-    def initialize(self, *a, **kw):
+    def initialize(self: Any, *a: Any, **kw: Any) -> None:
         nonlocal coordinator
         oldinit(self, *a, **kw)
         assert coordinator is None
         coordinator = self
 
-    sched.Coordinator.__init__ = initialize
+    setattr(sched.Coordinator, '__init__', initialize)
     oldevent = j.Journal.event
 
-    def event(self, kind, body, **kw):
+    def event(self: Any, kind: str, body: Any, **kw: Any) -> Any:
         nonlocal periodic_count
         result = oldevent(self, kind, body, **kw)
         if kind == "RESOURCE" and body["cause"] == "PERIODIC":
@@ -551,13 +555,13 @@ def main():
                 periodic_count += 1
         return result
 
-    j.Journal.event = event
+    setattr(j.Journal, 'event', event)
     oldadmit = sched.Coordinator.admit
 
-    def admit(self, *a, **kw):
+    def admit(self: Any, *a: Any, **kw: Any) -> Any:
         oldready = self.size_ready
 
-        def ready(pending):
+        def ready(pending: Any) -> Any:
             t = time.monotonic_ns()
             try:
                 return oldready(pending)
@@ -573,11 +577,11 @@ def main():
         finally:
             self.size_ready = oldready
 
-    sched.Coordinator.admit = admit
+    setattr(sched.Coordinator, 'admit', admit)
     oldcall = j.Writer.call
     stress_complete = False
 
-    def call(self, action, *a, **kw):
+    def call(self: Any, action: Callable[..., Any], *a: Any, **kw: Any) -> Any:
         nonlocal finalizing, stress_complete
         # Capture-side comparison prefix is pinned AFTER this existing storage
         # boundary. Hold on the coordinator thread BEFORE submitting its action,
@@ -598,6 +602,7 @@ def main():
                 assert time.monotonic_ns() < epoch + 420 * 10**9
                 assert not coordinator.writer.failed.is_set()
                 assert coordinator.stop_reason is None
+                assert coordinator.journal is not None
                 assert (
                     coordinator.journal.normal_event_headroom()
                     > coordinator.journal.closure_events
@@ -607,14 +612,14 @@ def main():
             add("actual_sample_population_stress", time.monotonic_ns() - stress_start)
         return oldcall(self, action, *a, **kw)
 
-    j.Writer.call = call
+    setattr(j.Writer, 'call', call)
     oldstream = j.Journal.stream_array
 
-    def stream(self, name, rows):
+    def stream(self: Any, name: str, rows: list[Any]) -> Any:
         if name == "repeat_comparison.json":
             assert stress_complete and periodic_count >= 6259
 
-        def compared():
+        def compared() -> Iterator[Any]:
             iterator = iter(rows)
             while True:
                 start = time.monotonic_ns()
@@ -651,20 +656,20 @@ def main():
                 time.monotonic_ns() - t,
             )
 
-    j.Journal.stream_array = stream
+    setattr(j.Journal, 'stream_array', stream)
 
     class Clock:
-        def now_ns(self):
+        def now_ns(self) -> int:
             return time.monotonic_ns()
 
-        def utc(self):
+        def utc(self) -> str:
             # Synthetic calendar; elapsed time and observation timestamps are real.
             return (
                 datetime(2026, 1, 1, tzinfo=timezone.utc)
                 + timedelta(microseconds=(self.now_ns() - epoch) // 1000)
             ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-        def wait_until(self, ns):
+        def wait_until(self, ns: Any) -> None:
             time.sleep(max(0, (ns - self.now_ns()) / 1e9))
 
     authority_root = args.output / "synthetic_authority"
@@ -679,7 +684,7 @@ def main():
         authority_records.append((path, c.sha(body)))
 
     class Authority:
-        def require(self, purpose, identity, context):
+        def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> None:
             t = time.monotonic_ns()
             try:
                 assert identity == data["synthetic_authority_sha256"]
@@ -691,7 +696,7 @@ def main():
             finally:
                 add("synthetic_fixed_authority_check", time.monotonic_ns() - t)
 
-    def free():
+    def free() -> Any:
         t = time.monotonic_ns()
         try:
             st = os.statvfs(args.output)
@@ -699,7 +704,7 @@ def main():
         finally:
             add("resource_acquisition", time.monotonic_ns() - t)
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
         nonlocal attempts
         assert attempts < 180
         attempts += 1
@@ -819,25 +824,25 @@ def main():
     last = None
     gaps = samples = finals = event_count = 0
     maxgap = 0
-    starts = []  # Fixed <=180 synthetic attempts, never an event-history trace.
+    starts: list[Any] = []  # Fixed <=180 synthetic attempts, never an event-history trace.
     last_ack = None
     peak_pending = peak_operations = 0
-    for event in events:
+    for retained_event in events:
         event_count += 1
-        if event["kind"] == "SEGMENT_OPEN":
-            last = event["mono_ns"]
-        if event["kind"] == "ATTEMPT_FINALIZED":
+        if retained_event["kind"] == "SEGMENT_OPEN":
+            last = retained_event["mono_ns"]
+        if retained_event["kind"] == "ATTEMPT_FINALIZED":
             finals += 1
-        if event["kind"] == "ATTEMPT_STARTED":
+        if retained_event["kind"] == "ATTEMPT_STARTED":
             assert len(starts) < 180
-            starts.append(event["body"]["started_mono_ns"])
-        if event["kind"] == "AUDIT_TIMING":
-            last_ack = event["body"]["finalized_event_ack_ns"]
-        if event["kind"] == "RESOURCE":
-            peak_pending = max(peak_pending, event["body"]["pending_count"])
-            peak_operations = max(peak_operations, event["body"]["admitted_operations"])
-        if event["kind"] == "RESOURCE" and event["body"]["cause"] == "PERIODIC":
-            now = event["body"]["observed_mono_ns"]
+            starts.append(retained_event["body"]["started_mono_ns"])
+        if retained_event["kind"] == "AUDIT_TIMING":
+            last_ack = retained_event["body"]["finalized_event_ack_ns"]
+        if retained_event["kind"] == "RESOURCE":
+            peak_pending = max(peak_pending, retained_event["body"]["pending_count"])
+            peak_operations = max(peak_operations, retained_event["body"]["admitted_operations"])
+        if retained_event["kind"] == "RESOURCE" and retained_event["body"]["cause"] == "PERIODIC":
+            now = retained_event["body"]["observed_mono_ns"]
             assert last is not None and now >= last
             gap = now - last
             gaps += gap > 100_000_000
@@ -859,7 +864,7 @@ def main():
         else []
     )
     assert len(pairs) <= 114
-    payload = {
+    payload: dict[str, Any] = {
         "comparison_count": len(pairs),
         "all_comparisons_equal": bool(pairs) and all(row["equal"] for row in pairs),
         "scope": data["scope"],

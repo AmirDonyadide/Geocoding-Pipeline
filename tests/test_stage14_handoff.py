@@ -1,28 +1,21 @@
 """Exercise the sealed synthetic B2 reader and real Stage 13 row stream."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from test_stage13_development_handoff import (
-    _stage10,
-    install_responses,
-    synthetic_world,
-    project,
-    publish_stage11,
-    synthetic_final_publication,
-    offline as offline,
-    synthetic_inputs as synthetic_inputs,
-    reference_view as reference_view,
-    workspace as workspace,
-)
+from test_stage13_development_handoff import _stage10, install_responses, synthetic_world, project, synthetic_final_publication, offline as offline, synthetic_inputs as synthetic_inputs, reference_view as reference_view, workspace as workspace
+from test_stage11_pipeline import run as publish_stage11
 from safe_geocoding_pipeline.matching_v01 import boundary, publication, stream
 
 
 @pytest.mark.parametrize(
     "synthetic_inputs", [{"complete_source_identity": True}], indirect=True
 )
-def test_stage14_b2(tmp_path, workspace):
+def test_stage14_b2(tmp_path: Path, workspace: Any) -> None:
     stage10 = _stage10(tmp_path, workspace)
     stage11 = publish_stage11(tmp_path / "stage11", stage10)
     path = tmp_path / "b2"
@@ -34,7 +27,7 @@ def test_stage14_b2(tmp_path, workspace):
         world = synthetic_world(path, stage10, stage11, lineage)
         install_responses(world)
 
-        def verify(reader, expected_n, calibration):
+        def verify(reader: Any, expected_n: Any, calibration: Any) -> None:
             packets = list(
                 boundary.b2_packets(
                     reader,

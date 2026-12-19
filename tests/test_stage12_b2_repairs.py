@@ -1,5 +1,7 @@
 """Corrected-behavior regressions derived from preserved independent triggers; no actual permission or service evidence."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 from pathlib import Path
 import pytest
@@ -18,7 +20,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def actual_gate_world(tmp_path):
+def actual_gate_world(tmp_path: Path) -> Any:
     world = World(tmp_path)
     gate, pre, nonce, state = gate_fixture(world)
     world.gate = gate
@@ -35,7 +37,7 @@ def actual_gate_world(tmp_path):
     return world
 
 
-def test_R02_descriptor_mismatch_rejects_before_dispatch(tmp_path):
+def test_R02_descriptor_mismatch_rejects_before_dispatch(tmp_path: Path) -> None:
     world = actual_gate_world(tmp_path)
     profile, plan, start, science, admission, rows = world.inputs()
     actual = science["materialization_contract_sha256"]
@@ -52,13 +54,13 @@ def test_R02_descriptor_mismatch_rejects_before_dispatch(tmp_path):
     assert not (tmp_path / "segment/attempts").exists()
 
 
-def test_R01_changed_index_between_clean_segments_blocks(tmp_path):
+def test_R01_changed_index_between_clean_segments_blocks(tmp_path: Path) -> None:
     world = actual_gate_world(tmp_path)
     inputs = world.inputs()
     profile, plan, start, science, admission, rows = inputs
     pause = [False]
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         pause[0] = True
         return world.dispatch(work, target, hooks)
 
@@ -150,11 +152,11 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def test_R03_timeout_is_not_HTTP_completion(tmp_path):
+def test_R03_timeout_is_not_HTTP_completion(tmp_path: Path) -> None:
     w = World(tmp_path, count=1)
     calls = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(work)
         if len(calls) > 1:
             return w.dispatch(work, target, hooks)
@@ -183,11 +185,11 @@ def test_R03_timeout_is_not_HTTP_completion(tmp_path):
     )  # only final attempt has an HTTP response
 
 
-def test_R03_duration_includes_final_durable_work(tmp_path, monkeypatch):
+def test_R03_duration_includes_final_durable_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = World(tmp_path, count=1)
     original = audit.finish
 
-    def delayed(*args, **kwargs):
+    def delayed(*args: Any, **kwargs: Any) -> Any:
         result = original(*args, **kwargs)
         w.clock.advance(20_000_000)
         return result
@@ -217,13 +219,13 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def test_R05_within_T_novelty_rejects_despite_direct_C_membership(tmp_path):
+def test_R05_within_T_novelty_rejects_despite_direct_C_membership(tmp_path: Path) -> None:
     world = World(tmp_path, count=1)
     selection = world.selection
     observations = memory_observations(world, selection)
 
-    def reader(obs):
-        def read(q):
+    def reader(obs: Any) -> Any:
+        def read(q: Any) -> tuple[Any, Any]:
             a, z = feature(), feature()
             z["properties"]["name"] = "Synthetic alternative retained at C"
             features = (
@@ -272,8 +274,8 @@ def test_R05_within_T_novelty_rejects_despite_direct_C_membership(tmp_path):
 
 @pytest.mark.parametrize("bound", ["count", "bytes", "duration"])
 def test_R04_refuse_before_factory_and_begin_when_closure_reserve_insufficient(
-    tmp_path, bound
-):
+    tmp_path: Path, bound: str
+) -> None:
     w = World(tmp_path)
     profile, plan, start, science, admission, rows = w.inputs()
     if bound == "count":
@@ -289,7 +291,7 @@ def test_R04_refuse_before_factory_and_begin_when_closure_reserve_insufficient(
     plan["operations_profile_sha256"] = b.digest(profile)
     invoked = []
 
-    def factory():
+    def factory() -> tuple[Any]:
         invoked.append(True)
         return (lambda: w.records.raw(H),)
 
@@ -312,7 +314,7 @@ def test_R04_refuse_before_factory_and_begin_when_closure_reserve_insufficient(
     assert not invoked and not (tmp_path / "refused").exists()
 
 
-def test_R04_exact_cap_finite_bundle_no_lookahead(tmp_path):
+def test_R04_exact_cap_finite_bundle_no_lookahead(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 
     w = World(tmp_path)
@@ -327,7 +329,7 @@ def test_R04_exact_cap_finite_bundle_no_lookahead(tmp_path):
     }
     writer = j.Writer(tmp_path / "acquire", 1, 1000, lambda: None)
 
-    def load():
+    def load() -> Any:
         calls.append(1)
         w.clock.advance(1_000_000)
         return raw
@@ -357,7 +359,7 @@ def test_R04_exact_cap_finite_bundle_no_lookahead(tmp_path):
         writer.abort()
 
 
-def test_R08_recomputed_scientific_id_rejects_inconsistent_binding(tmp_path):
+def test_R08_recomputed_scientific_id_rejects_inconsistent_binding(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_publication as pub
 
     w = World(tmp_path)
@@ -379,7 +381,7 @@ def test_R08_recomputed_scientific_id_rejects_inconsistent_binding(tmp_path):
         )
 
 
-def test_R03_DATA_retry_denominator_excludes_controls_and_unknown_epochs(tmp_path):
+def test_R03_DATA_retry_denominator_excludes_controls_and_unknown_epochs(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_reporting as reporting,
     )
@@ -387,7 +389,7 @@ def test_R03_DATA_retry_denominator_excludes_controls_and_unknown_epochs(tmp_pat
     w = World(tmp_path, count=1)
     calls = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(1)
         if len(calls) > 1:
             return w.dispatch(work, target, hooks)
@@ -432,7 +434,7 @@ def test_R03_DATA_retry_denominator_excludes_controls_and_unknown_epochs(tmp_pat
         "retry_spacing_key": H,
     }
 
-    def receipts(work, event):
+    def receipts(work: Any, event: Any) -> Any:
         return audit.reopen(
             tmp_path
             / "segment/attempts"
@@ -464,13 +466,13 @@ def test_R03_DATA_retry_denominator_excludes_controls_and_unknown_epochs(tmp_pat
         index.close()
 
 
-def test_R06_finite_category_and_response_byte_summary(tmp_path):
+def test_R06_finite_category_and_response_byte_summary(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_diagnostics as d
 
     w = World(tmp_path, count=1)
     calls = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(work)
         if len(calls) > 1:
             return w.dispatch(work, target, hooks)

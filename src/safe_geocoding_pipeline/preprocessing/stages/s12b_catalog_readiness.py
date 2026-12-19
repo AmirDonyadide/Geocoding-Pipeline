@@ -6,6 +6,12 @@ must already hold a bound, offline-only session with the 12A original role.
 
 from contextlib import ExitStack
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any
+    from . import s12_b2_catalog as catalog_module
+    from ..stage12_development_cli import Session as DevelopmentSession
+
 from ..stage12_development_cli import admitted_catalog_for
 from . import s12_b2_contract as b
 from . import s12_storage as io
@@ -15,7 +21,7 @@ CATALOG_PHASE = "verify-catalog"
 REPORT_LIMIT = 8192
 
 
-def _check_bound_session(session):
+def _check_bound_session(session: 'DevelopmentSession') -> 'Any':
     port = session.port
     scope = port.population_scope
     b.require(
@@ -41,6 +47,8 @@ def _check_bound_session(session):
         and original is not None and original.claimed,
         "S12B_CATALOG_SESSION",
     )
+    assert port.offline_guard is not None
+    assert original is not None
     port.check_deadline()
     port.offline_guard.assert_active()
     port.authority.require("phase_" + port.phase, session.authorization_sha256, {
@@ -50,7 +58,7 @@ def _check_bound_session(session):
     return original
 
 
-def _inspect(session, original):
+def _inspect(session: 'DevelopmentSession', original: 'handoff.Invocation') -> 'Any':
     if session.port.phase == CATALOG_PHASE:
         from .s12b_verify_contract import check_temp
         check_temp(session.configuration)
@@ -64,7 +72,7 @@ def _inspect(session, original):
         return report
 
 
-def inspect_open(catalog, original):
+def inspect_open(catalog: 'catalog_module.Catalog', original: 'handoff.Invocation') -> 'dict[str, Any]':
     counts = catalog.validate_relations()
     return {
         "schema_version": "stage12b_catalog_verification_v1",
@@ -76,7 +84,7 @@ def inspect_open(catalog, original):
     }
 
 
-def verify(session):
+def verify(session: 'DevelopmentSession') -> 'Any':
     """Write the one aggregate result only after the admitted reader closes."""
     result = _inspect(session, _check_bound_session(session))
     raw = b.canonical(result)
@@ -85,12 +93,12 @@ def verify(session):
     return result
 
 
-def _read_receipt(session):
+def _read_receipt(session: 'DevelopmentSession') -> 'Any':
     session.port.charge_ra_original_read(1, REPORT_LIMIT + 1)
     return io.read(session.output, limit=REPORT_LIMIT)
 
 
-def reopen(session, expected):
+def reopen(session: 'DevelopmentSession', expected: 'Any') -> 'Any':
     """Verify the previous result through a fresh original reader without writing."""
     original = _check_bound_session(session)
     session.port.gate.check()

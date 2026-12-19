@@ -10,11 +10,15 @@ import os
 from pathlib import Path
 import stat
 import sys
-import stage12_ra_g1_terminal_collect as tc
-import stage12_ra_g1_terminal_parent as parent
+import stage12_ra_g1_terminal_collect as _tc
+import stage12_ra_g1_terminal_parent as _parent
 import stage12_ra_g1_terminal_transport as transport
 import stage12_ra_g1_terminal_verify as verifier
-from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as diagnostics
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as _diagnostics
+
+tc = _tc
+parent = _parent
+diagnostics = _diagnostics
 
 PLAN_VERSION = "stage12_direct_terminal_recovery_plan_v1"
 RESULT_VERSION = "stage12_direct_terminal_recovery_integrity_v1"
@@ -55,7 +59,7 @@ def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def consumer_digest(rows):
+def consumer_digest(rows: list[Any]) -> str:
     need(type(rows) is list and [row["path"] for row in rows] == sorted(DIRECT_CONSUMER_PATHS))
     for row in rows:
         need(type(row) is dict and set(row) == {"path", "bytes", "sha256"})
@@ -64,7 +68,7 @@ def consumer_digest(rows):
     return digest(tc.canonical(rows))
 
 
-def validate_plan(plan, *, offline=False, test_root=None):
+def validate_plan(plan: dict[str, Any], *, offline: bool=False, test_root: Path | None=None) -> Any:
     parent.fields(plan, "version scope nonce approval_sha256 purpose originals software selection_template allowed_inert_fifos required_inert_fifos export_logs original_workload window_end_epoch_ns test_only")
     need(plan["version"] == PLAN_VERSION and plan["scope"] == SCOPE
          and type(plan["test_only"]) is bool and plan["test_only"] == offline)
@@ -119,7 +123,9 @@ def validate_plan(plan, *, offline=False, test_root=None):
     need(type(logs) is list and [row["label"] for row in logs]==["export_stdout","export_stderr"])
     for row in logs:
         parent.fields(row,"label path");path=tc.absolute(row["path"])
-        if offline: need(tc.contained(path,test_root) and path!=test_root,"DIRECT_COHORT")
+        if offline:
+            assert test_root is not None
+            need(tc.contained(path,test_root) and path!=test_root,"DIRECT_COHORT")
         else: need(tc.contained(path,base) and path!=base,"DIRECT_COHORT")
     need(logs[0]["path"]!=logs[1]["path"],"DIRECT_COHORT")
     work=plan["original_workload"]
@@ -135,7 +141,7 @@ def validate_plan(plan, *, offline=False, test_root=None):
     return selected
 
 
-def _selected_cohort(plan,value,*,offline,test_root):
+def _selected_cohort(plan: dict[str, Any],value: Any,*,offline: bool,test_root: Path | None) -> Any:
     base=validate_plan(plan,offline=offline,test_root=test_root)
     selected=tc.Selection(value,offline,test_root)
     expected=deepcopy(base.value);expected["inert_fifos"]=value["inert_fifos"]
@@ -146,10 +152,10 @@ def _selected_cohort(plan,value,*,offline,test_root):
 
 class _ReadBudget(tc.Budget):
     end: int
-    def __init__(self, selected, entered, maximum_calls):
+    def __init__(self, selected: Any, entered: int, maximum_calls: int | None) -> None:
         super().__init__(selected, entered)
         self.read_calls, self.maximum_calls = 0, maximum_calls
-    def read(self, fd, amount):
+    def read(self, fd: int, amount: int) -> bytes:
         need(self.maximum_calls is None or self.read_calls < self.maximum_calls, "DIRECT_PROOF")
         self.read_calls += 1
         return super().read(fd, amount)
@@ -184,30 +190,30 @@ class Role:
                  and (self.budget.maximum_calls is None or self.budget.read_calls<=self.budget.maximum_calls),"DIRECT_PROOF")
         self.wire_bytes = 0
     @property
-    def read_calls(self): return self.budget.read_calls
+    def read_calls(self) -> Any: return self.budget.read_calls
     @property
     def end(self) -> int: return self.budget.end
     @property
-    def epoch_end(self): return self.budget.epoch_end
+    def epoch_end(self) -> Any: return self.budget.epoch_end
     @property
-    def cleanup_uncertain(self): return self.budget.cleanup_uncertain
+    def cleanup_uncertain(self) -> Any: return self.budget.cleanup_uncertain
     @cleanup_uncertain.setter
-    def cleanup_uncertain(self, value): self.budget.cleanup_uncertain = value
+    def cleanup_uncertain(self, value: Any) -> None: self.budget.cleanup_uncertain = value
     @property
-    def read_bytes(self): return self.budget.counts["read_bytes"]
+    def read_bytes(self) -> int: return self.budget.counts["read_bytes"]
     def check(self) -> None: self.budget.check()
-    def read(self, fd, amount):
+    def read(self, fd: int, amount: int) -> bytes:
         return self.budget.read(fd, amount)
-    def claim(self, amount, creation=False):
+    def claim(self, amount: int, creation: bool=False) -> None:
         if creation: self.budget.claim("creations", 1)
         self.budget.claim("write_bytes", amount)
 
 
-def ledger_bytes():
+def ledger_bytes() -> int:
     return len(tc.canonical(dict(binding="0"*64)))
 
 
-def phase_debit(role, root, phase, plan, primary, output):
+def phase_debit(role: Any, root: Path, phase: str, plan: dict[str, Any], primary: Any, output: Path) -> Any:
     """Fixed names under the same controller. Changing output cannot buy a retry."""
     need(phase in ("transfer", "inspection") and isinstance(root,Path), "DIRECT_COHORT")
     need(not tc.contained(root,output) and not tc.contained(output,root), "DIRECT_COHORT")
@@ -218,12 +224,12 @@ def phase_debit(role, root, phase, plan, primary, output):
     return binding
 
 
-def phase_pin(phase, plan, primary, output):
+def phase_pin(phase: str, plan: dict[str, Any], primary: Any, output: Path) -> str:
     return digest(tc.canonical(dict(phase=phase, plan=digest(tc.canonical(plan)),
                                     original=primary, output=str(output))))
 
 
-def verify_phase(reader,root,phase,plan,primary,output,raw):
+def verify_phase(reader: Any,root: Path,phase: str,plan: dict[str, Any],primary: Any,output: Path,raw: bytes) -> None:
     binding=phase_pin(phase,plan,primary,output)
     sealed=digest(tc.canonical(dict(binding=binding,result=digest(raw))))
     for suffix,pin in ((".spent",binding),(".closed",sealed)):
@@ -231,20 +237,20 @@ def verify_phase(reader,root,phase,plan,primary,output,raw):
              == tc.canonical(dict(binding=pin)),"DIRECT_PROOF")
 
 
-def seal_phase(role, root, phase, binding, raw):
+def seal_phase(role: Any, root: Path, phase: str, binding: dict[str, Any], raw: bytes) -> None:
     pin = digest(tc.canonical(dict(binding=binding,result=digest(raw))))
     parent.Control.record(role,root/(phase+".closed"),dict(binding=pin))
     role.check()
 
 
 class Transfer:
-    def __init__(self, role): self.role = role
-    def __getattr__(self, name): return getattr(self.role, name)
+    def __init__(self, role: Role) -> None: self.role = role
+    def __getattr__(self, name: str) -> Any: return getattr(self.role, name)
     @property
-    def cleanup_uncertain(self): return self.role.cleanup_uncertain
+    def cleanup_uncertain(self) -> Any: return self.role.cleanup_uncertain
     @cleanup_uncertain.setter
-    def cleanup_uncertain(self, value): self.role.cleanup_uncertain = value
-    def read(self, fd, amount):
+    def cleanup_uncertain(self, value: Any) -> None: self.role.cleanup_uncertain = value
+    def read(self, fd: int, amount: int) -> bytes:
         # One cumulative plaintext framing/payload stop, not one per batch.
         tc.need(self.role.wire_bytes + amount <= self.role.budget.l["wire_bytes"], "WIRE_BYTES")
         raw = self.role.read(fd, amount)
@@ -252,14 +258,14 @@ class Transfer:
         return raw
 
 
-def _write(path, raw, budget):
+def _write(path: Path, raw: bytes, budget: Any) -> None:
     fd = tc.create_file(path, budget)
     try:
         budget.write(fd, raw);tc.finish_file(fd, path, budget)
     finally: tc.close_owned(budget, (fd,))
 
 
-def _source_map(plan, role):
+def _source_map(plan: dict[str, Any], role: Role) -> Any:
     prepared = diagnostics.FirstFailureDescriptor()
     source_root = Path(__file__).absolute().parent.parent
     rows = plan["software"]["consumer_inventory"]
@@ -273,14 +279,14 @@ def _source_map(plan, role):
         calls = [0]
         class Pins:
             @property
-            def cleanup_uncertain(self): return role.cleanup_uncertain
+            def cleanup_uncertain(self) -> Any: return role.cleanup_uncertain
             @cleanup_uncertain.setter
-            def cleanup_uncertain(self, value): role.cleanup_uncertain = value
-            def check(self): role.check()
-            def read(self, fd, amount):
+            def cleanup_uncertain(self, value: Any) -> None: role.cleanup_uncertain = value
+            def check(self) -> None: role.check()
+            def read(self, fd: int, amount: int) -> bytes:
                 need(calls[0] < 64, "DIRECT_SOURCE");calls[0] += 1
                 return role.read(fd, amount)
-        def verify(path, row):
+        def verify(path: Path, row: dict[str, Any]) -> bool:
             parent.source_hash(path, row["sha256"], Pins());return True
         prepared = diagnostics.prepare_direct_recovery_failure_descriptor(
             modules, rows, source_root=source_root, verify_source=verify)
@@ -289,7 +295,7 @@ def _source_map(plan, role):
     return prepared
 
 
-def _failure(error, operation, prepared):
+def _failure(error: BaseException, operation: str, prepared: Any) -> dict[str, Any]:
     try: first = prepared.capture(error)
     except BaseException:
         first = dict(exception_class="UNKNOWN",frames=[],retention_uncertain=True)
@@ -301,7 +307,7 @@ def _failure(error, operation, prepared):
                 historical_cause_not_inferred=True)
 
 
-def _bind_fifos(plan, selected):
+def _bind_fifos(plan: dict[str, Any], selected: Any) -> tuple[Any, Any]:
     value = deepcopy(selected.value)
     status = []
     for logical in plan["allowed_inert_fifos"]:
@@ -322,14 +328,14 @@ def _bind_fifos(plan, selected):
     return value, status
 
 
-def cohort_matches(plan, selection):
+def cohort_matches(plan: dict[str, Any], selection: dict[str, Any]) -> bool:
     template = plan["selection_template"]
     return all(selection.get(key) == template.get(key)
                for key in ("version", "source_uid", "source_gid", "roots", "external_files",
                            "required_logs", "job_id", "source_git_sha"))
 
 
-def _publish_manifests(output, selected, summary, role):
+def _publish_manifests(output: Path, selected: Any, summary: dict[str, Any], role: Any) -> None:
     # The unchanged Sorter retains every generation. Its final run is derived
     # from the actual member count and its fixed row-count/fan-in algorithm.
     runs=(summary["members"]+selected.limits["sort_records"]-1)//selected.limits["sort_records"]
@@ -351,7 +357,7 @@ def _publish_manifests(output, selected, summary, role):
             tc.close_owned(role.budget,(fd,))
 
 
-def _coverage_workload_shape(value):
+def _coverage_workload_shape(value: Any) -> None:
     """The selected successor never folds AP coverage into workload success."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as policy
     fields = set("schema complete scope source_sha allocation_selection_sha256 status original_timed_acceptance_repaired current_environment_or_old_clock_equivalence_asserted workload_evidence_complete ap_coverage_complete administrative_monitor_coverage_complete qualification_outcome sampling_policy_sha256 sampling_policy_version counts".split())
@@ -379,7 +385,7 @@ def _coverage_workload_shape(value):
         need(value.get("qualification_outcome") == "WORKLOAD_INCOMPLETE", "DIRECT_PROOF")
 
 
-def _workload(plan,role,prepared):
+def _workload(plan: dict[str, Any],role: Any,prepared: Any) -> Any:
     """Actual original native-path reader, with no new owner or read allowance."""
     work=plan["original_workload"]
     raw=parent.read_original(Path(work["selection_path"]),role,1048576)
@@ -387,19 +393,19 @@ def _workload(plan,role,prepared):
     original=tc.parse(raw)
     need(original.get("source_sha")==plan["originals"][0]["source_git_sha"],"DIRECT_COHORT")
     coverage = original.get("version") == COVERAGE_ALLOCATION
-    result=dict(version=WORKLOAD_COVERAGE_VERSION if coverage else WORKLOAD_VERSION,original_source_sha=original["source_sha"],
+    result: dict[str, Any]=dict(version=WORKLOAD_COVERAGE_VERSION if coverage else WORKLOAD_VERSION,original_source_sha=original["source_sha"],
         original_selection_sha256=work["selection_sha256"],verifier_sha256=work["verifier_sha256"],
         required_for_B_acceptance=work["required_for_B_acceptance"],complete=False,
         status="VERIFIER_REJECTED_OR_UNSUPPORTED",proof=None,first_failure=None,
         original_timed_acceptance_repaired=False)
     if coverage:
         result["original_allocation_version"] = COVERAGE_ALLOCATION
-    def check_read(amount):
+    def check_read(amount: int) -> None:
         role.check();tc.uint(amount)
         tc.need(role.budget.counts["read_bytes"]+amount<=role.budget.l["read_bytes"],"READ_BYTES")
         need(role.budget.maximum_calls is None or role.read_calls<role.budget.maximum_calls,"DIRECT_PROOF")
         role.budget.read_calls+=1
-    def charge_read(amount): role.budget.claim("read_bytes",amount)
+    def charge_read(amount: int) -> None: role.budget.claim("read_bytes",amount)
     try:
         # Select by the authenticated operating terms. Renaming a file never
         # changes the evidence grammar or grants entry to a historical reader.
@@ -432,7 +438,7 @@ def _workload(plan,role,prepared):
         # exhaustion or cleanup uncertainty cannot be turned into recovery.
         failure=_failure(error,"SCIENTIFIC_REOPEN",prepared)
         if type(error) is tc.Stop or role.cleanup_uncertain:
-            try: error.direct_recovery_failure=failure
+            try: setattr(error, "direct_recovery_failure", failure)
             except BaseException: pass
             raise
         result["first_failure"]=failure
@@ -441,7 +447,7 @@ def _workload(plan,role,prepared):
     role.check();return result
 
 
-def _post_metadata(plan):
+def _post_metadata(plan: dict[str, Any]) -> None:
     if plan["purpose"] == "POST_B":
         from stage12_ra_g1_enrollment import provisioned
         try:
@@ -450,7 +456,7 @@ def _post_metadata(plan):
             raise RuntimeError("DIRECT_UNISSUED") from error
 
 
-def _native_post(plan):
+def _native_post(plan: dict[str, Any]) -> None:
     """The offline reader and the historical recovery plan can never activate B."""
     if plan["purpose"] != "POST_B":
         return
@@ -461,7 +467,7 @@ def _native_post(plan):
         raise RuntimeError("DIRECT_UNISSUED") from error
 
 
-def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_root=None, initial_control=None):
+def export_archive(plan: dict[str, Any], output: Path, *, export_end_epoch_ns: int, offline: bool=False, test_root: Path | None=None, initial_control: Any=None) -> Any:
     selected = validate_plan(plan, offline=offline, test_root=test_root)
     if not offline:
         from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
@@ -534,7 +540,7 @@ def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_roo
                                   identity=fact["identity"]))
         job = 0 if offline else int(os.environ["SLURM_JOB_ID"])
         need(offline or job not in {row["job_id"] for row in plan["originals"]}, "DIRECT_EXPORT")
-        result = dict(version=EXPORT_VERSION, status="EXPORT_COMPLETE_NOT_LOCAL_RECOVERY",
+        result: dict[str, Any] = dict(version=EXPORT_VERSION, status="EXPORT_COMPLETE_NOT_LOCAL_RECOVERY",
             plan_sha256=digest(tc.canonical(plan)), selection_sha256=selected.sha,
             software_source_sha=plan["software"]["source_git_sha"],
             export_job_id=job, artifacts=artifacts, summary=exported["summary"], fifo_status=fifo_status,
@@ -555,7 +561,7 @@ def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_roo
         return result
     except BaseException as error:
         failure = _failure(error, operation, prepared)
-        try: error.direct_recovery_failure = failure
+        try: setattr(error, 'direct_recovery_failure', failure)
         except BaseException: pass
         failure["cleanup_uncertain"] = role.cleanup_uncertain
         if role.budget.output_path is not None:
@@ -564,7 +570,7 @@ def export_archive(plan, output, *, export_end_epoch_ns, offline=False, test_roo
         raise
 
 
-def _opener_view(selected, archive, end):
+def _opener_view(selected: Any, archive: Any, end: Any) -> dict[str, Any]:
     # A data-only adapter to the existing generic opener. No READY is asserted,
     # constructed, received, published or required anywhere in this workflow.
     return dict(collection_selection=selected.value,
@@ -574,7 +580,7 @@ def _opener_view(selected, archive, end):
 
 
 def recover_archive(plan: dict[str, Any], remote_output: Path, local_output: Path, *, export_terminal: dict[str, Any],
-                    offline: bool = False, test_root: Path | None = None, testing_batch_factory: Callable[[list[dict[str, Any]]], Any] | None = None, entry: tuple[int, int] | None = None, initial_control: ReadUsage | None = None, controller: dict[str, Any] | None = None) -> dict[str, Any]:
+                    offline: bool = False, test_root: Path | None = None, testing_batch_factory: Callable[..., Any] | None = None, entry: tuple[int, int] | None = None, initial_control: ReadUsage | None = None, controller: dict[str, Any] | None = None) -> dict[str, Any]:
     entered, epoch = (time.monotonic_ns(),time.time_ns()) if entry is None else entry
     base_selected = validate_plan(plan, offline=offline, test_root=test_root)
     if not offline:
@@ -584,13 +590,13 @@ def recover_archive(plan: dict[str, Any], remote_output: Path, local_output: Pat
     output = tc.absolute(str(local_output))
     discovery, artifacts, mirror = (output/name for name in ("discovery", "artifacts", "mirror"))
     wire = Transfer(role)
-    def fetch(rows, target):
+    def fetch(rows: list[Any], target: Path) -> Any:
         if not offline and plan["purpose"] == "POST_B":
             _native_post(plan)
         # Existing transport writes raw file data directly. Reserve its complete
         # admitted size before any write; no byte can evade the role's8GiB stop.
         role.budget.claim("write_bytes", sum(row.get("bytes",row.get("maximum")) for row in rows))
-        kwargs = dict(expected_uid=base_selected.uid, expected_gid=base_selected.gid,
+        kwargs: dict[str, Any] = dict(expected_uid=base_selected.uid, expected_gid=base_selected.gid,
             local_directory_scope=transport.TASK_LOCAL_DIRECTORY_SCOPE,
             remote_directory_scope=transport.REMOTE_DIRECTORY_SCOPE)
         if testing_batch_factory is not None:
@@ -679,7 +685,7 @@ def recover_archive(plan: dict[str, Any], remote_output: Path, local_output: Pat
                     for label,path in {**selected.roots,**selected.external}.items()]
         role.check();need(not role.cleanup_uncertain, "DIRECT_PROOF")
         inventory = plan["software"]["consumer_inventory"]
-        result = dict(version=RESULT_VERSION,status="DIRECT_RECOVERY_INTEGRITY_COMPLETE_PENDING_REVIEW",
+        result: dict[str, Any] = dict(version=RESULT_VERSION,status="DIRECT_RECOVERY_INTEGRITY_COMPLETE_PENDING_REVIEW",
             scope=SCOPE,plan_sha256=digest(tc.canonical(plan)),originals=deepcopy(plan["originals"]),
             software_source_sha=plan["software"]["source_git_sha"],
             software_inventory_sha256=plan["software"]["inventory_sha256"],
@@ -705,7 +711,7 @@ def recover_archive(plan: dict[str, Any], remote_output: Path, local_output: Pat
         return result
     except BaseException as error:
         failure = _failure(error,operation,prepared)
-        try: error.direct_recovery_failure = failure
+        try: setattr(error, 'direct_recovery_failure', failure)
         except BaseException: pass
         failure.update(cleanup_uncertain=role.cleanup_uncertain,
                        transport=getattr(error,"transport_diagnostic",None))
@@ -715,7 +721,7 @@ def recover_archive(plan: dict[str, Any], remote_output: Path, local_output: Pat
         raise
 
 
-def _integrity(proof, *, allow_test_only=False):
+def _integrity(proof: dict[str, Any], *, allow_test_only: bool=False) -> Any:
     parent.fields(proof, "version status scope plan_sha256 originals software_source_sha software_inventory_sha256 recovery_consumer_inventory recovery_consumer_inventory_sha256 selection selection_sha256 export export_terminal transport archive_open workload_verification mirror durable_local entry_mono_ns entry_epoch_ns deadline_mono_ns window_end_epoch_ns completed_mono_ns completed_epoch_ns role_counters transport_wire_bytes cleanup_uncertain original_outcomes_unchanged native_or_scientific_acceptance")
     need(len(tc.canonical(proof)) <= 2**20, "DIRECT_PROOF")
     need(proof["version"] == RESULT_VERSION and proof["status"] == "DIRECT_RECOVERY_INTEGRITY_COMPLETE_PENDING_REVIEW"
@@ -894,7 +900,7 @@ def reopen_recovery(plan: dict[str, Any], proof: dict[str, Any], local_output: P
             from stage12_ra_g1_bounded import inspect_retained
             inspect_retained(role, retained, plan, proof, controller)
         role.check();need(not role.cleanup_uncertain,"DIRECT_PROOF")
-        result=dict(version=REOPEN_AGGREGATE_VERSION if aggregate else REOPEN_VERSION,status="COMPLETE",result_sha256=digest(tc.canonical(proof)),
+        result: dict[str, Any]=dict(version=REOPEN_AGGREGATE_VERSION if aggregate else REOPEN_VERSION,status="COMPLETE",result_sha256=digest(tc.canonical(proof)),
             plan_sha256=proof["plan_sha256"],archive_sha256=archive["sha256"],summary=opened["summary"],
             complete_mirror_rehashed=True,entry_mono_ns=entered,entry_epoch_ns=epoch,
             completed_mono_ns=time.monotonic_ns(),completed_epoch_ns=time.time_ns(),deadline_mono_ns=role.end,
@@ -913,7 +919,7 @@ def reopen_recovery(plan: dict[str, Any], proof: dict[str, Any], local_output: P
         role.check();return result
     except BaseException as error:
         failure=_failure(error,operation,prepared);failure["cleanup_uncertain"]=role.cleanup_uncertain
-        try: error.direct_recovery_failure=failure
+        try: setattr(error, 'direct_recovery_failure', failure)
         except BaseException: pass
         if role.budget.output_path is not None:
             try: _write(output/"DIRECT_REOPEN_INCOMPLETE.record",tc.canonical(failure),role.budget)
@@ -968,7 +974,7 @@ def validate_recovery_proof(proof: dict[str, Any], *, review: dict[str, Any], ex
     return proof
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -994,6 +1000,7 @@ def main(argv=None):
         plan = tc.parse(raw);need(plan["window_end_epoch_ns"] == args.window_end_epoch_ns)
         if args.action == "export":
             need(args.export_end_epoch_ns is not None)
+            assert args.export_end_epoch_ns is not None
             result = export_archive(plan,args.output,export_end_epoch_ns=args.export_end_epoch_ns,
                 offline=args.offline_invented,test_root=args.test_root,initial_control=bootstrap)
         else:

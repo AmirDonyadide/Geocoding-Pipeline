@@ -1,5 +1,7 @@
 """Actual profile seams with invented rows and strict retained scalar replay."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import ast
 from copy import deepcopy
 import importlib.util
@@ -12,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage12a_context_repair import build_invented_catalog
@@ -27,7 +30,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def recorder(tmp_path, **kwargs):
+def recorder(tmp_path: Path, **kwargs: Any) -> Any:
     tmp_path.chmod(0o700)
     return profile.Recorder(
         tmp_path / "profile.jsonl",
@@ -41,7 +44,7 @@ def recorder(tmp_path, **kwargs):
     )
 
 
-def test_opt_in_is_closed_and_requires_current_inputs_and_disk(tmp_path):
+def test_opt_in_is_closed_and_requires_current_inputs_and_disk(tmp_path: Path) -> None:
     cfg = control(tmp_path)
     cfg["build_configuration"].update(
         catalog_layout=local.CATALOG_LAYOUT, reference_lookup=local.REFERENCE_LOOKUP
@@ -64,14 +67,14 @@ def test_opt_in_is_closed_and_requires_current_inputs_and_disk(tmp_path):
         changed["build_configuration"].pop(field)
         with pytest.raises(Exception, match="S12A_PROFILE_CONFIGURATION"):
             profile.validate_profile_config(changed)
-    for value in (None, True, "UNKNOWN", {}):
+    for value in (None, True, "UNKNOWN", dict[str, object]()):
         with pytest.raises(Exception, match="S12A_PROFILE_CONFIGURATION"):
             profile.validate_profile_config({**cfg, "work_attribution": value})
 
 
 def test_actual_catalog_identity_decode_fallback_member_and_double_canonical_are_transparent(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = prepare(synthetic_inputs, tmp_path, fanout=32)
     r = recorder(tmp_path)
     item = p.access.object_lookup
@@ -95,10 +98,10 @@ def test_actual_catalog_identity_decode_fallback_member_and_double_canonical_are
         p.progress = r.boundary
         p.db = profile.Database(p.db, r, sqlite=False)
         p.access.db = p.db
-        real_canonical = catalog.b.canonical
+        real_canonical = s12_b2_contract.canonical
         calls = []
 
-        def canonical(value):
+        def canonical(value: Any) -> Any:
             if (
                 type(value) is dict
                 and "origin_claim_key" in value
@@ -107,31 +110,31 @@ def test_actual_catalog_identity_decode_fallback_member_and_double_canonical_are
                 calls.append(id(value))
             return real_canonical(value)
 
-        monkeypatch.setattr(catalog.b, "canonical", canonical)
-        original_build = catalog.Catalog.build.__func__
+        monkeypatch.setattr(s12_b2_contract, "canonical", canonical)
+        original_build = getattr(catalog.Catalog.build, "__func__")
 
-        def measured(cls, *args, **kwargs):
+        def measured(cls: Any, *args: Any, **kwargs: Any) -> Any:
             return original_build(cls, *args, profiling=r, new_page_size=8192, **kwargs)
 
         # Count only the unchanged four real metadata calls of lookup.check.
-        original_stat, original_lstat = disk.os.fstat, Path.lstat
+        original_stat, original_lstat = os.fstat, Path.lstat
         counts = dict(fd=0, path=0)
         fds = {item.index_file.fileno(), item.data.fileno()}
         paths = {item.root / "index", item.root / "payload"}
 
-        def stat(fd):
+        def stat(fd: int) -> Any:
             if fd in fds:
                 counts["fd"] += 1
             return original_stat(fd)
 
-        def lstat(path, *a, **kw):
+        def lstat(path: Path, *a: Any, **kw: Any) -> Any:
             if path in paths:
                 counts["path"] += 1
             return original_lstat(path, *a, **kw)
 
         with (
             patch.object(catalog.Catalog, "build", classmethod(measured)),
-            patch.object(disk.os, "fstat", stat),
+            patch.object(os, "fstat", stat),
             patch.object(Path, "lstat", lstat),
         ):
             observed = build_invented_catalog(p, tmp_path / "measured.sqlite")
@@ -194,13 +197,13 @@ def test_actual_catalog_identity_decode_fallback_member_and_double_canonical_are
     assert work.validate(summary["work_attribution"])
 
 
-def test_member_return_means_actual_eof_and_consumer_time_is_excluded(tmp_path):
+def test_member_return_means_actual_eof_and_consumer_time_is_excluded(tmp_path: Path) -> None:
     now = [0.0]
     r = recorder(tmp_path, started=0, clock=lambda: now[0])
     r.boundary("LINEAGE_CONTEXT_PROJECTION_BEGIN")
     closed = []
 
-    def values():
+    def values() -> Iterator[int]:
         try:
             now[0] += 2
             yield 1
@@ -230,12 +233,12 @@ def test_member_return_means_actual_eof_and_consumer_time_is_excluded(tmp_path):
         r.close()
 
 
-def test_member_early_close_and_primary_failure_are_retained(tmp_path):
+def test_member_early_close_and_primary_failure_are_retained(tmp_path: Path) -> None:
     r = recorder(tmp_path)
     r.boundary("LINEAGE_CONTEXT_PROJECTION_BEGIN")
     primary = OSError("SECRET_PRIMARY")
 
-    def values():
+    def values() -> Iterator[int]:
         yield 1
         raise primary
 
@@ -259,7 +262,7 @@ def test_member_early_close_and_primary_failure_are_retained(tmp_path):
         r.close()
 
 
-def test_detail_cap_uses_original_count_and_never_resets_origin(tmp_path):
+def test_detail_cap_uses_original_count_and_never_resets_origin(tmp_path: Path) -> None:
     r = recorder(tmp_path, started=10, clock=lambda: 12)
     r.boundary("LINEAGE_CONTEXT_PROJECTION_BEGIN")
     try:
@@ -276,8 +279,8 @@ def test_detail_cap_uses_original_count_and_never_resets_origin(tmp_path):
 
 
 def test_background_scalar_snapshot_keeps_unreturned_phase_without_accessing_owner_objects(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     now = [0.0]
     r = recorder(tmp_path, started=0, clock=lambda: now[0])
     r.boundary("LINEAGE_CONTEXT_PROJECTION_BEGIN")
@@ -300,13 +303,13 @@ def test_background_scalar_snapshot_keeps_unreturned_phase_without_accessing_own
         r.close()
 
 
-def test_identity_error_never_becomes_a_point_fallback(synthetic_inputs, tmp_path):
+def test_identity_error_never_becomes_a_point_fallback(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = prepare(synthetic_inputs, tmp_path)
     r = recorder(tmp_path)
     original = OSError("SECRET_IDENTITY")
     item = p.access.object_lookup
 
-    def fail():
+    def fail() -> None:
         raise original
 
     item.check = fail
@@ -325,7 +328,7 @@ def test_identity_error_never_becomes_a_point_fallback(synthetic_inputs, tmp_pat
         p.close()
 
 
-def test_closed_work_schema_rejects_mixed_versions_values_and_extra_fields(tmp_path):
+def test_closed_work_schema_rejects_mixed_versions_values_and_extra_fields(tmp_path: Path) -> None:
     r = recorder(tmp_path)
     try:
         good = r.work.snapshot()
@@ -345,7 +348,7 @@ def test_closed_work_schema_rejects_mixed_versions_values_and_extra_fields(tmp_p
         r.close()
 
 
-def test_default_v1_journal_and_disk_keep_the_original_closed_schema(tmp_path):
+def test_default_v1_journal_and_disk_keep_the_original_closed_schema(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     r = profile.Recorder(
         tmp_path / "profile.jsonl",
@@ -372,8 +375,8 @@ def test_default_v1_journal_and_disk_keep_the_original_closed_schema(tmp_path):
 
 
 def test_real_selected_prefix_restores_hooks_after_truthful_context_stop(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = prepare(synthetic_inputs, tmp_path, fanout=16)
     limits = {**profile.LIMITS, "max_contexts": 2}  # TEST_ONLY smaller fixture cap.
     r = recorder(tmp_path, limits=limits)
@@ -381,9 +384,9 @@ def test_real_selected_prefix_restores_hooks_after_truthful_context_stop(
     old = p.access._material
     try:
         r.bind_projection(p)
-        original = catalog.Catalog.build.__func__
+        original = getattr(catalog.Catalog.build, "__func__")
 
-        def measured(cls, *args, **kwargs):
+        def measured(cls: Any, *args: Any, **kwargs: Any) -> Any:
             return original(cls, *args, profiling=r, new_page_size=8192, **kwargs)
 
         with patch.object(catalog.Catalog, "build", classmethod(measured)):
@@ -413,13 +416,13 @@ def test_real_selected_prefix_restores_hooks_after_truthful_context_stop(
 
 
 def test_restore_failure_does_not_replace_the_initiating_caller_error(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = prepare(synthetic_inputs, tmp_path)
     r = recorder(tmp_path)
     primary = OSError("SECRET_FIRST")
 
-    def failed():
+    def failed() -> Iterator[Any]:
         raise primary
         yield
 
@@ -435,15 +438,18 @@ def test_restore_failure_does_not_replace_the_initiating_caller_error(
         p.close()
 
 
-def test_canonical_delegator_returns_the_original_error_object(tmp_path, monkeypatch):
+def test_canonical_delegator_returns_the_original_error_object(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     r = recorder(tmp_path)
     r.boundary("LINEAGE_CONTEXT_PROJECTION_BEGIN")
     primary = ValueError("SECRET_CANONICAL")
 
-    def failed(value):
+    def failed(value: Any) -> None:
         raise primary
 
-    monkeypatch.setattr(profile.b, "canonical", failed)
+    monkeypatch.setattr(s12_b2_contract, "canonical", failed)
     try:
         with pytest.raises(ValueError) as actual:
             r.channel_body({"invented": True})
@@ -456,7 +462,7 @@ def test_canonical_delegator_returns_the_original_error_object(tmp_path, monkeyp
         r.close()
 
 
-def test_retained_v1_profile_schema_replay_and_negatives_are_pure(monkeypatch):
+def test_retained_v1_profile_schema_replay_and_negatives_are_pure(monkeypatch: pytest.MonkeyPatch) -> None:
     reader_path = os.environ.get("STAGE12A_HISTORICAL_PROFILE_READER")
     raw_path = os.environ.get("STAGE12A_HISTORICAL_PROFILE_ORIGINAL")
     if not reader_path or not raw_path:
@@ -469,6 +475,7 @@ def test_retained_v1_profile_schema_replay_and_negatives_are_pure(monkeypatch):
         spec = importlib.util.spec_from_file_location(
             "historical_profile_schema_only", reader_path
         )
+        assert spec is not None and spec.loader is not None
         reader = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(reader)
         tree = ast.parse(Path(profile.__file__).read_bytes())
@@ -499,8 +506,9 @@ def test_retained_v1_profile_schema_replay_and_negatives_are_pure(monkeypatch):
             if isinstance(n, ast.Assign)
             and any(isinstance(t, ast.Name) and t.id == "record" for t in n.targets)
         )
-        keys = {ast.literal_eval(k) for k in rowdict.keys}
-        metric_keys = {ast.literal_eval(k) for k in metric.keys}
+        assert isinstance(rowdict, ast.Dict) and None not in rowdict.keys and None not in metric.keys
+        keys = {ast.literal_eval(k) for k in rowdict.keys if k is not None}
+        metric_keys = {ast.literal_eval(k) for k in metric.keys if k is not None}
         raw = Path(raw_path).read_bytes()
         assert len(raw) <= profile.LIMITS["max_snapshot_bytes"] and raw.endswith(b"\n")
         previous = None
@@ -510,7 +518,7 @@ def test_retained_v1_profile_schema_replay_and_negatives_are_pure(monkeypatch):
                 item, i, previous, profile, keys, metric_keys, local
             )
             previous = item
-        assert i > 0
+        assert i > 0 and previous is not None
         for changed in (
             {**previous, "work_attribution": {}},
             {**previous, "schema_version": work.VERSION},

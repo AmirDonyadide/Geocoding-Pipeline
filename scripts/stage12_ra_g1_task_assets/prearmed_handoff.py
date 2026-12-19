@@ -23,6 +23,9 @@ import tarfile
 import time
 from datetime import datetime, timedelta, timezone
 
+from typing import Any
+from collections.abc import Callable
+
 SCHEMA = "stage12_task_prearmed_factual_handoff_single_driver_v2"
 REVIEWER_ROLES = ("CHECKER", "EXACT_CHECKER")
 DRIVER_EXECUTION = "SINGLE_ARMED_DRIVER_ONLY"
@@ -33,7 +36,7 @@ ROLES = {"WATCH":4,"COLLECTOR_FETCH":7,"CHECKER":2,"FACTUAL_PUBLISH":11,
 CONFIG_KEYS = {"schema_version","source_sha","source_dir","python_executable","source_inventory","selection",
     "resource_selection","resource_review","job_id","host","expected_uid","expected_gid",
     "state_dir","review_dir","checker_script","exact_checker_script","records_dir","vouchers","limits"}
-LIMITS = {"watch_seconds":8400,"watch_line_bytes":4*2**20,"watch_total_bytes":32*2**20,
+LIMITS: dict[str, Any] = {"watch_seconds":8400,"watch_line_bytes":4*2**20,"watch_total_bytes":32*2**20,
     "fetch_seconds":60,"publication_seconds":45,"checker_seconds":120,
     "collector_tar_bytes":16*2**20,"collector_data_bytes":16*2**20,"collector_files":512,
     "exact_tar_bytes":16*2**20,"exact_files":256,"poll_ms":50}
@@ -43,33 +46,33 @@ FACT_READY_KEYS = {"schema_version","job_id","source_sha","selection_sha256",
     "factual_review_bytes","substantive_checks","sealed_utc","reviewer_decision_sha256"}
 CODEC_HEADER = b"S12_FIRST_START_CODEC_1024\n"
 
-def need(value, code="PREARMED_HANDOFF_BINDING"):
+def need(value: object, code: str="PREARMED_HANDOFF_BINDING") -> None:
     if not value: raise RuntimeError(code)
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False)+"\n").encode()
 
-def sha(raw): return hashlib.sha256(raw).hexdigest()
+def sha(raw: bytes) -> str: return hashlib.sha256(raw).hexdigest()
 
-def utc(value):
+def utc(value: Any) -> Any:
     need(type(value) is str,"PREARMED_CLOCK")
     return datetime.strptime(value,"%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
 
-def now_utc(): return datetime.now(timezone.utc)
+def now_utc() -> Any: return datetime.now(timezone.utc)
 
-def z(value): return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+def z(value: Any) -> Any: return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-def absolute(value):
+def absolute(value: str | Path) -> Any:
     need(type(value) is str and value.startswith("/") and not any(c in value for c in "\n\r\\\0"),"PREARMED_PATH")
     path=Path(value)
     need(".." not in path.parts and str(path)==os.path.normpath(value),"PREARMED_PATH")
     return path
 
-def identity(info):
+def identity(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_gid,info.st_nlink,
             info.st_size,info.st_mtime_ns,info.st_ctime_ns)
 
-def ancestor_snapshot(path):
+def ancestor_snapshot(path: Path) -> Any:
     result=[]
     parents=(path.parent,*path.parent.parents)
     need(len(parents)<=64 and sum(len(os.fsencode(p)) for p in parents)<=16384,"PREARMED_ANCESTOR_BOUND")
@@ -79,7 +82,7 @@ def ancestor_snapshot(path):
         result.append((str(parent),info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_gid))
     return tuple(result)
 
-def artifact_path(path):
+def artifact_path(path: Path) -> Any:
     path=Path(path)
     need(path.is_absolute() and ".." not in path.parts
          and not any(part in {".git",".ssh",".aws",".config","credentials","secrets","HOLDOUT"}
@@ -87,7 +90,7 @@ def artifact_path(path):
          and not any(ord(ch)<32 or ord(ch)==127 for ch in str(path)),"PREARMED_ARTIFACT_PATH")
     return path
 
-def read_original(path, maximum, *, private=True):
+def read_original(path: Path, maximum: int, *, private: bool=True) -> bytes:
     path=artifact_path(path)
     ancestors=ancestor_snapshot(path);before=path.lstat()
     need(path.resolve(strict=True)==path and stat.S_ISREG(before.st_mode) and before.st_nlink==1
@@ -107,24 +110,24 @@ def read_original(path, maximum, *, private=True):
         return b"".join(chunks)
     finally: os.close(fd)
 
-def parse(raw):
+def parse(raw: bytes) -> Any:
     value=json.loads(raw);need(canonical(value)==raw,"PREARMED_CANONICAL")
     return value
 
-def ref(value, maximum, *, private=True):
+def ref(value: Any, maximum: int, *, private: bool=True) -> Any:
     need(type(value) is dict and set(value)=={"path","sha256"},"PREARMED_REFERENCE")
     raw=read_original(absolute(value["path"]),maximum,private=private)
     need(sha(raw)==value["sha256"],"PREARMED_REFERENCE_CHANGED")
     return raw
 
-_SEAL_AUTHORIZATION = None
+_SEAL_AUTHORIZATION: Any = None
 
 
-def check_seal_clock(auth):
+def check_seal_clock(auth: dict[str, Any]) -> None:
     need(time.monotonic_ns() < auth["end_mono_ns"] and time.time_ns() < auth["end_epoch_ns"],"PREARMED_REVIEW_LATE")
 
 
-def check_seal_write(path):
+def check_seal_write(path: Path) -> None:
     name=Path(path).name
     role = "FACTUAL_SEAL" if name.startswith(("BOOTSTRAP_REVIEW.record", "FACTUAL_REVIEW.ready")) else "EXACT_SEAL" if name.startswith("EXACT_INPUT_RELEASE") else None
     if role is None:
@@ -137,7 +140,7 @@ def check_seal_write(path):
     check_seal_clock(auth)
 
 
-def put(path, raw):
+def put(path: Path, raw: bytes) -> None:
     check_seal_write(path)
     path=artifact_path(path)
     ancestors=ancestor_snapshot(path);parent_before=path.parent.lstat()
@@ -162,8 +165,9 @@ def put(path, raw):
     need(read_original(path,len(raw))==raw,"PREARMED_WRITE_UNCERTAIN")
     check_seal_write(path)
 
-def load_script(path, name):
+def load_script(path: Path, name: str) -> Any:
     spec=importlib.util.spec_from_file_location(name,path)
+    assert spec is not None and spec.loader is not None
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
@@ -179,7 +183,7 @@ LOCAL_CATALOG_CODES = frozenset({"PREARMED_LOCAL_CATALOG_REQUIRED", "PREARMED_LO
     "PREARMED_LOCAL_CATALOG_MEMBERSHIP", "PREARMED_LOCAL_CATALOG_ROLE", "PREARMED_LOCAL_CATALOG_BOUND"})
 
 
-def catalog_diagnostic(error):
+def catalog_diagnostic(error: BaseException) -> None | dict[str, Any]:
     value=getattr(error,"local_catalog_failure",None)
     if not (type(value) is dict and set(value)=={"version","operation","role","mono_ns","kind","code","errno"}
         and value["version"]=="stage12_local_catalog_first_failure_v1"
@@ -193,18 +197,18 @@ def catalog_diagnostic(error):
     return dict(value)
 
 
-def catalog_error(error, operation, role=None):
+def catalog_error(error: BaseException, operation: str, role: Any=None) -> Any:
     """Supplement the original exception with finite static fields, never text."""
     if catalog_diagnostic(error) is None:
         try:
             need(operation in ("BIND", "ROLE_READ", "REPORT_READ", "CREATE"), "PREARMED_LOCAL_CATALOG_FIELDS")
             need(role is None or role in LOCAL_CATALOG_ROLES, "PREARMED_LOCAL_CATALOG_FIELDS")
-            error.local_catalog_failure=dict(version="stage12_local_catalog_first_failure_v1",
+            setattr(error, 'local_catalog_failure', dict(version="stage12_local_catalog_first_failure_v1",
                 operation=operation,role=role,mono_ns=time.monotonic_ns(),
                 kind="OS_ERROR" if isinstance(error,OSError) else "RUNTIME" if type(error) is RuntimeError else "UNKNOWN",
                 code=error.args[0] if type(error) is RuntimeError and len(error.args)==1
                     and type(error.args[0]) is str and error.args[0] in LOCAL_CATALOG_CODES else "UNCLASSIFIED",
-                errno=error.errno if isinstance(error,OSError) and type(error.errno) is int and 0<=error.errno<=4096 else None)
+                errno=error.errno if isinstance(error,OSError) and type(error.errno) is int and 0<=error.errno<=4096 else None))
         except BaseException:
             pass
     return error
@@ -212,7 +216,8 @@ def catalog_error(error, operation, role=None):
 
 class LocalRecordCatalog:
     """One exact local original catalog, distinct from selected native paths."""
-    def __init__(self, reference, selected, selection_sha256, controller):
+    rows: dict[str, Any]
+    def __init__(self, reference: Any, selected: Any, selection_sha256: str, controller: Any) -> None:
         try:
             self.reference=reference;self.controller=controller
             raw=ref(reference,65536);value=parse(raw)
@@ -250,24 +255,25 @@ class LocalRecordCatalog:
             for role in LOCAL_CATALOG_ROLES[:-1]:
                 value=self.role(role)
                 if role=="software_review":software=value
+            assert software is not None
             self.report(software["report_sha256"])
         except BaseException as error:
             raise catalog_error(error,"BIND")
 
-    def check_root(self):
+    def check_root(self) -> None:
         info=self.root.lstat()
         need(identity(info)==tuple(self.root_identity) and stat.S_ISDIR(info.st_mode)
             and stat.S_IMODE(info.st_mode)==0o700 and info.st_uid==os.geteuid()
             and self.root.resolve(strict=True)==self.root
             and ancestor_snapshot(self.root/"catalog.member")==self.chain, "PREARMED_LOCAL_CATALOG_IDENTITY")
-        names=set()
+        names: set[Any]=set()
         with os.scandir(self.root) as entries:
             for item in entries:
                 need(len(names)<5 and item.name not in names, "PREARMED_LOCAL_CATALOG_MEMBERSHIP")
                 names.add(item.name)
         need(names=={row["filename"] for row in self.rows.values()}, "PREARMED_LOCAL_CATALOG_MEMBERSHIP")
 
-    def original(self,role):
+    def original(self,role: Any) -> bytes:
         need(role in LOCAL_CATALOG_ROLES,"PREARMED_LOCAL_CATALOG_ROLE")
         operation="REPORT_READ" if role=="software_report" else "ROLE_READ"
         try:
@@ -283,7 +289,7 @@ class LocalRecordCatalog:
         except BaseException as error:
             raise catalog_error(error,operation,role)
 
-    def role(self,name):
+    def role(self,name: str) -> Any:
         try:
             need(name in LOCAL_CATALOG_ROLES[:-1],"PREARMED_LOCAL_CATALOG_ROLE")
             raw=self.original(name);value=self.controller.parse(raw)
@@ -292,7 +298,7 @@ class LocalRecordCatalog:
         except BaseException as error:
             raise catalog_error(error,"ROLE_READ",name if name in LOCAL_CATALOG_ROLES else None)
 
-    def report(self, expected_sha256):
+    def report(self, expected_sha256: str) -> Any:
         try:
             need(expected_sha256==self.rows["software_report"]["sha256"],"PREARMED_LOCAL_CATALOG_BINDING")
             return self.original("software_report")
@@ -300,7 +306,7 @@ class LocalRecordCatalog:
             raise catalog_error(error,"REPORT_READ","software_report")
 
 
-def create_local_catalog(selection_raw, local_records_dir, output_root, manifest_path, controller):
+def create_local_catalog(selection_raw: Any, local_records_dir: Path, output_root: Any, manifest_path: Path, controller: Any) -> Any:
     """Create a new bounded copy catalog; no native path or original is changed."""
     role=None
     try:
@@ -314,9 +320,15 @@ def create_local_catalog(selection_raw, local_records_dir, output_root, manifest
         need(stat.S_ISDIR(parent.st_mode) and stat.S_IMODE(parent.st_mode)==0o700
             and parent.st_uid==os.geteuid(),"PREARMED_PRIVATE")
         ancestor_snapshot(root);root.mkdir(mode=0o700)
-        rows=[];software=None;written=set()
+        rows=[];software: dict[str, Any] | None=None;written=set()
         for role in LOCAL_CATALOG_ROLES:
-            expected=software["report_sha256"] if role=="software_report" else selected["records"][role]
+            if role=="software_report":
+                assert software is not None
+            if role=="software_report":
+                assert software is not None
+                expected=software["report_sha256"]
+            else:
+                expected=selected["records"][role]
             need(type(expected) is str and re.fullmatch(r"[0-9a-f]{64}",expected),"PREARMED_LOCAL_CATALOG_FIELDS")
             filename=expected+(".md" if role=="software_report" else ".record")
             raw=read_original(original_root/filename,4*2**20 if role=="software_report" else 65536)
@@ -329,11 +341,11 @@ def create_local_catalog(selection_raw, local_records_dir, output_root, manifest
             else:need(read_original(root/filename,len(raw))==raw,"PREARMED_LOCAL_CATALOG_CONTENT")
             rows.append(dict(role=role,filename=filename,bytes=len(raw),sha256=expected,
                              identity=list(identity((root/filename).lstat()))))
-        value=dict(schema_version=LOCAL_CATALOG_VERSION,source_sha=SOURCE,
+        value = dict(schema_version=LOCAL_CATALOG_VERSION,source_sha=SOURCE,
             selection_sha256=sha(selection_raw),native_records_dir=selected["paths"]["records"],
             root=str(root),root_identity=list(identity(root.lstat())),entries=rows)
         raw=canonical(value);need(len(raw)<=65536,"PREARMED_LOCAL_CATALOG_BOUND")
-        put(manifest,raw);reference=dict(path=str(manifest),sha256=sha(raw))
+        put(manifest,raw);reference: dict[str, Any]=dict(path=str(manifest),sha256=sha(raw))
         LocalRecordCatalog(reference,selected,sha(selection_raw),controller)
         return reference
     except BaseException as error:
@@ -341,7 +353,14 @@ def create_local_catalog(selection_raw, local_records_dir, output_root, manifest
 
 
 class Bound:
-    def __init__(self, raw, *, unissued=False):
+    records: dict[str, Any]
+    closed_records: dict[str, Any]
+    archive_sha: str
+    inventory_sha: str
+    local_catalog: Any
+    state: Any
+    review_dir: Any
+    def __init__(self, raw: bytes, *, unissued: bool=False) -> None:
         need(type(unissued) is bool,"PREARMED_CONFIG")
         self.unissued=unissued
         self.raw=raw;self.cfg=parse(raw);c=self.cfg
@@ -442,23 +461,23 @@ class Bound:
             need(self.records_dir==absolute(s["paths"]["records"]),"PREARMED_LOCAL_CATALOG_BINDING")
             self.local_catalog=LocalRecordCatalog(c["local_record_catalog"],s,self.sha,self.controller)
 
-    def production_parse(self,raw):
+    def production_parse(self,raw: bytes | bytearray) -> Any:
         value=self.controller.parse(raw)
         need(self.controller.canonical(value)==raw,"PREARMED_CANONICAL_PRODUCTION")
         return value
 
-    def watch_plan(self):
+    def watch_plan(self) -> Any:
         paths=list(self.names.values())+list(self.terminal_paths)+list(self.review_closed)+list(self.binder_closed)
         command="exec timeout --signal=TERM --kill-after=1s "+str(LIMITS["watch_seconds"])+"s tail -F -n+1 -- "+" ".join(map(shlex.quote,paths))
         return self.plan("WATCH",command,maximum_stdout=LIMITS["watch_total_bytes"],maximum_stderr=65536,timeout=LIMITS["watch_seconds"]+25)
 
-    def plan(self, role, command, **extra):
+    def plan(self, role: Any, command: Any, **extra: Any) -> dict[str, Any]:
         return dict(role=role,units=ROLES[role],execution=DRIVER_EXECUTION,source_sha=SOURCE,job_id=self.cfg["job_id"],
             selection_sha256=self.sha,resource_selection_sha256=self.resource_sha,
             argv=["ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=20",self.cfg["host"],command],
             command=command,**extra)
 
-    def accept_line(self, path, raw):
+    def accept_line(self, path: str, raw: bytes | bytearray) -> None:
         need(path in set(self.names.values())|set(self.terminal_paths)|set(self.review_closed)|set(self.binder_closed),"PREARMED_STREAM_PATH")
         need(0<len(raw)<=LIMITS["watch_line_bytes"],"PREARMED_STREAM_RECORD")
         self.production_parse(raw)
@@ -472,7 +491,7 @@ class Bound:
         if key in self.records: need(self.records[key]==raw,"PREARMED_CHANGED_CONTROL")
         self.records[key]=raw
 
-    def readiness(self):
+    def readiness(self) -> None | dict[str, Any]:
         if not all(k in self.records for k in self.required):return None
         need(not self.terminal,"PREARMED_NATIVE_TERMINAL")
         r={k:self.production_parse(self.records[k]) for k in self.required};s=self.selected;a=self.assurance;e=self.execution
@@ -527,7 +546,7 @@ class Bound:
             required_independent_factual_checks="PENDING_FETCH_AND_FRESH_NONAUTHOR_CHECKER",
             native_acceptance="NOT_OBSERVED")
 
-    def eligible_lines(self, cutoff, *, factual=True):
+    def eligible_lines(self, cutoff: Any, *, factual: bool=True) -> Any:
         q=shlex.quote
         result=["handoff_state=$(squeue -h -j "+q(self.cfg["job_id"])+" -o '%i|%T')",
             'test "$handoff_state" = '+q(self.cfg["job_id"]+"|RUNNING")]
@@ -536,7 +555,7 @@ class Bound:
         result+=["printf -v handoff_now '%(%s)T' -1",'test "$handoff_now" -lt '+str(int(cutoff.timestamp()))]
         return result
 
-    def fetch_plan(self, ready):
+    def fetch_plan(self, ready: dict[str, Any]) -> Any:
         cutoff=min(utc(ready["review_deadline_utc_earliest"]),utc(self.selected["valid_until"]))-timedelta(seconds=LIMITS["fetch_seconds"])
         q=shlex.quote
         roots=[str(Path(self.selected["paths"]["bootstrap"]).relative_to(self.root)),
@@ -553,11 +572,11 @@ class Bound:
             maximum_stdout=LIMITS["collector_tar_bytes"],maximum_stderr=len(CODEC_HEADER)+1024,
             timeout=LIMITS["fetch_seconds"])
 
-    def factual_plan(self, ready, marker_raw, factual_raw, independent_report_raw):
+    def factual_plan(self, ready: dict[str, Any], marker_raw: Any, factual_raw: Any, independent_report_raw: Any) -> Any:
         marker=parse(marker_raw);factual=self.production_parse(factual_raw);report=parse(independent_report_raw)
         need(set(marker)==FACT_READY_KEYS and marker["schema_version"]==READY
              and marker["substantive_checks"]=="PASS_ALL_REQUIRED","PREARMED_REVIEW_INCOMPLETE")
-        expected={"job_id":self.cfg["job_id"],"source_sha":SOURCE,"selection_sha256":self.sha,
+        expected: dict[str, Any]={"job_id":self.cfg["job_id"],"source_sha":SOURCE,"selection_sha256":self.sha,
             "resource_selection_sha256":self.resource_sha,"collector_ready_sha256":sha(canonical(ready)),
             "originals_tar_sha256":self.archive_sha,"originals_inventory_sha256":self.inventory_sha,
             "checker_report_sha256":sha(independent_report_raw),"reviewer_decision_sha256":sha(read_original(self.review_dir/"FACTUAL_REVIEW_DECISION.record",8192)),"factual_review_sha256":sha(factual_raw),
@@ -574,7 +593,7 @@ class Bound:
         need(completion["returncode"]==0 and completion["report_sha256"]==sha(independent_report_raw)
              and completion["checker_input_sha256"]==report["checker_input_sha256"]
              and completion["spent_sha256"]==sha(read_original(self.state/"CHECKER.SPENT.record",8192)),"PREARMED_REVIEW_BINDING")
-        essential={"schema_version":"stage12_ra_g1_independent_bootstrap_review_v1","disposition":"PASS",
+        essential: dict[str, Any]={"schema_version":"stage12_ra_g1_independent_bootstrap_review_v1","disposition":"PASS",
             "source_sha":SOURCE,"selection_sha256":self.sha,"resource_selection_sha256":self.resource_sha,
             "bootstrap_sha256":ready["raw_sha256"]["bootstrap"],"bootstrap_manifest_sha256":ready["raw_sha256"]["manifest"],
             "collector_wait_sha256":ready["raw_sha256"]["wait"],"collector_handoff_sha256":ready["raw_sha256"]["handoff"],
@@ -595,7 +614,7 @@ class Bound:
             native_acceptance="PENDING_ACTUAL_REVIEW_CLOSE_AND_BINDER_START",
             target_status="UTC_CONSERVATIVE_WITHIN_360" if now_utc()<=utc(ready["review_target_utc_earliest"]) else "TARGET_MISSED_NATIVE_MARGIN_OBSERVED_ONLY")
 
-def emit_factual_shell(*, destination, factual_raw, job_id, checksum_text, terminal_paths, cutoff_epoch):
+def emit_factual_shell(*, destination: str, factual_raw: bytes, job_id: str, checksum_text: Any, terminal_paths: Any, cutoff_epoch: Any) -> Any:
     """Pure command renderer, not an authority or factual-evidence validator.
 
     Production calls this only after all factual_plan semantic gates. Offline
@@ -623,7 +642,7 @@ def emit_factual_shell(*, destination, factual_raw, job_id, checksum_text, termi
     return "\n".join(script)
 
 
-def archive_relative(item, code):
+def archive_relative(item: Any, code: str) -> Any:
     rel=Path(item.name);text=str(rel)
     need(not rel.is_absolute() and rel.parts and ".." not in rel.parts
          and len(item.name.encode("utf8"))<=2048
@@ -631,11 +650,11 @@ def archive_relative(item, code):
     return rel
 
 
-def archive_parents(files):
+def archive_parents(files: Any) -> set[Any]:
     return {parent for rel in files for parent in rel.parents if parent!=Path(".")}
 
 
-def exact_archive_layout(bound, expected_relative_roots=None):
+def exact_archive_layout(bound: Bound, expected_relative_roots: Any=None) -> tuple[Any, Any, Any]:
     paths=bound.selected["paths"]
     specs=tuple(Path(paths[key]).relative_to(bound.root) for key in ("input","binding","context","review"))
     specs+=(Path("review_resources/admin_binding.record"),Path("binder_resources/admin_binding.record"))
@@ -647,11 +666,11 @@ def exact_archive_layout(bound, expected_relative_roots=None):
     return fixed,binding,directories
 
 
-def exact_copied_tree(root, files, directories):
+def exact_copied_tree(root: Path, files: Any, directories: Any) -> None:
     # Inspect only private, descriptor-bound selected directories.
     need(len(files)<=LIMITS["exact_files"] and len(directories)<=4,"PREARMED_EXACT_INVENTORY")
     pending=[Path(".")];seen_dirs=set();seen_files=set();entries=0
-    def identity(info):
+    def identity(info: os.stat_result) -> tuple[int, ...]:
         return info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_gid
     while pending:
         current=pending.pop();cursor=root/current
@@ -680,13 +699,13 @@ def exact_copied_tree(root, files, directories):
     need(seen_dirs==directories and seen_files==files,"PREARMED_EXACT_INVENTORY")
 
 
-def extract_collector(bound, raw, stderr, ready):
+def extract_collector(bound: Bound, raw: bytes, stderr: Any, ready: dict[str, Any]) -> tuple[Any, Any, dict[str, Any]]:
     need(0<len(raw)<=LIMITS["collector_tar_bytes"] and stderr.startswith(CODEC_HEADER)
          and len(stderr)==len(CODEC_HEADER)+1024,"PREARMED_FETCH_FRAMING")
     destination=bound.state/"collector-originals"
     roots=bound.fetch_plan(ready)["expected_roots"];specs=tuple(Path(p) for p in roots)
     directories={Path(p) for p in ("bootstrap","collector_resources","collector_resources/originals","review_resources","review_resources/originals")}
-    inventory=[];seen=set();files=set();headers=set();items=[];total=0
+    inventory: list[dict[str, Any]]=[];seen: set[Any]=set();files: set[Any]=set();headers=set();items=[];total=0
     with tarfile.open(fileobj=io.BytesIO(raw),mode="r:") as archive:
         for item in archive:
             rel=archive_relative(item,"PREARMED_ARCHIVE")
@@ -712,7 +731,9 @@ def extract_collector(bound, raw, stderr, ready):
         for rel in sorted(effective,key=lambda p:(len(p.parts),str(p))):
             (destination/rel).mkdir(mode=0o700)
         for rel,item in items:
-            body=archive.extractfile(item).read(item.size+1)
+            archive_member = archive.extractfile(item)
+            assert archive_member is not None
+            body=archive_member.read(item.size+1)
             need(len(body)==item.size,"PREARMED_ARCHIVE")
             put(destination/rel,body)
             inventory.append(dict(path=str(rel),bytes=len(body),sha256=sha(body),original_mode=item.mode,
@@ -727,7 +748,7 @@ def extract_collector(bound, raw, stderr, ready):
     bound.archive_sha=sha(raw);bound.inventory_sha=sha(canonical(inventory))
     return destination,inventory,dict(path=str(codec_path),sha256=sha(codec),offset=0,bytes=1024)
 
-def validate_role_ownership(value, cfg, selection_sha, resource_sha, scope_sha, decision_sha=None):
+def validate_role_ownership(value: Any, cfg: Any, selection_sha: str, resource_sha: str, scope_sha: str, decision_sha: str | None=None) -> None:
     """The legacy `vouchers` config key remains a hash reference, not a payer."""
     simple=cfg["schema_version"]==SIMPLE_CATALOG_SCHEMA
     base={"schema_version","source_sha","job_id","selection_sha256","resource_selection_sha256",
@@ -746,24 +767,24 @@ def validate_role_ownership(value, cfg, selection_sha, resource_sha, scope_sha, 
 
 class Vouchers:
     """Exact single-use role ownership; legacy class/config names are codecs."""
-    def __init__(self,bound):
+    def __init__(self,bound: Bound) -> None:
         self.b=bound;self.raw=ref(bound.cfg["vouchers"],65536);self.v=parse(self.raw)
         validate_role_ownership(self.v,bound.cfg,bound.sha,bound.resource_sha,bound.config_scope,
             bound.selected["rep_admin_budget_adoption"]["window"]["owner_authority_sha256"]
             if bound.cfg["schema_version"]==SIMPLE_CATALOG_SCHEMA else None)
-    def start(self,plan):
+    def start(self,plan: dict[str, Any]) -> Any:
         role=plan["role"];need(role in ROLES and role not in REVIEWER_ROLES and plan["units"]==ROLES[role],"PREARMED_VOUCHER")
         need(_DRIVER.get("bound") is self.b and _DRIVER.get("armed_pid") == os.getpid(), "PREARMED_DRIVER_OWNERSHIP")
         need(plan.get("execution") == DRIVER_EXECUTION, "PREARMED_DRIVER_OWNERSHIP")
         need(ref(self.b.cfg["vouchers"],65536)==self.raw,"PREARMED_VOUCHER_CHANGED")
-        spent=dict(schema_version="stage12_handoff_voucher_spent_v1",role=role,units=ROLES[role],
+        spent: dict[str, Any]=dict(schema_version="stage12_handoff_voucher_spent_v1",role=role,units=ROLES[role],
             voucher_sha256=sha(self.raw),configuration_sha256=sha(self.b.raw),
             plan_sha256=sha(canonical(plan)),launch_attempt_utc=z(now_utc()),no_refund=True,
             execution=DRIVER_EXECUTION,driver_pid=os.getpid())
         put(self.b.state/(role+".SPENT.record"),canonical(spent))
         return subprocess.Popen(plan["argv"],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 
-    def finish(self,role,proc,timeout,stdout_max,stderr_max):
+    def finish(self,role: Any,proc: Any,timeout: Any,stdout_max: Any,stderr_max: Any) -> tuple[Any, Any, Any]:
         end=time.monotonic()+timeout;buffers={proc.stdout.fileno():bytearray(),proc.stderr.fileno():bytearray()}
         streams={proc.stdout.fileno():proc.stdout,proc.stderr.fileno():proc.stderr}
         limits={proc.stdout.fileno():stdout_max,proc.stderr.fileno():stderr_max};failed=None
@@ -785,15 +806,16 @@ class Vouchers:
             put(self.b.state/(role+".result.record"),canonical(dict(returncode=proc.returncode,
                 stdout_sha256=sha(out[:stdout_max]),stderr_sha256=sha(err[:stderr_max]),uncertain=failed)))
         return code,out,err
-    def run(self,plan):
+    def run(self,plan: dict[str, Any]) -> Any:
         proc=self.start(plan)
         return self.finish(plan["role"],proc,plan["timeout"],plan["maximum_stdout"],plan["maximum_stderr"])
 
 class Watch:
-    def __init__(self,bound,vouchers):
+    path: Any
+    def __init__(self,bound: Bound,vouchers: Any) -> None:
         self.b=bound;self.plan=bound.watch_plan();self.proc=vouchers.start(self.plan)
         self.started=time.monotonic();self.buffer=bytearray();self.path=None;self.total=0;self.stderr=bytearray()
-    def pump(self):
+    def pump(self) -> None:
         need(time.monotonic()-self.started<LIMITS["watch_seconds"] and self.proc.poll() is None,"PREARMED_WATCH_ENDED")
         readable,_,_=select.select([self.proc.stdout,self.proc.stderr],[],[],LIMITS["poll_ms"]/1000)
         for stream in readable:
@@ -807,17 +829,17 @@ class Watch:
                 if not raw:continue
                 if raw.startswith(b"==> ") and raw.endswith(b" <=="):
                     path=raw[4:-4].decode();need(path in set(self.b.names.values())|set(self.b.terminal_paths)|set(self.b.review_closed)|set(self.b.binder_closed),"PREARMED_STREAM_PATH")
-                    self.path=path
+                    setattr(self, 'path', path)
                 else:
                     need(self.path is not None,"PREARMED_STREAM_HEADER")
                     self.b.accept_line(self.path,raw+b"\n")
-    def until(self,predicate,deadline):
+    def until(self,predicate: Callable[..., Any],deadline: int) -> Any:
         while True:
             need(now_utc()<deadline and now_utc()<utc(self.b.selected["valid_until"]),"PREARMED_CLIENT_DEADLINE")
             value=predicate()
             if value is not None:return value
             self.pump()
-    def stop(self):
+    def stop(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
             try:self.proc.wait(timeout=2)
@@ -826,7 +848,7 @@ class Watch:
             observed_stream_bytes=self.total,remote_watch_end="NOT_INDEPENDENTLY_OBSERVED_NATIVE_TIMEOUT_BOUND_REMAINS",
             unused_capacity_refund=False)))
 
-def checker_config(bound,destination,codec,*,evidence_use="FRESH_SAME_ALLOCATION_FINDINGS_ONLY"):
+def checker_config(bound: Bound,destination: Path,codec: Any,*,evidence_use: str="FRESH_SAME_ALLOCATION_FINDINGS_ONLY") -> dict[str, Any]:
     need(evidence_use in ("FRESH_SAME_ALLOCATION_FINDINGS_ONLY","HISTORICAL_REHEARSAL"),"PREARMED_CHECKER_INPUT")
     b=bound
     return dict(schema_version="stage12_task_factual_checker_input_v1",source_sha=SOURCE,
@@ -836,13 +858,13 @@ def checker_config(bound,destination,codec,*,evidence_use="FRESH_SAME_ALLOCATION
         originals_tar=dict(path=str(b.state/"COLLECTOR_FETCH.stdout"),sha256=b.archive_sha),
         originals_inventory=dict(path=str(b.state/"COLLECTOR_INVENTORY.record"),sha256=b.inventory_sha))
 
-def ready_marker(bound,name):
+def ready_marker(bound: Bound,name: str) -> Any:
     path=bound.review_dir/name
     try:path.lstat()
     except FileNotFoundError:return None
     return read_original(path,8192)
 
-def run(bound):
+def run(bound: Bound) -> dict[str, Any]:
     need(bound.cfg["schema_version"] in (CATALOG_SCHEMA,SIMPLE_CATALOG_SCHEMA) and bound.local_catalog is not None,"PREARMED_LOCAL_CATALOG_REQUIRED")
     b=bound
     driver_checkpoint("ARM",bound=b)
@@ -930,8 +952,8 @@ def run(bound):
             and marker_value["substantive_checks"]=="PASS_ALL_REQUIRED","PREARMED_EXACT_REVIEW")
         release=read_original(b.review_dir/"EXACT_INPUT_RELEASE.record",8192)
         need(sha(release)==marker_value["release_sha256"] and len(release)==marker_value["release_bytes"],"PREARMED_EXACT_REVIEW")
-        rel=lambda key:Path(b.selected["paths"][key]).relative_to(b.root)
-        originals=dict(input=read_original(exact_root/rel("input"),4*2**20),
+        rel: Callable[[str], Path]=lambda key:Path(b.selected["paths"][key]).relative_to(b.root)
+        originals: dict[str, Any]=dict(input=read_original(exact_root/rel("input"),4*2**20),
             review_binding=read_original(exact_root/rel("binding")/"integration_review.binding.json",4*2**20),
             factual_review=factual,context=read_original(exact_root/rel("context"),65536),
             resource_selection=b.resource_raw,phase8_binding=read_original(exact_root/"binder_resources/admin_binding.record",8192))
@@ -969,12 +991,12 @@ def run(bound):
             else:
                 attempt_driver_checkpoint("WATCH_STOP",bound=b,status="OK")
 
-def extract_exact(bound,raw,plan):
+def extract_exact(bound: Bound,raw: bytes,plan: dict[str, Any]) -> tuple[Any, Any]:
     # Closed selected directories include implicit parents omitted by GNU tar.
     need(0<len(raw)<=LIMITS["exact_tar_bytes"],"PREARMED_EXACT_ARCHIVE")
     root=bound.state/"exact-input-originals"
     fixed,binding,directories=exact_archive_layout(bound,plan["expected_relative_roots"])
-    inventory=[];seen=set();files=set();headers=set();items=[];total=0
+    inventory: list[dict[str, Any]]=[];seen: set[Any]=set();files: set[Any]=set();headers=set();items=[];total=0
     with tarfile.open(fileobj=io.BytesIO(raw),mode="r:") as archive:
         for item in archive:
             rel=archive_relative(item,"PREARMED_EXACT_ARCHIVE")
@@ -998,7 +1020,9 @@ def extract_exact(bound,raw,plan):
         for rel in sorted(effective,key=lambda p:(len(p.parts),str(p))):
             (root/rel).mkdir(mode=0o700)
         for rel,item in items:
-            body=archive.extractfile(item).read(item.size+1)
+            archive_member = archive.extractfile(item)
+            assert archive_member is not None
+            body=archive_member.read(item.size+1)
             need(len(body)==item.size,"PREARMED_EXACT_ARCHIVE")
             put(root/rel,body)
             inventory.append(dict(path=str(rel),bytes=len(body),sha256=sha(body),
@@ -1008,9 +1032,9 @@ def extract_exact(bound,raw,plan):
     put(bound.state/"EXACT_INPUT_INVENTORY.record",canonical(inventory))
     return root,inventory
 
-def collector_file_limit(bound, rel, ready):
+def collector_file_limit(bound: Bound, rel: Any, ready: dict[str, Any] | None) -> Any:
     text=str(rel)
-    fixed={"bootstrap/bootstrap.record":4*2**20,"bootstrap/manifest.record":65536,
+    fixed: dict[str, Any]={"bootstrap/bootstrap.record":4*2**20,"bootstrap/manifest.record":65536,
         "context.record":65536,"collector.wait.record":65536,"collector.handoff.record":65536,
         "review_resources/admin_binding.record":65536,"review_resources/bootstrap_prefix.record":65536}
     for name in ("admin_binding","bootstrap_prefix"):
@@ -1028,10 +1052,11 @@ def collector_file_limit(bound, rel, ready):
     fixed["collector_resources/observations.bin"]=rows*1024
     if text in fixed:return fixed[text]
     if re.fullmatch(r"collector_resources/originals/[0-9a-f]{64}\.record",text):return 15360
+    assert ready is not None
     if text=="review_resources/originals/"+ready["first_start_original_sha256"]+".record":return 15360
     raise RuntimeError("PREARMED_ARCHIVE_MEMBER")
 
-def pure_configuration(config_path):
+def pure_configuration(config_path: Path) -> tuple[Any, Any, Any]:
     """Metadata-only pre-tool validation. Never imports production modules."""
     raw=read_original(config_path,4*2**20);cfg=parse(raw)
     catalog_selected=cfg.get("schema_version") in (CATALOG_SCHEMA,SIMPLE_CATALOG_SCHEMA)
@@ -1052,7 +1077,7 @@ def pure_configuration(config_path):
     need(selection["source_sha"]==SOURCE,"PREARMED_VOUCHER")
     return cfg,raw,voucher_raw
 
-def _role_request(cfg,config_raw,role):
+def _role_request(cfg: Any,config_raw: Any,role: Any) -> dict[str, Any]:
     need(role in REVIEWER_ROLES,"PREARMED_DRIVER_OWNERSHIP")
     state=absolute(cfg["state_dir"]);review=absolute(cfg["review_dir"])
     if role=="CHECKER":
@@ -1068,34 +1093,34 @@ def _role_request(cfg,config_raw,role):
         report_path=str(report),voucher_sha256=cfg["vouchers"]["sha256"],execution="INDEPENDENT_REVIEWER")
 
 
-def independent_request(cfg,config_raw,role):
+def independent_request(cfg: Any,config_raw: Any,role: Any) -> Any:
     need(role in REVIEWER_ROLES, "PREARMED_DRIVER_OWNERSHIP")
     request = _role_request(cfg,config_raw,role)
     need(request["execution"] == "INDEPENDENT_REVIEWER", "PREARMED_DRIVER_OWNERSHIP")
     return request
 
 
-def checker_request(bound,checker_path,*,evidence_use="FRESH_SAME_ALLOCATION_FINDINGS_ONLY"):
+def checker_request(bound: Bound,checker_path: Path,*,evidence_use: str="FRESH_SAME_ALLOCATION_FINDINGS_ONLY") -> Any:
     need(evidence_use in ("FRESH_SAME_ALLOCATION_FINDINGS_ONLY","HISTORICAL_REHEARSAL"),"PREARMED_CHECKER_INPUT")
     cfg=parse(read_original(checker_path,4*2**20))
     need(type(cfg["job_id"]) is int and cfg["job_id"]==int(bound.cfg["job_id"])
          and cfg["evidence_use"]==evidence_use,"PREARMED_CHECKER_INPUT")
     return independent_request(bound.cfg,bound.raw,"CHECKER")
 
-def claim_independent(config_path,role):
+def claim_independent(config_path: Path,role: Any) -> dict[str, Any]:
     """Pure pre-tool SPENT claim for the two reviewer-run fixed checker CLIs."""
     need(role in ("CHECKER","EXACT_CHECKER"),"PREARMED_REVIEW_ROLE")
     cfg,raw,voucher_raw=pure_configuration(config_path)
     state=absolute(cfg["state_dir"]);request_raw=read_original(state/(role+"_REQUEST.record"),8192);request=parse(request_raw)
     need(request==independent_request(cfg,raw,role) and request["execution"]=="INDEPENDENT_REVIEWER","PREARMED_CHECKER_REQUEST")
-    spent=dict(schema_version="stage12_handoff_voucher_spent_v1",role=role,units=2,
+    spent: dict[str, Any]=dict(schema_version="stage12_handoff_voucher_spent_v1",role=role,units=2,
         voucher_sha256=sha(voucher_raw),configuration_sha256=sha(raw),plan_sha256=sha(request_raw),
         launch_attempt_utc=z(now_utc()),no_refund=True)
     put(state/(role+".SPENT.record"),canonical(spent))
     return dict(shell_command=request["shell_command"],max_external_units=2,
         spent_sha256=sha(canonical(spent)),report_path=request["report_path"])
 
-def complete_independent(config_path,role,*,returncode):
+def complete_independent(config_path: Path,role: Any,*,returncode: int) -> Any:
     """Pure record of the actual tool outcome; contains no approval."""
     need(role in ("CHECKER","EXACT_CHECKER"),"PREARMED_REVIEW_ROLE")
     cfg,raw,_=pure_configuration(config_path);state=absolute(cfg["state_dir"])
@@ -1109,14 +1134,14 @@ def complete_independent(config_path,role,*,returncode):
          and report["evidence_use"]=="FRESH_SAME_ALLOCATION_FINDINGS_ONLY"
          and report["checker_input_sha256"]==request["checker_input_sha256"]
          and report["checker_sha256"]==request["script_sha256"],"PREARMED_CHECKER_FAILED")
-    result=dict(schema_version="stage12_independent_checker_completed_v1",role=role,returncode=returncode,
+    result: dict[str, Any]=dict(schema_version="stage12_independent_checker_completed_v1",role=role,returncode=returncode,
         report_sha256=sha(report_raw),report_bytes=len(report_raw),spent_sha256=sha(spent_raw),
         checker_input_sha256=request["checker_input_sha256"],request_sha256=sha(request_raw),
         observed_utc=z(now_utc()),approval="NONE_FINDINGS_ONLY_INDEPENDENT_REVIEWER_DECISION_REQUIRED")
     put(state/(role+".completed.record"),canonical(result))
     return result
 
-def atomic_local(source,destination):
+def atomic_local(source: Any,destination: Path) -> None:
     check_seal_write(destination)
     # Same native NOREPLACE operations as accepted s09_reference_io, without
     # importing pipeline modules into the metadata-only reviewer's resident.
@@ -1146,7 +1171,7 @@ def atomic_local(source,destination):
     try:os.fsync(fd)
     finally:os.close(fd)
 
-def publish_private_ready(path,raw):
+def publish_private_ready(path: Path,raw: bytes) -> None:
     temporary=path.with_name(path.name+".tmp-"+sha(raw)[:12])
     put(temporary,raw);atomic_local(temporary,path)
     need(read_original(path,len(raw))==raw,"PREARMED_ATOMIC_UNCERTAIN")
@@ -1155,7 +1180,7 @@ FACT_DECISION_KEYS={"schema_version","disposition","checker_report_sha256","chec
     "source_sha","job_id","selection_sha256","resource_selection_sha256","collector_ready_sha256",
     "originals_tar_sha256","originals_inventory_sha256","reviewed_utc"}
 
-def write_decision(config_path,role,decision):
+def write_decision(config_path: Path,role: Any,decision: Any) -> dict[str, Any]:
     """Publish only the supplied closed reviewer decision; never derives PASS."""
     cfg,_,_=pure_configuration(config_path)
     need(role in ("FACTUAL_SEAL","EXACT_SEAL") and type(decision) is dict,"PREARMED_REVIEW_DECISION")
@@ -1174,18 +1199,19 @@ def write_decision(config_path,role,decision):
     return dict(path=str(path),sha256=sha(canonical(decision)),status="SUPPLIED_REVIEWER_DECISION_PUBLISHED")
 
 
-def claim_driver_slot(config_path, role, *, cutoff_epoch_ns=None):
+def claim_driver_slot(config_path: Path, role: Any, *, cutoff_epoch_ns: int | None=None) -> Any:
     global _SEAL_AUTHORIZATION
     entered=time.monotonic_ns()
     need(role in ("FACTUAL_SEAL", "EXACT_SEAL") and type(cutoff_epoch_ns) is int, "PREARMED_DRIVER_OWNERSHIP")
     owner=_DRIVER.get("bound")
     need(owner is not None and _DRIVER.get("armed_pid")==os.getpid(), "PREARMED_DRIVER_OWNERSHIP")
+    assert owner is not None and cutoff_epoch_ns is not None
     cfg,raw,_=pure_configuration(config_path);state=absolute(cfg["state_dir"])
     need(raw==owner.raw and cfg["state_dir"]==str(owner.state), "PREARMED_DRIVER_OWNERSHIP")
     plan_raw=read_original(state/(role+".plan.record"),16384);plan=parse(plan_raw)
     need(plan==mechanical_plan(owner,role) and plan["execution"]==DRIVER_EXECUTION
         and plan["configuration_sha256"]==sha(raw), "PREARMED_DRIVER_OWNERSHIP")
-    clock=dict(end_mono_ns=entered+45*10**9,end_epoch_ns=min(cutoff_epoch_ns,int(utc(owner.selected["valid_until"]).timestamp()*10**9)))
+    clock: dict[str, Any]=dict(end_mono_ns=entered+45*10**9,end_epoch_ns=min(cutoff_epoch_ns,int(utc(owner.selected["valid_until"]).timestamp()*10**9)))
     check_seal_clock(clock)
     claim_path=state/(role+".DRIVER_CLAIM.record")
     claim_raw=canonical(dict(role=role,execution=DRIVER_EXECUTION,external_units=0,
@@ -1196,7 +1222,7 @@ def claim_driver_slot(config_path, role, *, cutoff_epoch_ns=None):
     return cfg
 
 
-def seal_exact(config_path, *, cutoff_epoch_ns=None):
+def seal_exact(config_path: Path, *, cutoff_epoch_ns: int | None=None) -> Any:
     cfg=claim_driver_slot(config_path,"EXACT_SEAL",cutoff_epoch_ns=cutoff_epoch_ns)
     checker=load_script(cfg["exact_checker_script"]["path"],"driver_owned_exact_sealer")
     checker.h._SEAL_AUTHORIZATION = dict(_SEAL_AUTHORIZATION)
@@ -1205,7 +1231,7 @@ def seal_exact(config_path, *, cutoff_epoch_ns=None):
     check_seal_clock(_SEAL_AUTHORIZATION)
     return result
 
-def seal_factual(config_path, *, cutoff_epoch_ns=None):
+def seal_factual(config_path: Path, *, cutoff_epoch_ns: int | None=None) -> dict[str, Any]:
     claim_driver_slot(config_path, "FACTUAL_SEAL",cutoff_epoch_ns=cutoff_epoch_ns)
     b=Bound(read_original(config_path,4*2**20));state=b.state;review=b.review_dir
     decision_raw=read_original(review/"FACTUAL_REVIEW_DECISION.record",8192);decision=parse(decision_raw)
@@ -1222,11 +1248,11 @@ def seal_factual(config_path, *, cutoff_epoch_ns=None):
     need(b.readiness()==ready,"PREARMED_REVIEW_DECISION")
     b.archive_sha=sha(read_original(state/"COLLECTOR_FETCH.stdout",LIMITS["collector_tar_bytes"]))
     b.inventory_sha=sha(read_original(state/"COLLECTOR_INVENTORY.record",2**20))
-    expected={"source_sha":SOURCE,"job_id":b.cfg["job_id"],"selection_sha256":b.sha,
+    expected: dict[str, Any]={"source_sha":SOURCE,"job_id":b.cfg["job_id"],"selection_sha256":b.sha,
         "resource_selection_sha256":b.resource_sha,"collector_ready_sha256":sha(canonical(ready)),
         "originals_tar_sha256":b.archive_sha,"originals_inventory_sha256":b.inventory_sha}
     need(all(decision[k]==v for k,v in expected.items()),"PREARMED_REVIEW_DECISION")
-    factual=dict(schema_version="stage12_ra_g1_independent_bootstrap_review_v1",disposition="PASS",
+    factual: dict[str, Any]=dict(schema_version="stage12_ra_g1_independent_bootstrap_review_v1",disposition="PASS",
         source_sha=SOURCE,job_id=int(b.cfg["job_id"]),selection_sha256=b.sha,resource_selection_sha256=b.resource_sha,
         bootstrap_sha256=ready["raw_sha256"]["bootstrap"],bootstrap_manifest_sha256=ready["raw_sha256"]["manifest"],
         collector_wait_sha256=ready["raw_sha256"]["wait"],collector_handoff_sha256=ready["raw_sha256"]["handoff"],
@@ -1235,7 +1261,7 @@ def seal_factual(config_path, *, cutoff_epoch_ns=None):
         exact_B_input_release="NOT_ISSUED",native_physical_maximum="NOT_PROVEN",
         review_scope="INDEPENDENT_FACTUAL_ORIGINALS_NOT_HARD_CONTAINMENT")
     factual_raw=b.controller.canonical(factual)
-    marker=dict(schema_version=READY,job_id=b.cfg["job_id"],source_sha=SOURCE,selection_sha256=b.sha,
+    marker: dict[str, Any]=dict(schema_version=READY,job_id=b.cfg["job_id"],source_sha=SOURCE,selection_sha256=b.sha,
         resource_selection_sha256=b.resource_sha,collector_ready_sha256=sha(canonical(ready)),
         originals_tar_sha256=b.archive_sha,originals_inventory_sha256=b.inventory_sha,
         checker_report_sha256=sha(findings_raw),reviewer_decision_sha256=sha(decision_raw),
@@ -1248,7 +1274,7 @@ def seal_factual(config_path, *, cutoff_epoch_ns=None):
     return dict(status="REVIEWER_DECISION_MECHANICALLY_SEALED_NOT_NATIVE_ACCEPTANCE",
         factual_review_sha256=sha(factual_raw),independent_decision_sha256=sha(decision_raw))
 
-def mechanical_plan(bound,role):
+def mechanical_plan(bound: Bound,role: Any) -> dict[str, Any]:
     # Validate the current reviewer decision before spending a sealer slot.
     need(role in ("FACTUAL_SEAL","EXACT_SEAL"),"PREARMED_REVIEW_ROLE")
     factual=role=="FACTUAL_SEAL"
@@ -1276,10 +1302,10 @@ def mechanical_plan(bound,role):
         findings_sha256=sha(report_raw))
 
 
-def exact_checker_request(bound, exact_root):
+def exact_checker_request(bound: Bound, exact_root: Any) -> Any:
     b=bound
     need(b.cfg["schema_version"] in (CATALOG_SCHEMA,SIMPLE_CATALOG_SCHEMA) and b.local_catalog is not None,"PREARMED_LOCAL_CATALOG_REQUIRED")
-    config=dict(schema_version=CATALOG_EXACT_SCHEMA,local_record_catalog=b.cfg["local_record_catalog"],
+    config: dict[str, Any]=dict(schema_version=CATALOG_EXACT_SCHEMA,local_record_catalog=b.cfg["local_record_catalog"],
         orchestration_config=dict(path=str(b.state/"ORCHESTRATION_CONFIG.record"),sha256=sha(b.raw)),
         collector_checker_config=dict(path=str(b.state/"CHECKER_INPUT.record"),sha256=sha(read_original(b.state/"CHECKER_INPUT.record",4*2**20))),
         input_dir=str(exact_root),
@@ -1293,32 +1319,35 @@ def exact_checker_request(bound, exact_root):
 
 DRIVER_OPERATIONS=("CONFIG_READ","STATIC_VALIDATION","PREFLIGHT","ARM","WATCH","COLLECTOR_READY","COLLECTOR_FETCH","COLLECTOR_EXTRACT","CHECKER_REQUEST","WAIT_FACTUAL_DECISION","FACTUAL_SEAL","FACTUAL_PUBLISH","WAIT_BINDER","EXACT_PLAN","EXACT_FETCH","EXACT_EXTRACT","EXACT_REQUEST","WAIT_EXACT_DECISION","EXACT_SEAL","EXACT_PUBLICATION_PLAN","EXACT_PUBLISH","WATCH_STOP","DRIVER_EXIT","FAILURE")
 SAFE_DRIVER_CODES=LOCAL_CATALOG_CODES | frozenset(('RA_G1_HANDOFF_BINDING','RA_G1_HANDOFF_DEADLINE','RA_G1_HANDOFF_INELIGIBLE','RA_G1_HANDOFF_JOB','RA_G1_HANDOFF_LOCAL_TIMELINE','RA_G1_HANDOFF_ORIGINAL','RA_G1_HANDOFF_PATH','RA_G1_HANDOFF_POLICY','RA_G1_HANDOFF_PUBLICATION_UNCERTAIN','RA_G1_HANDOFF_SEALED_BYTES','RA_G1_HANDOFF_WINDOW','PREARMED_DRIVER_OWNERSHIP', 'PREARMED_', 'PREARMED_ANCESTOR', 'PREARMED_ANCESTOR_BOUND', 'PREARMED_ARCHIVE', 'PREARMED_ARCHIVE_MEMBER', 'PREARMED_ARTIFACT_PATH', 'PREARMED_ATOMIC_UNCERTAIN', 'PREARMED_ATOMIC_UNSUPPORTED', 'PREARMED_BINDER_CLOSED', 'PREARMED_BINDER_SCOPE', 'PREARMED_BOOTSTRAP', 'PREARMED_CANONICAL', 'PREARMED_CANONICAL_PRODUCTION', 'PREARMED_CHANGED_CONTROL', 'PREARMED_CHECKER_FAILED', 'PREARMED_CHECKER_INPUT', 'PREARMED_CHECKER_REQUEST', 'PREARMED_CHECKER_SCHEMA', 'PREARMED_CHILD_OUTPUT', 'PREARMED_CHILD_TIMEOUT', 'PREARMED_CLIENT_DEADLINE', 'PREARMED_CLOCK', 'PREARMED_COLLECTOR', 'PREARMED_COLLECTOR_CLOSURE', 'PREARMED_CONFIG', 'PREARMED_CONTEXT', 'PREARMED_DIAGNOSTIC_LIMIT', 'PREARMED_EXACT_ARCHIVE', 'PREARMED_EXACT_FETCH_CHANGED', 'PREARMED_EXACT_FETCH_UNCERTAIN', 'PREARMED_EXACT_INVENTORY', 'PREARMED_EXACT_REVIEW', 'PREARMED_EXACT_SEAL_UNCERTAIN', 'PREARMED_FACTUAL_PUBLICATION_UNCERTAIN', 'PREARMED_FACTUAL_SEAL_UNCERTAIN', 'PREARMED_FAILED_UNCLASSIFIED', 'PREARMED_FETCH_CHANGED', 'PREARMED_FETCH_FRAMING', 'PREARMED_FETCH_UNCERTAIN', 'PREARMED_HANDOFF_BINDING', 'PREARMED_JOB', 'PREARMED_NATIVE_TERMINAL', 'PREARMED_NOT_APPROVAL', 'PREARMED_ORIGINAL', 'PREARMED_ORIGINALS', 'PREARMED_PARENT_CHANGED', 'PREARMED_PATH', 'PREARMED_PREFLIGHT_STAGE', 'PREARMED_PRIVATE', 'PREARMED_REFERENCE', 'PREARMED_REFERENCE_CHANGED', 'PREARMED_RESOURCE', 'PREARMED_RESOURCE_REVIEW', 'PREARMED_REVIEW_BINDING', 'PREARMED_REVIEW_CLOSED', 'PREARMED_REVIEW_DECISION', 'PREARMED_REVIEW_INCOMPLETE', 'PREARMED_REVIEW_LATE', 'PREARMED_REVIEW_ROLE', 'PREARMED_REVIEW_START', 'PREARMED_SHELL_ARGUMENTS', 'PREARMED_SHORT_READ', 'PREARMED_SOURCE', 'PREARMED_SOURCE_BOUND', 'PREARMED_STREAM_HEADER', 'PREARMED_STREAM_PATH', 'PREARMED_STREAM_RECORD', 'PREARMED_TARGET_EXISTS', 'PREARMED_UNISSUED_FIELDS', 'PREARMED_VOUCHER', 'PREARMED_VOUCHER_CHANGED', 'PREARMED_WATCH_ENDED', 'PREARMED_WATCH_OUTPUT', 'PREARMED_WRITE_UNCERTAIN', 'RA_G1_ACCOUNTING_CHANGED', 'RA_G1_ACCOUNTING_INVALID', 'RA_G1_FIELDS'))
-_DRIVER={"seq":0,"bytes":0,"operation":"CONFIG_READ","bound":None,"first_failure":None,"cleanup_failure":None,"diagnostics_uncertain":False,"first_diagnostic_failure":None}
+_DRIVER: dict[str, Any]={"seq":0,"bytes":0,"operation":"CONFIG_READ","bound":None,"first_failure":None,"cleanup_failure":None,"diagnostics_uncertain":False,"first_diagnostic_failure":None}
 
 
-def safe_driver_error(error):
-    unknown=dict(family="UNKNOWN",code="UNCLASSIFIED",field=None,errno=None)
+def safe_driver_error(error: BaseException) -> Any:
+    unknown: dict[str, Any]=dict(family="UNKNOWN",code="UNCLASSIFIED",field=None,errno=None)
     try:
         kind=type(error)
         if kind is KeyError:
-            args=BaseException.args.__get__(error)
+            descriptor: Any = BaseException.args
+            args=descriptor.__get__(error)
             names={"monitor_rows":"MONITOR_ROWS","maximum_rows":"MAXIMUM_ROWS","deadline_ms":"DEADLINE_MS","accounting_inventory":"ACCOUNTING_INVENTORY"}
             return dict(family="KEY_ERROR",code="MISSING_REQUIRED_FIELD",field=names.get(args[0]) if len(args)==1 and type(args[0]) is str else None,errno=None)
         if kind is RuntimeError:
-            args=BaseException.args.__get__(error)
+            descriptor = BaseException.args
+            args=descriptor.__get__(error)
             if len(args)==1 and type(args[0]) is str and args[0] in SAFE_DRIVER_CODES:
                 return dict(family="CLOSED_CONTRACT_CODE",code=args[0],field=None,errno=None)
         # Identity dispatch never invokes an unsupported metaclass equality,
         # hash, descriptor, string conversion or instance getter.
         if any(kind is native for native in (OSError,FileNotFoundError,PermissionError,FileExistsError,NotADirectoryError,IsADirectoryError)):
-            number=OSError.errno.__get__(error)
+            errno_descriptor: Any = OSError.errno
+            number=errno_descriptor.__get__(error)
             return dict(family="OS_ERROR",code="OS_ERROR",field=None,errno=number if type(number) is int and 0<=number<=4095 else None)
     except BaseException:
         return unknown
     return unknown
 
 
-def driver_presence(bound):
+def driver_presence(bound: Bound) -> Any:
     names={"checker_request":"CHECKER_REQUEST.record","checker_spent":"CHECKER.SPENT.record","checker_completed":"CHECKER.completed.record","factual_published":"FACTUAL_PUBLISHED.record","exact_checker_request":"EXACT_CHECKER_REQUEST.record"}
     review={"checker_findings":"FACTUAL_CHECKER_FINDINGS.record","reviewer_decision":"FACTUAL_REVIEW_DECISION.record","factual_ready":"FACTUAL_REVIEW.ready.record","exact_release":"EXACT_INPUT_RELEASE.record"}
     if bound is None:return {key:"NOT_CHECKED" for key in (*names,*review)}
@@ -1332,14 +1361,14 @@ def driver_presence(bound):
     return result
 
 
-def retain_driver_failure(error,*,bound=None,cleanup=False):
+def retain_driver_failure(error: BaseException,*,bound: Bound | None=None,cleanup: bool=False) -> Any:
     # Store only primitive unknown state BEFORE classification/clock/output.
     # The actual work exception remains local to run's re-raise, never here.
     if bound is not None:_DRIVER["bound"]=bound
     key="cleanup_failure" if cleanup else "first_failure"
     if _DRIVER[key] is not None:return _DRIVER[key]
     operation="WATCH_STOP" if cleanup else _DRIVER["operation"]
-    value=dict(operation=operation,safe_error=dict(family="UNKNOWN",code="UNCLASSIFIED",field=None,errno=None),actual_mono_ns=None)
+    value: dict[str, Any]=dict(operation=operation,safe_error=dict(family="UNKNOWN",code="UNCLASSIFIED",field=None,errno=None),actual_mono_ns=None)
     _DRIVER[key]=value
     try:value["safe_error"]=safe_driver_error(error)
     except BaseException:_DRIVER["diagnostics_uncertain"]=True
@@ -1348,26 +1377,27 @@ def retain_driver_failure(error,*,bound=None,cleanup=False):
     return value
 
 
-def attempt_driver_checkpoint(operation,*,bound=None,status="ENTER",error=None):
+def attempt_driver_checkpoint(operation: str,*,bound: Bound | None=None,status: str="ENTER",error: BaseException | None=None) -> Any:
     try:return driver_checkpoint(operation,bound=bound,status=status,error=error)
     except BaseException as diagnostic_error:
         _DRIVER["diagnostics_uncertain"]=True
         if _DRIVER["first_diagnostic_failure"] is None:
-            _DRIVER["first_diagnostic_failure"]=dict(stage="CHECKPOINT",safe_error=dict(family="UNKNOWN",code="UNCLASSIFIED",field=None,errno=None))
-            try:_DRIVER["first_diagnostic_failure"]["safe_error"]=safe_driver_error(diagnostic_error)
+            diagnostic_failure: dict[str, Any]=dict(stage="CHECKPOINT",safe_error=dict(family="UNKNOWN",code="UNCLASSIFIED",field=None,errno=None))
+            _DRIVER["first_diagnostic_failure"]=diagnostic_failure
+            try:diagnostic_failure["safe_error"]=safe_driver_error(diagnostic_error)
             except BaseException:pass
         # The possibly partial attempt remains charged; it is never retried.
         return None
 
 
-def driver_checkpoint(operation,*,bound=None,status="ENTER",error=None):
+def driver_checkpoint(operation: str,*,bound: Bound | None=None,status: str="ENTER",error: BaseException | None=None) -> Any:
     if error is not None:retain_driver_failure(error,bound=bound)
     need(operation in DRIVER_OPERATIONS and status in ("ENTER","OK","FAILED"),"PREARMED_DIAGNOSTIC_LIMIT")
     if bound is not None:_DRIVER["bound"]=bound
     bound=_DRIVER["bound"]
     if operation!="FAILURE":_DRIVER["operation"]=operation
     fault=None if error is None else safe_driver_error(error)
-    record=dict(schema_version="stage12_task_driver_checkpoint_v1",seq=_DRIVER["seq"]+1,
+    record: dict[str, Any]=dict(schema_version="stage12_task_driver_checkpoint_v1",seq=_DRIVER["seq"]+1,
         event=operation,operation=_DRIVER["operation"],status=status,source_sha=SOURCE,
         job_id=None if bound is None else bound.cfg["job_id"],actual_mono_ns=time.monotonic_ns(),actual_utc=z(now_utc()),
         safe_error=fault,first_failure=_DRIVER["first_failure"],cleanup_failure=_DRIVER["cleanup_failure"],
@@ -1384,7 +1414,7 @@ def driver_checkpoint(operation,*,bound=None,status="ENTER",error=None):
     return record
 
 
-def driver_result(result):
+def driver_result(result: dict[str, Any]) -> None:
     # Existing result messages have a separate32KiB reserve: at most four
     # messages of8192B; total checkpoint+result stdout is at most64KiB.
     raw=canonical(result)
@@ -1393,7 +1423,7 @@ def driver_result(result):
     print(raw.decode(),end="",flush=True)
 
 
-def static_preflight(bound):
+def static_preflight(bound: Bound) -> dict[str, Any]:
     need(bound.cfg["schema_version"] in (CATALOG_SCHEMA,SIMPLE_CATALOG_SCHEMA) and bound.local_catalog is not None,"PREARMED_LOCAL_CATALOG_REQUIRED")
     need(bound.unissued,"PREARMED_UNISSUED_FIELDS")
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
@@ -1415,7 +1445,7 @@ def static_preflight(bound):
         no_files_or_processes_created=True,approval="NONE")
 
 
-def prepare_checker_handoff(bound,raw,stderr,ready,*,evidence_use="FRESH_SAME_ALLOCATION_FINDINGS_ONLY"):
+def prepare_checker_handoff(bound: Bound,raw: bytes,stderr: Any,ready: dict[str, Any],*,evidence_use: str="FRESH_SAME_ALLOCATION_FINDINGS_ONLY") -> tuple[Any, Any]:
     driver_checkpoint("COLLECTOR_EXTRACT",bound=bound)
     destination,_inventory,codec=extract_collector(bound,raw,stderr,ready)
     driver_checkpoint("COLLECTOR_EXTRACT",bound=bound,status="OK")
@@ -1430,7 +1460,7 @@ def prepare_checker_handoff(bound,raw,stderr,ready,*,evidence_use="FRESH_SAME_AL
     return destination,request
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> None:
     _DRIVER.update(seq=0,bytes=0,results=0,operation="CONFIG_READ",bound=None,first_failure=None,cleanup_failure=None,diagnostics_uncertain=False,first_diagnostic_failure=None)
     driver_checkpoint("CONFIG_READ")
     p=argparse.ArgumentParser();p.add_argument("--config",required=True,type=Path)
@@ -1442,7 +1472,7 @@ def main(argv=None):
         driver_checkpoint("PREFLIGHT",bound=b)
         result=static_preflight(b)
     elif args.action=="inspect":
-        result=dict(schema_version=b.cfg["schema_version"],source_sha=SOURCE,job_id=b.cfg["job_id"],roles=ROLES,
+        result = dict(schema_version=b.cfg["schema_version"],source_sha=SOURCE,job_id=b.cfg["job_id"],roles=ROLES,
             maximum_child_units=sum(ROLES.values()),maximum_runner_units=1,
             inprocess_driver_roles=["FACTUAL_SEAL","EXACT_SEAL"],approval="NONE")
     else:result=run(b)

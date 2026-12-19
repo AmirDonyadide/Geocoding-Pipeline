@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import io as buffers
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ def pack(
     number = 0
     entries: list[dict[str, Any]] = []
     size = 0
-    stream = None
+    stream: buffers.BufferedIOBase | buffers.RawIOBase | None = None
     directory: Path | None = None
     controls = io.current_allocation_controls()
     primary = None

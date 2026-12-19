@@ -7,6 +7,7 @@ publication/adoption, reference evaluation, workload, or service call occurs.
 
 from __future__ import annotations
 
+from typing import Any, Callable, Container, TYPE_CHECKING
 import hashlib
 import json
 import os
@@ -15,7 +16,10 @@ import sys
 import time
 from pathlib import Path
 
-from common import canonical, file_sha, identity
+if TYPE_CHECKING:
+    from review.stage10_independent.common import canonical, file_sha, identity
+else:
+    from common import canonical, file_sha, identity
 
 EXE = "63f3cd107e69c9ddc14b9b517b0c7ab3d5861e66"
 REPORTING = "e7fe4878f585c0283e57edee16f64883b8f8f758"
@@ -30,7 +34,7 @@ FROZEN = {
     "science_sha256": "ac375a7160aac5961cb21badadfa9be2df3ac9b49558dd6677825dd6aaf45d1f",
     "budget_policy_sha256": "764f93ec775082efe3e44a1ad81e8b8a8690a4e91da3bc4b34fea0b44dc74af6",
 }
-REPORT = {
+REPORT: dict[str, Any] = {
     "review_version": "stage10_independent_review_v1",
     "candidate_executable_sha": EXE,
     "candidate_reporting_sha": REPORTING,
@@ -46,7 +50,7 @@ OUT = None
 START = time.monotonic()
 
 
-def check(name, value):
+def check(name: str, value: Any) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_]+", name):
         raise ValueError("REVIEW_CHECK_NAME_NOT_STATIC")
     REPORT["checks"][name] = REPORT["checks"].get(name, True) and bool(value)
@@ -57,13 +61,13 @@ def check(name, value):
         )
 
 
-def require(value, code):
+def require(value: Any, code: Any) -> None:
     check(code, value)
     if not value:
         raise RuntimeError(code)
 
 
-def failure(error, phase):
+def failure(error: Any, phase: Any) -> dict[str, Any]:
     # Never serialize exception messages, SQL, locals, row keys or values.
     locations = []
     trace = error.__traceback__
@@ -83,7 +87,7 @@ def failure(error, phase):
     }
 
 
-def save(name):
+def save(name: str) -> None:
     if OUT is None:
         return
     REPORT["elapsed_seconds"] = int(time.monotonic() - START)
@@ -97,7 +101,7 @@ def save(name):
     print("REVIEW_PHASE_COMPLETE " + name, flush=True)
 
 
-def phase(name, action):
+def phase(name: str, action: Callable[[], Any]) -> bool:
     try:
         REPORT["aggregates"][name] = action()
         REPORT["completed_phases"].append(name)
@@ -109,7 +113,7 @@ def phase(name, action):
     return success
 
 
-def registration_body(publication_key, manifest, manifest_sha):
+def registration_body(publication_key: Any, manifest: dict[str, Any], manifest_sha: Any) -> dict[str, Any]:
     """Recompute the implemented adapter independently; frozen names checked apart."""
     inventory = sorted(
         [
@@ -152,10 +156,10 @@ def registration_body(publication_key, manifest, manifest_sha):
     return {"protocol": "exclusive_run_commit_seal_v2_candidate", "bindings": binding}
 
 
-def install_write_guard(out, allowed_processes=()):
+def install_write_guard(out: Any, allowed_processes: Container[tuple[str | None, ...]]=()) -> None:
     """Block Python-mediated mutations outside new review output, including inputs."""
 
-    def writable(path):
+    def writable(path: Path) -> None:
         if isinstance(path, int):
             return  # Only file objects opened before/through this guard have FDs.
         if path is None:
@@ -167,7 +171,7 @@ def install_write_guard(out, allowed_processes=()):
         ):
             raise RuntimeError("REVIEW_IMMUTABLE_INPUT_WRITE_BLOCKED")
 
-    def audit(event, args):
+    def audit(event: str, args: Any) -> None:
         if event == "open":
             path, mode, flags = args
             if (isinstance(mode, str) and any(c in mode for c in "wax+")) or flags & (
@@ -200,7 +204,7 @@ def install_write_guard(out, allowed_processes=()):
     sys.addaudithook(audit)
 
 
-def main():
+def main() -> None:
     global OUT
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
@@ -223,11 +227,18 @@ def main():
     from safe_geocoding_pipeline.preprocessing.stages import (
         s09_reference_publication as publication9,
     )
-    import relations
-    import structured
-    import lineage
-    from family_safety import oracle as family
-    from operations import oracle as operations
+    if TYPE_CHECKING:
+        from review.stage10_independent import relations
+        from review.stage10_independent import structured
+        from review.stage10_independent import lineage
+        from review.stage10_independent.family_safety import oracle as family
+        from review.stage10_independent.operations import oracle as operations
+    else:
+        import relations
+        import structured
+        import lineage
+        from family_safety import oracle as family
+        from operations import oracle as operations
 
     c.require_runtime()
     anchor = inputs.PROJECT_ALIAS.resolve(strict=True)

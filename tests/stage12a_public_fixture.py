@@ -1,5 +1,8 @@
 """Invented sealed PUBLIC-like fixture; never an accepted native artifact."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import hashlib
 
 import pyarrow as pa
@@ -12,7 +15,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def published(synthetic_inputs, tmp_path, count):
+def published(synthetic_inputs: Any, tmp_path: Path, count: int) -> tuple[Any, Any]:
     roots = tmp_path / "published"
     object_rows = list(rio.parquet_rows(synthetic_inputs.paths["reference_object"]))
     template = next(x for x in object_rows if x["object_kind"] != "ISO_COUNTRY")
@@ -35,7 +38,7 @@ def published(synthetic_inputs, tmp_path, count):
         object_rows.append(row)
     object_rows.sort(key=lambda x: x["reference_object_id"])
 
-    def build(root):
+    def build(root: Any) -> dict[str, Any]:
         records = []
         for name in ["reference_registry", "reference_capability", "reference_object"]:
             rows = (

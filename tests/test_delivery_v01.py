@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import csv
 import hashlib
 import json
@@ -43,7 +44,7 @@ REPO = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = REPO / "tests" / "fixtures"
 
 
-def _start(root, *arguments):
+def _start(root: Path, *arguments: Any) -> Any:
     return subprocess.run(
         [
             sys.executable,
@@ -62,7 +63,7 @@ def _start(root, *arguments):
     )
 
 
-def _output(root):
+def _output(root: Path) -> tuple[Any, Any]:
     manifest = json.loads((root / "manifest.json").read_bytes())
     rows, links = [], []
     for path in manifest["source_manifests"]:
@@ -72,7 +73,7 @@ def _output(root):
     return rows, links
 
 
-def _reference(plan):
+def _reference(plan: Any) -> tuple[Any, Any]:
     """Complete in-memory oracle without the incremental run or registry."""
     indexes = {
         ("synthetic_v01_a.csv", 1): {
@@ -85,7 +86,7 @@ def _reference(plan):
         ("synthetic_v01_b.csv", 2): {"NATIVE": "架空通り １丁目"},
         ("synthetic_v01_b.csv", 3): {"STANDARD": "fixture failure"},
     }
-    states = {
+    states: dict[str, Any] = {
         "fixture no result": ("NO_RETURNED_RESULT", "SYNTHETIC_FIXTURE_EMPTY", []),
         "fixture failure": ("PROCESSING_FAILURE", "SYNTHETIC_FIXTURE_FAILURE", []),
     }
@@ -192,7 +193,7 @@ def _reference(plan):
 
 
 @pytest.mark.parametrize("point,committed", [("before-commit", 0), ("after-commit", 2)])
-def test_process_death_resume_replay_and_reference(tmp_path, point, committed):
+def test_process_death_resume_replay_and_reference(tmp_path: Path, point: str, committed: int) -> None:
     root = tmp_path / "run"
     process = _start(root, "--interrupt", point)
     assert process.returncode == 75, process.stderr
@@ -266,7 +267,7 @@ def test_process_death_resume_replay_and_reference(tmp_path, point, committed):
     }
 
 
-def _csv_source(directory, name, records):
+def _csv_source(directory: Path, name: str, records: Any) -> Any:
     path = directory / name
     with path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, SOURCE_COLUMNS, lineterminator="\n")
@@ -276,7 +277,7 @@ def _csv_source(directory, name, records):
     return inputs.Source(name, digest, len(records), path, digest)
 
 
-def test_file_order_and_reordered_csv_records(tmp_path):
+def test_file_order_and_reordered_csv_records(tmp_path: Path) -> None:
     plan = example_plan(FIXTURE_DIR)
     root = tmp_path / "ordered"
     run.execute(plan, root)
@@ -321,7 +322,7 @@ def test_file_order_and_reordered_csv_records(tmp_path):
     assert all(outputs[0][key][1] != outputs[1][key][1] for key in outputs[0])
 
 
-def test_large_value_bounded_chunks_and_high_fanout(tmp_path):
+def test_large_value_bounded_chunks_and_high_fanout(tmp_path: Path) -> None:
     repeated = {
         "id": "repeated",
         "country_iso_code": "DE",
@@ -384,7 +385,7 @@ def test_large_value_bounded_chunks_and_high_fanout(tmp_path):
     assert not (rejected / "manifest.json").exists()
 
 
-def test_execution_binding_and_committed_tamper(tmp_path):
+def test_execution_binding_and_committed_tamper(tmp_path: Path) -> None:
     plan = example_plan(FIXTURE_DIR)
     source = next(inputs.verified_rows(plan.sources[0], plan.scope))
     _, requests = model.project(source, plan.countries)
@@ -417,7 +418,10 @@ def test_execution_binding_and_committed_tamper(tmp_path):
         run.execute(plan, root)
 
 
-def test_stage1_adapter_and_offline_state_with_synthetic_parquet(tmp_path, monkeypatch):
+def test_stage1_adapter_and_offline_state_with_synthetic_parquet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Exercise accepted format with synthetic bytes and substituted test bindings.
     monkeypatch.setattr(inputs, "require_goethe_nhr_slurm", lambda _: None)
     monkeypatch.setattr(run, "require_goethe_nhr_slurm", lambda _: None)
@@ -484,7 +488,7 @@ def test_stage1_adapter_and_offline_state_with_synthetic_parquet(tmp_path, monke
     )
 
 
-def test_stage1_cli_denied_before_opening_inputs(tmp_path):
+def test_stage1_cli_denied_before_opening_inputs(tmp_path: Path) -> None:
     env = {
         **os.environ,
         "PYTHONPATH": str(REPO / "src"),
@@ -519,7 +523,10 @@ def test_stage1_cli_denied_before_opening_inputs(tmp_path):
     assert not (tmp_path / "uncreated").exists()
 
 
-def test_input_mutation_after_hash_aborts_before_publication(tmp_path, monkeypatch):
+def test_input_mutation_after_hash_aborts_before_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     record = {
         "id": "test",
         "country_iso_code": "DE",
@@ -530,7 +537,7 @@ def test_input_mutation_after_hash_aborts_before_publication(tmp_path, monkeypat
     plan = replace(example_plan(FIXTURE_DIR), sources=(source,))
     original_digest = hashlib.file_digest
 
-    def change_after_hash(stream, digest):
+    def change_after_hash(stream: Any, digest: Any) -> Any:
         result = original_digest(stream, digest)
         if Path(stream.name) == source.path:
             source.path.write_bytes(
@@ -538,7 +545,7 @@ def test_input_mutation_after_hash_aborts_before_publication(tmp_path, monkeypat
             )
         return result
 
-    monkeypatch.setattr(inputs.hashlib, "file_digest", change_after_hash)
+    monkeypatch.setattr(hashlib, "file_digest", change_after_hash)
     root = tmp_path / "run"
     with pytest.raises(
         inputs.DeliveryError, match="INPUT_ARTIFACT_CHANGED_DURING_READ"
@@ -548,7 +555,7 @@ def test_input_mutation_after_hash_aborts_before_publication(tmp_path, monkeypat
     assert run.execute(plan, root, status_only=True)["checkpointed_rows"] == 0
 
 
-def test_resume_binding_covers_reused_helper_code(tmp_path, monkeypatch):
+def test_resume_binding_covers_reused_helper_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plan = example_plan(FIXTURE_DIR)
     root = tmp_path / "run"
     run.execute(plan, root)
@@ -564,7 +571,7 @@ def test_resume_binding_covers_reused_helper_code(tmp_path, monkeypatch):
         run.execute(plan, root)
 
 
-def test_excel_optional_export_preserves_strings(tmp_path):
+def test_excel_optional_export_preserves_strings(tmp_path: Path) -> None:
     openpyxl = pytest.importorskip("openpyxl")
     from safe_geocoding_pipeline.delivery_v01.excel import export_example
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
 import copy
 import hashlib
 import json
@@ -11,20 +12,29 @@ from pathlib import Path
 
 import pytest
 
-import common
-import relations
-import remediation_oracle as remediation
-import rereview
-import structured
-from operations import oracle as operations
-from test_review import Checks
+if TYPE_CHECKING:
+    from review.stage10_independent import common
+    from review.stage10_independent import relations
+    from review.stage10_independent import remediation_oracle as remediation
+    from review.stage10_independent import rereview
+    from review.stage10_independent import structured
+    from review.stage10_independent.operations import oracle as operations
+    from review.stage10_independent.test_review import Checks
+else:
+    import common
+    import relations
+    import remediation_oracle as remediation
+    import rereview
+    import structured
+    from operations import oracle as operations
+    from test_review import Checks
 from test_stage10_materializer import catalog
 
 ASSETS = Path(__file__).resolve().parents[2] / "docs/scientific_assets"
 
 
 @pytest.mark.parametrize("synthetic_inputs", [True, False], indirect=True)
-def test_independent_c01_exact_fields_and_faults(synthetic_inputs, tmp_path):
+def test_independent_c01_exact_fields_and_faults(synthetic_inputs: Any, tmp_path: Path) -> None:
     work, _ = catalog(synthetic_inputs, tmp_path / "work")
     try:
         db = work.db
@@ -91,8 +101,8 @@ def test_independent_c01_exact_fields_and_faults(synthetic_inputs, tmp_path):
 
 @pytest.mark.parametrize("synthetic_inputs", [True], indirect=True)
 def test_complete_old_new_comparison_detects_scientific_drift(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     work, _ = catalog(synthetic_inputs, tmp_path / "work")
     try:
         db = work.db
@@ -139,7 +149,7 @@ def test_complete_old_new_comparison_detects_scientific_drift(
         work.close()
 
 
-def test_remediated_registration_and_inventory_bindings():
+def test_remediated_registration_and_inventory_bindings() -> None:
     manifest_path = ASSETS / "stage10_remediated_manifest_1785683.json"
     manifest = json.loads(manifest_path.read_bytes())
     assert common.file_sha(manifest_path) == rereview.MANIFEST
@@ -178,14 +188,14 @@ def test_remediated_registration_and_inventory_bindings():
         remediation.adapt_inventory(bad)
 
 
-def test_log_marker_is_exact_unique_terminal(tmp_path):
+def test_log_marker_is_exact_unique_terminal(tmp_path: Path) -> None:
     manifest = json.loads(
         (ASSETS / "stage10_remediated_manifest_1785683.json").read_bytes()
     )
     completed = json.loads(
         (ASSETS / "stage10_remediated_completed_1785683.json").read_bytes()
     )
-    progress = {
+    progress: dict[str, Any] = {
         "operational_version": "stage10_progress_v2",
         "phase": "input_validation",
         "event": "progress",
@@ -229,7 +239,7 @@ def test_log_marker_is_exact_unique_terminal(tmp_path):
         )
 
 
-def test_ephemeral_read_guard_is_fail_closed():
+def test_ephemeral_read_guard_is_fail_closed() -> None:
     source = """
 import pathlib, sys
 sys.path.insert(0, sys.argv[1])
@@ -252,7 +262,7 @@ else:
     assert result.stdout == ""
 
 
-def test_durable_trace_oracle_and_missing_state(tmp_path):
+def test_durable_trace_oracle_and_missing_state(tmp_path: Path) -> None:
     """A tiny invented durable receipt tree; no real controlled path is read."""
     root = tmp_path / "development" / rereview.KEY
     work = root.parent / "work" / (root.name + "_synthetic")
@@ -268,7 +278,7 @@ def test_durable_trace_oracle_and_missing_state(tmp_path):
         if p.is_dir():
             p.chmod(0o700)
 
-    def save(path, data):
+    def save(path: Path, data: Any) -> None:
         path.write_bytes(data if isinstance(data, bytes) else common.canonical(data))
         path.chmod(0o600)
 

@@ -7,6 +7,10 @@ physical capacity theorem is created by this successor.
 from __future__ import annotations
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+
 from . import s12_b2_allocation_limits as old
 from . import s12_b2_contract as b
 from . import s12_storage as storage
@@ -22,7 +26,7 @@ FIELDS = (old.FIELDS - {"native_bound_evidence_sha256"}) | {
 POSITIVE = old.POSITIVE
 
 
-def parse(raw):
+def parse(raw: bytes) -> dict[str, Any]:
     b.require(type(raw) is bytes and len(raw) <= 65536, "B2_RA_LIMIT_SIZE")
     value = storage.metadata(raw)
     b.require(
@@ -53,7 +57,7 @@ def parse(raw):
     return value
 
 
-def validate_binding(value, model, command):
+def validate_binding(value: Any, model: dict[str, Any], command: dict[str, Any]) -> None:
     parse(b.canonical(value))
     b.require(
         value["model_sha256"] == b.digest(model)
@@ -120,7 +124,7 @@ def validate_binding(value, model, command):
 
 
 class Controls(old.Controls):
-    def __init__(self, value, *, check=lambda: None, prewrite=None):
+    def __init__(self, value: Any, *, check: Callable[[], None]=lambda: None, prewrite: Callable[..., Any] | None=None) -> None:
         import threading
 
         self.value = parse(b.canonical(value))
@@ -130,7 +134,7 @@ class Controls(old.Controls):
         self.python_bytes = 0
         self.lock = threading.Lock()
 
-    def claim(self, role, size=0):
+    def claim(self, role: str, size: int=0) -> Any:
         b.uint(size)
         if self.prewrite is not None:
             file_roles = {
@@ -145,13 +149,13 @@ class Controls(old.Controls):
             self.prewrite(next_write_bytes=size, next_creations=int(role in file_roles))
         return super().claim(role, size)
 
-    def bytes(self, size):
+    def bytes(self, size: int) -> Any:
         b.uint(size)
         if self.prewrite is not None:
             self.prewrite(next_write_bytes=size, next_creations=0)
         return super().bytes(size)
 
-    def usage(self):
+    def usage(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "schema_version": USAGE,
@@ -162,7 +166,7 @@ class Controls(old.Controls):
                 "physical_maximum": "NOT_PROVEN",
             }
 
-    def reserve_remaining(self, *, report_bytes=65536):
+    def reserve_remaining(self, *, report_bytes: int=65536) -> Any:
         self.check()
         b.uint(report_bytes, True)
         with self.lock:
@@ -185,7 +189,7 @@ class Controls(old.Controls):
         return Controls(selected, check=self.check, prewrite=self.prewrite)
 
 
-def descriptor():
+def descriptor() -> dict[str, Any]:
     return {
         "descriptor_version": DESCRIPTOR,
         "record": VERSION,

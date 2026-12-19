@@ -1,4 +1,7 @@
 """Focused opt-in owner tests; source/module fixtures are explicitly synthetic."""
+from __future__ import annotations
+from typing import Any, Never
+from pathlib import Path
 import hashlib
 import json
 import os
@@ -11,23 +14,28 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_public_sampling_con
 
 
 class Clock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.calls = 0
         self.lock = threading.Lock()
 
-    def now_ns(self):
+    def now_ns(self) -> Any:
         with self.lock:
             self.calls += 1
             return self.calls
 
 
-def _identity(value):
+def _identity(value: Any) -> tuple[Any, ...]:
     return tuple(getattr(value, field) for field in
                  ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink",
                   "st_size", "st_mtime_ns", "st_ctime_ns"))
 
 
-def _source(tmp_path, body="def fault(error):\n    raise error\n", *, module_id="DIAGNOSTIC"):
+def _source(
+    tmp_path: Path,
+    body: str="def fault(error):\n    raise error\n",
+    *,
+    module_id: str="DIAGNOSTIC",
+) -> tuple[Any, Any, dict[str, Any], Any]:
     relative = dict(d.FOREGROUND_MODULES)[module_id]
     path = tmp_path / relative
     path.parent.mkdir(mode=0o700, parents=True)
@@ -40,7 +48,7 @@ def _source(tmp_path, body="def fault(error):\n    raise error\n", *, module_id=
                     sha256=hashlib.sha256(raw).hexdigest())
     reads = []
 
-    def verify_source(actual, row):
+    def verify_source(actual: Path, row: dict[str, Any]) -> Any:
         assert actual == path and row == selected
         before = actual.lstat()
         fd = os.open(actual, os.O_RDONLY | os.O_NOFOLLOW)
@@ -69,7 +77,7 @@ def _source(tmp_path, body="def fault(error):\n    raise error\n", *, module_id=
     return module, prepared, selected, verify_source
 
 
-def _caught(module, error):
+def _caught(module: Any, error: Any) -> Any:
     try:
         module.fault(error)
     except BaseException as actual:
@@ -77,7 +85,7 @@ def _caught(module, error):
     raise AssertionError("fixture did not raise")
 
 
-def _ap(**changes):
+def _ap(**changes: Any) -> dict[str, Any]:
     row = dict(version=d.SAMPLING_FAULT_VERSION, code="ACQUISITION_GAP", stage="ACQUIRE",
                predicate_origin="ACQUISITION_INTERVAL", caller_context="ACQUIRE",
                previous_observed_mono_ns=100, candidate_observed_mono_ns=100000101,
@@ -87,7 +95,7 @@ def _ap(**changes):
     return row
 
 
-def test_legacy_snapshot_schema_and_clock_are_unchanged():
+def test_legacy_snapshot_schema_and_clock_are_unchanged() -> None:
     clock = Clock()
     owner = d.Failures(clock)
     owner.record("ADMISSION", TypeError("not retained"))
@@ -101,7 +109,7 @@ def test_legacy_snapshot_schema_and_clock_are_unchanged():
     assert owner.snapshot() == result
 
 
-def test_first_admission_class_frames_and_secondary_precedence(tmp_path):
+def test_first_admission_class_frames_and_secondary_precedence(tmp_path: Path) -> None:
     module, prepared, selected, _ = _source(tmp_path)
     clock = Clock()
     owner = d.Failures(clock, first_failure_descriptor=prepared, sampling=True)
@@ -128,24 +136,26 @@ def test_first_admission_class_frames_and_secondary_precedence(tmp_path):
     assert owner.snapshot()["foreground_first_failure"]["first_failure"]["frames"][0]["function"] != "MUTATED_COPY"
 
 
-def test_unknown_exception_hooks_and_secret_payload_are_not_evaluated(tmp_path):
+def test_unknown_exception_hooks_and_secret_payload_are_not_evaluated(tmp_path: Path) -> None:
     module, prepared, _, _ = _source(tmp_path)
     touched = []
 
     class Hazard(RuntimeError):
-        def __str__(self):
+        def __str__(self) -> str:
             touched.append("str")
             raise AssertionError
 
-        @property
-        def __traceback__(self):
+        def trap_traceback(self) -> Never:
             touched.append("traceback")
             raise AssertionError
 
-        @property
-        def args(self):
+        def trap_args(self) -> Never:
             touched.append("args")
             raise AssertionError
+
+    # Install hostile descriptors on the exception to detect unsafe introspection.
+    setattr(Hazard, "args", property(Hazard.trap_args))
+    setattr(Hazard, "__traceback__", property(Hazard.trap_traceback))
 
     error = _caught(module, Hazard("PRIVATE_SECRET_PAYLOAD"))
     owner = d.Failures(Clock(), first_failure_descriptor=prepared)
@@ -155,7 +165,7 @@ def test_unknown_exception_hooks_and_secret_payload_are_not_evaluated(tmp_path):
     assert touched == [] and "PRIVATE_SECRET_PAYLOAD" not in json.dumps(result)
 
 
-def test_same_filename_does_not_register_an_untrusted_code_object(tmp_path):
+def test_same_filename_does_not_register_an_untrusted_code_object(tmp_path: Path) -> None:
     module, prepared, _, _ = _source(tmp_path)
     unrelated = types.ModuleType("TEST_ONLY_unregistered")
     exec(compile("def forged():\n    raise ValueError('SECRET')\n", module.__file__, "exec"), unrelated.__dict__)
@@ -167,7 +177,7 @@ def test_same_filename_does_not_register_an_untrusted_code_object(tmp_path):
     assert result["frames"] == [] and result["unmapped"] > 0
 
 
-def test_traceback_limits_and_unavailable_are_explicit(tmp_path):
+def test_traceback_limits_and_unavailable_are_explicit(tmp_path: Path) -> None:
     body = "def fault(error, n=40):\n    if n: return fault(error, n-1)\n    raise error\n"
     module, prepared, _, _ = _source(tmp_path, body)
     result = prepared.capture(_caught(module, ValueError("SECRET")))
@@ -177,7 +187,7 @@ def test_traceback_limits_and_unavailable_are_explicit(tmp_path):
     assert absent["traceback_unavailable"] and absent["frames"] == []
 
 
-def test_changed_pin_and_observer_failure_stay_uncertain(tmp_path):
+def test_changed_pin_and_observer_failure_stay_uncertain(tmp_path: Path) -> None:
     module, prepared, selected, _ = _source(tmp_path)
     bad = d.prepare_first_failure_descriptor(
         [("DIAGNOSTIC", module)], [selected], source_root=tmp_path,
@@ -194,7 +204,7 @@ def test_changed_pin_and_observer_failure_stay_uncertain(tmp_path):
     assert result["foreground_first_failure"]["first_failure"] is None
 
 
-def test_same_original_exception_propagates(tmp_path):
+def test_same_original_exception_propagates(tmp_path: Path) -> None:
     module, prepared, _, _ = _source(tmp_path)
     owner = d.Failures(Clock(), first_failure_descriptor=prepared)
     original = TypeError("SECRET")
@@ -210,7 +220,7 @@ def test_same_original_exception_propagates(tmp_path):
         raise AssertionError("original exception lost")
 
 
-def test_sampling_schema_first_only_and_payload_redaction():
+def test_sampling_schema_first_only_and_payload_redaction() -> None:
     assert d._SAMPLING_CODES == frozenset(sampling.TYPES["SamplingFailure"]["enum"])
     owner = d.Failures(Clock(), sampling=True)
     owner.record_sampling_fault(_ap(reserved_seq=0))
@@ -220,7 +230,7 @@ def test_sampling_schema_first_only_and_payload_redaction():
     touched = []
 
     class Hazard:
-        def __eq__(self, other):
+        def __eq__(self, other: Any) -> Never:
             touched.append("eq")
             raise AssertionError
 
@@ -233,13 +243,13 @@ def test_sampling_schema_first_only_and_payload_redaction():
     assert rejected.snapshot() == result
 
 
-def test_concurrent_foreground_and_sampling_keep_their_first_owner(tmp_path):
+def test_concurrent_foreground_and_sampling_keep_their_first_owner(tmp_path: Path) -> None:
     module, prepared, _, _ = _source(tmp_path)
     owner = d.Failures(Clock(), first_failure_descriptor=prepared, sampling=True)
     gate = threading.Barrier(2)
     failures = []
 
-    def worker(index, cls):
+    def worker(index: int, cls: Any) -> None:
         try:
             error = _caught(module, cls("SECRET"))
             gate.wait(timeout=2)
@@ -262,7 +272,7 @@ def test_concurrent_foreground_and_sampling_keep_their_first_owner(tmp_path):
     assert result["sampling_first_fault"]["first_fault"]["reserved_seq"] in (1, 2)
 
 
-def test_added_snapshot_bytes_have_a_fixed_four_kib_envelope(tmp_path):
+def test_added_snapshot_bytes_have_a_fixed_four_kib_envelope(tmp_path: Path) -> None:
     name = "f" * 128
     body = f"def {name}(error,n=5):\n    if n: return {name}(error,n-1)\n    raise error\nfault={name}\n"
     module, prepared, _, _ = _source(tmp_path, body)
@@ -274,7 +284,7 @@ def test_added_snapshot_bytes_have_a_fixed_four_kib_envelope(tmp_path):
     assert len(json.dumps(extra, sort_keys=True, separators=(",", ":")).encode()) <= 4096
 
 
-def test_source_position_limit_rejects_before_retaining_extra_positions(tmp_path):
+def test_source_position_limit_rejects_before_retaining_extra_positions(tmp_path: Path) -> None:
     module, _, selected, verify = _source(tmp_path)
     with mock.patch.object(d, "FOREGROUND_MAX_POSITIONS", 1):
         prepared = d.prepare_first_failure_descriptor(
@@ -284,7 +294,7 @@ def test_source_position_limit_rejects_before_retaining_extra_positions(tmp_path
     assert prepared.preparation_uncertain and len(prepared._codes) == 0
 
 
-def test_preparation_pending_and_iterator_caps_are_conservative(tmp_path):
+def test_preparation_pending_and_iterator_caps_are_conservative(tmp_path: Path) -> None:
     body = "def fault(error):\n    raise error\ndef other():\n    return None\n"
     module, _, selected, verify = _source(tmp_path, body)
     for name in ("FOREGROUND_MAX_CODES", "FOREGROUND_MAX_LINE_ENTRIES"):
@@ -296,21 +306,21 @@ def test_preparation_pending_and_iterator_caps_are_conservative(tmp_path):
         assert prepared.preparation_uncertain and len(prepared._codes) == 0
 
 
-def test_sampling_failure_class_requires_its_verified_source_module(tmp_path):
+def test_sampling_failure_class_requires_its_verified_source_module(tmp_path: Path) -> None:
     body = "class SamplingFailure(RuntimeError):\n    pass\ndef fault(error):\n    raise error\n"
     module, prepared, selected, _ = _source(tmp_path, body, module_id="PUBLIC_SAMPLING")
     touched = []
 
     class Payload:
-        def __str__(self):
+        def __str__(self) -> str:
             touched.append("str")
             raise AssertionError
 
-        def __repr__(self):
+        def __repr__(self) -> str:
             touched.append("repr")
             raise AssertionError
 
-        def __eq__(self, other):
+        def __eq__(self, other: Any) -> Never:
             touched.append("eq")
             raise AssertionError
 
@@ -324,8 +334,7 @@ def test_sampling_failure_class_requires_its_verified_source_module(tmp_path):
     )
     assert unverified.capture(error)["exception_class"] == "UNKNOWN"
 
-    class Child(module.SamplingFailure):
-        pass
+    Child = type("Child", (module.SamplingFailure,), {})
 
     child = _caught(module, Child(Payload()))
     assert prepared.capture(child)["exception_class"] == "UNKNOWN"

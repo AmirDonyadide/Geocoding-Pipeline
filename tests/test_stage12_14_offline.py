@@ -1,5 +1,7 @@
 """Adversarial tests for the integrated synthetic command and full occurrence join."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import argparse
 import io
 import json
@@ -8,6 +10,8 @@ from pathlib import Path
 from dataclasses import replace
 
 import pytest
+from safe_geocoding_pipeline.matching_v01 import boundary
+from safe_geocoding_pipeline.matching_v01 import publication as _fixture_publication
 from test_stage13_offline import content, fixture
 from safe_geocoding_pipeline.matching_v01 import model, stream
 from safe_geocoding_pipeline.matching_v01.fixtures import Feature, Request, make
@@ -15,12 +19,13 @@ from safe_geocoding_pipeline.matching_v01.fixtures import Feature, Request, make
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 try:
     import stage12_14_offline as cli
+    import stage13_handoff
     import stage14_occurrences as app
 finally:
     sys.path.pop(0)
 
 
-def invoke(root, pin=None):
+def invoke(root: Path, pin: Any=None) -> Any:
     args = argparse.Namespace(
         run_dir=root,
         evidence=root.parent,
@@ -36,10 +41,10 @@ def invoke(root, pin=None):
     "change",
     ["score", "rank", "feature", "name", "ties", "evidence", "link", "truncated"],
 )
-def test_scored_line(change):
+def test_scored_line(change: str) -> None:
     row = content(*fixture())
-    claim = app.hand.occurrence(row, row.source)
-    good = app.hand.encode(claim)
+    claim = stage13_handoff.occurrence(row, row.source)
+    good = stage13_handoff.encode(claim)
     app.match_occurrence(io.BytesIO(good), row, row.source)
     hit = claim["ranking"][0]
     if change == "score":
@@ -56,7 +61,7 @@ def test_scored_line(change):
         hit["evidence"] = {}
     elif change == "link":
         claim["links"] *= 2
-    edited = good[:-1] if change == "truncated" else app.hand.encode(claim)
+    edited = good[:-1] if change == "truncated" else stage13_handoff.encode(claim)
     with pytest.raises(model.Invalid, match="OCCURRENCE_PARITY"):
         app.match_occurrence(io.BytesIO(edited), row, row.source)
 
@@ -64,7 +69,7 @@ def test_scored_line(change):
 @pytest.mark.parametrize(
     "change", ["missing", "duplicate", "extra", "reverse", "raw", "changed", "orphan"]
 )
-def test_bounded_buffer(tmp_path, change):
+def test_bounded_buffer(tmp_path: Path, change: str) -> None:
     feed, _ = app.control_batch(tmp_path)
     path = tmp_path / "controlled.rows"
     lines = path.read_bytes().splitlines(keepends=True)
@@ -92,7 +97,7 @@ def test_bounded_buffer(tmp_path, change):
         list(feed.rows())
 
 
-def test_complete_controls(tmp_path):
+def test_complete_controls(tmp_path: Path) -> None:
     root = tmp_path / "complete"
     pin = invoke(root)
     assert invoke(root, pin) == pin
@@ -121,10 +126,10 @@ def test_complete_controls(tmp_path):
     ).read_bytes()
 
 
-def test_company_metadata_only(tmp_path):
+def test_company_metadata_only(tmp_path: Path) -> None:
     req = Request(1, (Feature(exact="same", controlled=True),))
 
-    def example(provider, metadata):
+    def example(provider: Any, metadata: Any) -> Any:
         return make((req,), provider=provider, metadata=metadata)
 
     outcomes = []
@@ -155,17 +160,17 @@ def test_company_metadata_only(tmp_path):
     assert outcomes[0] == outcomes[1]
 
 
-def test_interrupted_outer_seal(tmp_path, monkeypatch):
+def test_interrupted_outer_seal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "cut"
-    real = app.publication.seal
+    real = _fixture_publication.seal
 
-    def interrupt(directory):
+    def interrupt(directory: Path) -> None:
         if directory == root:
             raise OSError("interrupted")
         real(directory)
 
     with monkeypatch.context() as mp:
-        mp.setattr(app.publication, "seal", interrupt)
+        mp.setattr(_fixture_publication, "seal", interrupt)
         with pytest.raises(OSError, match="interrupted"):
             invoke(root)
     assert (root / "controls/_COMMITTED").exists() and not (
@@ -185,7 +190,7 @@ def test_interrupted_outer_seal(tmp_path, monkeypatch):
         "controls/file-00000000-00000000-assessment.parquet",
     ],
 )
-def test_late_change(tmp_path, suffix):
+def test_late_change(tmp_path: Path, suffix: str) -> None:
     root = tmp_path / "sealed"
     pin = invoke(root)
     with pytest.raises(model.Invalid, match="RUN_PIN"):
@@ -196,13 +201,13 @@ def test_late_change(tmp_path, suffix):
         invoke(root, pin)
 
 
-def test_late_rejection_prevents_root(tmp_path, monkeypatch):
+def test_late_rejection_prevents_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real = app.control_batch
 
-    def reject(scratch):
+    def reject(scratch: Any) -> tuple[Any, Any]:
         feed, binding = real(scratch)
 
-        def unfinished():
+        def unfinished() -> Iterator[Any]:
             yield from feed.rows()
             raise model.Invalid("MISSING_EPILOGUE")
 
@@ -223,7 +228,7 @@ def test_late_rejection_prevents_root(tmp_path, monkeypatch):
         "STAGE14-ENGINEERING.VXHRZNZ5",
     ],
 )
-def test_inputs_are_reserved_even_with_wrong_evidence(tmp_path, segment):
+def test_inputs_are_reserved_even_with_wrong_evidence(tmp_path: Path, segment: str) -> None:
     parent = tmp_path / segment / "scored6" / "artifact"
     parent.mkdir(parents=True, mode=0o700)
     with pytest.raises(ValueError, match="OUTPUT_OVERLAP"):
@@ -231,7 +236,7 @@ def test_inputs_are_reserved_even_with_wrong_evidence(tmp_path, segment):
     assert not list(parent.iterdir())
 
 
-def test_prior_publication_is_read_only(tmp_path):
+def test_prior_publication_is_read_only(tmp_path: Path) -> None:
     root = tmp_path / "prior"
     pin = invoke(root)
     for path in (root, root / "controls"):
@@ -240,7 +245,7 @@ def test_prior_publication_is_read_only(tmp_path):
     assert invoke(root, pin) == pin
 
 
-def test_survey_is_fixed_independently_of_feature(tmp_path):
+def test_survey_is_fixed_independently_of_feature(tmp_path: Path) -> None:
     packet = next(app.controls())
     ((_, geo),) = packet.authority.by_feature
     survey = geo.controls[0]
@@ -249,7 +254,7 @@ def test_survey_is_fixed_independently_of_feature(tmp_path):
     displaced = make(
         (Request(1, (Feature(exact="unit1", point=(13.0, 55.0)),)),), tag="walkthrough"
     )
-    packet = app.boundary.bind(
+    packet = boundary.bind(
         displaced.row, displaced.raw, displaced.anchors, packet.authority
     )
     with stream.admitted(stream.fixture_feed(lambda: [packet]), tmp_path) as inv:

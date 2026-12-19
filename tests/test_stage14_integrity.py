@@ -1,5 +1,9 @@
 """Independent corruption, spill, projection and recovery checks."""
 
+from __future__ import annotations
+from typing import Any, Iterator, cast
+from safe_geocoding_pipeline.preprocessing.stages.s12_b2_publication import ArtifactReader
+from pathlib import Path
 from dataclasses import replace
 import hashlib
 import json
@@ -9,6 +13,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_publication
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage
+from safe_geocoding_pipeline.scoring_v01 import development
 from safe_geocoding_pipeline.matching_v01 import boundary, publication, stream, model
 from safe_geocoding_pipeline.matching_v01.__main__ import workflow
 from safe_geocoding_pipeline.matching_v01.fixtures import (
@@ -19,17 +27,17 @@ from safe_geocoding_pipeline.matching_v01.fixtures import (
 )
 
 
-def plan(n=1):
+def plan(n: int=1) -> Any:
     return stream.fixture_feed(lambda: example(n))
 
 
-def rejects(scratch, feed, reason):
+def rejects(scratch: Any, feed: Any, reason: str) -> None:
     with pytest.raises(model.Invalid, match=reason):
         with stream.admitted(feed, scratch):
             pytest.fail("invalid feed was admitted")
 
 
-def test_source_and_closure(tmp_path):
+def test_source_and_closure(tmp_path: Path) -> None:
     p, q = example(21)
     feed = plan(21)
     rejects(tmp_path, replace(feed, rows=lambda: [p]), "INCOMPLETE_STREAM")
@@ -39,7 +47,7 @@ def test_source_and_closure(tmp_path):
     ):
         pytest.fail()
 
-    def missing_terminal():
+    def missing_terminal() -> Iterator[Any]:
         yield p
         yield q
         raise model.Invalid("NO_CLOSURE")
@@ -77,7 +85,7 @@ def test_source_and_closure(tmp_path):
         ("anchor", "SOURCE_CLAIM"),
     ],
 )
-def test_corrupt_inputs(tmp_path, kind, reason):
+def test_corrupt_inputs(tmp_path: Path, kind: str, reason: str) -> None:
     feed = plan(10)
     p = example(10)[0]
     row = p.row
@@ -86,7 +94,7 @@ def test_corrupt_inputs(tmp_path, kind, reason):
     link = row.links[0]
     if kind in ("missing", "duplicate"):
         hits = tuple(row.score.candidates[:1]) if kind == "missing" else (c, c)
-        p = replace(p, row=replace(row, score=replace(row.score, candidates=hits)))
+        p = replace(p, row=replace(row, score=replace(row.score, candidates=cast(list[Any], hits))))
         p = replace(p, attachment=p.proof())
     if kind == "rank":
         c.feature["rank"] = 4
@@ -145,7 +153,7 @@ def test_corrupt_inputs(tmp_path, kind, reason):
         "[-180.0000000000000001,0]",
     ],
 )
-def test_invalid_original_geometry(pair):
+def test_invalid_original_geometry(pair: str) -> None:
     p = example(1)[0]
     c = p.row.score.candidates[0]
     raw = p.raw[c.semantic_id].replace(b"[10.125,50.25]", pair.encode())
@@ -154,8 +162,8 @@ def test_invalid_original_geometry(pair):
         boundary.project(raw, c.key[0], 5, frozenset({"fiction"}), boundary.LAYERS)
 
 
-def test_reuse_spill_and_order(tmp_path, monkeypatch):
-    def generate(reverse=False):
+def test_reuse_spill_and_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def generate(reverse: bool=False) -> Iterator[Any]:
         for i in sorted(range(130), reverse=reverse):
             yield make(
                 (Request(1, (Feature(exact="unit1", controlled=True),)),),
@@ -167,7 +175,7 @@ def test_reuse_spill_and_order(tmp_path, monkeypatch):
     calls = 0
     original = boundary.project
 
-    def spy(*args, **kwargs):
+    def spy(*args: Any, **kwargs: Any) -> Any:
         nonlocal calls
         calls += 1
         return original(*args, **kwargs)
@@ -193,7 +201,7 @@ def test_reuse_spill_and_order(tmp_path, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
-def test_immutable_replay_and_equal_files(tmp_path):
+def test_immutable_replay_and_equal_files(tmp_path: Path) -> None:
     folder = tmp_path / "bound"
     feed = plan(46)
     pin = publication.publish(folder, feed)
@@ -222,7 +230,7 @@ def test_immutable_replay_and_equal_files(tmp_path):
     "change",
     ["truncated", "contents", "manifest", "seal", "extra", "pin", "permissions"],
 )
-def test_reopen_tampering(tmp_path, change):
+def test_reopen_tampering(tmp_path: Path, change: str) -> None:
     root = tmp_path / "run"
     feed = plan()
     pin = publication.publish(root, feed)
@@ -247,14 +255,14 @@ def test_reopen_tampering(tmp_path, change):
         publication.reopen(root, feed, pin)
 
 
-def test_preseal_interruption(tmp_path, monkeypatch):
+def test_preseal_interruption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = tmp_path / "attempt"
 
-    def interrupt(path, fd):
+    def interrupt(path: Path, fd: int) -> None:
         raise InterruptedError()
 
     with monkeypatch.context() as m:
-        m.setattr(publication.atomic, "create_seal", interrupt)
+        m.setattr(s09_reference_publication, "create_seal", interrupt)
         with pytest.raises(InterruptedError):
             publication.publish(folder, plan())
     assert not (folder / "_COMMITTED").exists()
@@ -264,7 +272,7 @@ def test_preseal_interruption(tmp_path, monkeypatch):
     publication.publish(tmp_path / "replacement", plan())
 
 
-def test_walkthrough(tmp_path):
+def test_walkthrough(tmp_path: Path) -> None:
     root = tmp_path / "example"
     digest = workflow(root)
     assert workflow(root, digest) == digest
@@ -278,11 +286,11 @@ def test_walkthrough(tmp_path):
         workflow(root, "00" * 32)
 
 
-def test_changed_preseal_replay(tmp_path):
+def test_changed_preseal_replay(tmp_path: Path) -> None:
     root = tmp_path / "interrupted-replay"
     calls = 0
 
-    def rows():
+    def rows() -> Any:
         nonlocal calls
         calls += 1
         return example(1) if calls == 1 else []
@@ -292,25 +300,26 @@ def test_changed_preseal_replay(tmp_path):
     assert not (root / "_COMMITTED").exists()
 
 
-def test_campaign_read_must_follow_reader_admission(monkeypatch):
+def test_campaign_read_must_follow_reader_admission(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
     class Refused(Exception):
         pass
 
-    def refuse(*args, **kwargs):
+    def refuse(*args: Any, **kwargs: Any) -> None:
         raise Refused
 
-    monkeypatch.setattr(boundary.development, "score_development_fixture", refuse)
+    monkeypatch.setattr(development, "score_development_fixture", refuse)
     monkeypatch.setattr(
-        boundary.storage, "read", lambda *a, **kw: pytest.fail("premature read")
+        s12_storage, "read", lambda *a, **kw: pytest.fail("premature read")
     )
+    # An intentionally incomplete reader exercises rejection before any file read.
     stub = SimpleNamespace(
         manifest={
-            "population_scope": boundary.b2.SYNTHETIC,
+            "population_scope": s12_b2_contract.SYNTHETIC,
             "publication_bindings": {},
         },
         root=None,
     )
     with pytest.raises(Refused):
-        next(boundary.b2_packets(stub, lineage=None))
+        next(boundary.b2_packets(cast(ArtifactReader, stub), lineage=None))

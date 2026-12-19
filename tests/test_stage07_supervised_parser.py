@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from collections.abc import Iterable
 import hashlib
 import importlib
@@ -343,7 +344,7 @@ def test_historical_diagnostic_large_list_can_reopen_null() -> None:
 
 
 def test_supervisor_config_rejects_holdout_and_bad_commit(tmp_path: Path) -> None:
-    common = dict(
+    common: dict[str, Any] = dict(
         stage05_output_directory=tmp_path / "stage05",
         stage06_output_directory=tmp_path / "stage06",
         expected_stage06_manifest_sha256="1" * 64,

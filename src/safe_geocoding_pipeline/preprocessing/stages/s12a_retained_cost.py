@@ -1,4 +1,5 @@
 """Finite cost-only successor; original catalog stays read-only and unaccepted."""
+from . import s12_b2_catalog as catalog
 
 import argparse
 import hashlib
@@ -10,8 +11,11 @@ import subprocess
 import sys
 import time
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable
+
 from ...execution_policy import require_goethe_nhr_slurm
-from . import s12_b2_catalog as catalog
 from . import s12_b2_contract as b
 from . import s12_retrieval_contract as c
 from . import s12_storage as io
@@ -113,7 +117,7 @@ TEMP_STORAGE_FIELDS = (
 TEMP_SCOPE = "SAMPLED_POST_STATEMENT_PAGES_ENGINE_ROLLBACK_MAY_PRECEDE_ERROR"
 
 
-def validation_vm_limit():
+def validation_vm_limit() -> 'Any':
     return max(prior.MAX_VM, (prior.EXPECTED["bytes"] // 8192) * VALIDATION_VM_PER_PAGE)
 
 
@@ -174,7 +178,7 @@ LIMIT_CODES = {
 }
 
 
-def validate_config(value):
+def validate_config(value: 'Any') -> 'dict[str, Any]':
     b.require(
         type(value) is dict
         and value.get("schema_version") == VERSION
@@ -191,10 +195,11 @@ def validate_config(value):
         b.require(value["validation_temp_policy"] == TEMP_POLICY, "S12A_COST_CONFIG")
     converted.update(schema_version=prior.VERSION, operation=prior.OPERATION)
     prior.validate_config(converted)
-    return value
+    validated_result: 'dict[str, Any]' = (value)
+    return validated_result
 
 
-def failure(error):
+def failure(error: 'BaseException') -> 'dict[str, Any]':
     value = prior.safe_failure(error)
     code = error.args[0] if error.args and type(error.args[0]) is str else None
     if code in set(LIMIT_CODES.values()) | {
@@ -209,11 +214,11 @@ def failure(error):
     return value
 
 
-def _uint(value):
+def _uint(value: 'Any') -> None:
     b.require(type(value) is int and 0 <= value < 2**64, "S12A_COST_OUTPUT")
 
 
-def _sha(value):
+def _sha(value: 'Any') -> None:
     b.require(
         type(value) is str
         and len(value) == 64
@@ -222,7 +227,7 @@ def _sha(value):
     )
 
 
-def storage_quote(inputs, page):
+def storage_quote(inputs: 'dict[str, int]', page: 'int') -> 'dict[str, Any]':
     """Prospective conservative planning quote, not physical containment.
 
     All WITHOUT ROWID records (interior and leaf) are counted. 128 bytes per
@@ -252,7 +257,7 @@ def storage_quote(inputs, page):
     b.require(inputs["family_name_max"] <= 2, "S12A_COST_TEMP_QUOTE")
     u = max(480, page - 255)
 
-    def tree(n, payload):
+    def tree(n: 'int', payload: 'Any') -> 'Any':
         # One B-tree page and one partial overflow page per record, then all
         # payload pages; 64 pages reserve schema/lock-byte/rebalance overhead.
         return page * (2 * n + (payload + 128 * n + u - 5) // (u - 4) + 64)
@@ -297,7 +302,7 @@ def storage_quote(inputs, page):
     )
 
 
-def export_temporary_storage(value):
+def export_temporary_storage(value: 'Any') -> 'list[Any]':
     """Only the selected supplement uses fixed vectors to retain the16KiB cap."""
     result = dict(value)
     b.require(
@@ -319,7 +324,7 @@ def export_temporary_storage(value):
     return [result.get(field) for field in TEMP_STORAGE_FIELDS]
 
 
-def decode_temporary_storage(value):
+def decode_temporary_storage(value: 'Any') -> 'Any':
     """Pure closed supplement decoder; sampled peaks are lower bounds only."""
     b.require(
         type(value) is list and len(value) == len(TEMP_STORAGE_FIELDS),
@@ -420,7 +425,7 @@ def decode_temporary_storage(value):
     return value
 
 
-def _failure(value):
+def _failure(value: 'Any') -> None:
     b.require(
         type(value) is dict
         and set(value) == {"code", "exception_class", "sqlite_errorcode"},
@@ -450,7 +455,7 @@ OPERANDS = {
 }
 
 
-def _operands(value, phase=None):
+def _operands(value: 'Any', phase: 'str | None'=None) -> None:
     b.require(
         type(value) is dict
         and set(value) == OPERANDS
@@ -470,7 +475,7 @@ def _operands(value, phase=None):
         )
 
 
-def _limit(value, phase=None):
+def _limit(value: 'Any', phase: 'str | None'=None) -> None:
     if value is None:
         return
     b.require(
@@ -492,7 +497,7 @@ def _limit(value, phase=None):
     b.require(value["reason"] == reason, "S12A_COST_OUTPUT")
 
 
-def _pre_sql(value, *, global_value=False, phase=None):
+def _pre_sql(value: 'Any', *, global_value: bool=False, phase: 'str | None'=None) -> None:
     if value is None:
         return
     b.require(
@@ -515,7 +520,7 @@ def _pre_sql(value, *, global_value=False, phase=None):
     )
 
 
-def _observation(table, value):
+def _observation(table: 'str', value: 'Any') -> None:
     b.require(
         type(value) is dict
         and set(value) == {"rows", "eof", "upper_bound", "extra_row"}
@@ -531,7 +536,7 @@ def _observation(table, value):
     )
 
 
-def _plans(value):
+def _plans(value: 'Any') -> None:
     b.require(
         type(value) is dict
         and set(value)
@@ -569,7 +574,7 @@ def _plans(value):
             _uint(node[1])
 
 
-def _value(phase, value):
+def _value(phase: 'str', value: 'Any') -> None:
     if phase == "OPEN":
         b.require(
             type(value) is dict
@@ -667,7 +672,7 @@ def _value(phase, value):
         b.require(value == {"source_closed": True}, "S12A_COST_OUTPUT")
 
 
-def validate_result(value, config):
+def validate_result(value: 'Any', config: 'dict[str, Any]') -> 'dict[str, Any]':
     """Pure closed safe-cost report; no scientific acceptance or recovery proof."""
     validate_config(config)
     base = {
@@ -948,10 +953,11 @@ def validate_result(value, config):
             ),
             "S12A_COST_OUTPUT",
         )
-    return value
+    validated_result: 'dict[str, Any]' = (value)
+    return validated_result
 
 
-def metric():
+def metric() -> 'dict[str, Any]':
     return dict(
         function_entered=False,
         function_returned=False,
@@ -980,7 +986,7 @@ def metric():
     )
 
 
-def export_metrics(values):
+def export_metrics(values: 'dict[str, Any]') -> 'dict[str, Any]':
     """Compact named groups, with the one latest SQL snapshot stored separately."""
     result = {}
     for phase, m in values.items():
@@ -1009,11 +1015,11 @@ def export_metrics(values):
 
 
 class Journal(prior.Journal):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: 'Any', **kwargs: 'Any') -> None:
         super().__init__(*args, **kwargs)
         self.fsync_wall_ns = self.fsync_cpu_ns = self.fsync_calls = 0
 
-    def emit(self, phase, event, details):
+    def emit(self, phase: 'str', event: 'Any', details: 'Any') -> None:
         b.require(
             phase in PHASES
             and event
@@ -1021,6 +1027,7 @@ class Journal(prior.Journal):
             and self.count < 64,
             "S12A_COST_OUTPUT",
         )
+        assert self.fd is not None
         current = prior.identity(os.fstat(self.fd))
         b.require(
             current == prior.identity(self.path.lstat())
@@ -1047,11 +1054,13 @@ class Journal(prior.Journal):
         )
         view = memoryview(raw)
         while view:
+            assert self.fd is not None
             size = os.write(self.fd, view)
             b.require(size > 0, "S12A_COST_OUTPUT")
             view = view[size:]
         wall, cpu = time.monotonic_ns(), time.process_time_ns()
         try:
+            assert self.fd is not None
             os.fsync(self.fd)
         finally:
             self.fsync_wall_ns += time.monotonic_ns() - wall
@@ -1063,11 +1072,11 @@ class Journal(prior.Journal):
 
 
 class Cursor:
-    def __init__(self, owner, raw, kind, comparison=None):
+    def __init__(self, owner: 'Owner', raw: 'Any', kind: 'str', comparison: 'Any'=None) -> None:
         self.owner, self.raw, self.kind = owner, raw, kind
         self.comparison = comparison
 
-    def fetchone(self):
+    def fetchone(self) -> 'Any':
         if self.comparison is not None:
             mask, operation = self.comparison
             storage = self.owner.state["temporary_storage"]
@@ -1077,30 +1086,30 @@ class Cursor:
             storage["compared_mask"] |= mask
         return value
 
-    def fetchall(self):
+    def fetchall(self) -> 'Any':
         return self.owner.sql_call(self.kind, self.raw.fetchall)
 
-    def fetchmany(self, n):
+    def fetchmany(self, n: 'int') -> 'Any':
         return self.owner.sql_call(self.kind, self.raw.fetchmany, n)
 
-    def __iter__(self):
+    def __iter__(self) -> 'Any':
         return self
 
-    def __next__(self):
+    def __next__(self) -> 'Any':
         value = self.fetchone()
         if value is None:
             raise StopIteration
         return value
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: 'str') -> 'Any':
         return getattr(self.raw, name)
 
 
 class Database:
-    def __init__(self, owner, raw):
+    def __init__(self, owner: 'Owner', raw: 'Any') -> None:
         self.owner, self.raw = owner, raw
 
-    def execute(self, sql, parameters=()):
+    def execute(self, sql: 'str', parameters: 'Iterable[Any]'=()) -> 'Any':
         kind = self.owner.kind(sql)
         comparison = None
         if self.owner.temp_storage_ready:
@@ -1131,26 +1140,27 @@ class Database:
             comparison,
         )
 
-    def executescript(self, sql):
+    def executescript(self, sql: 'str') -> 'Any':
         if self.owner.temp_storage_ready:
             self.owner.state["temporary_storage"].pop("operation", None)
             if sql.startswith("drop table temp.expected_membership;"):
                 self.owner.sample_temporary_storage()
         return self.owner.sql_call("TEMP_SETUP", self.raw.executescript, sql)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: 'str') -> 'Any':
         return getattr(self.raw, name)
 
 
 class CostView(catalog.Catalog):
     """Explicit constructor-equivalent checked owner; COST_ONLY, no artifact API."""
 
-    def __init__(self, owner):
+    def __init__(self, owner: 'Owner') -> None:
         require_goethe_nhr_slurm("scientific12A cost-only verified owner view")
         b.require(
             type(owner) is Owner and owner.hash_verified and owner.db is not None,
             "COST_ONLY_VERIFIED_OWNER_VIEW",
         )
+        assert owner.db is not None
         b.require(
             owner.state["outcomes"].get("FULL_HASH", {}).get("status") == "COMPLETE"
             and owner.state["outcomes"].get("SCHEMA", {}).get("status") == "COMPLETE"
@@ -1165,9 +1175,11 @@ class CostView(catalog.Catalog):
             and owner.db.execute("pragma page_size").fetchone() == (8192,),
             "COST_ONLY_VERIFIED_OWNER_VIEW",
         )
+        assert owner.original is not None
         b.validate(
             owner.original["input_binding"], "stage12_stage11_input_binding_b2_v1"
         )
+        assert owner.original is not None
         self.path, self.binding = prior.CATALOG_PATH, owner.original["input_binding"]
         self.file_sha256, self.db = (
             owner.state["catalog_sha256"],
@@ -1190,17 +1202,17 @@ class CostView(catalog.Catalog):
         owner.state["temp_page_cap_bytes"] = page * limit
         owner.db.set_authorizer(_authorize)
 
-    def seal(self):
+    def seal(self) -> None:
         b.require(False, "COST_ONLY_VERIFIED_OWNER_VIEW")
 
-    def verify(self):
+    def verify(self) -> None:
         b.require(False, "COST_ONLY_VERIFIED_OWNER_VIEW")
 
-    def close(self):
+    def close(self) -> None:
         b.require(False, "COST_ONLY_VERIFIED_OWNER_VIEW")
 
 
-def _authorize(action, arg1, arg2, database, source):
+def _authorize(action: 'int', arg1: 'str | None', arg2: 'str | None', database: 'str | None', source: 'Any') -> 'Any':
     if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
         return sqlite3.SQLITE_DENY
     if (
@@ -1227,17 +1239,21 @@ def _authorize(action, arg1, arg2, database, source):
 
 
 class Owner:
-    def __init__(self, config, started):
+    bound: 'prior.BoundFile | None'
+    db: 'sqlite3.Connection | None'
+    journal: 'Journal | None'
+    original: 'dict[str, Any] | None'
+    def __init__(self, config: 'dict[str, Any]', started: 'float') -> None:
         self.config, self.started, self.phase_started = config, started, started
         self.phase, self.deadline, self.vm = "OPEN", started + 1800, 0
         self.bound = self.db = self.journal = None
         self.original, self.hash_verified, self.last_disk = None, False, 0.0
-        self.cleanup_error = None
+        self.cleanup_error: BaseException | None = None
         self.temp_inserts, self.temp_storage_ready = 0, False
-        self.guard, self.first = OfflineGuard(), []
+        self.guard, self.first = OfflineGuard(), []  # type: tuple[Any, list[Any]]
         self.metrics = {p: metric() for p in PHASES}
         self.sql_metrics = {k: dict(calls=0, wall_ns=0, cpu_ns=0) for k in SQL_KINDS}
-        self.write_parents = []
+        self.write_parents: 'list[Any]' = []
         self.state = dict(
             schema_version=VERSION,
             operation=OPERATION,
@@ -1267,7 +1283,7 @@ class Owner:
             instrumentation_residual="SQL_WRAPPER_BOOKKEEPING_NOT_FULLY_TIMED",
         )
 
-    def timed(self, kind, fn, *args):
+    def timed(self, kind: 'str', fn: 'Callable[..., Any]', *args: 'Any') -> 'Any':
         wall, cpu = time.monotonic_ns(), time.process_time_ns()
         try:
             return fn(*args)
@@ -1277,7 +1293,7 @@ class Owner:
             m[kind + "_cpu_ns"] += time.process_time_ns() - cpu
             m[kind + "_calls"] += 1
 
-    def operands(self):
+    def operands(self) -> 'dict[str, Any]':
         now = time.monotonic()
         return dict(
             run_elapsed_ms=int((now - self.started) * 1000),
@@ -1294,7 +1310,7 @@ class Owner:
             else prior.MAX_VM,
         )
 
-    def limit_only(self, *, run_only=False):
+    def limit_only(self, *, run_only: bool=False) -> None:
         values = self.operands()
         reason = (
             "RUN"
@@ -1311,7 +1327,7 @@ class Owner:
                 self.first.append(c.Stage12Error(LIMIT_CODES[reason]))
             raise self.first[0]
 
-    def check(self, *, run_only=False):
+    def check(self, *, run_only: bool=False) -> None:
         self.limit_only(run_only=run_only)
         self.guard.assert_active()
         if time.monotonic() - self.last_disk >= 10:
@@ -1338,7 +1354,7 @@ class Owner:
             )
         self.limit_only(run_only=run_only)
 
-    def guarded(self):
+    def guarded(self) -> 'Any':
         try:
             return self.timed("guard", self.check)
         except BaseException as error:
@@ -1346,20 +1362,21 @@ class Owner:
                 self.first.append(error.with_traceback(None))
             raise
 
-    def callback(self):
+    def callback(self) -> 'Any':
         self.vm += 1000
         self.metrics[self.phase]["vm_steps_approx"] = self.vm
         return (self.timed("callback_guard", self.guarded), 0)[1]
 
-    def identity_check(self):
-        def checked():
+    def identity_check(self) -> 'Any':
+        def checked() -> None:
             if self.bound is not None:
                 self.bound.check()
                 prior.no_sidecars(self.bound.path)
 
         return self.timed("identity", checked)
 
-    def emit(self, event, details):
+    def emit(self, event: 'Any', details: 'Any') -> 'Any':
+        assert self.journal is not None
         before = (
             self.journal.fsync_wall_ns,
             self.journal.fsync_cpu_ns,
@@ -1374,7 +1391,7 @@ class Owner:
             ):
                 m[key] += getattr(self.journal, key) - old
 
-    def kind(self, sql):
+    def kind(self, sql: 'str') -> 'Any':
         text = sql.lower()
         if sql == prior.QUERIES["SOURCE_CONTEXT"]:
             return "ANTI_OLD"
@@ -1394,7 +1411,7 @@ class Owner:
             return "MAPBACK"
         return "METADATA" if self.phase in PHASES[:5] else "RELATIONS"
 
-    def sql_call(self, kind, fn, *args):
+    def sql_call(self, kind: 'str', fn: 'Callable[..., Any]', *args: 'Any') -> 'Any':
         before = self.operands()
         self.metrics[self.phase]["pre_sql"] = {
             "kind": kind,
@@ -1455,7 +1472,7 @@ class Owner:
                 self.sample_temporary_storage()
         return result
 
-    def invoke(self, name, seconds, fn, *, capped=False, rejection=False):
+    def invoke(self, name: 'str', seconds: 'float', fn: 'Callable[..., Any]', *, capped: bool=False, rejection: bool=False) -> 'Any':
         self.phase, self.state["phase"], self.phase_started = (
             name,
             name,
@@ -1546,7 +1563,7 @@ class Owner:
                 return None
             raise
 
-    def open(self):
+    def open(self) -> 'dict[str, Any]':
         require_goethe_nhr_slurm("scientific12A readonly cost owner")
         self.original = prior.local.validate_config(
             prior.read_record(prior.CONFIG_PATH, prior.ORIGINAL_CONFIG)
@@ -1579,7 +1596,8 @@ class Owner:
         self.state["input_identity_before"] = info
         return dict(identity=info, read_only=True)
 
-    def schema(self):
+    def schema(self) -> 'dict[str, Any]':
+        assert self.db is not None
         value = self.sql_call(
             "METADATA",
             self.db.execute,
@@ -1588,7 +1606,8 @@ class Owner:
         b.require(value == prior.schema_expected(), "S12A_COST_STATE")
         return {"exact_schema": True}
 
-    def plans(self):
+    def plans(self) -> 'Any':
+        assert self.db is not None
         result = prior.plans(Database(self, self.db))
         for name, sql in (
             ("TRAVERSE_CONTEXT", "select 1 from context order by u"),
@@ -1615,7 +1634,8 @@ class Owner:
             result[name] = {"nodes": nodes, "exact_plan_sha256": b.digest(rows)}
         return result
 
-    def count(self, table):
+    def count(self, table: 'str') -> 'dict[str, Any]':
+        assert self.db is not None
         observation = dict(
             rows=0, eof=False, upper_bound=TABLE_LIMITS[table], extra_row=False
         )
@@ -1625,7 +1645,7 @@ class Owner:
             self.db.execute,
             "select 1 from " + table + " order by " + ORDER[table],
         )
-        primary = None
+        primary: BaseException | None = None
         try:
             while observation["rows"] <= observation["upper_bound"]:
                 self.guarded()
@@ -1654,8 +1674,9 @@ class Owner:
                     raise
         return dict(observation)
 
-    def temporary_snapshot(self):
+    def temporary_snapshot(self) -> 'dict[str, Any]':
         """Bounded scalar observation; an engine error may already roll back."""
+        assert self.db is not None
         page, count, free, maximum = (
             self.db.execute("pragma temp." + name).fetchone()[0]
             for name in ("page_size", "page_count", "freelist_count", "max_page_count")
@@ -1671,7 +1692,7 @@ class Owner:
             visible_bytes=prior.local._tree_bytes(Path(self.config["scratch_path"])),
         )
 
-    def sample_temporary_storage(self):
+    def sample_temporary_storage(self) -> None:
         storage = self.state["temporary_storage"]
         sample = self.temporary_snapshot()
         storage["last"] = sample
@@ -1682,7 +1703,8 @@ class Owner:
         ):
             storage["peak"] = sample
 
-    def prepare_temporary_storage(self, page):
+    def prepare_temporary_storage(self, page: 'int') -> None:
+        assert self.db is not None
         b.require(
             self.hash_verified and self.state["catalog_sha256"] == SELECTED_CATALOG_SHA,
             "S12A_COST_TEMP_QUOTE",
@@ -1726,7 +1748,7 @@ class Owner:
             from context c order by c.u
         """,
         )
-        primary = None
+        primary: BaseException | None = None
         try:
             while (row := self.sql_call("METADATA", cursor.fetchone)) is not None:
                 raw, e, f = row
@@ -1792,10 +1814,13 @@ class Owner:
         )
         self.temp_storage_ready = True
 
-    def full_hash(self):
+    def full_hash(self) -> 'str':
+        assert self.bound is not None
         digest = hashlib.sha256()
+        assert self.bound.fd is not None
         os.lseek(self.bound.fd, 0, os.SEEK_SET)
         while self.state["hash_bytes_read"] < prior.EXPECTED["bytes"]:
+            assert self.bound.fd is not None
             raw = os.read(
                 self.bound.fd,
                 min(8 * 2**20, prior.EXPECTED["bytes"] - self.state["hash_bytes_read"]),
@@ -1804,10 +1829,11 @@ class Owner:
             digest.update(raw)
             self.state["hash_bytes_read"] += len(raw)
             self.guarded()
+        assert self.bound.fd is not None
         b.require(os.read(self.bound.fd, 1) == b"", "S12A_COST_STATE")
         return digest.hexdigest()
 
-    def cleanup(self):
+    def cleanup(self) -> 'Any':
         failed = False
         if self.db is not None:
             try:
@@ -1821,6 +1847,7 @@ class Owner:
         if self.bound is not None:
             try:
                 self.identity_check()
+                assert self.bound.fd is not None
                 self.state["input_identity_after"] = prior.identity(
                     os.fstat(self.bound.fd)
                 )
@@ -1841,7 +1868,7 @@ class Owner:
         return not failed
 
 
-def run(config, *, repository, started=None):
+def run(config: 'dict[str, Any]', *, repository: 'Path', started: 'float | None'=None) -> 'Any':
     started = time.monotonic() if started is None else started
     require_goethe_nhr_slurm("scientific12A finite readonly cost inspection")
     config = validate_config(config)
@@ -1887,23 +1914,27 @@ def run(config, *, repository, started=None):
         with io.cooperative_io(owner.guarded):
             owner.invoke("OPEN", 60, owner.open)
             owner.invoke("SCHEMA", 30, owner.schema)
+            assert owner.db is not None
+            assert owner.db is not None
+            connection = owner.db
             owner.invoke(
                 "PRAGMAS",
                 30,
                 lambda: {
                     p: owner.sql_call(
-                        "METADATA", owner.db.execute, "pragma " + p
+                        "METADATA", connection.execute, "pragma " + p
                     ).fetchone()[0]
                     for p in ("page_size", "page_count", "freelist_count")
                 },
             )
 
-            def presence():
+            def presence() -> 'dict[str, Any]':
                 for table in (*prior.TABLES, "channel"):
+                    assert owner.db is not None
                     owner.state["presences"][table] = (
                         owner.sql_call(
                             "METADATA",
-                            owner.db.execute,
+                            connection.execute,
                             "select 1 from " + table + " limit 1",
                         ).fetchone()
                         is not None
@@ -1927,19 +1958,23 @@ def run(config, *, repository, started=None):
                 },
             )
             owner.invoke("COUNT_CONTEXT", 240, lambda: owner.count("context"))
+            assert owner.db is not None
+            assert owner.db is not None
             owner.invoke(
                 "ANTI_OLD",
                 30,
                 lambda: owner.sql_call(
-                    "ANTI_OLD", owner.db.execute, prior.QUERIES["SOURCE_CONTEXT"]
+                    "ANTI_OLD", connection.execute, prior.QUERIES["SOURCE_CONTEXT"]
                 ).fetchone()[0],
                 capped=True,
             )
+            assert owner.db is not None
+            assert owner.db is not None
             owner.invoke(
                 "ANTI_NEW",
                 240,
                 lambda: owner.sql_call(
-                    "ANTI_NEW", owner.db.execute, catalog.SOURCE_WITHOUT_CONTEXT_SQL
+                    "ANTI_NEW", connection.execute, catalog.SOURCE_WITHOUT_CONTEXT_SQL
                 ).fetchone()[0],
             )
             owner.state["catalog_sha256"] = owner.invoke(
@@ -1963,7 +1998,7 @@ def run(config, *, repository, started=None):
             )
             owner.state["view_scope"] = "COST_ONLY_VERIFIED_OWNER_VIEW"
 
-            def close():
+            def close() -> 'dict[str, Any]':
                 closed = owner.cleanup()
                 if owner.cleanup_error is not None:
                     raise owner.cleanup_error
@@ -2026,7 +2061,7 @@ def run(config, *, repository, started=None):
     return owner.state
 
 
-def main(argv=None):
+def main(argv: 'list[str] | None'=None) -> 'Any':
     started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", type=Path, required=True)

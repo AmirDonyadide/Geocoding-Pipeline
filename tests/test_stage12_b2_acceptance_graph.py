@@ -1,5 +1,8 @@
 """Invented acceptance envelopes. These tests issue no live resource model/N."""
 
+from __future__ import annotations
+from typing import Any, Callable, cast
+from pathlib import Path
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -24,17 +27,22 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 class NoScientificOriginals:
     """Mechanics-only fixture that cannot manufacture a scientific binding."""
 
-    def member(self, *args):
+    def member(self, *args: Any) -> None:
         raise AssertionError("this fixture cannot bind scientific members")
 
     branch = member
     skip = member
 
-    def prerequisite(self, kind, digest, **kwargs):
+    def prerequisite(self, kind: str, digest: Any, **kwargs: Any) -> None:
         assert kind == "LOCAL_AUTHORITY" and len(digest) == 64
 
 
-def envelope(world, *, first="plan-calibration", config=None):
+def envelope(
+    world: World,
+    *,
+    first: str="plan-calibration",
+    config: dict[str, Any] | None=None,
+) -> tuple[dict[Any, Any], Any]:
     old = legacy_model()
     selected = selection(sqlite_main_bytes=65536, max_python_write_bytes=2**20)
     selected["invocations"] = dict.fromkeys(limits.ROLES, 0)
@@ -121,9 +129,9 @@ def envelope(world, *, first="plan-calibration", config=None):
     model["runtime_inventory_sha256"] = (
         b.digest(
             runtime.RuntimePort._actual_runtime_inventory(
-                SimpleNamespace(
+                cast(runtime.RuntimePort, SimpleNamespace(
                     population_scope=b.SYNTHETIC, settings=config["runtime"]
-                )
+                ))
             )
         )
         if config
@@ -192,7 +200,7 @@ def envelope(world, *, first="plan-calibration", config=None):
     return model, selected
 
 
-def recalculate(model):
+def recalculate(model: Any) -> None:
     components = {x["component_id"]: x for x in model["components"]}
     amounts = [rs.component_bytes(x, model) for x in components.values()]
     model.update(
@@ -215,7 +223,7 @@ def recalculate(model):
         )
 
 
-def setup_ledger(world, config=None):
+def setup_ledger(world: World, config: Any=None) -> tuple[Any, Any, Any]:
     model, selected = envelope(world, config=config)
     assert g.validate_model(model)["physical_bytes"] > 0
     world.put(model)
@@ -232,7 +240,12 @@ def setup_ledger(world, config=None):
     return ledger, model, selected
 
 
-def bind_first(world, ledger, selected, config=None):
+def bind_first(
+    world: World,
+    ledger: Any,
+    selected: Any,
+    config: dict[str, Any] | None=None,
+) -> tuple[Any, dict[str, Any]]:
     config = (
         deepcopy(config)
         if config
@@ -286,12 +299,12 @@ def bind_first(world, ledger, selected, config=None):
     return config, row
 
 
-def test_closed_envelope_and_legacy_semantics_remain_separate(tmp_path):
+def test_closed_envelope_and_legacy_semantics_remain_separate(tmp_path: Path) -> None:
     world = World(tmp_path)
     model, _ = envelope(world)
     assert rs.validate_model(model) == g.validate_model(model)
     assert rs.validate_model(legacy_model())["physical_bytes"] > 0
-    for mutation in (
+    mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
         lambda x: x.update(schema_version=rs.MODEL),
         lambda x: x.update(adoption_sha256="0" * 64),
         lambda x: x["slots"][0].update(predecessor_slot_id=1),
@@ -300,14 +313,15 @@ def test_closed_envelope_and_legacy_semantics_remain_separate(tmp_path):
         lambda x: x["components"][0].update(per_instance_bytes_bound=0),
         lambda x: x.update(capacity_bytes=1),
         lambda x: x.update(unknown=True),
-    ):
+    )
+    for mutation in mutations:
         changed = deepcopy(model)
         mutation(changed)
         with pytest.raises(c.Stage12Error):
             rs.validate_model(changed)
 
 
-def test_exact_binding_begin_finish_and_original_reopen(tmp_path):
+def test_exact_binding_begin_finish_and_original_reopen(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, model, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)
@@ -325,7 +339,7 @@ def test_exact_binding_begin_finish_and_original_reopen(tmp_path):
         ledger.reopen()
 
 
-def test_unbegun_binding_only_identical_config_can_resume(tmp_path):
+def test_unbegun_binding_only_identical_config_can_resume(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, _, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)
@@ -352,7 +366,7 @@ def test_unbegun_binding_only_identical_config_can_resume(tmp_path):
 @pytest.mark.parametrize(
     "change", ["extra", "missing", "mutated", "partial", "uncertain"]
 )
-def test_original_ledger_change_blocks(tmp_path, change):
+def test_original_ledger_change_blocks(tmp_path: Path, change: str) -> None:
     world = World(tmp_path)
     ledger, _, selected = setup_ledger(world)
     bind_first(world, ledger, selected)
@@ -371,14 +385,14 @@ def test_original_ledger_change_blocks(tmp_path, change):
 
 
 @pytest.mark.parametrize("name", ["000001.json", "model.json", "OWNER.json", "ACTIVE.json"])
-def test_begin_rechecks_originals_after_semantic_callbacks(tmp_path, name):
+def test_begin_rechecks_originals_after_semantic_callbacks(tmp_path: Path, name: str) -> None:
     world = World(tmp_path, count=1)
     ledger, _, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)
     original_require = world.gate.authority.require
     injected = False
 
-    def require(purpose, *args, **kwargs):
+    def require(purpose: str, *args: Any, **kwargs: Any) -> Any:
         nonlocal injected
         result = original_require(purpose, *args, **kwargs)
         if purpose == "resource_graph_binding" and (ledger.root / "ACTIVE.json").exists() and not injected:
@@ -389,7 +403,7 @@ def test_begin_rechecks_originals_after_semantic_callbacks(tmp_path, name):
             target.write_bytes(b"x" + raw[1:])
         return result
 
-    world.gate.authority.require = require
+    setattr(world.gate.authority, "require", require)
     with pytest.raises(c.Stage12Error):
         ledger.begin(config, b.digest(row))
     assert injected and ledger.poisoned
@@ -399,14 +413,14 @@ def test_begin_rechecks_originals_after_semantic_callbacks(tmp_path, name):
         ledger.reopen(allow_active=True)
 
 
-def test_same_bytes_replacement_after_callback_is_not_accepted(tmp_path):
+def test_same_bytes_replacement_after_callback_is_not_accepted(tmp_path: Path) -> None:
     world = World(tmp_path, count=1)
     ledger, _, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)
     original_require = world.gate.authority.require
     injected = False
 
-    def require(purpose, *args, **kwargs):
+    def require(purpose: str, *args: Any, **kwargs: Any) -> Any:
         nonlocal injected
         result = original_require(purpose, *args, **kwargs)
         if purpose == "resource_graph_binding" and (ledger.root / "ACTIVE.json").exists() and not injected:
@@ -417,14 +431,14 @@ def test_same_bytes_replacement_after_callback_is_not_accepted(tmp_path):
             io.write(target, raw)
         return result
 
-    world.gate.authority.require = require
+    setattr(world.gate.authority, "require", require)
     with pytest.raises(c.Stage12Error, match="LEDGER_CHANGED"):
         ledger.begin(config, b.digest(row))
     assert injected and ledger.poisoned
     assert (ledger.root / "ACTIVE.json").exists()
 
 
-def test_configuration_cycle_exclusions_are_exact(tmp_path):
+def test_configuration_cycle_exclusions_are_exact(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, _, selected = setup_ledger(world)
     config, _ = bind_first(world, ledger, selected)
@@ -444,12 +458,15 @@ def test_configuration_cycle_exclusions_are_exact(tmp_path):
         assert g.configuration_scope(changed) != original
 
 
-def test_partial_binding_write_and_fsync_failure_preserve_claim(tmp_path, monkeypatch):
+def test_partial_binding_write_and_fsync_failure_preserve_claim(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = World(tmp_path)
     ledger, _, selected = setup_ledger(world)
     real = io.write
 
-    def fail(path, raw):
+    def fail(path: Path, raw: bytes) -> Any:
         if path.name == "000001.json":
             real(path, raw[:7])
             raise OSError("invented bounded failure")
@@ -463,7 +480,7 @@ def test_partial_binding_write_and_fsync_failure_preserve_claim(tmp_path, monkey
         ledger.reopen()
 
 
-def test_selected_counter_crossing_does_not_refund(tmp_path):
+def test_selected_counter_crossing_does_not_refund(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, model, selected = setup_ledger(world)
     controls = limits.Controls(selected)
@@ -475,7 +492,7 @@ def test_selected_counter_crossing_does_not_refund(tmp_path):
     assert ledger.accounting()["reserved_bytes"] == model["physical_peak_bound_bytes"]
 
 
-def test_actual_runtime_entry_starts_graph_and_shared_allocation_counters(tmp_path):
+def test_actual_runtime_entry_starts_graph_and_shared_allocation_counters(tmp_path: Path) -> None:
     world = World(tmp_path, count=1)
     config, gate, grants = configuration(world)
     config["runtime"].update(
@@ -560,8 +577,8 @@ def test_actual_runtime_entry_starts_graph_and_shared_allocation_counters(tmp_pa
 
 @pytest.mark.parametrize("before_admission", [False, True])
 def test_actual_member_plan_workfile_membership_and_mutation(
-    tmp_path, before_admission
-):
+    tmp_path: Path, before_admission: bool
+) -> None:
     from test_stage12_b2_sampling_composition import ap_inputs
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_calibration as cal
 
@@ -639,7 +656,7 @@ def test_actual_member_plan_workfile_membership_and_mutation(
 
 
 @pytest.mark.parametrize("N", [1, 5])
-def test_actual_complete_publications_adequacy_and_later_owner_branch(tmp_path, N):
+def test_actual_complete_publications_adequacy_and_later_owner_branch(tmp_path: Path, N: int) -> None:
     from test_stage12_b2_publication import publish_world
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_calibration as cal
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -744,11 +761,12 @@ def test_actual_complete_publications_adequacy_and_later_owner_branch(tmp_path, 
             prove_all_skips_and_final_reuse(
                 world, selection, readers, campaign_values, row, inventory
             )
-        for mutation in (
+        mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
             lambda x: x.update(N=3),
             lambda x: x.update(adequacy_report_sha256=H),
             lambda x: x.update(branch="DIRECT_N" if N == 5 else "REUSE_FULL_C"),
-        ):
+        )
+        for mutation in mutations:
             changed = deepcopy(row)
             mutation(changed)
             with pytest.raises(c.Stage12Error):
@@ -762,8 +780,8 @@ def test_actual_complete_publications_adequacy_and_later_owner_branch(tmp_path, 
 
 
 def prove_all_skips_and_final_reuse(
-    world, selection, readers, campaign_values, branch, inventory
-):
+    world: World, selection: Any, readers: Any, campaign_values: Any, branch: Any, inventory: Any
+) -> None:
     """Actual full-C final publication and two independently reopened originals."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_calibration as cal
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_phase_io as phase_io
@@ -805,7 +823,7 @@ def prove_all_skips_and_final_reuse(
         control_adapters={},
     )
 
-    def evaluate():
+    def evaluate() -> Any:
         return cal.evaluate(
             world.catalog,
             selection,
@@ -839,7 +857,7 @@ def prove_all_skips_and_final_reuse(
         verify_final_retention=readers[0].validate,
     )
 
-    def validate_final():
+    def validate_final() -> Any:
         return publication.validate_terminal(
             root,
             expected,
@@ -973,7 +991,7 @@ def prove_all_skips_and_final_reuse(
 @pytest.mark.parametrize(
     "change", ["slot", "source", "runtime", "ceiling", "scope", "prerequisite", "time"]
 )
-def test_binding_near_misses_fail_before_begin(tmp_path, change):
+def test_binding_near_misses_fail_before_begin(tmp_path: Path, change: str) -> None:
     world = World(tmp_path)
     ledger, _, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)
@@ -1000,7 +1018,7 @@ def test_binding_near_misses_fail_before_begin(tmp_path, change):
     assert ledger.accounting()["terminal_slots"] == 0
 
 
-def test_allocation_ceiling_native_and_physical_limits_remain_separate(tmp_path):
+def test_allocation_ceiling_native_and_physical_limits_remain_separate(tmp_path: Path) -> None:
     world = World(tmp_path)
     model, selected = envelope(world)
     ceiling = g.parse(
@@ -1026,7 +1044,7 @@ def test_allocation_ceiling_native_and_physical_limits_remain_separate(tmp_path)
         )
 
 
-def test_mandatory_and_bound_slots_cannot_be_skipped(tmp_path):
+def test_mandatory_and_bound_slots_cannot_be_skipped(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, model, selected = setup_ledger(world)
     proof = world.put([{"record_kind": "N_DECISION", "sha256": H}])
@@ -1049,13 +1067,16 @@ def test_mandatory_and_bound_slots_cannot_be_skipped(tmp_path):
     assert ledger.accounting()["reserved_bytes"] == model["physical_peak_bound_bytes"]
 
 
-def test_finish_fsync_failure_keeps_active_and_blocks_recovery(tmp_path, monkeypatch):
+def test_finish_fsync_failure_keeps_active_and_blocks_recovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = World(tmp_path)
     ledger, _, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)
     ledger.begin(config, b.digest(row))
 
-    def fail():
+    def fail() -> None:
         raise OSError("synthetic fsync uncertainty")
 
     monkeypatch.setattr(ledger, "_sync", fail)
@@ -1067,7 +1088,7 @@ def test_finish_fsync_failure_keeps_active_and_blocks_recovery(tmp_path, monkeyp
         ledger.reopen(allow_active=True)
 
 
-def test_post_report_finalization_is_precharged_and_has_no_refund(tmp_path):
+def test_post_report_finalization_is_precharged_and_has_no_refund(tmp_path: Path) -> None:
     world = World(tmp_path)
     _, _, value = setup_ledger(world)
     controls = limits.Controls(value)
@@ -1082,7 +1103,7 @@ def test_post_report_finalization_is_precharged_and_has_no_refund(tmp_path):
         controls.claim("SQLITE")
 
 
-def test_complete_segment_skip_proof_needs_no_future_campaign_closure(tmp_path):
+def test_complete_segment_skip_proof_needs_no_future_campaign_closure(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_operations as operations,
     )
@@ -1132,7 +1153,7 @@ def test_complete_segment_skip_proof_needs_no_future_campaign_closure(tmp_path):
         reader.validate()
 
 
-def test_shared_generated_record_is_charged_and_reopened_even_when_unused(tmp_path):
+def test_shared_generated_record_is_charged_and_reopened_even_when_unused(tmp_path: Path) -> None:
     world = World(tmp_path)
     ledger, model, selected = setup_ledger(world)
     config, row = bind_first(world, ledger, selected)

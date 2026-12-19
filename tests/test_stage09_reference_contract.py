@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 import copy
 import hashlib
 import struct
@@ -9,6 +11,7 @@ import struct
 import pyarrow as pa
 import pytest
 
+import sys
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract as c
 
 
@@ -38,19 +41,19 @@ from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract 
         (c.NAME_NORM, "GR", "Δοκιμή", "δοκιμή"),
     ],
 )
-def test_lossless_lookup_boundary(method, country, value, expected):
+def test_lossless_lookup_boundary(method: Any, country: str, value: str, expected: str) -> None:
     original = value
     assert c.normalize(method, value, country) == expected
     assert value == original
 
 
 @pytest.mark.parametrize("value", [-1, 2**64, b"short", 1.2, {"a": 1}])
-def test_identity_rejects_untyped_values(value):
+def test_identity_rejects_untyped_values(value: Any) -> None:
     with pytest.raises(c.Stage09Error):
         c.identity("TEST", (value,))
 
 
-def test_exact_typed_identity_formula():
+def test_exact_typed_identity_formula() -> None:
     domain = b"\x02" + struct.pack(">Q", 4) + b"TEST"
     values = (
         b"\x05"
@@ -75,7 +78,7 @@ def test_exact_typed_identity_formula():
     assert c.identity("A", ("x",)) != c.identity("B", ("x",))
 
 
-def test_schema_is_exactly_six_relations_without_source_duplicates():
+def test_schema_is_exactly_six_relations_without_source_duplicates() -> None:
     assert set(c.RELATIONS) == {
         "reference_registry",
         "reference_capability",
@@ -104,7 +107,7 @@ def test_schema_is_exactly_six_relations_without_source_duplicates():
         assert not any(word in name for name in evidence.names)
 
 
-def test_relation_hash_is_layout_independent_and_exact_formula():
+def test_relation_hash_is_layout_independent_and_exact_formula() -> None:
     rows = [
         {
             "match_set_id": bytes(32),
@@ -140,7 +143,7 @@ def test_relation_hash_is_layout_independent_and_exact_formula():
         c.relation_fingerprint("reference_match_member", 4, rows)
 
 
-def _example(state="NOT_FOUND", family=c.GN):
+def _example(state: str="NOT_FOUND", family: Any=c.GN) -> tuple[dict[str, Any], dict[str, Any]]:
     cap = {
         "capability_id": b"c" * 32,
         "reference_version_id": b"v" * 32,
@@ -194,7 +197,7 @@ def _example(state="NOT_FOUND", family=c.GN):
 
 
 @pytest.mark.parametrize("state", c.STATES)
-def test_four_states_require_authorized_certificates(state):
+def test_four_states_require_authorized_certificates(state: Any) -> None:
     row, cap = _example(state, c.LIA)
     cap["negative_authority"] = state == "CONTRADICTED"
     c.validate_evidence_semantics(row, cap)
@@ -204,14 +207,14 @@ def test_four_states_require_authorized_certificates(state):
 
 
 @pytest.mark.parametrize("negative", (True, False))
-def test_geonames_cannot_contradict_even_if_capability_is_corrupt(negative):
+def test_geonames_cannot_contradict_even_if_capability_is_corrupt(negative: bool) -> None:
     row, cap = _example("CONTRADICTED")
     cap["negative_authority"] = negative
     with pytest.raises(c.Stage09Error, match="NEGATIVE_AUTHORITY_REQUIRED"):
         c.validate_evidence_semantics(row, cap)
 
 
-def test_association_mismatch_is_not_source_invalidity():
+def test_association_mismatch_is_not_source_invalidity() -> None:
     row, cap = _example()
     row["reason_code"] = "REFERENCE_ASSOCIATION_MISMATCH"
     c.validate_evidence_semantics(row, cap)
@@ -234,7 +237,7 @@ def test_association_mismatch_is_not_source_invalidity():
         ("stable_source_row_id_v1", None),
     ],
 )
-def test_semantic_mutation_fails_closed_without_values_in_errors(field, value):
+def test_semantic_mutation_fails_closed_without_values_in_errors(field: str, value: Any) -> None:
     row, cap = _example()
     row[field] = value
     with pytest.raises(c.Stage09Error) as error:
@@ -242,7 +245,7 @@ def test_semantic_mutation_fails_closed_without_values_in_errors(field, value):
     assert "00123" not in str(error.value)
 
 
-def test_missing_capability_cannot_be_promoted_by_success():
+def test_missing_capability_cannot_be_promoted_by_success() -> None:
     row, cap = _example("SUPPORTED")
     for field in ("positive_authority", "enabled"):
         mutated = copy.deepcopy(cap)
@@ -251,7 +254,7 @@ def test_missing_capability_cannot_be_promoted_by_success():
             c.validate_evidence_semantics(row, mutated)
 
 
-def test_parser_country_never_sets_country_assessment():
+def test_parser_country_never_sets_country_assessment() -> None:
     row, cap = _example("SUPPORTED", c.ISO)
     row.update(
         evidence_scope="PARSER_CANDIDATE",
@@ -263,7 +266,7 @@ def test_parser_country_never_sets_country_assessment():
         c.validate_evidence_semantics(row, cap)
 
 
-def test_question_schedule_has_frozen_source_slot_count():
+def test_question_schedule_has_frozen_source_slot_count() -> None:
     assert sum(len(q.references) for q in c.CATALOG if q.question_id != "Q14") == 18
     assert max(len(q.roles) for q in c.CATALOG) == 3
     assert c.capability_name(c.QUESTIONS["Q10"], c.LIA) == "ADMIN_ENUMERATION"
@@ -271,14 +274,14 @@ def test_question_schedule_has_frozen_source_slot_count():
     assert c.normalization_method("Q10", "ADMIN", c.ISO, "DE", "ab") == c.NAME_NORM
 
 
-def test_exact_runtime_guard_is_not_weakened(monkeypatch):
+def test_exact_runtime_guard_is_not_weakened(monkeypatch: pytest.MonkeyPatch) -> None:
     c.require_runtime()
-    monkeypatch.setattr(c.sys, "version_info", (3, 14, 7))
+    monkeypatch.setattr(sys, "version_info", (3, 14, 7))
     with pytest.raises(c.Stage09Error, match="EXACT_RUNTIME_REQUIRED"):
         c.require_runtime()
 
 
-def test_manifest_json_rejects_duplicates_floats_and_invalid_utf8(tmp_path):
+def test_manifest_json_rejects_duplicates_floats_and_invalid_utf8(tmp_path: Path) -> None:
     path = tmp_path / "synthetic.json"
     for content in (b'{"a":1,"a":2}', b'{"a":1.2}', b'{"a":NaN}', b"\xff"):
         path.write_bytes(content)

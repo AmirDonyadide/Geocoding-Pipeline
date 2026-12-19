@@ -1,5 +1,6 @@
 """Focused publication boundary checks; invented input and real child pipes only."""
 from __future__ import annotations
+from typing import Any
 import base64
 import hashlib
 import importlib.util
@@ -14,19 +15,27 @@ import pytest
 
 
 @pytest.fixture(scope="module")
-def transport():
+def transport() -> Any:
     path = Path(os.environ.get(
         "S12_RECEIPT_CANDIDATE_SOURCE",
         str(Path(__file__).resolve().parents[1] / "scripts/stage12_ra_g1_terminal_transport.py"),
     ))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     spec = importlib.util.spec_from_file_location("receipt_boundary_actual_source", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def invocation(transport, tmp_path, monkeypatch, script, *, seconds=5):
+def invocation(
+    transport: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    script: Any,
+    *,
+    seconds: int=5,
+) -> tuple[Any, Any, bytes]:
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT", "1")
     source = tmp_path / "remote"
     target = tmp_path / "received"
@@ -47,13 +56,16 @@ def invocation(transport, tmp_path, monkeypatch, script, *, seconds=5):
     return caught.value, control, payload
 
 
-def script_for(lines):
+def script_for(lines: str) -> str:
     return ("import sys,time\n"
             "body=sys.stdin.buffer.read(65537)\n"
             "assert len(body)<=65536\n" + lines)
 
 
-def test_generated_publication_uses_conv_excl_and_preserves_live_guard(transport, tmp_path):
+def test_generated_publication_uses_conv_excl_and_preserves_live_guard(
+    transport: Any,
+    tmp_path: Path,
+) -> None:
     target = tmp_path / "RETENTION_RECEIPT.record"
     publication = dict(target=str(target), job_id=121,
                        deadline_epoch_ns=time.time_ns()+10**10, bytes=3)
@@ -69,7 +81,7 @@ def test_generated_publication_uses_conv_excl_and_preserves_live_guard(transport
     assert "S12PUB1|"+("b"*32) in command
 
 
-def test_private_stderr_is_bounded_and_static_markers_are_nonce_bound(transport):
+def test_private_stderr_is_bounded_and_static_markers_are_nonce_bound(transport: Any) -> None:
     nonce = "b"*32
     raw = (("S12PUB1|"+("a"*32)+"|FAILED|WRITE|5\n").encode()
            + b"x"*5000+b"\n"
@@ -90,7 +102,11 @@ def test_private_stderr_is_bounded_and_static_markers_are_nonce_bound(transport)
     assert result["stdout_payload_retained"] is False
 
 
-def test_real_preheader_exit_preserves_primary_and_joins_child(transport, tmp_path, monkeypatch):
+def test_real_preheader_exit_preserves_primary_and_joins_child(
+    transport: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     nonce = "b"*32
     script = script_for(
         "sys.stderr.write('S12PUB1|"+nonce+"|ENTER|WRITE\\n')\n"
@@ -112,7 +128,11 @@ def test_real_preheader_exit_preserves_primary_and_joins_child(transport, tmp_pa
     assert diagnostic["cleanup_uncertain"] and control.cleanup_uncertain
 
 
-def test_real_bad_header_is_not_replaced_by_later_child_exit(transport, tmp_path, monkeypatch):
+def test_real_bad_header_is_not_replaced_by_later_child_exit(
+    transport: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     nonce = "b"*32
     script = script_for(
         "sys.stderr.write('S12PUB1|"+nonce+"|DONE|COMPLETE\\n')\n"
@@ -127,8 +147,12 @@ def test_real_bad_header_is_not_replaced_by_later_child_exit(transport, tmp_path
     assert observed["first_prefix_failure"] is None
 
 
-def test_failure_diagnostic_cannot_replace_original_exception(transport, tmp_path, monkeypatch):
-    def broken(*args, **kwargs):
+def test_failure_diagnostic_cannot_replace_original_exception(
+    transport: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("invented-private-arguments-must-not-escape")
     monkeypatch.setattr(transport, "_publication_failure_diagnostic", broken)
     script = script_for("sys.exit(7)\n")
@@ -139,7 +163,11 @@ def test_failure_diagnostic_cannot_replace_original_exception(transport, tmp_pat
     assert "invented-private-arguments" not in json.dumps(error.transport_diagnostic)
 
 
-def test_real_stalled_preheader_preserves_deadline_and_cleanup_truth(transport, tmp_path, monkeypatch):
+def test_real_stalled_preheader_preserves_deadline_and_cleanup_truth(
+    transport: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     script = script_for("sys.stderr.write('bounded stalled child\\n');sys.stderr.flush()\n"
                         "time.sleep(4)\n")
     started = time.monotonic_ns()
@@ -153,12 +181,16 @@ def test_real_stalled_preheader_preserves_deadline_and_cleanup_truth(transport, 
     assert elapsed < 3*10**9
 
 
-def test_actual_child_wait_failure_does_not_replace_primary(transport, tmp_path, monkeypatch):
+def test_actual_child_wait_failure_does_not_replace_primary(
+    transport: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     original_popen = transport.subprocess.Popen
-    def actual_child_with_failed_wait(*args, **kwargs):
+    def actual_child_with_failed_wait(*args: Any, **kwargs: Any) -> Any:
         child = original_popen(*args, **kwargs)
         original_wait = child.wait
-        def failed_wait(timeout=None):
+        def failed_wait(timeout: Any=None) -> Any:
             if timeout == 0 and child.poll() is not None:
                 raise OSError("invented cleanup failure must stay private")
             return original_wait(timeout=timeout)

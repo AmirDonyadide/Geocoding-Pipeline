@@ -1,5 +1,7 @@
 """Explicit Linux simulation; these fixtures are never a live runtime release."""
 
+from __future__ import annotations
+from typing import Any, Callable
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -13,7 +15,10 @@ from test_s12_ra_g1_core import H, G, selection, binding
 
 
 @pytest.fixture
-def linux_simulation(tmp_path, monkeypatch):
+def linux_simulation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any, Path, dict[str, Any]]:
     import sys
 
     monkeypatch.setattr(sys, "platform", "linux")
@@ -23,7 +28,7 @@ def linux_simulation(tmp_path, monkeypatch):
     uid = os.geteuid()
     state = {"worker_start": 20, "supervisor_start": 10, "boot": "1" * 32}
 
-    def raw(path, *, check, read_charge):
+    def raw(path: Path, *, check: Callable[..., Any], read_charge: Any) -> str:
         check()
         read_charge(1, 8192)
         text = str(path)
@@ -77,7 +82,9 @@ def linux_simulation(tmp_path, monkeypatch):
     return selected, context, evidence, state
 
 
-def test_linux_simulation_actual_role_parser_and_closed_context(linux_simulation):
+def test_linux_simulation_actual_role_parser_and_closed_context(
+    linux_simulation: tuple[Any, Any, Path, dict[str, Any]],
+) -> None:
     selected, context, evidence, state = linux_simulation
     actual = e.validate_current_supervisor(
         context,
@@ -109,8 +116,8 @@ def test_linux_simulation_actual_role_parser_and_closed_context(linux_simulation
 
 
 def test_linux_simulation_context_mutation_job_boot_and_request_fail(
-    linux_simulation, tmp_path, monkeypatch
-):
+    linux_simulation: tuple[Any, Any, Path, dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     selected, context, evidence, state = linux_simulation
     path = evidence.parent / "supervisor.record"
     path.write_bytes(base.canonical(context))
@@ -160,8 +167,8 @@ def test_linux_simulation_context_mutation_job_boot_and_request_fail(
 
 
 def test_linux_simulation_protected_paths_are_explicit_not_public_prerequisite(
-    linux_simulation,
-):
+    linux_simulation: tuple[Any, Any, Path, dict[str, Any]],
+) -> None:
     selected, context, evidence, state = linux_simulation
     assert context["protected_paths"] is None
     protected = deepcopy(context)

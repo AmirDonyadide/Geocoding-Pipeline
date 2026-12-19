@@ -6,6 +6,7 @@ independent SQL and Python oracles separately test scheduling and Q04 semantics.
 """
 from __future__ import annotations
 
+from typing import Any
 import hashlib
 import json
 import os
@@ -32,22 +33,22 @@ MANIFEST = '321c9d8352fac5b78612a7c8e52f6f810f92bddb1e91f7cfe348398a6d707240'
 PUBLIC = 'dd7994b907250d515470b820bcbf42993a08e4f3116409b7c94168446e1c064a'
 LOGICAL = '7ae84e149f4c9c2de7a791c9b326b88e387a70d155d8be55acf6b55e06bafae3'
 EXPECTED_COUNTS = dict(zip(c.RELATIONS, (3, 47578, 1844460, 6565329, 626110, 48479)))
-REPORT: dict = {'executable': EXE, 'checks': {}, 'diagnostics': {}, 'phases': []}
+REPORT: dict[str, Any] = {'executable': EXE, 'checks': {}, 'diagnostics': {}, 'phases': []}
 OUT: Path
 START = time.monotonic()
 
 
-def check(name, value):
+def check(name: str, value: Any) -> None:
     REPORT['checks'][name] = bool(value)
 
 
-def phase(name):
+def phase(name: str) -> None:
     REPORT['phases'].append({'phase': name, 'seconds': int(time.monotonic()-START)})
     io.write_json(OUT / (name + '.json'), portable(REPORT))
     print('REVIEW_PHASE_COMPLETE ' + name, flush=True)
 
 
-def portable(value):
+def portable(value: Any) -> Any:
     """Convert exact SQL integer sums without stringifying arbitrary objects."""
     if isinstance(value, Decimal):
         if not value.is_finite() or value != value.to_integral_value():
@@ -62,10 +63,10 @@ def portable(value):
     raise TypeError('REVIEW_REPORT_TYPE_NOT_ALLOWLISTED')
 
 
-def failure_report(error):
+def failure_report(error: BaseException) -> None:
     # This receipt deliberately does not include the possibly unserializable
     # cumulative report, exception message, SQL, locals, or queried strings.
-    receipt = {'harness_exception_type': type(error).__name__, 'locations': []}
+    receipt: dict[str, Any] = {'harness_exception_type': type(error).__name__, 'locations': []}
     tb = error.__traceback__
     while tb is not None:
         receipt['locations'].append({'file': Path(tb.tb_frame.f_code.co_filename).name, 'line': tb.tb_lineno})
@@ -81,16 +82,16 @@ def failure_report(error):
         pass
 
 
-def count(db, sql):
+def count(db: Any, sql: str) -> int:
     return int(db.execute(sql).fetchone()[0])
 
 
-def aggregates(db, sql):
+def aggregates(db: Any, sql: str) -> list[Any]:
     """Call only with fixed queries projecting public dimensions and aggregates."""
     return list(io.sorted_rows(db, sql))
 
 
-def main():
+def main() -> None:
     global OUT
     require_goethe_nhr_slurm('stage09-independent-development-review')
     c.require_runtime()
@@ -182,7 +183,10 @@ def main():
             for question in c.CATALOG:
                 role, slots = atomic.get(question.question_id, ('NONE',len(question.references)))
                 sql = "WITH observed AS (SELECT stage06_exact_candidate_id,count(*) n FROM e WHERE evidence_scope='PARSER_CANDIDATE' AND question_catalog_id=? GROUP BY ALL) SELECT count(*) FROM candidate_evidence a LEFT JOIN role_counts r ON a.stage06_exact_candidate_id=r.stage06_exact_candidate_id AND r.role_code=? LEFT JOIN observed o ON a.stage06_exact_candidate_id=o.stage06_exact_candidate_id WHERE coalesce(o.n,0)<>greatest(coalesce(r.n,0),1)*?"
-                schedule_errors += db.execute(sql,[question.question_id,role,slots]).fetchone()[0]
+                count_row = db.execute(sql,[question.question_id,role,slots]).fetchone()
+                if count_row is None:
+                    raise ValueError("MISSING_SCHEDULE_COUNT")
+                schedule_errors += count_row[0]
             check('independent_parser_scheduling', schedule_errors == 0)
             phase('relational_sql')
             # Resolve Q04 ONLY inside controlled compute, never emit values or row identities.
@@ -199,6 +203,9 @@ def main():
               WHERE e.question_catalog_id='Q04'""")
             data = raw.json_data(c.LIA)
             selectors = next(x['country_scope_selector'] for x in lock['capability_registry']['rules'] if x['reference_id']==c.LIA and x['question_catalog_id']=='Q04')
+            rule_counts: Counter[tuple[Any, ...]]
+            shapes: Counter[tuple[Any, ...]]
+            alternate_matches: Counter[tuple[Any, ...]]
             rule_counts, shapes, alternate_matches = Counter(), Counter(), Counter()
             oracle_mismatch = digest_mismatch = engine_mismatch = pointer_mismatch = 0
             ascii_map = str.maketrans('abcdefghijklmnopqrstuvwxyz','ABCDEFGHIJKLMNOPQRSTUVWXYZ')
@@ -207,17 +214,21 @@ def main():
                 normalized = value.translate(ascii_map) if value is not None else None
                 rule = data.get(country,{}).get('zip')
                 available = country != 'UNRESOLVED' and bool(value) and country in selectors and bool(rule)
-                expected = ('SUPPORTED' if re.fullmatch(rule, normalized, re.ASCII) else 'CONTRADICTED') if available else 'NOT_EVALUABLE'
+                expected = ('SUPPORTED' if re.fullmatch(rule, normalized, re.ASCII) else 'CONTRADICTED') if available and normalized is not None else 'NOT_EVALUABLE'
                 oracle_mismatch += expected != row['result_state']
                 if normalized is not None:
                     digest_mismatch += arg['normalization_id'] != c.FORM_NORM or arg['normalized_value_sha256'] != c.identity('NORMALIZED_VALUE',(c.FORM_NORM,normalized))
                 if value is not None:
                     pointer_mismatch += arg['origin_field'] != ('stage03_clean_postcode' if row['evidence_scope']=='SOURCE_ROW' else 'stage08_raw_libpostal_value')
                 representation = 'BOTH' if row['is_standard'] and row['is_native'] else 'STANDARD_ONLY' if row['is_standard'] else 'NATIVE_ONLY'
-                key = (country,row['evidence_scope'],representation,arg['normalization_id'],country+'/zip',row['result_state'])
-                rule_counts[key] += 1
+                rule_key = (country,row['evidence_scope'],representation,arg['normalization_id'],country+'/zip',row['result_state'])
+                rule_counts[rule_key] += 1
                 if available:
-                    observed = meta.execute('SELECT regexp_full_match(?,?)',[normalized,rule]).fetchone()[0]
+                    assert normalized is not None
+                    observed_row = meta.execute('SELECT regexp_full_match(?,?)',[normalized,rule]).fetchone()
+                    if observed_row is None:
+                        raise ValueError('MISSING_PATTERN_RESULT')
+                    observed = observed_row[0]
                     engine_mismatch += observed != (expected == 'SUPPORTED')
                     if expected == 'CONTRADICTED':
                         shape = 'ASCII_DIGITS_'+str(len(normalized)) if re.fullmatch('[0-9]+', normalized) and len(normalized)<=12 else 'ASCII_DIGITS_LONG' if re.fullmatch('[0-9]+', normalized) else 'NON_ASCII_DIGITS' if normalized.isdecimal() else 'OTHER_TEXT_OR_SEPARATORS'

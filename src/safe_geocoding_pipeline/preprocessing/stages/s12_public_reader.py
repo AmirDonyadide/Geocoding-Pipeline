@@ -8,15 +8,19 @@ import sys
 import threading
 from collections import OrderedDict
 from pathlib import Path
+from typing import Self
+from types import TracebackType
 
 from . import s12_storage as io
+from . import s09_reference_publication as accepted
 from . import s12_retrieval_contract as c
+from collections.abc import Callable
 
 MAX_DESCRIPTORS = 256
 MAX_NAMES_BYTES = 128 * 1024
 
 
-def identity(info):
+def identity(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
@@ -29,8 +33,8 @@ class PublicReader:
     """
 
     def __init__(
-        self, root, *, check=io._checkpoint, direct_work=False, descriptor_relative=False
-    ):
+        self, root: Path, *, check: Callable[[], None]=io._checkpoint, direct_work: bool=False, descriptor_relative: bool=False
+    ) -> None:
         c.require(type(descriptor_relative) is bool, "S12_PRIVATE_FILE_INVALID")
         self.descriptor_relative = descriptor_relative
         self.root = os.path.abspath(os.fspath(root))
@@ -39,8 +43,8 @@ class PublicReader:
         self.check = check
         self.direct_work = direct_work
         self.closed = False
-        self.dirs = {}
-        self.files = OrderedDict()
+        self.dirs: dict[str, tuple[int, tuple[int, ...]]] = {}
+        self.files: OrderedDict[str, int] = OrderedDict()
         self.names_bytes = 0
         # Compile names once; every check still stats the current pathname.
         path = Path(self.root)
@@ -63,14 +67,14 @@ class PublicReader:
             self._abort()
             raise
 
-    def _owner(self):
+    def _owner(self) -> None:
         c.require(
             not self.closed and threading.get_ident() == self.owner,
             "S12_PRIVATE_FILE_INVALID",
         )
         self.check()
 
-    def _bound(self, parent, *, ancestors=True):
+    def _bound(self, parent: str, *, ancestors: bool = True) -> None:
         self._owner()
         for name in self.ancestors if ancestors else ():
             info = os.stat(name, follow_symlinks=False)
@@ -98,11 +102,11 @@ class PublicReader:
             )
         self.check()
 
-    def check_path(self):
+    def check_path(self) -> None:
         """Fresh ancestor/root check at a manifest membership boundary."""
         self._bound(self.root)
 
-    def _directory(self, name):
+    def _directory(self, name: str) -> int:
         if name in self.dirs:
             return self.dirs[name][0]
         c.require(
@@ -132,7 +136,7 @@ class PublicReader:
         self.names_bytes += len(os.fsencode(name))
         return fd
 
-    def _room(self, name):
+    def _room(self, name: str) -> None:
         size = len(os.fsencode(name))
         while self.files and (
             len(self.dirs) + len(self.files) >= MAX_DESCRIPTORS
@@ -159,14 +163,15 @@ class PublicReader:
                 None,
             )
             c.require(removable is not None, "S12_PRIVATE_FILE_INVALID")
+            assert removable is not None
             fd, _ = self.dirs.pop(removable)
             os.close(fd)
             self.names_bytes -= len(os.fsencode(removable))
 
-    def contains(self, path):
+    def contains(self, path: str | Path) -> bool:
         return os.fspath(path).startswith(self.root + os.sep)
 
-    def read(self, path, *, limit=64 * 1024 * 1024):
+    def read(self, path: str | Path, *, limit: int = 64 * 1024 * 1024) -> bytes:
         try:
             self._owner()
             name = os.fspath(path)
@@ -189,7 +194,7 @@ class PublicReader:
                 self._bound(self.root)
                 io.private_directory(Path(parent))
                 try:
-                    raw = io.accepted.read_private(Path(name), limit=limit)
+                    raw = accepted.read_private(Path(name), limit=limit)
                 except Exception:
                     raise c.Stage12Error("S12_PRIVATE_FILE_INVALID") from None
                 self._bound(self.root)
@@ -259,14 +264,14 @@ class PublicReader:
             self._abort()
             raise
 
-    def _abort(self):
+    def _abort(self) -> None:
         if threading.get_ident() == self.owner:
             try:
                 self.close()
             except OSError:
                 pass  # Preserve the initiating error; never reuse this scope.
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.closed = True
@@ -283,11 +288,11 @@ class PublicReader:
         if error is not None:
             raise error
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         self._owner()
         return self
 
-    def __exit__(self, kind, error, tb):
+    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, tb: TracebackType | None) -> None:
         if kind is not None:
             self._abort()
         else:

@@ -72,7 +72,7 @@ def encode(value: Any) -> bytes:
     )
 
 
-def require(ok: bool, message: str) -> None:
+def require(ok: object, message: str) -> None:
     if not ok:
         raise ValueError("S13_" + message)
 
@@ -309,7 +309,7 @@ def build_manifest(
 
 
 def reopen(
-    root: Path, checkpoint: str, pin: str, key: ev.SourceKey | None = None
+    root: Any, checkpoint: str, pin: Any, key: ev.SourceKey | None = None
 ) -> tuple[Row, Row | None]:
     """Read only a trusted independent pin. The CLI verify action also replays upstream."""
     if key is not None:

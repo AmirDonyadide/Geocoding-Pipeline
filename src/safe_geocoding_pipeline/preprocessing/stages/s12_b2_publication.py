@@ -6,11 +6,15 @@ import os
 import re
 import hashlib
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
 from datetime import datetime
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+if TYPE_CHECKING:
+    from typing import Any, Iterable, Generator
+    from . import s12_b2_pipeline as pipeline
 
 from . import s09_reference_publication as accepted
 from . import s09_reference_io as accepted_io
@@ -33,13 +37,13 @@ from . import s12_response as response
 VERSION = "stage12_publication_record_b2_v1"
 CALIBRATION = "STAGE12_DEVELOPMENT_OBSERVATIONAL_CALIBRATION_EVIDENCE"
 FINAL = "STAGE12_DEVELOPMENT_OBSERVATIONAL_PELIAS_CANDIDATE"
-BINDINGS = []
+_binding_fields: list[str] = []
 for key in v1pub.BINDINGS:
     if key == "pelias_deployment_fingerprint":
-        BINDINGS.extend(("observation_binding_id", "campaign_id"))
+        _binding_fields.extend(("observation_binding_id", "campaign_id"))
     elif key not in ("index_data_identity", "effective_behavior_id"):
-        BINDINGS.append(key)
-BINDINGS = tuple(BINDINGS) + (
+        _binding_fields.append(key)
+BINDINGS = tuple(_binding_fields) + (
     "window_plan_sha256",
     "campaign_closure_sha256",
     "window_closure_sha256",
@@ -47,13 +51,13 @@ BINDINGS = tuple(BINDINGS) + (
     "privacy_permission_sha256",
     "scientific_decision_sha256",
 )
-DATASET_BINDINGS = []
+_dataset_binding_fields: list[str] = []
 for key in c.DATASET_BINDINGS:
     if key == "pelias_deployment_fingerprint":
-        DATASET_BINDINGS.extend(("observation_binding_id", "campaign_id"))
+        _dataset_binding_fields.extend(("observation_binding_id", "campaign_id"))
     elif key not in ("index_data_identity", "effective_behavior_id"):
-        DATASET_BINDINGS.append(key)
-DATASET_BINDINGS = tuple(DATASET_BINDINGS) + (
+        _dataset_binding_fields.append(key)
+DATASET_BINDINGS = tuple(_dataset_binding_fields) + (
     "window_plan_sha256",
     "campaign_closure_sha256",
     "window_closure_sha256",
@@ -63,7 +67,7 @@ DATASET_BINDINGS = tuple(DATASET_BINDINGS) + (
 )
 
 
-def registration(namespace, key, bindings):
+def registration(namespace: str, key: Any, bindings: Any) -> dict[str, Any]:
     role = namespace.removeprefix(b.SYNTHETIC + "_")
     b.require(
         role in (CALIBRATION, FINAL)
@@ -95,7 +99,7 @@ def registration(namespace, key, bindings):
     }
 
 
-def relation_rows(root, name):
+def relation_rows(root: Path, name: str) -> Generator[Any, None, None]:
     if name == "retrieval_policy":
         policy = io.metadata(io.read(root / "retrieval_policy.json"))
         policy["retrieval_policy_id"] = bytes.fromhex(policy["retrieval_policy_id"])
@@ -113,7 +117,7 @@ def relation_rows(root, name):
                 yield batch.to_pylist()[0]
 
 
-def relation_record(root, name):
+def relation_record(root: Path, name: str) -> dict[str, Any]:
     count = sum(1 for _ in relation_rows(root, name))
     return {
         "name": name,
@@ -127,7 +131,7 @@ def relation_record(root, name):
     }
 
 
-def capture_hashes(rows):
+def capture_hashes(rows: Callable[[], Iterable[dict[str, Any]]]) -> tuple[Any, ...]:
     count = sum(1 for _ in rows())
     raw = hashlib.sha256(b"SAFE:stage12-response-set:b2:v1\0" + c.framed([count]))
     ctx = hashlib.sha256(b"SAFE:stage12-capture-context:b2:v1\0" + c.framed([count]))
@@ -152,8 +156,8 @@ def capture_hashes(rows):
     return raw.digest(), ctx.digest()
 
 
-def dataset(bindings, relations, raw_set, summary):
-    fields = [
+def dataset(bindings: Any, relations: Iterable[Any], raw_set: bytes, summary: bytes) -> str:
+    fields: list[tuple[str, Any]] = [
         (k, bytes.fromhex(bindings[k]) if bindings[k] is not None else None)
         for k in DATASET_BINDINGS
     ]
@@ -174,7 +178,7 @@ def dataset(bindings, relations, raw_set, summary):
     return c.identity("SAFE:stage12-dataset:b2:v1", fields).hex()
 
 
-def sql_rows(connection, query):
+def sql_rows(connection: Any, query: str) -> Generator[Any, None, None]:
     cursor = connection.cursor()
     cursor.execute("SET TimeZone='UTC'")
     try:
@@ -188,15 +192,15 @@ def assemble(
     scratch: Path,
     *,
     segment: Path,
-    start,
-    scientific_start,
-    profile,
-    plan,
-    catalog,
-    rules,
-    verify_campaign: Callable,
+    start: dict[str, Any],
+    scientific_start: dict[str, Any],
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    catalog: catalog_module.Catalog,
+    rules: pipeline.ResponseRules,
+    verify_campaign: Callable[..., Any],
     memory_bytes: int,
-):
+) -> dict[str, Any]:
     """At most one response and bounded Arrow batches; sorts spill to scratch."""
     verify_campaign()
     b.uint(memory_bytes, True)
@@ -233,8 +237,8 @@ def assemble(
     )
     sql.execute("create table contributing_sources(source varchar primary key)")
 
-    def locate(work_id, ordinal):
-        node = segment
+    def locate(work_id: int, ordinal: int) -> Any:
+        node: Path | None = segment
         while node is not None:
             path = node / "attempts" / f"{work_id:020d}_{ordinal:02d}"
             if path.exists():
@@ -244,8 +248,8 @@ def assemble(
             node = j.predecessor_root(node)
         b.require(False, "B2_RECEIPT_MISSING")
 
-    work_factory = lambda: metadata.read_role(segment, "work.json", plan)
-    ledger_factory = lambda: metadata.read_role(segment, "work_ledger.json", plan)
+    work_factory: Callable[[], Any] = lambda: metadata.read_role(segment, "work.json", plan)
+    ledger_factory: Callable[[], Any] = lambda: metadata.read_role(segment, "work_ledger.json", plan)
     from itertools import zip_longest
 
     data_count = 0
@@ -257,6 +261,8 @@ def assemble(
             and ledger["state"] == "DURABLE_SUCCESS",
             "B2_WORK_TOTALITY",
         )
+        assert work is not None
+        assert ledger is not None
         if work["kind"] != "DATA":
             continue
         data_count += 1
@@ -272,7 +278,7 @@ def assemble(
             begin, _, origin, admission = audit.context(unit)
             record = io.metadata(io.read(unit / "transport.json"))
             b.require(origin == scientific_start, "B2_CAMPAIGN_BINDING")
-            attempt = {k: None for k in b.columns("request_attempt")}
+            attempt: dict[str, Any] = {k: None for k in b.columns("request_attempt")}
             attempt.update(
                 attempt_id=bytes.fromhex(begin["attempt_id"]),
                 request_execution_id=bytes.fromhex(begin["request_execution_id"]),
@@ -319,8 +325,11 @@ def assemble(
                     and projection is not None,
                     "B2_ATTEMPT_HISTORY",
                 )
+                assert raw is not None
+                assert projection is not None
                 selected = (unit, receipt, projection, begin, record)
         b.require(selected is not None, "B2_WORK_TOTALITY")
+        assert selected is not None
         unit, receipt, projection, begin, record = selected
         sql.execute(
             "insert into selected values(?,?,?,?,?,?,?,?,?)",
@@ -340,7 +349,7 @@ def assemble(
             writers["request_candidate"].append(row)
     b.require(data_count == plan["budgets"]["data_observations"], "B2_WORK_TOTALITY")
 
-    def fragments():
+    def fragments() -> Generator[Any, None, None]:
         for row in sql_rows(
             sql, "select execution,unit,response,bytes from selected order by execution"
         ):
@@ -358,7 +367,7 @@ def assemble(
         ).fetchone()
         receipt, projection, _ = audit.reopen(Path(row[1]), **rules.kwargs())
         begin, work, _, _ = audit.context(Path(row[1]))
-        result = {k: None for k in b.columns("request_execution")}
+        result: dict[str, Any] = {k: None for k in b.columns("request_execution")}
         result.update(
             request_execution_id=execution,
             query_semantic_id=row[0],
@@ -428,7 +437,7 @@ def assemble(
         mapwriter.append(row)
     mapwriter.close()
 
-    def captures():
+    def captures() -> Generator[Any, None, None]:
         for x in sql_rows(
             sql,
             "select execution, target, response,bytes,status,media,coding from selected order by execution",
@@ -459,18 +468,18 @@ def assemble(
 
 
 def scientific_reopen(
-    root,
-    manifest,
+    root: Path,
+    manifest: dict[str, Any],
     *,
-    catalog,
-    rules,
+    catalog: catalog_module.Catalog,
+    rules: pipeline.ResponseRules,
     scratch: Path,
     memory_bytes: int,
-    gate,
-    verify_campaign,
-    verify_calibration=None,
-    verify_final_retention=None,
-):
+    gate: Any,
+    verify_campaign: Callable[..., Any],
+    verify_calibration: Callable[..., Any] | None=None,
+    verify_final_retention: Callable[..., Any] | None=None,
+) -> list[dict[str, Any]]:
     catalog.verify()
     retained = io.metadata(io.read(root / "campaign.json"))
     start, science, plan, profile = (
@@ -515,7 +524,7 @@ def scientific_reopen(
     b.require(
         segments == retained["ordered_segment_closures"], "B2_PUBLICATION_BINDING"
     )
-    expected = {
+    publication_expected: dict[str, Any] = {
         "campaign_id": start["campaign_id"],
         "observation_binding_id": start["observation_binding_id"],
         "retrieval_policy_id": start["retrieval_policy_id"],
@@ -558,7 +567,7 @@ def scientific_reopen(
             )
         ),
     }
-    b.require(all(bind[k] == v for k, v in expected.items()), "B2_PUBLICATION_BINDING")
+    b.require(all(bind[k] == v for k, v in publication_expected.items()), "B2_PUBLICATION_BINDING")
     b.require(
         manifest["population_scope"] == plan["population_scope"]
         and manifest["workload_kind"] == plan["workload_kind"],
@@ -718,6 +727,7 @@ def scientific_reopen(
             and frame["response_sha256"] == execution["response_sha256"].hex(),
             "B2_RAW_LOCATOR",
         )
+        assert frame is not None
         raw = response.decompress(
             physical[offset : offset + length],
             length=execution["response_bytes"],
@@ -747,6 +757,7 @@ def scientific_reopen(
                 == b.row_bytes("request_candidate", expected_row),
                 "B2_PROJECTION_MISMATCH",
             )
+            assert candidate is not None
             candidate = next(candidates, None)
     b.require(
         candidate is None
@@ -757,7 +768,7 @@ def scientific_reopen(
         "B2_RELATION_TOTALITY",
     )
 
-    def checked_captures():
+    def checked_captures() -> Generator[Any, None, None]:
         for x in sql_rows(sql, "select * from captures order by execution"):
             yield {
                 "request_execution_id": x["execution"],
@@ -783,6 +794,7 @@ def scientific_reopen(
     )
     for left, right in zip_longest(actual_map, catalog.mapback()):
         b.require(left is not None and left == right, "B2_MAPBACK_LOSS")
+        assert left is not None
     if manifest["workload_kind"] in ("FULL_C", "DIRECT_N"):
         b.require(
             execution_count == catalog.binding["semantic_count"],
@@ -810,7 +822,11 @@ def scientific_reopen(
     retained_summary = io.metadata(io.read(root / "summary.json"))
     diagnostic_root = scratch / "diagnostics_recomputed"
     io.reserve(diagnostic_root)
-    adequacy = verify_calibration() if final else None
+    if final:
+        assert verify_calibration is not None
+        adequacy = verify_calibration()
+    else:
+        adequacy = None
     if final:
         b.require(
             io.read(root / "calibration_result.json") == b.canonical(adequacy),
@@ -835,7 +851,7 @@ def scientific_reopen(
     return records
 
 
-def validate_terminal(root, expected_hash, *, committed, validate_science):
+def validate_terminal(root: Path, expected_hash: bytes, *, committed: bool, validate_science: Callable[..., Any]) -> dict[str, Any]:
     accepted.check_parent(root)
     accepted_io.topology(root)
     raw = io.read(root / "manifest.json")
@@ -913,7 +929,7 @@ def validate_terminal(root, expected_hash, *, committed, validate_science):
     return manifest
 
 
-def publish(root, *, build, validate_science, fault=lambda phase: None):
+def publish(root: Path, *, build: Callable[[Path], dict[str, Any]], validate_science: Callable[..., Any], fault: Any=lambda phase: None) -> Any:
     """Accepted exclusive reservation/seal protocol in a distinct namespace."""
     attempted = False
     try:
@@ -975,20 +991,20 @@ def publish(root, *, build, validate_science, fault=lambda phase: None):
 
 def scientific_authority(
     *,
-    segment,
-    start,
-    scientific_start,
-    profile,
-    plan,
-    gate,
-    campaign_closure_hash,
-    verify_campaign,
-    window_closure_hash=None,
-    calibration_inventory=None,
-    n_decision=None,
-    verify_calibration=None,
-    verify_final_retention=None,
-):
+    segment: Any,
+    start: dict[str, Any],
+    scientific_start: dict[str, Any],
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    gate: Any,
+    campaign_closure_hash: str,
+    verify_campaign: Callable[..., Any],
+    window_closure_hash: str | None=None,
+    calibration_inventory: list[dict[str, Any]] | None=None,
+    n_decision: dict[str, Any] | None=None,
+    verify_calibration: Callable[..., Any] | None=None,
+    verify_final_retention: Callable[..., Any] | None=None,
+) -> list[Any]:
     from . import s12_b2_operations as operations
     o = operations.for_profile(profile)
     verify_campaign()
@@ -997,6 +1013,7 @@ def scientific_authority(
     gate.require("publication", start["initial_workload_authority_sha256"], plan)
     final = n_decision is not None
     if final:
+        assert n_decision is not None
         b.validate(n_decision, "stage12_n_decision_b2_v1")
         b.require(
             window_closure_hash is not None
@@ -1005,6 +1022,13 @@ def scientific_authority(
             and verify_final_retention is not None,
             "B2_FINAL_INPUT_REQUIRED",
         )
+        assert window_closure_hash is not None
+        assert calibration_inventory is not None
+        assert verify_calibration is not None
+        assert verify_final_retention is not None
+        assert n_decision is not None
+        assert plan is not None
+        assert start is not None
         b.require(
             n_decision["decision"] == "SELECTED"
             and n_decision["result_limit"] == plan["result_limit"]
@@ -1045,6 +1069,7 @@ def scientific_authority(
         core = gate.records.get(
             window_plan["calibration_plan_sha256"], "calibration_plan"
         )
+        assert n_decision is not None
         b.require(
             adequacy["window_plan_sha256"] == start["window_plan_sha256"]
             and adequacy["population_scope"] == plan["population_scope"]
@@ -1071,6 +1096,7 @@ def scientific_authority(
             and plan["result_limit"] in adequacy["eligible_limits"],
             "B2_CALIBRATION_INADEQUATE",
         )
+        assert n_decision is not None
         b.require(
             b.digest(adequacy) == n_decision["adequacy_report_sha256"],
             "B2_N_DECISION_MISMATCH",
@@ -1078,7 +1104,7 @@ def scientific_authority(
         verify_final_retention()
     else:
         b.require(
-            window_closure_hash is calibration_inventory is None
+            window_closure_hash is None and calibration_inventory is None
             and plan["workload_kind"] in ("FULL_C", "TAIL", "PAIRED"),
             "B2_CALIBRATION_FORWARD_REFERENCE",
         )
@@ -1101,6 +1127,7 @@ def scientific_authority(
         population_scope=plan["population_scope"],
     )
     if final:
+        assert calibration_inventory is not None
         window = gate.records.get(window_closure_hash, "window_closure")
         expected = {
             campaign_closure_hash,
@@ -1110,6 +1137,7 @@ def scientific_authority(
             set(window["ordered_campaign_closure_hashes"]) == expected,
             "B2_WINDOW_TOTALITY",
         )
+        assert window_closure_hash is not None
         evidence.window_closure(
             gate.records,
             window_closure_hash,
@@ -1121,27 +1149,27 @@ def scientific_authority(
 
 
 def publish_campaign(
-    root,
-    scratch,
+    root: Path,
+    scratch: Path,
     *,
-    segment,
-    start,
-    scientific_start,
-    profile,
-    plan,
-    catalog,
-    rules,
-    gate,
-    campaign_closure_hash,
-    verify_campaign,
-    memory_bytes,
-    window_closure_hash=None,
-    calibration_inventory=None,
-    n_decision=None,
-    verify_calibration=None,
-    verify_final_retention=None,
-    fault=lambda phase: None,
-):
+    segment: Any,
+    start: dict[str, Any],
+    scientific_start: dict[str, Any],
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    catalog: catalog_module.Catalog,
+    rules: pipeline.ResponseRules,
+    gate: Any,
+    campaign_closure_hash: str,
+    verify_campaign: Callable[..., Any],
+    memory_bytes: int,
+    window_closure_hash: str | None=None,
+    calibration_inventory: list[dict[str, Any]] | None=None,
+    n_decision: dict[str, Any] | None=None,
+    verify_calibration: Callable[..., Any] | None=None,
+    verify_final_retention: Callable[..., Any] | None=None,
+    fault: Any=lambda phase: None,
+) -> Any:
     """Calibrations publish before N; final candidates need all real gates.
 
     Verification callbacks reopen complete retained calibration publications and
@@ -1177,7 +1205,7 @@ def publish_campaign(
     ) + role
     counter = 0
 
-    def validate(root, manifest):
+    def validate(root: Path, manifest: dict[str, Any]) -> None:
         nonlocal counter
         counter += 1
         scientific_reopen(
@@ -1195,7 +1223,7 @@ def publish_campaign(
 
     io.reserve(scratch)
 
-    def build(root):
+    def build(root: Path) -> dict[str, Any]:
         assembled = assemble(
             root,
             scratch / "assembly",
@@ -1247,7 +1275,11 @@ def publish_campaign(
             },
             "suppression": "SMALL_CELLS_AND_COMPLEMENTS_SUPPRESSED;NO_ROW_IDENTIFIERS_OR_TEXT",
         }
-        adequacy = verify_calibration() if final else None
+        if final:
+            assert verify_calibration is not None
+            adequacy = verify_calibration()
+        else:
+            adequacy = None
         if adequacy is not None:
             io.write(root / "calibration_result.json", b.canonical(adequacy))
         summary.update(
@@ -1364,8 +1396,8 @@ class ArtifactReader:
     """
 
     def __init__(
-        self, root, expected_hash, *, scratch, catalog, rules, validate_artifact
-    ):
+        self, root: Path, expected_hash: bytes, *, scratch: Path, catalog: catalog_module.Catalog, rules: pipeline.ResponseRules, validate_artifact: Callable[..., Any]
+    ) -> None:
         from . import s12_b2_calibration as calibration
 
         self.root, self.expected_hash, self.rules = root, expected_hash, rules
@@ -1410,11 +1442,11 @@ class ArtifactReader:
             self.validate,
         )
 
-    def ids(self):
+    def ids(self) -> Generator[Any, None, None]:
         for (q,) in self.db.execute("select q from execution order by q"):
             yield q
 
-    def validate(self):
+    def validate(self) -> None:
         manifest = self.validate_artifact()
         b.require(
             b.sha(io.read(self.root / "manifest.json")) == self.expected_hash
@@ -1422,15 +1454,16 @@ class ArtifactReader:
             "B2_ARTIFACT_CHANGED",
         )
 
-    def execution(self, q):
+    def execution(self, q: Any) -> Any:
         """Return the already validated execution and exact raw-pack locator."""
         import json
 
         row = self.db.execute("select e from execution where q=?", (q,)).fetchone()
         b.require(row is not None, "B2_CALIBRATION_TOTALITY")
+        assert row is not None
         return json.loads(row[0])
 
-    def read(self, q):
+    def read(self, q: Any) -> tuple[Any, ...]:
         e = self.execution(q)
         physical = io.read(
             self.root / "raw_packs" / e["raw_pack_key"], limit=packs.MAX_COMPRESSED
@@ -1460,5 +1493,5 @@ class ArtifactReader:
         )
         return projection, raw
 
-    def close(self):
+    def close(self) -> None:
         self.db.close()

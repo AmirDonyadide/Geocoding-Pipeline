@@ -12,6 +12,27 @@ import threading
 import time
 from . import s12_retrieval_contract as c
 from . import s12_public_recovery as recovery
+from typing import Any, Self, Literal, overload, Protocol, TYPE_CHECKING
+from pathlib import Path
+from collections.abc import Callable, Collection, Sequence
+
+if TYPE_CHECKING:
+    from .s12_ra_g1_execution import PhaseSession
+    from .s12_ra_g1_monitor import ResourceMonitor
+
+
+class DiagnosticClock(Protocol):
+    def now_ns(self) -> int: ...
+
+
+class DiagnosticDeadline(Protocol):
+    def remaining_seconds(self) -> float: ...
+
+
+class FailureWriter(Protocol):
+    @property
+    def failed(self) -> threading.Event: ...
+
 
 TAGS = frozenset(
     (
@@ -66,9 +87,11 @@ CLOSURE_STAGES = frozenset((
 ))
 
 
-def classify(error):
+def classify(error: BaseException) -> tuple[str, str | None, int | None]:
     # Never stringify arbitrary objects, subclasses, messages or unsafe content.
-    family, code, number = "UNCLASSIFIED", None, None
+    family = "UNCLASSIFIED"
+    code: str | None = None
+    number: int | None = None
     if isinstance(error, recovery.FinalizationExpired):
         family = "CUMULATIVE_DEADLINE"
     elif type(error) is c.Stage12Error:
@@ -114,40 +137,46 @@ RESOURCE_PROGRESS = frozenset((
 ))
 
 
-def _resource_uint(value):
+def _resource_uint(value: object) -> int | None:
     return value if type(value) is int and 0 <= value < 2**64 else None
 
 
-def _resource_tag(value, allowed):
+def _resource_tag(value: object, allowed: Collection[str]) -> str | None:
     return value if type(value) is str and value in allowed else None
 
 
-def _resource_fault(error):
+def _resource_fault(error: BaseException) -> dict[str, Any]:
     family, code, number = classify(error)
     if type(error) is c.Stage12Error and len(error.args) == 1:
         code = _resource_tag(error.args[0], RESOURCE_CODES)
     return dict(family=family, code=code, errno=number)
 
 
-def _resource_copy(row):
+@overload
+def _resource_copy(row: dict[str, Any]) -> dict[str, Any]: ...
+
+@overload
+def _resource_copy(row: None) -> None: ...
+
+def _resource_copy(row: dict[str, Any] | None) -> dict[str, Any] | None:
     # Only internally constructed fixed-schema dictionaries reach this copier.
     return {key: _resource_copy(value) if type(value) is dict else value
             for key, value in row.items()} if row is not None else None
 
 
-def _resource_monitor_state(monitor):
+def _resource_monitor_state(monitor: ResourceMonitor) -> dict[str, Any]:
     # Copy only the existing owner's fixed, public scalar schema. No arbitrary
     # object/message/path/trace is retained, including in failure fallbacks.
     data = monitor.diagnostic_snapshot()
-    def fault(row):
+    def fault(row: dict[str, Any] | None) -> dict[str, Any] | None:
         if type(row) is not dict:
             return None
         return dict(family=_resource_tag(row.get("family"), ("STAGE12_ERROR", "OS_ERROR", "UNKNOWN")),
                     code=_resource_tag(row.get("code"), RESOURCE_CODES),
-                    errno=(row.get("errno") if type(row.get("errno")) is int and 0 <= row.get("errno") <= 4095 else None), mono_ns=_resource_uint(row.get("mono_ns")),
+                    errno=(row.get("errno") if type(row.get("errno")) is int and 0 <= row["errno"] <= 4095 else None), mono_ns=_resource_uint(row.get("mono_ns")),
                     source=_resource_tag(row.get("source"), ("WRITER", "MONITOR")),
                     stage=_resource_tag(row.get("stage"), RESOURCE_PROGRESS))
-    result = dict(phase_id=_resource_uint(data.get("phase_id")),
+    result: dict[str, Any] = dict(phase_id=_resource_uint(data.get("phase_id")),
                   monitor_failure=_resource_tag(data.get("monitor_failure"), RESOURCE_CODES),
                   first_primary=fault(data.get("first_primary")))
     for section, numbers, tags, flags in (
@@ -161,7 +190,7 @@ def _resource_monitor_state(monitor):
         if type(row) is not dict:
             result[section] = None
             continue
-        selected = {key: _resource_uint(row.get(key)) for key in numbers}
+        selected: dict[str, Any] = {key: _resource_uint(row.get(key)) for key in numbers}
         selected.update((key, _resource_tag(row.get(key), allowed)) for key, allowed in tags.items())
         selected.update((key, row.get(key) if type(row.get(key)) is bool else None) for key in flags)
         if section == "writer":
@@ -179,12 +208,12 @@ OBSERVER_ROWS = OBSERVER_STAGES + ("OUTER_UNATTRIBUTED",)
 OBSERVER_SLOW_NS = 1_000_000_000
 
 
-def _observer_rows():
+def _observer_rows() -> dict[str, dict[str, int]]:
     return {stage: dict(count=0, wall_ns=0, thread_cpu_ns=0, maximum_wall_ns=0,
                         maximum_thread_cpu_ns=0, failures=0) for stage in OBSERVER_ROWS}
 
 
-def _observer_sample(owner):
+def _observer_sample(owner: Failures) -> tuple[int | None, int | None]:
     # These supplementary clocks never consume an enforcement clock callback.
     wall = cpu = None
     try:
@@ -201,12 +230,12 @@ def _observer_sample(owner):
     return wall, cpu
 
 
-def _observer_delta(start, end):
+def _observer_delta(start: int | None, end: int | None) -> int | None:
     return end - start if type(start) is int and type(end) is int and end >= start else None
 
 
 
-def _observer_add(owner, row, key, amount):
+def _observer_add(owner: Failures, row: dict[str, int], key: str, amount: int) -> None:
     # Caller holds the existing owner lock; overflow is explicit uncertainty.
     value = row[key] + amount
     if value > 2**64 - 1:
@@ -217,27 +246,29 @@ def _observer_add(owner, row, key, amount):
 class _ObserverStage:
     """One of eight fixed LinuxObserver boundaries; never holds a work lock."""
 
-    def __init__(self, call, stage):
+    def __init__(self, call: _ObserverCall, stage: str | None) -> None:
         self.call, self.stage, self.done = call, stage, False
-        self.start = (None, None)
+        self.start: tuple[int | None, int | None] = (None, None)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         if self.call.owner is not None:
+            assert self.stage is not None
             self.start = _observer_sample(self.call.owner)
             self.call.boundary(self.stage, self.start, completed=False)
         return self
 
-    def complete(self, error=None):
+    def complete(self, error: BaseException | None=None) -> None:
         if self.done or self.call.owner is None:
             return
         self.done = True
         try:
             ended = _observer_sample(self.call.owner)
+            assert self.stage is not None
             self.call.stage_complete(self.stage, self.start, ended, error)
         except BaseException:
             self.call.owner.observer_fault()
 
-    def __exit__(self, error_type, error, traceback):
+    def __exit__(self, error_type: type[BaseException] | None, error: BaseException | None, traceback: types.TracebackType | None) -> Literal[False]:
         self.complete(error)
         return False
 
@@ -245,9 +276,9 @@ class _ObserverStage:
 class _ObserverCall:
     """Fixed supplementary state for one real observer invocation, not a profiler."""
 
-    def __init__(self, owner, kind, phase_id):
+    def __init__(self, owner: object, kind: object, phase_id: object) -> None:
         self.owner = owner if type(owner) is Failures and owner.observer_enabled else None
-        self.record = None
+        self.record: dict[str, Any] | None = None
         if self.owner is None:
             return
         try:
@@ -266,29 +297,34 @@ class _ObserverCall:
                     last_entered=None, last_completed=None, stages=_observer_rows())
                 self.owner.observer_last = self.record
         except BaseException:
-            self.owner.observer_fault()
+            if self.owner is not None:
+                self.owner.observer_fault()
             self.owner = None
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def stage(self, stage):
+    def stage(self, stage: object) -> _ObserverStage:
         if type(stage) is not str or stage not in OBSERVER_STAGES:
             if self.owner is not None:
                 self.owner.observer_fault()
             return _ObserverStage(_ObserverCall(None, None, None), None)
         return _ObserverStage(self, stage)
 
-    def boundary(self, stage, sample, *, completed):
+    def boundary(self, stage: str, sample: tuple[int | None, int | None], *, completed: bool) -> None:
         try:
+            assert self.owner is not None and self.record is not None
             row = dict(stage=stage, wall_ns=sample[0], thread_cpu_ns=sample[1])
             with self.owner.lock:
                 self.record["last_completed" if completed else "last_entered"] = row
                 self.record["active_stage"] = None if completed else stage
         except BaseException:
-            self.owner.observer_fault()
+            if self.owner is not None:
+                self.owner.observer_fault()
 
-    def stage_complete(self, stage, started, ended, error):
+    def stage_complete(self, stage: str, started: tuple[int | None, int | None], ended: tuple[int | None, int | None], error: BaseException | None) -> None:
+        assert self.owner is not None and self.record is not None
+        assert self.owner.observer_totals is not None
         wall, cpu = (_observer_delta(started[0], ended[0]),
                      _observer_delta(started[1], ended[1]))
         with self.owner.lock:
@@ -307,8 +343,9 @@ class _ObserverCall:
         if error is not None:
             self.failed(error, stage, ended, "FIRST_STAGE_FAILURE_BEFORE_CLEANUP")
 
-    def failed(self, error, stage, sample, point):
+    def failed(self, error: BaseException, stage: str, sample: tuple[int | None, int | None], point: str) -> None:
         try:
+            assert self.owner is not None and self.record is not None
             fault = dict(**_resource_fault(error), stage=stage,
                          wall_ns=sample[0], thread_cpu_ns=sample[1])
             with self.owner.lock:
@@ -321,12 +358,14 @@ class _ObserverCall:
                     retained["observed_end_thread_cpu_ns"] = sample[1]
                     self.owner.observer_first_failed = retained
         except BaseException:
-            self.owner.observer_fault()
+            if self.owner is not None:
+                self.owner.observer_fault()
 
-    def __exit__(self, error_type, error, traceback):
+    def __exit__(self, error_type: type[BaseException] | None, error: BaseException | None, traceback: types.TracebackType | None) -> Literal[False]:
         if self.owner is None:
             return False
         try:
+            assert self.record is not None
             ended = _observer_sample(self.owner)
             wall = _observer_delta(self.record["start_wall_ns"], ended[0])
             cpu = _observer_delta(self.record["start_thread_cpu_ns"], ended[1])
@@ -346,11 +385,12 @@ class _ObserverCall:
                     self.owner.observer_first_slow = _resource_copy(self.record)
                     self.owner.observer_first_slow["snapshot_point"] = "CALL_EXIT_AFTER_CLEANUP"
         except BaseException:
-            self.owner.observer_fault()
+            if self.owner is not None:
+                self.owner.observer_fault()
         return False
 
 
-def observer_acquisition(owner, *, kind, phase_id):
+def observer_acquisition(owner: object, *, kind: str, phase_id: int) -> _ObserverCall:
     return _ObserverCall(owner, kind, phase_id)
 
 
@@ -422,18 +462,24 @@ _FOREGROUND_CLASSES = (
 class FirstFailureDescriptor:
     """Bounded code identity catalogue; retains no frame, error or file contents."""
 
-    def __init__(self):
-        self._codes = types.MappingProxyType({})
-        self._classes = _FOREGROUND_CLASSES
-        self.source_map_sha256 = None
+    preparation_read_calls: int
+    preparation_read_bytes: int
+
+    def __init__(self) -> None:
+        self._codes: types.MappingProxyType[int, tuple[types.CodeType, str, str, str, frozenset[int]]] = types.MappingProxyType({})
+        self._classes: tuple[tuple[type[BaseException], str], ...] = _FOREGROUND_CLASSES
+        self.source_map_sha256: str | None = None
         self.preparation_uncertain = True
 
-    def capture(self, error):
-        tb = frame = code = row = None
+    def capture(self, error: BaseException | None) -> dict[str, Any]:
+        tb: types.TracebackType | None = None
+        frame: types.FrameType | None = None
+        code: types.CodeType | None = None
+        row: tuple[types.CodeType, str, str, str, frozenset[int]] | None = None
         try:
             kind = next((label for cls, label in self._classes
                          if type(error) is cls), "UNKNOWN")
-            frames = []
+            frames: list[dict[str, Any]] = []
             visits = mapped = unmapped = 0
             trimmed = False
             tb = BaseException.__dict__["__traceback__"].__get__(error, BaseException)
@@ -470,7 +516,7 @@ class FirstFailureDescriptor:
             tb = frame = code = row = error = None
 
 
-def prepare_first_failure_descriptor(specs, source_rows, *, source_root, verify_source, ack_queue_successor=False, fair_service_successor=False, coverage_successor=False):
+def prepare_first_failure_descriptor(specs: Sequence[tuple[str, types.ModuleType | types.FunctionType]], source_rows: list[dict[str, Any]], *, source_root: Path, verify_source: Callable[[Path, dict[str, Any]], bool], ack_queue_successor: bool = False, fair_service_successor: bool = False, coverage_successor: bool = False) -> FirstFailureDescriptor:
     """Pin already-loaded modules using the caller's actual original reader.
 
     verify_source(path, selected_row) must return exact True after the caller's
@@ -493,13 +539,13 @@ DIRECT_RECOVERY_MODULES = (
     ("COLLECTION_VERIFIER", "scripts/stage12_ra_g1_terminal_verify.py"),
 )
 
-def prepare_direct_recovery_failure_descriptor(specs, source_rows, *, source_root, verify_source):
+def prepare_direct_recovery_failure_descriptor(specs: Sequence[tuple[str, types.ModuleType | types.FunctionType]], source_rows: list[dict[str, Any]], *, source_root: Path, verify_source: Callable[[Path, dict[str, Any]], bool]) -> FirstFailureDescriptor:
     """One explicit direct recovery map; no change to legacy collection maps."""
     return _prepare_first_failure_descriptor(specs,source_rows,source_root=source_root,
         verify_source=verify_source,allowed_modules=DIRECT_RECOVERY_MODULES)
 
 
-def prepare_collection_failure_descriptor(specs, source_rows, *, source_root, verify_source):
+def prepare_collection_failure_descriptor(specs: Sequence[tuple[str, types.ModuleType | types.FunctionType]], source_rows: list[dict[str, Any]], *, source_root: Path, verify_source: Callable[[Path, dict[str, Any]], bool]) -> FirstFailureDescriptor:
     """Same bounded capture, with a closed collection-only source inventory.
 
     A task loader need not register the driver in sys.modules. Its actual
@@ -512,8 +558,7 @@ def prepare_collection_failure_descriptor(specs, source_rows, *, source_root, ve
     )
 
 
-def _prepare_first_failure_descriptor(specs, source_rows, *, source_root,
-                                      verify_source, allowed_modules):
+def _prepare_first_failure_descriptor(specs: Sequence[tuple[str, types.ModuleType | types.FunctionType]], source_rows: list[dict[str, Any]], *, source_root: Path, verify_source: Callable[[Path, dict[str, Any]], bool], allowed_modules: tuple[tuple[str, str], ...]) -> FirstFailureDescriptor:
     try:
         if not (type(specs) in (tuple, list) and 1 <= len(specs) <= len(allowed_modules)
                 and type(source_rows) is list and 1 <= len(source_rows) <= 2048):
@@ -522,7 +567,9 @@ def _prepare_first_failure_descriptor(specs, source_rows, *, source_root,
         if len(inventory) != len(source_rows):
             raise ValueError
         allowed = dict(allowed_modules)
-        codes, pins, seen = {}, [], set()
+        codes: dict[int, tuple[types.CodeType, str, str, str, frozenset[int]]] = {}
+        pins: list[tuple[str, str]] = []
+        seen: set[str] = set()
         classes = list(_FOREGROUND_CLASSES)
         nodes = positions_seen = line_entries = source_bytes = 0
         for module_id, module in specs:
@@ -543,14 +590,14 @@ def _prepare_first_failure_descriptor(specs, source_rows, *, source_root,
                     and type(selected.get("sha256")) is str and len(selected["sha256"]) == 64
                     and set(selected["sha256"]) <= set("0123456789abcdef")):
                 raise ValueError
-            filename = module.__code__.co_filename if driver_function else module.__file__
+            filename = module.__code__.co_filename if isinstance(module, types.FunctionType) else module.__file__
             if str(filename) != str(path):
                 raise ValueError
             source_bytes += selected["bytes"]
             if (source_bytes > FOREGROUND_MAX_SOURCE_BYTES
                     or verify_source(path, selected) is not True):
                 raise ValueError
-            namespace = module.__globals__ if driver_function else vars(module)
+            namespace = module.__globals__ if isinstance(module, types.FunctionType) else vars(module)
             module_name = namespace.get("__name__")
             if module_id == "PUBLIC_SAMPLING":
                 failure_class = namespace.get("SamplingFailure")
@@ -564,12 +611,12 @@ def _prepare_first_failure_descriptor(specs, source_rows, *, source_root,
                         and failure_class.__name__ == "Stop"
                         and failure_class.__module__ == module_name):
                     classes.append((failure_class, module_id + "_STOP"))
-            pending = []
+            pending: list[types.CodeType] = []
             for value in namespace.values():
                 nodes += 1
                 if nodes > FOREGROUND_MAX_NODES:
                     raise ValueError
-                members = (value,) if type(value) is types.FunctionType else ()
+                members: tuple[object, ...] = (value,) if type(value) is types.FunctionType else ()
                 if type(value) is type and value.__module__ == module_name:
                     if len(vars(value)) > FOREGROUND_MAX_NODES:
                         raise ValueError
@@ -578,7 +625,7 @@ def _prepare_first_failure_descriptor(specs, source_rows, *, source_root,
                     nodes += 1
                     if nodes > FOREGROUND_MAX_NODES:
                         raise ValueError
-                    if type(member) in (staticmethod, classmethod):
+                    if type(member) is staticmethod or type(member) is classmethod:
                         member = member.__func__
                     functions = ((member,) if type(member) is types.FunctionType else
                                  tuple(f for f in (member.fget, member.fset, member.fdel)
@@ -601,7 +648,7 @@ def _prepare_first_failure_descriptor(specs, source_rows, *, source_root,
                         or not name.isascii()
                         or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.<>" for ch in name)):
                     raise ValueError
-                selected_lines = set()
+                selected_lines: set[int] = set()
                 line_iterator = iter(code.co_lines())
                 while True:
                     # Count iterator/EOF attempts before the call, not afterward.
@@ -656,13 +703,13 @@ _SAMPLING_NUMBERS = ("previous_observed_mono_ns", "candidate_observed_mono_ns",
                      "health_time_mono_ns", "check_mono_ns", "reserved_seq")
 
 
-def _sampling_fault_copy(row):
+def _sampling_fault_copy(row: object) -> tuple[dict[str, Any], bool]:
     keys = {"version", "bound_ns", *_SAMPLING_TAGS, *_SAMPLING_NUMBERS}
     valid = (type(row) is dict and len(row) == len(keys)
              and all(type(key) is str and len(key) <= 64 for key in row)
              and set(row) == keys)
-    data = row if valid else {}
-    result = {"version": SAMPLING_FAULT_VERSION}
+    data = row if type(row) is dict and valid else {}
+    result: dict[str, Any] = {"version": SAMPLING_FAULT_VERSION}
     version = data.get("version")
     uncertain = not valid or type(version) is not str or version != SAMPLING_FAULT_VERSION
     for key, allowed in _SAMPLING_TAGS.items():
@@ -684,48 +731,52 @@ def _sampling_fault_copy(row):
 class Failures:
     """Two fixed records plus counters; first initiating failure never replaced."""
 
-    def __init__(self, clock, *, closure=False, observer=False, first_failure_descriptor=None, sampling=False):
+    def __init__(self, clock: DiagnosticClock, *, closure: bool = False, observer: bool = False, first_failure_descriptor: FirstFailureDescriptor | None = None, sampling: bool = False) -> None:
         self.clock = clock
         self.lock = threading.Lock()
-        self.first = None
-        self.secondary = None
+        self.first: dict[str, Any] | None = None
+        self.secondary: dict[str, Any] | None = None
         self.secondary_count = 0
-        self.response_rejection = None
+        self.response_rejection: str | None = None
         self.foreground_enabled = first_failure_descriptor is not None
         self.foreground_descriptor = (first_failure_descriptor
             if type(first_failure_descriptor) is FirstFailureDescriptor else None)
-        self.foreground_first = None
+        self.foreground_first: dict[str, Any] | None = None
         self.foreground_faults = int(self.foreground_enabled and self.foreground_descriptor is None)
         self.sampling_enabled = sampling is True
-        self.sampling_first = None
+        self.sampling_first: dict[str, Any] | None = None
         self.sampling_faults = 0
         # Opt-in supplementary successor: no historical/default snapshot change.
         self.closure_enabled = closure is True
-        self.closure_entered = None
-        self.closure_completed = None
-        self.closure_first = None
+        self.closure_entered: dict[str, Any] | None = None
+        self.closure_completed: dict[str, Any] | None = None
+        self.closure_first: dict[str, Any] | None = None
         self.closure_faults = 0
         self.closure_ordinal = 0
         self.closure_deadline_ordinal = 0
-        self._closure_deadline = None
-        self._closure_deadline_ns = None
-        self.resource_entered = self.resource_completed = None
-        self.resource_first = self.resource_cleanup = None
+        self._closure_deadline: object | None = None
+        self._closure_deadline_ns: int | None = None
+        self.resource_entered: dict[str, Any] | None = None
+        self.resource_completed: dict[str, Any] | None = None
+        self.resource_first: dict[str, Any] | None = None
+        self.resource_cleanup: dict[str, Any] | None = None
         self.resource_cleanup_count = 0
         self.observer_enabled = observer is True
         self.observer_wall_complete = self.observer_cpu_complete = True
         self.observer_calls = self.observer_faults = 0
         self.observer_totals = _observer_rows() if self.observer_enabled else None
-        self.observer_last = self.observer_first_failed = self.observer_first_slow = None
+        self.observer_last: dict[str, Any] | None = None
+        self.observer_first_failed: dict[str, Any] | None = None
+        self.observer_first_slow: dict[str, Any] | None = None
 
-    def observer_fault(self):
+    def observer_fault(self) -> None:
         try:
             with self.lock:
                 self.observer_faults = min(2**64 - 1, self.observer_faults + 1)
         except BaseException:
             pass
 
-    def closure_fault(self):
+    def closure_fault(self) -> None:
         # A supplementary failure can never replace an original exception.
         try:
             with self.lock:
@@ -733,7 +784,7 @@ class Failures:
         except BaseException:
             pass
 
-    def closure_boundary(self, stage, *, completed=False, writer=None, deadline=None, deadline_ns=None, guard=None):
+    def closure_boundary(self, stage: str, *, completed: bool = False, writer: FailureWriter | None = None, deadline: object | None = None, deadline_ns: int | None = None, guard: str | None = None) -> None:
         """Last actual boundary facts, never a claim about the failing callee.
 
         No I/O, worker, callback replacement or deadline enforcement occurs here.
@@ -778,8 +829,8 @@ class Failures:
             self.closure_fault()
 
     def record(
-        self, tag, error, *, work_id=None, attempt=None, writer=None, deadline=None
-    ):
+        self, tag: str, error: BaseException, *, work_id: int | None = None, attempt: int | None = None, writer: FailureWriter | None = None, deadline: DiagnosticDeadline | None = None
+    ) -> None:
         family, code, number = classify(error)
         row = {
             "operation": tag if tag in TAGS else "UNCLASSIFIED",
@@ -817,7 +868,7 @@ class Failures:
                     "last_completed": self.closure_completed.copy() if self.closure_completed else None,
                 }
 
-    def resource_boundary(self, stage, *, completed=False, deadline_ns=None):
+    def resource_boundary(self, stage: str, *, completed: bool = False, deadline_ns: int | None = None) -> None:
         if not self.closure_enabled:
             return
         try:
@@ -834,7 +885,7 @@ class Failures:
         except BaseException:
             self.closure_fault()
 
-    def resource_failure(self, error, *, session, cleanup=False):
+    def resource_failure(self, error: BaseException, *, session: PhaseSession, cleanup: bool = False) -> None:
         if not self.closure_enabled:
             return
         try:
@@ -860,7 +911,7 @@ class Failures:
         except BaseException:
             self.closure_fault()
 
-    def record_sampling_fault(self, row):
+    def record_sampling_fault(self, row: dict[str, Any]) -> None:
         """Copy only the Sampler's first fixed descriptor; never call it back."""
         if not self.sampling_enabled:
             return
@@ -877,7 +928,7 @@ class Failures:
             except BaseException:
                 pass
 
-    def rejected(self, reason):
+    def rejected(self, reason: object) -> None:
         with self.lock:
             if self.response_rejection is None:
                 self.response_rejection = (
@@ -886,7 +937,7 @@ class Failures:
                     else "UNCLASSIFIED"
                 )
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.lock:
             result = {
                 "version": "stage12_public_failure_diagnostics_v1",

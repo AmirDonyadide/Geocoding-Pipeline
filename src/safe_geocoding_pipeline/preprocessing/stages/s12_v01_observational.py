@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from dataclasses import asdict, dataclass
 
 from ...delivery_v01 import response_capture, response_snapshot, responses, run
@@ -14,6 +15,7 @@ from . import s12_retrieval_contract as contract
 from . import s12_storage as storage
 from . import s12_transport as transport
 from . import s12_v01_runner as immutable
+from typing import Any, NoReturn
 
 PREFLIGHT = "preflight-v01-observational-responses"
 RUN = "run-v01-observational-responses"
@@ -42,7 +44,7 @@ class Profile:
     result_limit: int = SIZE
     operations: ops.Operations = OPERATIONS
 
-    def binding(self):
+    def binding(self) -> dict[str, Any]:
         routing = asdict(self.routing)
         routing["configuration_evidence_sha256"] = (
             self.routing.configuration_evidence_sha256.hex()
@@ -69,7 +71,7 @@ class Profile:
             "candidate_schema_sha256": b.digest(b.descriptor("request_candidate")),
         }
 
-    def route_evidence(self):
+    def route_evidence(self) -> dict[str, Any]:
         routing = self.binding()["routing"]
         del routing["configuration_evidence_sha256"]
         return {
@@ -78,7 +80,7 @@ class Profile:
             **routing,
         }
 
-    def vocabulary_evidence(self):
+    def vocabulary_evidence(self) -> dict[str, Any]:
         binding = self.binding()
         return {
             "schema_version": "stage12_v01_observational_vocabulary_v1",
@@ -96,7 +98,7 @@ class Profile:
         }
 
 
-def load_profile(records, digest, authority):
+def load_profile(records: evidence.Records, digest: str, authority: runtime.Authority) -> Profile:
     raw = records.raw(digest)
     values = storage.metadata(raw)
     routing = dict(values["routing"])
@@ -182,23 +184,23 @@ def load_profile(records, digest, authority):
 class Target:
     request: bytes
     digest: bytes
-    echo: dict
+    echo: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class Plan:
     snapshot: response_snapshot.Snapshot
     profile: Profile
-    workload: dict
+    workload: dict[str, Any]
     targets: dict[bytes, Target]
 
     @property
-    def digest(self):
+    def digest(self) -> str:
         return b.digest(self.workload)
 
 
 class Planner:
-    def __init__(self, config, output, scratch, phase_authorization):
+    def __init__(self, config: dict[str, Any], output: Path, scratch: Path, phase_authorization: str) -> None:
         responses._require_protected_runtime()
         self.config = config
         self.settings = settings = config["runtime"]
@@ -318,7 +320,7 @@ class Planner:
             },
         )
 
-    def require_phase(self):
+    def require_phase(self) -> None:
         self.authority.require(
             "phase_" + PREFLIGHT,
             self.phase_authorization,
@@ -328,7 +330,7 @@ class Planner:
             },
         )
 
-    def require_local_input(self):
+    def require_local_input(self) -> None:
         self.require_phase()
         s = self.settings
         grant = s["input_authority_sha256"]
@@ -391,7 +393,7 @@ class Planner:
             binding | {"local_permission_sha256": permission_sha},
         )
 
-    def plan(self):
+    def plan(self) -> Plan:
         s = self.settings
         self.require_local_input()
         manifest = s["snapshot_manifest_sha256"]
@@ -433,7 +435,7 @@ class Planner:
         }
         return Plan(snapshot, self.profile, workload, targets)
 
-    def execute(self):
+    def execute(self) -> dict[str, Any]:
         plan = self.plan()
         self.require_local_input()
         run._directory(self.output)
@@ -449,6 +451,6 @@ class Planner:
         }
 
 
-def run_phase(_args):
+def run_phase(_args: object) -> NoReturn:
     """The installed dispatch entry has no activation or fixture option."""
     raise contract.Stage12Error("V01_OBSERVATIONAL_DISPATCH_CLOSED")

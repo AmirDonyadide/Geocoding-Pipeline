@@ -1,5 +1,7 @@
 """Fresh specification-derived Stage 11 oracle. No candidate imports or I/O."""
 
+from __future__ import annotations
+from typing import Any, Sequence
 import hashlib
 import json
 import re
@@ -29,7 +31,7 @@ CONSTANTS = {
 DOMAIN = b"SAFE:stage11-query-semantic:v1\0"
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -42,13 +44,13 @@ def canonical(value):
     ).encode("ascii")
 
 
-def u64(value):
+def u64(value: object) -> bytes:
     if type(value) is not int or not 0 <= value < 2**64:
         raise ValueError("ORACLE_U64")
     return value.to_bytes(8, "big")
 
 
-def atom(value):
+def atom(value: object) -> bytes:
     if value is None:
         return b"\x00"
     if type(value) is str:
@@ -60,22 +62,22 @@ def atom(value):
         return b"\x03" + u64(value)
     if type(value) is bool:
         return b"\x04" + (b"\x01" if value else b"\x00")
-    if type(value) in (tuple, list):
+    if type(value) is tuple or type(value) is list:
         return b"\x05" + sequence(value)
     raise ValueError("ORACLE_TYPE")
 
 
-def sequence(values):
+def sequence(values: Sequence[object]) -> bytes:
     return u64(len(values)) + b"".join(atom(v) for v in values)
 
 
-def identity(domain, *values):
+def identity(domain: str, *values: Any) -> bytes:
     return hashlib.sha256(
         b"SAFE:" + domain.encode("ascii") + b"\0" + sequence(values)
     ).digest()
 
 
-def valid(core):
+def valid(core: Any) -> bool:
     if type(core) is not dict or set(core) != set(FIELDS):
         return False
     for field in FIELDS:
@@ -108,13 +110,13 @@ def valid(core):
     return False
 
 
-def core_bytes(core, *, validate=True):
+def core_bytes(core: Any, *, validate: bool=True) -> Any:
     if validate and not valid(core):
         raise ValueError("ORACLE_INVALID_CORE")
     return DOMAIN + sequence([(field, core[field]) for field in FIELDS])
 
 
-def project(intent, selection):
+def project(intent: Any, selection: Any) -> dict[str, Any]:
     expected = {
         "intent_version",
         "endpoint",
@@ -142,7 +144,7 @@ def project(intent, selection):
     return result
 
 
-def invented(text="x", country="DE", structured=False):
+def invented(text: str="x", country: str="DE", structured: bool=False) -> dict[str, Any]:
     core = {
         **CONSTANTS,
         **dict.fromkeys(PAYLOAD),
@@ -162,7 +164,7 @@ def invented(text="x", country="DE", structured=False):
     return core
 
 
-def schema(name):
+def schema(name: str) -> Any:
     import pyarrow as pa
 
     digest = pa.binary(32)
@@ -192,7 +194,7 @@ def schema(name):
     raise ValueError("ORACLE_RELATION")
 
 
-def relation_hash(name, descriptor_sha, count, rows, *, validate=True):
+def relation_hash(name: str, descriptor_sha: Any, count: int, rows: Any, *, validate: bool=True) -> str:
     digest = hashlib.sha256(
         b"SAFE:stage11-relation:v1\0"
         + sequence([name, bytes.fromhex(descriptor_sha), count])

@@ -59,7 +59,7 @@ class Lookup(Mapping[bytes, T]):
         choose: Callable[[Answer], T],
         *,
         execution: bool = False,
-    ):
+    ) -> None:
         self.db = db
         self.fetch = fetch
         self.choose = choose

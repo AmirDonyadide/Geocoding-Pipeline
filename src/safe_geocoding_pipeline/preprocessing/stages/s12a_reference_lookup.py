@@ -4,11 +4,18 @@ This reuses Stage10's typed disk reader, not its source-only closure or revision
 owner. Keys outside the bounded material retain the original exact SQL path.
 """
 
+from typing import Any, Mapping, TYPE_CHECKING
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_contract
 import hashlib
 import os
 from pathlib import Path
 import stat
 import struct
+
+if TYPE_CHECKING:
+    from typing import Any, Mapping
+    from pathlib import Path
+    import os
 
 from . import s10_query_contexts as contexts
 from . import s10_reference_store as store
@@ -33,7 +40,7 @@ QUERY = """with members as (
     order by reference_object_id"""
 
 
-def identity(info):
+def identity(info: 'os.stat_result') -> 'tuple[Any, ...]':
     b.require(
         stat.S_ISREG(info.st_mode)
         and info.st_uid == os.geteuid()
@@ -53,12 +60,12 @@ def identity(info):
     )
 
 
-def bounded_material(row):
+def bounded_material(row: 'Any') -> 'None | bytes':
     # Conservative operational accounting before constructing typed tuples or
     # encoded chunks; a non-fitting record uses the original point path.
     remaining = MAX_RECORD_WEIGHT
 
-    def visit(value):
+    def visit(value: 'Any') -> bool:
         nonlocal remaining
         remaining -= 1024
         if isinstance(value, str):
@@ -80,10 +87,10 @@ def bounded_material(row):
     if not visit(row):
         return None
     raw = bytearray()
-    values = contexts.c.ordered_values(
+    values = s10_query_contract.ordered_values(
         row, contexts.reference_schema("reference_object")
     )
-    for chunk in contexts.c.framed(values):
+    for chunk in s10_query_contract.framed(values):
         if len(chunk) > MAX_RECORD_BYTES - len(raw):
             return None
         raw.extend(chunk)
@@ -91,7 +98,8 @@ def bounded_material(row):
 
 
 class ObjectLookup(store.Lookup):
-    def __init__(self, root, expected, hashes, *, hot_path=False):
+    inventory: dict[str, Any]
+    def __init__(self, root: 'Path', expected: 'Any', hashes: 'dict[str, str]', *, hot_path: bool=False) -> None:
         self.root, self.expected, self.hashes = root, expected, hashes
         self.closed = False
         try:
@@ -109,20 +117,21 @@ class ObjectLookup(store.Lookup):
                 pass
             raise
 
-    def material(self, ordinal):
+    def material(self, ordinal: 'int') -> 'tuple[Any, bytes] | tuple[Mapping[str, Any], bytes]':
         if self.decoder is None:
             return super().material(ordinal)
         self.key(ordinal)
         start = ordinal * self.width + self.key_bytes
+        assert self.index is not None
         offset, size = struct.unpack(">QQ", self.index[start : start + 16])
-        contexts.c.require(
+        s10_query_contract.require(
             offset + size <= self.data_size, "STAGE10_REFERENCE_CACHE_INDEX"
         )
         payload = os.pread(self.data.fileno(), size, offset)
-        contexts.c.require(len(payload) == size, "STAGE10_REFERENCE_CACHE_TRUNCATED")
+        s10_query_contract.require(len(payload) == size, "STAGE10_REFERENCE_CACHE_TRUNCATED")
         return self.decoder(payload), payload
 
-    def check(self):
+    def check(self) -> None:
         b.require(not self.closed, "B2_REFERENCE_GENERATION")
         for name, stream in (("index", self.index_file), ("payload", self.data)):
             b.require(
@@ -131,7 +140,7 @@ class ObjectLookup(store.Lookup):
                 "B2_REFERENCE_GENERATION",
             )
 
-    def get_or_none(self, key):
+    def get_or_none(self, key: 'Any') -> 'Any':
         self.check()
         ordinal = self.lower(key)
         if ordinal == self.count or self.key(ordinal) != key:
@@ -139,13 +148,14 @@ class ObjectLookup(store.Lookup):
             # an invalid or mutated index fails check(), never falls back.
             return None
         start = ordinal * self.width + self.key_bytes
+        assert self.index is not None
         _, size = struct.unpack(">QQ", self.index[start : start + 16])
         b.require(size <= MAX_RECORD_BYTES, "B2_REFERENCE_GENERATION")
         material = self.material(ordinal)
         b.require(material[0]["reference_object_id"] == key, "B2_REFERENCE_GENERATION")
         return material
 
-    def verify(self):
+    def verify(self) -> None:
         self.check()
         for name, stream in (("index", self.index_file), ("payload", self.data)):
             digest = hashlib.sha256()
@@ -159,7 +169,7 @@ class ObjectLookup(store.Lookup):
             )
         self.check()
 
-    def close(self, *, validate=True):
+    def close(self, *, validate: bool=True) -> None:
         if self.closed:
             return
         failure = None
@@ -181,7 +191,7 @@ class ObjectLookup(store.Lookup):
             raise failure
 
 
-def prepare(db, root, *, row_limit, hot_path=False):
+def prepare(db: 'Any', root: 'Path', *, row_limit: 'int', hot_path: bool=False) -> 'Any':
     """One bounded ordered stream; two exclusive files, no reuse or acceptance cache."""
     b.uint(row_limit, True)
     root = Path(root)
@@ -206,7 +216,7 @@ def prepare(db, root, *, row_limit, hot_path=False):
                     pass
                 raise
 
-        def append(key, payload):
+        def append(key: 'Any', payload: 'Any') -> None:
             nonlocal offset, rows
             if (
                 payload is None
@@ -263,7 +273,8 @@ def prepare(db, root, *, row_limit, hot_path=False):
         raise
     finally:
         cleanup = None
-        for item in (stream, *streams.values()):
+        cleanup_items: tuple[Any, ...] = (stream, *streams.values())
+        for item in cleanup_items:
             if item is not None:
                 try:
                     item.close()

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+from types import ModuleType
 
 from . import s12_assets as assets
 from . import s12_probe as probe
@@ -13,6 +14,16 @@ from . import s12_response as response
 from . import s12_retrieval_contract as c
 from . import s12_storage as io
 from . import s12_transport as transport
+
+
+class PublicValidation(Protocol):
+    @property
+    def VERSION(self) -> str: ...
+    @property
+    def SCOPE(self) -> str: ...
+    def descriptor(self) -> dict[str, Any]: ...
+    def limitation(self, raw: bytes | None, work: dict[str, Any]) -> dict[str, Any]: ...
+    def verify_limitation(self, root: Path, work: dict[str, Any], record: dict[str, Any]) -> None: ...
 
 
 def transport_record(
@@ -102,12 +113,12 @@ def validate_transport(record: dict[str, Any]) -> None:
 
 
 class DataContext:
-    def __init__(self, validation=None):
+    def __init__(self, validation: PublicValidation | None = None) -> None:
         self.validation = validation
         if validation is not None:
             self.files = (*type(self).files, "public_limitation.json")
 
-    files = (
+    files: tuple[str, ...] = (
         *audit.CONTEXT,
         "operations_profile.json",
         "campaign_start.json",
@@ -115,21 +126,28 @@ class DataContext:
     )
 
     def load(self, root: Path, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
-        from . import s12_public_operations as o
+        from . import s12_public_operations as _operations_0
+        o: ModuleType = _operations_0
 
         version = io.metadata(io.read(root / "operations_profile.json")).get("schema_version")
         if version == "stage12_transport_operations_v3":
-            from . import s12_public_sampling_contract as o
+            from . import s12_public_sampling_contract as _operations_1
+            o = _operations_1
         elif version == "stage12_transport_operations_v4":
-            from . import s12_wf_ap2_contract as o
+            from . import s12_wf_ap2_contract as _operations_2
+            o = _operations_2
         elif version == "stage12_transport_operations_ra_g1_v1":
-            from . import s12_ra_g1_contract as o
+            from . import s12_ra_g1_contract as _operations_3
+            o = _operations_3
         elif version == "stage12_transport_operations_rep_coverage_ra_g1_v1":
-            from . import s12_ra_g1_rep_coverage_contract as o
+            from . import s12_ra_g1_rep_coverage_contract as _operations_4
+            o = _operations_4
         elif version == "stage12_transport_operations_rep_fair_service_ra_g1_v1":
-            from . import s12_ra_g1_rep_fair_contract as o
+            from . import s12_ra_g1_rep_fair_contract as _operations_5
+            o = _operations_5
         elif version == "stage12_transport_operations_rep_ack_queue_ra_g1_v1":
-            from . import s12_ra_g1_rep_ack_contract as o
+            from . import s12_ra_g1_rep_ack_contract as _operations_6
+            o = _operations_6
         profile = o.parse(io.read(root / "operations_profile.json"), o.PROFILE)
         plan = o.parse(io.read(root / "workload.json"), o.PLAN)
         start = o.parse(io.read(root / "campaign_start.json"), o.START)
@@ -203,6 +221,7 @@ class DataContext:
             (x for x in probe.fixtures() if x["fixture_id"] == work["fixture_id"]), None
         )
         o.require(fixture is not None and 1 <= work["result_limit"] <= 40)
+        assert fixture is not None
         _, target_hash = c.materialize(
             fixture["core"],
             bytes.fromhex(work["fixture_id"]),
@@ -237,7 +256,7 @@ def begin_data(
     attempt: int,
     runtime: dict[str, Any],
     *,
-    validation=None,
+    validation: PublicValidation | None = None,
 ) -> str:
     o.require(
         work["kind"] == "DATA"
@@ -306,7 +325,7 @@ def finish_data(
     *,
     key: bytes,
     validator: audit.Validator,
-    validation=None,
+    validation: PublicValidation | None = None,
 ) -> tuple[dict[str, Any], str]:
     validate_transport(record)
     name = audit.name_for(work["work_id"], record["attempt"])
@@ -390,6 +409,7 @@ def control_result(
             and record["content_encoding"] in ("absent", "identity"),
             "RESPONSE_CONTRACT_INVALID",
         )
+        assert payload is not None
         verification = adapter.validate(recipe, payload)
         if key is not None:
             response.secret_guard(verification, key)

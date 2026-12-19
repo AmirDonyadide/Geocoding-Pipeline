@@ -5,6 +5,9 @@ owner grant, kernel fact, independent release or service authority is created.
 Shell tests require a separately precharged opt-in and use explicit Mac shims.
 """
 
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any, Iterator
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -15,23 +18,24 @@ import sys
 
 import pytest
 
-from test_stage12_public_operations_v2 import offline  # noqa: F401
-from test_stage12_ra_g1_production_binding import production, private_source  # noqa: F401
+from test_stage12_public_operations_v2 import offline as offline  # noqa: F401
+from test_stage12_ra_g1_production_binding import production as production, private_source as private_source  # noqa: F401
 from test_stage12_ra_g1_rep_admin_budget import upgrade
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as execution
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("review_handoff", ROOT / "scripts/stage12_ra_g1_review_handoff.py")
+assert spec is not None and spec.loader is not None
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
 
 
 @pytest.fixture(autouse=True)
-def narrow_process_guard():
+def narrow_process_guard() -> Iterator[dict[str, Any]]:
     """Deny network/provider/protected access; fund only the exact planned Bash."""
-    state = dict(active=True, allowed=None, remaining=0)
+    state: dict[str, Any] = dict(active=True, allowed=None, remaining=0)
 
-    def audit(event, args):
+    def audit(event: str, args: Any) -> None:
         if not state["active"]:
             return
         if event == "os.posix_spawn":
@@ -55,7 +59,7 @@ def narrow_process_guard():
         state["active"] = False
 
 
-def put(path, raw):
+def put(path: Path, raw: bytes) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.write_bytes(raw)
@@ -64,7 +68,7 @@ def put(path, raw):
 
 
 @pytest.fixture
-def handoff(production):  # noqa: F811 - reuse the imported pytest fixture by its name
+def handoff(production: SimpleNamespace) -> SimpleNamespace:  # noqa: F811 - reuse the imported pytest fixture by its name
     case = production
     case.allocation = upgrade(case.allocation)
     _, objects = case.preparer.build(case.allocation, case.bootstrap, **case.kwargs)
@@ -140,7 +144,7 @@ def handoff(production):  # noqa: F811 - reuse the imported pytest fixture by it
     return case
 
 
-def test_real_production_plan_preserves_sealed_bytes_and_native_anchors(handoff):
+def test_real_production_plan_preserves_sealed_bytes_and_native_anchors(handoff: SimpleNamespace) -> None:
     bundle = Path(handoff.allocation["paths"]["binding"])
     for name, value in handoff.objects["role_records"].items():
         put(bundle / (name + ".record"), handoff.controller.canonical(value))
@@ -169,7 +173,7 @@ def test_real_production_plan_preserves_sealed_bytes_and_native_anchors(handoff)
 
 
 @pytest.mark.parametrize("binding", ["input_path", "factual_source", "phase_id"])
-def test_resealed_cross_allocation_metadata_still_refuses(handoff, binding):
+def test_resealed_cross_allocation_metadata_still_refuses(handoff: SimpleNamespace, binding: str) -> None:
     case = handoff
     key = {"input_path": "input", "factual_source": "factual_review", "phase_id": "phase8_binding"}[binding]
     value = case.controller.parse(case.originals[key])
@@ -194,14 +198,14 @@ def test_resealed_cross_allocation_metadata_still_refuses(handoff, binding):
 
 
 @pytest.mark.parametrize("name", sorted(helper.ORIGINAL_NAMES))
-def test_wrong_same_allocation_original_is_refused(handoff, name):
+def test_wrong_same_allocation_original_is_refused(handoff: SimpleNamespace, name: str) -> None:
     handoff.originals[name] += b" "
     with pytest.raises(RuntimeError):
         handoff.plan()
 
 
 @pytest.mark.parametrize("change", ["source", "path", "factual", "phase", "sealed", "typed", "schema"])
-def test_wrong_binding_or_sealed_release_is_refused(handoff, change):
+def test_wrong_binding_or_sealed_release_is_refused(handoff: SimpleNamespace, change: str) -> None:
     case = handoff
     if change in ("source", "path"):
         allocation = deepcopy(case.allocation)
@@ -227,7 +231,7 @@ def test_wrong_binding_or_sealed_release_is_refused(handoff, change):
         case.plan()
 
 
-def test_terminated_native_scope_and_readback_uncertainty_refuse_without_clock_reset(handoff):
+def test_terminated_native_scope_and_readback_uncertainty_refuse_without_clock_reset(handoff: SimpleNamespace) -> None:
     for state in ("COMPLETED", "CANCELLED", "FAILED", "PENDING", "RUNNING\nRUNNING"):
         with pytest.raises(RuntimeError, match="RA_G1_HANDOFF_INELIGIBLE"):
             handoff.plan(slurm_state=state)
@@ -316,7 +320,12 @@ else: sys.exit(75)
 @pytest.mark.skipif(os.environ.get("STAGE12_HANDOFF_SHELL_TESTS") != "PRECHARGED_OFFLINE_ONLY"
                     or sys.platform != "darwin", reason="requires exact external-process precharge; Mac test shims")
 @pytest.mark.parametrize("scenario", ["success_noclobber", "partial_sync", "terminated"])
-def test_actual_selected_shell_publication_with_explicit_mac_shims(handoff, tmp_path, scenario, narrow_process_guard):
+def test_actual_selected_shell_publication_with_explicit_mac_shims(
+    handoff: SimpleNamespace,
+    tmp_path: Path,
+    scenario: str,
+    narrow_process_guard: dict[str, Any],
+) -> None:
     """Maximum20 external units across all three cases, plus caller if newly launched."""
     plan = handoff.plan()
     shims = tmp_path / "shims"
@@ -333,7 +342,7 @@ def test_actual_selected_shell_publication_with_explicit_mac_shims(handoff, tmp_
     if scenario == "terminated":
         environment["HANDOFF_TEST_STATE"] = "COMPLETED"
 
-    def launch(suffix):
+    def launch(suffix: str) -> tuple[Any, bytes]:
         stdout, stderr = tmp_path / (suffix + ".stdout"), tmp_path / (suffix + ".stderr")
         outfd = os.open(stdout, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         errfd = os.open(stderr, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

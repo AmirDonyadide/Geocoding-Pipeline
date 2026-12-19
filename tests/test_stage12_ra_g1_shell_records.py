@@ -1,5 +1,7 @@
 """Actual shell producers with real local waits; clocks/sync are explicit stubs."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
@@ -34,8 +36,9 @@ CASES = (
 )
 
 
-def controller(source=None):
+def controller(source: Any=None) -> Any:
     spec = importlib.util.spec_from_file_location("shell_record_controller", CONTROLLER)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     if source is None:
         spec.loader.exec_module(module)
@@ -44,7 +47,7 @@ def controller(source=None):
     return module
 
 
-def function(source, name):
+def function(source: str, name: str) -> str:
     start = source.index(name + "() {")
     end_line = source.index("\n", start)
     if source[start:end_line].endswith(" }"):
@@ -52,7 +55,7 @@ def function(source, name):
     return source[start:source.index("\n}\n", start) + 3]
 
 
-def driver(source):
+def driver(source: Any) -> str:
     definitions = "".join(function(source, name) for name in (
         "ra_tick", "ra_check", "ra_utility", "ra_pause", "ra_run", "ra_record"))
     current_wait = next(line for line in function(source, "ra_run").splitlines()
@@ -116,7 +119,7 @@ exit 0
 
 
 @pytest.fixture(scope="module")
-def produced(tmp_path_factory):
+def produced(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Any, Any]]:
     root = tmp_path_factory.mktemp("source_shell_records")
     os.chmod(root, 0o700)
     for name in [case[0] for case in CASES] + ["terminal_fail", "terminal_ok"]:
@@ -126,15 +129,16 @@ def produced(tmp_path_factory):
     script.write_text(driver(source))
     script.chmod(0o600)
     argv = ["/bin/bash", str(script), str(root)]
+    launches: list[Any]
     real_popen, launches = subprocess.Popen, []
 
-    def closed_popen(args, *positional, **keywords):
+    def closed_popen(args: Any, *positional: Any, **keywords: Any) -> Any:
         if args != argv or launches:
             raise RuntimeError("UNPLANNED_CHILD_DENIED")
         launches.append(tuple(args))
         return real_popen(args, *positional, **keywords)
 
-    def denied(*args, **kwargs):
+    def denied(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("OFFLINE_NETWORK_DENIED")
 
     started = time.monotonic_ns()
@@ -168,14 +172,14 @@ def produced(tmp_path_factory):
         yield root, controller()
 
 
-def wait_path(root, label, role):
+def wait_path(root: Path, label: str, role: str) -> Path:
     leaf = {"COLLECTOR": "collector.wait.record",
             "BINDER": "binder.wait.record",
             "PHASE_RUNNER": "worker.wait.record"}[role]
     return root / label / leaf
 
 
-def test_non_emitters_and_durability_invocations_unchanged(produced):
+def test_non_emitters_and_durability_invocations_unchanged(produced: tuple[Any, Any]) -> None:
     root, _ = produced
     source = SHELL.read_text()
     stripped = "\n".join("<RECORD_EMITTER>" if "printf '{" in line else line
@@ -186,7 +190,9 @@ def test_non_emitters_and_durability_invocations_unchanged(produced):
     assert all(Path(path).is_file() for path in receipts)
 
 
-def test_preserved_actual_old_producer_is_rejected_and_current_mapper_is_precise(produced):
+def test_preserved_actual_old_producer_is_rejected_and_current_mapper_is_precise(
+    produced: tuple[Any, Any],
+) -> None:
     root, m = produced
     raw = wait_path(root, "baseline", "COLLECTOR").read_bytes()
     with pytest.raises(RuntimeError, match="CANONICAL_REQUIRED") as captured:
@@ -194,7 +200,7 @@ def test_preserved_actual_old_producer_is_rejected_and_current_mapper_is_precise
     assert m.safe_failure(captured.value)["code"] == "RA_G1_CANONICAL_REQUIRED"
 
 
-def test_canonical_guard_mapping_requires_explicit_allowlist_entry():
+def test_canonical_guard_mapping_requires_explicit_allowlist_entry() -> None:
     m = controller()
     with pytest.raises(RuntimeError, match="CANONICAL_REQUIRED") as captured:
         m.parse(b" {}\n")
@@ -208,8 +214,8 @@ def test_canonical_guard_mapping_requires_explicit_allowlist_entry():
 
 @pytest.mark.parametrize("label,producer,role,status,seconds", CASES[1:])
 def test_real_source_waits_are_canonical_typed_and_bound_to_actual_children(
-    produced, label, producer, role, status, seconds
-):
+    produced: tuple[Any, Any], label: str, producer: Any, role: str, status: str, seconds: Any
+) -> None:
     root, m = produced
     path = wait_path(root, label, role)
     raw = path.read_bytes()
@@ -238,7 +244,12 @@ def test_real_source_waits_are_canonical_typed_and_bound_to_actual_children(
 
 @pytest.mark.parametrize("label,stage,role", [
     ("collector_ok", "collect", "COLLECTOR"), ("binder_ok", "bind", "BINDER")])
-def test_actual_handoff_consumer_reopens_actual_shell_wait(produced, label, stage, role):
+def test_actual_handoff_consumer_reopens_actual_shell_wait(
+    produced: tuple[Any, Any],
+    label: str,
+    stage: str,
+    role: str,
+) -> None:
     root, m = produced
     directory = root / label
     waited = m.parse(wait_path(root, label, role).read_bytes())
@@ -274,7 +285,12 @@ def test_actual_handoff_consumer_reopens_actual_shell_wait(produced, label, stag
 @pytest.mark.parametrize("label,code,status", [
     ("terminal_ok", 0, "COMPLETE_REPRESENTATIVE_NO_SERVICE"),
     ("terminal_fail", 7, "INCOMPLETE")])
-def test_actual_exit_trap_intent_is_canonical_and_preserves_contract(produced, label, code, status):
+def test_actual_exit_trap_intent_is_canonical_and_preserves_contract(
+    produced: tuple[Any, Any],
+    label: str,
+    code: int,
+    status: str,
+) -> None:
     root, m = produced
     path = root / label / "intent.record"
     raw = path.read_bytes()
@@ -295,7 +311,7 @@ def test_actual_exit_trap_intent_is_canonical_and_preserves_contract(produced, l
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-def test_strict_reader_and_exact_safe_code_redaction(produced):
+def test_strict_reader_and_exact_safe_code_redaction(produced: tuple[Any, Any]) -> None:
     root, m = produced
     raw = wait_path(root, "worker_ok", "PHASE_RUNNER").read_bytes()
     for invalid in (b" " + raw, raw.rstrip(b"\n"), raw + b"\n"):

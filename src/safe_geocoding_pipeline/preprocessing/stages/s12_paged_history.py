@@ -10,6 +10,8 @@ bound; WF-AP2 M2 supplies no native component-memory proof.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Iterable
+from typing import Any, Self
 import hashlib
 import os
 from pathlib import Path
@@ -24,7 +26,7 @@ BUCKETS = 4096
 _selected = threading.local()
 
 
-def validate_limits(limits):
+def validate_limits(limits: object) -> None:
     c.require(
         type(limits) is dict
         and set(limits)
@@ -38,6 +40,7 @@ def validate_limits(limits):
         },
         "S12_PUBLIC_HISTORY_LIMIT",
     )
+    assert isinstance(limits, dict)
     for value in limits.values():
         c.require(type(value) is int and 1 <= value < 2**64, "S12_PUBLIC_HISTORY_LIMIT")
     c.require(
@@ -54,7 +57,7 @@ def validate_limits(limits):
     c.require(reservation(limits) <= old.MAX_BACKING, "S12_PUBLIC_HISTORY_LIMIT")
 
 
-def reservation(limits):
+def reservation(limits: dict[str, int]) -> int:
     # One selection page, one active digest page, bounded names/identity tuples,
     # fixed retained/build commitment tables, aggregate scratch, bounded
     # ancestor names, and the capped original-reader descriptor metadata.
@@ -62,7 +65,7 @@ def reservation(limits):
 
 
 @contextmanager
-def selected(limits):
+def selected(limits: dict[str, int]) -> Iterator[None]:
     validate_limits(limits)
     previous = getattr(_selected, "limits", None)
     _selected.limits = limits
@@ -72,11 +75,12 @@ def selected(limits):
         _selected.limits = previous
 
 
-def current():
-    return getattr(_selected, "limits", None)
+def current() -> dict[str, int] | None:
+    limits: dict[str, int] | None = getattr(_selected, "limits", None)
+    return limits
 
 
-def _attempt_key(name):
+def _attempt_key(name: str) -> None | str:
     """Recognise only the supported canonical audit directory spelling."""
     prefix, marker, ordinal = name.partition("_attempt_")
     if not marker or not prefix.startswith("call_") or ordinal not in ("1", "2", "3", "4", "5"):
@@ -90,7 +94,7 @@ def _attempt_key(name):
     return name
 
 
-def _identity(info):
+def _identity(info: os.stat_result) -> tuple[int, ...]:
     return (
         info.st_dev,
         info.st_ino,
@@ -104,7 +108,7 @@ def _identity(info):
     )
 
 
-def _scan(root, limits, check):
+def _scan(root: Path, limits: dict[str, int], check: Callable[[], None]) -> Iterator[tuple[str, os.stat_result, bool]]:
     count = names = 0
     for path, info, directory in old.walk(root, check=check):
         name = path.relative_to(root).as_posix() if path != root else ""
@@ -125,13 +129,13 @@ def _scan(root, limits, check):
         yield name, info, directory
 
 
-def ordered(root, limits, *, check=io._checkpoint, strict=True):
+def ordered(root: Path, limits: dict[str, int], *, check: Callable[[], None] = io._checkpoint, strict: bool = True) -> Iterator[tuple[str, os.stat_result, bool]]:
     """Exact all-family ordering with a fixed selected page and no disk scratch."""
     root = Path(root).absolute()
     validate_limits(limits)
     count = names = 0
 
-    def charge(path, info, directory):
+    def charge(path: Path, info: os.stat_result, directory: bool) -> tuple[str, os.stat_result, bool]:
         nonlocal count, names
         name = path.relative_to(root).as_posix() if path != root else ""
         length = len(name.encode("utf8"))
@@ -150,7 +154,7 @@ def ordered(root, limits, *, check=io._checkpoint, strict=True):
         )
         return name, info, directory
 
-    def visit(directory):
+    def visit(directory: Path) -> Iterator[tuple[str, os.stat_result, bool]]:
         check()
         io.private_directory(directory)
         yield charge(directory, directory.stat(follow_symlinks=False), True)
@@ -160,7 +164,7 @@ def ordered(root, limits, *, check=io._checkpoint, strict=True):
             return
         after = None
         while True:
-            page = []
+            page: list[str] = []
             scanned = 0
             with os.scandir(directory) as entries:
                 for entry in entries:
@@ -206,7 +210,7 @@ def ordered(root, limits, *, check=io._checkpoint, strict=True):
     yield from visit(root)
 
 
-def event_paths(root, limits, *, check=io._checkpoint):
+def event_paths(root: Path, limits: dict[str, int], *, check: Callable[[], None] = io._checkpoint) -> Iterator[Path]:
     """Validate one canonical contiguous numeric namespace before original reads."""
     root = Path(root).absolute()
     io.private_directory(root)
@@ -244,7 +248,9 @@ def event_paths(root, limits, *, check=io._checkpoint):
                 "S12_PUBLIC_HISTORY_LIMIT",
             )
             low, high = n if low is None else min(low, n), max(high, n)
-    c.require(not count or high - low + 1 == count, "S12_PUBLIC_SOURCE_CHANGED")
+    if count:
+        assert low is not None
+    c.require(not count or (low is not None and high - low + 1 == count), "S12_PUBLIC_SOURCE_CHANGED")
     if low is not None:
         for n in range(low, high + 1):
             check()
@@ -256,7 +262,7 @@ def event_paths(root, limits, *, check=io._checkpoint):
     c.require(_identity(before) == _identity(after), "S12_PUBLIC_SOURCE_CHANGED")
 
 
-def ordered_files(root, limits, *, check=io._checkpoint):
+def ordered_files(root: Path, limits: dict[str, int], *, check: Callable[[], None] = io._checkpoint) -> Iterator[Path]:
     if Path(root).name == "events":
         yield from event_paths(root, limits, check=check)
         return
@@ -265,7 +271,7 @@ def ordered_files(root, limits, *, check=io._checkpoint):
             yield Path(root) / name
 
 
-def lineage(root, maximum, *, check=io._checkpoint):
+def lineage(root: Path, maximum: int, *, check: Callable[[], None] = io._checkpoint) -> Iterator[Path]:
     """Fresh oldest-first chain without retaining a root-path list or set.
 
     At most512 selected scientific segments; bounded repeated predecessor
@@ -275,7 +281,7 @@ def lineage(root, maximum, *, check=io._checkpoint):
 
     c.require(type(maximum) is int and 1 <= maximum <= 512, "S12_PUBLIC_HISTORY_LIMIT")
     count = 0
-    node = root
+    node: Path | None = root
     while node is not None:
         check()
         count += 1
@@ -285,33 +291,38 @@ def lineage(root, maximum, *, check=io._checkpoint):
         node = root
         for _ in range(depth):
             check()
+            assert node is not None
             node = journal.predecessor_root(node)
             c.require(node is not None, "S12_PUBLIC_SOURCE_CHANGED")
+            assert node is not None
         check()
+        assert node is not None
         yield node
 
 
 class Fresh(old.Fresh):
     """Independent fresh stage with one bounded identity/hash page and no cache."""
 
-    def __init__(self, root, *, limits=None, **kwargs):
+    def __init__(self, root: Path, *, limits: dict[str, int] | None = None, **kwargs: Any) -> None:
         super().__init__(root, **kwargs)
-        self.limits = limits or current()
-        validate_limits(self.limits)
-        self.page = []
-        self.additions = {}
-        self.pending_outputs = set()
+        selected_limits = limits or current()
+        validate_limits(selected_limits)
+        assert selected_limits is not None
+        self.limits = selected_limits
+        self.page: list[tuple[str, tuple[int, ...], str]] = []
+        self.additions: dict[str, tuple[str, tuple[int, ...]]] = {}
+        self.pending_outputs: set[str] = set()
         self._reserved = 0
-        self.baseline = None
-        self.membership_digest = None
-        self.bucket_digests = None
-        self.numeric_digests = None
-        self.numeric_epoch = None
+        self.baseline: bytes | None = None
+        self.membership_digest: bytes | None = None
+        self.bucket_digests: bytearray | None = None
+        self.numeric_digests: bytearray | None = None
+        self.numeric_epoch: bytes | None = None
 
-    def _members(self):
+    def _members(self) -> Iterator[tuple[str, os.stat_result, bool]]:
         yield from ordered(self.root, self.limits, check=self.check)
 
-    def _bucket(self, name):
+    def _bucket(self, name: str) -> int:
         buckets = min(
             BUCKETS,
             max(1, self.limits["maximum_entries"] // self.limits["page_entries"]),
@@ -359,13 +370,13 @@ class Fresh(old.Fresh):
             % buckets
         )
 
-    def _numeric_dirs(self):
+    def _numeric_dirs(self) -> Iterator[Path]:
         if self.root.name == "events":
             yield self.root
         elif (self.root / "events").is_dir():
             yield self.root / "events"
 
-    def _numeric_epoch(self):
+    def _numeric_epoch(self) -> bytes:
         fingerprint = hashlib.sha256()
         for directory in self._numeric_dirs():
             self.check()
@@ -382,7 +393,7 @@ class Fresh(old.Fresh):
             )
         return fingerprint.digest()
 
-    def _numeric_name(self, name):
+    def _numeric_name(self, name: str) -> bool:
         parent, _, filename = name.rpartition("/")
         return (
             (
@@ -396,7 +407,7 @@ class Fresh(old.Fresh):
             and filename[:20].isdigit()
         )
 
-    def _numeric_page(self, target):
+    def _numeric_page(self, target: str) -> tuple[bytes | None, list[tuple[str, tuple[int, ...], str]]]:
         # Initial and final stages still enumerate/hash the complete source.
         # Between them an exact directory epoch fences the canonical numeric
         # namespace, and original bucket commitments bind each returned page.
@@ -410,7 +421,7 @@ class Fresh(old.Fresh):
         first = (bucket * self.limits["maximum_entries"] + buckets - 1) // buckets + 1
         last = ((bucket + 1) * self.limits["maximum_entries"] + buckets - 1) // buckets
         fingerprint = bytes(32)
-        page = []
+        page: list[tuple[str, tuple[int, ...], str]] = []
         taking = False
         for directory in self._numeric_dirs():
             for n in range(first, last + 1):
@@ -438,6 +449,7 @@ class Fresh(old.Fresh):
                 if taking and len(page) < self.limits["page_entries"]:
                     page.append((name, identity, digest))
         offset = bucket * 32
+        assert self.numeric_digests is not None
         c.require(
             fingerprint == self.numeric_digests[offset : offset + 32]
             and self._numeric_epoch() == before,
@@ -445,7 +457,7 @@ class Fresh(old.Fresh):
         )
         return self.baseline, page
 
-    def _snapshot(self, target=None):
+    def _snapshot(self, target: str | None = None) -> tuple[bytes | None, list[tuple[str, tuple[int, ...], str]]]:
         if (
             target is not None
             and self._numeric_name(target)
@@ -457,7 +469,7 @@ class Fresh(old.Fresh):
         numeric_table = bytearray(BUCKETS * 32) if target is None else None
         target_bucket = None if target is None else self._bucket(target)
         selected_digest = bytes(32)
-        captured = []
+        captured: list[tuple[str, tuple[int, ...], str]] = []
         additions_seen = 0
         for name, info, directory in self._members():
             if name in self.outputs and name not in self.additions:
@@ -498,6 +510,7 @@ class Fresh(old.Fresh):
                     table[offset : offset + 32] + framed
                 ).digest()
                 if not directory and self._numeric_name(name):
+                    assert numeric_table is not None
                     numeric_table[offset : offset + 32] = hashlib.sha256(
                         numeric_table[offset : offset + 32] + framed
                     ).digest()
@@ -510,17 +523,22 @@ class Fresh(old.Fresh):
                 if name == target and len(captured) == self.limits["page_entries"]:
                     captured.clear()
                 if len(captured) < self.limits["page_entries"]:
+                    assert digest is not None
                     captured.append((name, identity, digest))
         c.require(additions_seen == len(self.additions), "S12_PUBLIC_SOURCE_CHANGED")
         metadata_digest = membership.digest()
         if table is not None:
             aggregate = hashlib.sha256(metadata_digest + table).digest()
             if self.baseline is None:
+                assert self.bucket_digests is not None
+                assert self.numeric_digests is not None and numeric_table is not None
                 self.bucket_digests[:] = table
                 self.membership_digest = metadata_digest
                 self.numeric_digests[:] = numeric_table
                 self.numeric_epoch = self._numeric_epoch()
             return aggregate, captured
+        assert target_bucket is not None
+        assert self.bucket_digests is not None
         offset = target_bucket * 32
         c.require(
             metadata_digest == self.membership_digest
@@ -529,7 +547,7 @@ class Fresh(old.Fresh):
         )
         return self.baseline, captured
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         self._owner()
         c.require(self.state == "NEW")
         self.parent_view = getattr(io._checkpoints, "read_view", None)
@@ -566,7 +584,7 @@ class Fresh(old.Fresh):
             self.abort(suppress_cleanup=True)
             raise
 
-    def _registered(self, path, name):
+    def _registered(self, path: Path, name: str) -> None:
         digest, expected = self.additions[name]
         c.require(
             _identity(path.stat(follow_symlinks=False)) == expected,
@@ -581,7 +599,7 @@ class Fresh(old.Fresh):
             "S12_PUBLIC_SOURCE_CHANGED",
         )
 
-    def read(self, path, *, limit, original):
+    def read(self, path: Path, *, limit: int, original: io.OriginalRead) -> bytes:
         self._owner()
         c.require(self.state == "ACTIVE")
         path = Path(path).absolute()
@@ -607,6 +625,7 @@ class Fresh(old.Fresh):
             c.require(observed == self.baseline, "S12_PUBLIC_SOURCE_CHANGED")
             row = next((row for row in self.page if row[0] == name), None)
         c.require(row is not None, "S12_PUBLIC_SOURCE_CHANGED")
+        assert row is not None
         raw = original(path, limit=limit)
         c.require(
             _identity(path.stat(follow_symlinks=False)) == row[1]
@@ -615,7 +634,7 @@ class Fresh(old.Fresh):
         )
         return raw
 
-    def output(self, path, digest):
+    def output(self, path: Path, digest: str) -> None:
         self._owner()
         path = Path(path).absolute()
         if not path.is_relative_to(self.root):
@@ -641,7 +660,7 @@ class Fresh(old.Fresh):
             c.require(observed == self.baseline, "S12_PUBLIC_SOURCE_CHANGED")
             self.numeric_epoch = self._numeric_epoch()
 
-    def finish(self):
+    def finish(self) -> None:
         self._owner()
         c.require(self.state == "ACTIVE")
         self.hook.__exit__(None, None, None)
@@ -667,7 +686,7 @@ class Fresh(old.Fresh):
         finally:
             self._close(suppress=self.state == "INVALID")
 
-    def _close(self, *, suppress=False):
+    def _close(self, *, suppress: bool=False) -> None:
         try:
             super()._close(suppress=suppress)
         finally:
@@ -680,9 +699,10 @@ class Fresh(old.Fresh):
                 self._reserved = 0
 
 
-def inventory(root, *, check=io._checkpoint):
+def inventory(root: Path, *, check: Callable[[], None] = io._checkpoint) -> Iterator[dict[str, str]]:
     limits = current()
     c.require(limits is not None, "S12_PUBLIC_HISTORY_LIMIT")
+    assert limits is not None
     for path in ordered_files(root, limits, check=check):
         yield {
             "path": path.relative_to(root).as_posix(),
@@ -693,11 +713,11 @@ def inventory(root, *, check=io._checkpoint):
 class ChainFresh(Fresh):
     """One shared arena/page across every selected predecessor root."""
 
-    def __init__(self, root, roots, *, limits, **kwargs):
+    def __init__(self, root: Path, roots: Callable[[], Iterable[Path]], *, limits: dict[str, int], **kwargs: Any) -> None:
         super().__init__(root, limits=limits, **kwargs)
         self.roots = roots
 
-    def _members(self):
+    def _members(self) -> Iterator[tuple[str, os.stat_result, bool]]:
         previous = getattr(io._checkpoints, "read_view", None)
         io._checkpoints.read_view = None
         try:
@@ -705,7 +725,7 @@ class ChainFresh(Fresh):
         finally:
             io._checkpoints.read_view = previous
 
-    def _numeric_dirs(self):
+    def _numeric_dirs(self) -> Iterator[Path]:
         previous = getattr(io._checkpoints, "read_view", None)
         io._checkpoints.read_view = None
         try:
@@ -716,7 +736,7 @@ class ChainFresh(Fresh):
         finally:
             io._checkpoints.read_view = previous
 
-    def _chain_members(self):
+    def _chain_members(self) -> Iterator[tuple[str, os.stat_result, bool]]:
         count = names = 0
         for root in self.roots():
             c.require(root.is_relative_to(self.root), "S12_PUBLIC_SOURCE_CHANGED")
@@ -733,7 +753,7 @@ class ChainFresh(Fresh):
                 )
                 yield relative, info, directory
 
-    def read(self, path, *, limit, original):
+    def read(self, path: Path, *, limit: int, original: io.OriginalRead) -> bytes:
         previous = getattr(io._checkpoints, "read_view", None)
         io._checkpoints.read_view = None
         try:
@@ -757,10 +777,12 @@ class Known:
 
     OUTPUTS = old.Known.OUTPUTS
 
-    def __init__(self, root, verify_known=None, *, limits=None):
+    def __init__(self, root: Path, verify_known: Callable[[Path, dict[str, Any]], bool] | None = None, *, limits: dict[str, int] | None = None) -> None:
         self.root = Path(root).absolute()
-        self.limits = limits or current()
-        validate_limits(self.limits)
+        selected_limits = limits or current()
+        validate_limits(selected_limits)
+        assert selected_limits is not None
+        self.limits = selected_limits
         self.confirmed = self.verified = 0
         self.closed = False
         self.existing_outputs = frozenset(
@@ -799,7 +821,7 @@ class Known:
             self.close()
             raise
 
-    def _rows(self):
+    def _rows(self) -> Iterator[tuple[str, tuple[int, ...], str | None]]:
         c.require(not self.closed, "S12_PUBLIC_SOURCE_CHANGED")
         for name, info, directory in ordered(self.root, self.limits, strict=False):
             if name in self.OUTPUTS and name not in self.existing_outputs:
@@ -816,23 +838,23 @@ class Known:
                 pass
             yield name, _identity(info), digest
 
-    def _commitment(self):
+    def _commitment(self) -> bytes:
         fingerprint = hashlib.sha256()
         for row in self._rows():
             fingerprint.update(c.canonical(row))
         return fingerprint.digest()
 
-    def rows(self, prefix=""):
+    def rows(self, prefix: str = "") -> Iterator[dict[str, str]]:
         c.require(self._commitment() == self.baseline, "S12_PUBLIC_SOURCE_CHANGED")
         for name, _, digest in self._rows():
             if digest is not None and name.startswith(prefix):
                 yield {"path": name, "sha256": digest}
         c.require(self._commitment() == self.baseline, "S12_PUBLIC_SOURCE_CHANGED")
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[dict[str, str]]:
         return self.rows()
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
         with old._backing_lock:
             old._backing -= self._reserved

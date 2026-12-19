@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from stage11_synthetic import fixture
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_publication
 from test_stage11_pipeline import ASSETS, EXE, run
 from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
 from safe_geocoding_pipeline.preprocessing import stage11_cli as cli
@@ -34,7 +35,7 @@ def test_guard_precedes_all_protected_access(monkeypatch: pytest.MonkeyPatch) ->
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("protected path accessed before execution guard")
 
-    monkeypatch.setattr(source.upstream_publication, "validate_terminal", forbidden)
+    monkeypatch.setattr(s10_query_publication, "validate_terminal", forbidden)
     with pytest.raises(ExecutionPolicyError):
         source.load_accepted(Path("/not-opened"), {})
     with pytest.raises(ExecutionPolicyError):

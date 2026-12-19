@@ -22,6 +22,8 @@ import time
 from . import s12_public_checkpoints as cp
 from . import s12_public_bounded as bounded
 from . import s12_wf_ap2_scratch as scratch
+from typing import Any, NoReturn, Protocol
+from collections.abc import Callable
 
 
 SCHEMA = "stage12_public_path_timing_v3"
@@ -39,7 +41,7 @@ RA_COVERAGE_POLICY_SHA256 = "fc32d74996f7f5b2c5f849d50c9d9af3a38497c901442e15b33
 RA_MAX_FILES = 2980
 
 
-def selected_max_files(schema, policy):
+def selected_max_files(schema: str, policy: str) -> int:
     _require(schema in (SCHEMA, RA_SCHEMA), "CHECKPOINT_BINDING_INVALID")
     if schema == SCHEMA:
         _require(policy in POLICY_VERSIONS, "CHECKPOINT_BINDING_INVALID")
@@ -72,16 +74,16 @@ _ERRORS = frozenset(
 )
 
 
-def _error(code):
+def _error(code: str) -> NoReturn:
     raise cp.CheckpointError(code)
 
 
-def _require(condition, code="CHECKPOINT_BINDING_INVALID"):
+def _require(condition: object, code: str="CHECKPOINT_BINDING_INVALID") -> None:
     if not condition:
         _error(code)
 
 
-def _failure(error):
+def _failure(error: BaseException) -> str:
     if (
         isinstance(error, cp.CheckpointError)
         and len(error.args) == 1
@@ -92,7 +94,7 @@ def _failure(error):
     return "CHECKPOINT_PERSISTENCE_FAILED"
 
 
-def validate_binding(value):
+def validate_binding(value: dict[str, Any]) -> dict[str, str]:
     _require(type(value) is dict and set(value) == _BINDING)
     _require(
         all(
@@ -103,13 +105,13 @@ def validate_binding(value):
     return dict(value)
 
 
-def validate_policy_version(value, *, schema=SCHEMA):
+def validate_policy_version(value: str, *, schema: str = SCHEMA) -> str:
     selected_max_files(schema, value)
     _require(type(value) is str)
     return value
 
 
-def validate_policy_binding(value, binding, *, schema=SCHEMA):
+def validate_policy_binding(value: str, binding: dict[str, Any], *, schema: str = SCHEMA) -> str:
     """Keep the representative ACK policy explicit in the unchanged RA wire.
 
     Legacy policy bindings retain their original validation. The new policy
@@ -129,10 +131,10 @@ def validate_policy_binding(value, binding, *, schema=SCHEMA):
     return value
 
 
-def _path_identity(root):
+def _path_identity(root: Path) -> tuple[tuple[int, int], ...]:
     """Finite ancestor topology; no symlink component can redirect originals."""
     current = Path(os.path.abspath(root))
-    result = []
+    result: list[tuple[int, int]] = []
     while True:
         _require(len(result) < 64, "CHECKPOINT_ROOT_INVALID")
         info = current.lstat()
@@ -143,26 +145,27 @@ def _path_identity(root):
         current = current.parent
 
 
-def encode_row(row):
+def encode_row(row: object) -> bytes:
     """Use the original closed tagged representation without value substitution."""
     try:
-        return bounded.pack_timing(row)
+        result: bytes = bounded.pack_timing(row)
+        return result
     except BaseException:
         _error("CHECKPOINT_ROW_INVALID")
 
 
-def decode_row(raw):
+def decode_row(raw: bytes | bytearray | memoryview[int]) -> dict[str, Any]:
     """Repacking rejects unknown tags, masks, null bytes and reserved padding."""
     try:
         _require(len(raw) == ROW_BYTES, "CHECKPOINT_ROW_INVALID")
-        row = bounded.unpack_timing(raw)
+        row: dict[str, Any] = bounded.unpack_timing(raw)
         _require(bounded.pack_timing(row) == raw, "CHECKPOINT_ROW_INVALID")
         return row
     except BaseException:
         _error("CHECKPOINT_ROW_INVALID")
 
 
-def encode_header(header, block=None):
+def encode_header(header: dict[str, Any], block: bytearray | memoryview[int] | None = None) -> bytearray | memoryview[int]:
     encoded = bounded.canonical(header, HEADER_BYTES - 12)
     if block is None:
         block = bytearray(HEADER_BYTES)
@@ -177,13 +180,13 @@ def encode_header(header, block=None):
     return block
 
 
-def decode_header(block, *, schema=SCHEMA):
+def decode_header(block: bytes | bytearray | memoryview[int], *, schema: str = SCHEMA) -> dict[str, Any]:
     try:
         _require(len(block) == HEADER_BYTES and block[:8] == MAGIC)
         length = struct.unpack_from("<I", block, 8)[0]
         _require(0 < length <= HEADER_BYTES - 12)
         raw = bytes(block[12 : 12 + length])
-        header = json.loads(raw)
+        header: dict[str, Any] = json.loads(raw)
         _require(type(header) is dict and set(header) == _HEADER)
         bounded.canonical_match(header, raw)
         _require(not any(block[12 + length :]), "CHECKPOINT_CANONICAL_INVALID")
@@ -319,21 +322,21 @@ class Checkpoints:
 
     def __init__(
         self,
-        root,
+        root: Path,
         *,
-        timing_binding,
-        phase_windows,
-        cumulative_deadline_ns,
-        timing_policy_version=POLICY_VERSION,
-        timing_schema=SCHEMA,
-        clock_ns=time.monotonic_ns,
-        budget_charge=lambda n: None,
-        max_files=MAX_FILES,
-        max_bytes=MAX_BYTES,
-        ring_size=4096,
-        chunk_records=CHUNK_ROWS,
-        interval_seconds=5,
-    ):
+        timing_binding: dict[str, Any],
+        phase_windows: list[dict[str, Any]],
+        cumulative_deadline_ns: int,
+        timing_policy_version: str = POLICY_VERSION,
+        timing_schema: str = SCHEMA,
+        clock_ns: Callable[[], int] = time.monotonic_ns,
+        budget_charge: Callable[[int], None] = lambda n: None,
+        max_files: int = MAX_FILES,
+        max_bytes: int = MAX_BYTES,
+        ring_size: int = 4096,
+        chunk_records: int = CHUNK_ROWS,
+        interval_seconds: float = 5,
+    ) -> None:
         self.binding = validate_binding(timing_binding)
         self.schema = timing_schema
         self.policy_version = validate_policy_binding(
@@ -341,7 +344,7 @@ class Checkpoints:
         )
         _require(cp._integer(cumulative_deadline_ns) and cumulative_deadline_ns > 0)
         _require(type(phase_windows) is list and 1 <= len(phase_windows) <= 32)
-        self.windows = {}
+        self.windows: dict[int, int] = {}
         for index, item in enumerate(phase_windows, 1):
             _require(
                 type(item) is dict and set(item) == {"phase_id", "selected_phase_ms"}
@@ -389,9 +392,13 @@ class Checkpoints:
             + 1
             + sum((ms + 4999) // 5000 for ms in self.windows.values())
         )
-        self._pending = self._active_phase = self._failure = None
-        self._phase_open = self._phase_end = self._next_due = None
-        self._phase_deadline = None
+        self._pending: dict[str, Any] | None = None
+        self._active_phase: int | None = None
+        self._failure: str | None = None
+        self._phase_open: int | None = None
+        self._phase_end: int | None = None
+        self._next_due: int | None = None
+        self._phase_deadline: int | None = None
         self._timer_count = self._last_phase = 0
         self._closing = self._closed = False
         self._previous = cp._ZERO
@@ -401,7 +408,7 @@ class Checkpoints:
         )
         self._thread.start()
 
-    def _now(self):
+    def _now(self) -> int:
         value = self._clock()
         if not cp._integer(value) or value < self._last_clock:
             self._failure = "CHECKPOINT_CLOCK_INVALID"
@@ -409,16 +416,17 @@ class Checkpoints:
         self._last_clock = value
         return value
 
-    def _check_locked(self):
+    def _check_locked(self) -> None:
         if self._failure:
             _error(self._failure)
 
-    def check(self):
+    def check(self) -> None:
         with self._condition:
             self._check_locked()
 
-    def record(self, row):
+    def record(self, row: object) -> None:
         raw = encode_row(row)
+        assert isinstance(row, dict)
         phase = (
             row["legacy_row"][0] if row["row_kind"] == "HARD_SYNC" else row["phase_id"]
         )
@@ -428,24 +436,32 @@ class Checkpoints:
             _require(self._observed < bounded.UINT64, "CHECKPOINT_LIMIT_INVALID")
             # Preserve late rows, while making unresolved/off-window work fail
             # coverage. It cannot enable a timer or extend an earlier cut.
-            if phase != self._active_phase or self._now() >= self._phase_end:
+            if phase != self._active_phase:
                 self._uncertainty += 1
+            else:
+                assert self._phase_end is not None
+                if self._now() >= self._phase_end:
+                    self._uncertainty += 1
             self._observed += 1
             if self._observed - self._rows.maxlen > self._watermark:
                 self._overflow += 1
             self._rows.append((self._observed, raw))
 
-    def _request_locked(self, kind, phase, opened, end, selected):
+    def _request_locked(self, kind: str, phase: int | None, opened: int | None, end: int | None, selected: int | None) -> int | None:
         self._check_locked()
         _require(
             self._pending is None and self._requested < self._cut_limit,
             "CHECKPOINT_CUT_INVALID",
         )
         requested = opened if kind == "PHASE_OPEN" else self._now()
-        if kind == "TIMER" and (requested >= end or requested >= self._deadline):
-            return None
-        if kind == "PHASE_CLOSE" and requested > end:
-            self._uncertainty += 1
+        if kind == "TIMER":
+            assert requested is not None and end is not None
+            if requested >= end or requested >= self._deadline:
+                return None
+        if kind == "PHASE_CLOSE":
+            assert requested is not None and end is not None
+            if requested > end:
+                self._uncertainty += 1
         self._requested += 1  # Selected cut precharge; never refunded.
         self._pending = dict(
             cut_id=self._requested,
@@ -461,7 +477,8 @@ class Checkpoints:
         self._condition.notify_all()
         return self._requested
 
-    def _wait_locked(self, ticket, timeout_seconds):
+    def _wait_locked(self, ticket: int | None, timeout_seconds: float) -> None:
+        assert ticket is not None
         _require(
             type(timeout_seconds) in (int, float)
             and math.isfinite(timeout_seconds)
@@ -483,7 +500,7 @@ class Checkpoints:
             self._condition.wait(remaining)
         self._check_locked()
 
-    def phase_open(self, phase_id, *, phase_deadline_ns=None, timeout_seconds=5):
+    def phase_open(self, phase_id: int, *, phase_deadline_ns: int | None = None, timeout_seconds: float = 5) -> dict[str, Any]:
         with self._condition:
             self._check_locked()
             _require(
@@ -518,7 +535,7 @@ class Checkpoints:
             self._wait_locked(ticket, timeout_seconds)
         return self.snapshot()
 
-    def phase_close(self, phase_id, *, quiescent=True, timeout_seconds=5):
+    def phase_close(self, phase_id: int, *, quiescent: bool = True, timeout_seconds: float = 5) -> dict[str, Any]:
         with self._condition:
             self._check_locked()
             _require(
@@ -527,6 +544,7 @@ class Checkpoints:
             )
             _require(type(quiescent) is bool, "CHECKPOINT_PHASE_INVALID")
             opened, end = self._phase_open, self._phase_end
+            assert opened is not None and end is not None
             self._active_phase = self._next_due = None  # Timers off BEFORE drain.
             if not quiescent or self._now() > end:
                 self._uncertainty += 1
@@ -536,10 +554,10 @@ class Checkpoints:
             self._wait_locked(ticket, timeout_seconds)
         return self.snapshot()
 
-    def flush(self, *args, **kwargs):
+    def flush(self, *args: Any, **kwargs: Any) -> NoReturn:
         _error("CHECKPOINT_CUT_INVALID")  # No extra, unselected cut API.
 
-    def close(self, timeout_seconds=5, *, timeout=None):
+    def close(self, timeout_seconds: float = 5, *, timeout: float | None = None) -> dict[str, Any]:
         if timeout is not None:
             timeout_seconds = timeout
         with self._condition:
@@ -555,7 +573,7 @@ class Checkpoints:
             self._wait_locked(ticket, timeout_seconds)
         return self.snapshot()
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self._condition:
             return dict(
                 observed_rows=self._observed,
@@ -592,7 +610,7 @@ class Checkpoints:
                 active_phase_id=self._active_phase,
             )
 
-    def _root_check(self):
+    def _root_check(self) -> None:
         info = self.root.lstat()
         _require(
             cp._private(info, True)
@@ -603,7 +621,7 @@ class Checkpoints:
             _path_identity(self.root) == self._path_identity, "CHECKPOINT_ROOT_CHANGED"
         )
 
-    def _persist(self, raw, index):
+    def _persist(self, raw: bytes | bytearray | memoryview[int], index: int) -> None:
         self._root_check()
         # Reservation precedes the first exclusive creation, including failures.
         self._charge(len(raw))
@@ -626,7 +644,7 @@ class Checkpoints:
             os.close(fd)
         self._readback(path, raw)
 
-    def _readback(self, path, raw):
+    def _readback(self, path: Path, raw: bytes | bytearray | memoryview[int]) -> None:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         try:
             before = os.fstat(fd)
@@ -655,10 +673,11 @@ class Checkpoints:
             os.close(fd)
         self._root_check()
 
-    def _timer_locked(self):
+    def _timer_locked(self) -> int | None:
         if self._active_phase is None or self._pending is not None:
             return None
         now = self._now()
+        assert self._phase_end is not None
         if now >= self._phase_end or now >= self._deadline:
             self._next_due = None
             return None
@@ -676,7 +695,7 @@ class Checkpoints:
             )
         return self._next_due
 
-    def _write_chunk(self, cut):
+    def _write_chunk(self, cut: dict[str, Any]) -> tuple[bool, int, int]:
         # The global TIMING lease is held for this complete arena lifetime.
         arena = bytearray(MAX_BYTES)
         with self._condition:
@@ -743,7 +762,7 @@ class Checkpoints:
                 self._condition.notify_all()
         return final, total, high
 
-    def _run(self):
+    def _run(self) -> None:
         try:
             while True:
                 with self._condition:
@@ -773,13 +792,13 @@ class Checkpoints:
                 self._condition.notify_all()
 
 
-def is_compact(root):
+def is_compact(root: Path) -> bool:
     """Detection only; the compact opener subsequently validates every entry."""
     with os.scandir(root) as entries:
         return any(entry.name.endswith(".bin") for entry in entries)
 
 
-def descriptor():
+def descriptor() -> dict[str, Any]:
     """Machine-readable successor identity; historical descriptors stay frozen."""
     from . import s12_public_sampling_contract as ap
 
@@ -882,12 +901,13 @@ def descriptor():
     )
 
 
-def _membership(root, maximum, expected_count=None):
+def _membership(root: Path, maximum: int, expected_count: int | None = None) -> int:
     count = 0
     with os.scandir(root) as entries:
         for entry in entries:
             match = _NAME.fullmatch(entry.name)
             _require(match is not None, "CHECKPOINT_EXTRA_MEMBER")
+            assert match is not None
             number = int(match[1])
             count += 1
             _require(
@@ -902,7 +922,7 @@ def _membership(root, maximum, expected_count=None):
     return count
 
 
-def _read(root, index, maximum):
+def _read(root: Path, index: int, maximum: int) -> tuple[bytearray, tuple[int, ...]]:
     path = root / f"chunk{index:06d}.bin"
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -930,13 +950,17 @@ def _read(root, index, maximum):
         os.close(fd)
 
 
-def _source_part(digest, index, identity, raw):
+class HashSink(Protocol):
+    def update(self, data: bytes) -> None: ...
+
+
+def _source_part(digest: HashSink, index: int, identity: tuple[int, ...], raw: bytes | bytearray | memoryview[int]) -> None:
     digest.update(
         cp._canonical([index, list(identity), hashlib.sha256(raw).hexdigest()])
     )
 
 
-def read_prefix(root, **kwargs):
+def read_prefix(root: Path, **kwargs: Any) -> dict[str, Any]:
     # A consumer may use other logical partitions, but cannot materialize a
     # second timing frame recursively or race this arena with another reader.
     with scratch.lease("TIMING"):
@@ -944,15 +968,15 @@ def read_prefix(root, **kwargs):
 
 
 def _read_prefix(
-    root,
+    root: Path,
     *,
-    max_files=MAX_FILES,
-    max_bytes=MAX_BYTES,
-    record_consumer=None,
-    expected_binding=None,
-    expected_snapshot=None,
-    timing_schema=SCHEMA,
-):
+    max_files: int = MAX_FILES,
+    max_bytes: int = MAX_BYTES,
+    record_consumer: Callable[[int, Any], None] | None = None,
+    expected_binding: dict[str, Any] | None = None,
+    expected_snapshot: dict[str, Any] | None = None,
+    timing_schema: str = SCHEMA,
+) -> dict[str, Any]:
     """Constant-history-memory numeric membership, rows and fresh source reopening.
 
     Each original is read again after callbacks. The aggregate includes original
@@ -960,7 +984,7 @@ def _read_prefix(
     A byte-valid final file alone cannot establish the writer's fsync return.
     """
     root = Path(root)
-    result = dict(
+    result: dict[str, Any] = dict(
         verified_files=0,
         verified_rows=0,
         last_watermark=0,

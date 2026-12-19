@@ -1,10 +1,13 @@
 """Selected boundary tests; invented records establish no native/runtime PASS."""
 
+from __future__ import annotations
+from typing import Any
 import importlib.util
 import os
 from pathlib import Path
 import socket
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from safe_geocoding_pipeline.preprocessing.stages.s12_retrieval_contract import (
     Stage12Error,
 )
@@ -12,21 +15,22 @@ from safe_geocoding_pipeline.preprocessing.stages.s12_retrieval_contract import 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load():
+def load() -> Any:
     spec = importlib.util.spec_from_file_location(
         "tested_terminal_verify", ROOT / "scripts/stage12_ra_g1_terminal_verify.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_actual_reads_and_restore_with_write_external_denial(tmp_path):
+def test_actual_reads_and_restore_with_write_external_denial(tmp_path: Path) -> None:
     module = load()
     path = tmp_path / "invented.bin"
     path.write_bytes(b"abcdef")
     original = os.read
-    calls = []
+    calls: list[Any] = []
     with module.bounded_reads(lambda: None, calls.append) as counts:
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -45,7 +49,10 @@ def test_actual_reads_and_restore_with_write_external_denial(tmp_path):
     assert counts["returned_bytes"] == 6 and calls == [2, 2, 2]
 
 
-def test_read_bound_is_before_native_read_and_no_refund(tmp_path, monkeypatch):
+def test_read_bound_is_before_native_read_and_no_refund(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = load()
     path = tmp_path / "one"
     path.write_bytes(b"ab")
@@ -61,12 +68,12 @@ def test_read_bound_is_before_native_read_and_no_refund(tmp_path, monkeypatch):
             os.close(fd)
 
 
-def test_expiry_and_callback_uncertainty_keep_primary(tmp_path):
+def test_expiry_and_callback_uncertainty_keep_primary(tmp_path: Path) -> None:
     module = load()
     path = tmp_path / "one"
     path.write_bytes(b"ab")
 
-    def expired():
+    def expired() -> None:
         raise TimeoutError("INVENTED_NO_SECRET")
 
     with module.bounded_reads(expired, lambda n: None):
@@ -78,7 +85,7 @@ def test_expiry_and_callback_uncertainty_keep_primary(tmp_path):
         finally:
             os.close(fd)
 
-    def uncertain(n):
+    def uncertain(n: int) -> None:
         raise OSError(5, "INVENTED_NOT_RETAINED")
 
     with module.bounded_reads(lambda: None, uncertain):
@@ -94,7 +101,7 @@ def test_expiry_and_callback_uncertainty_keep_primary(tmp_path):
 @pytest.mark.parametrize(
     "scope", ["PUBLIC_SYNTHETIC_ONLY", "DEVELOPMENT_LOCAL_PREPARATION", None]
 )
-def test_incompatible_workload_scope_rejected_before_paths(scope):
+def test_incompatible_workload_scope_rejected_before_paths(scope: str | None) -> None:
     module = load()
     with pytest.raises(RuntimeError):
         module.verify_original_workload(
@@ -102,7 +109,7 @@ def test_incompatible_workload_scope_rejected_before_paths(scope):
         )
 
 
-def test_real_source_modules_and_missing_originals_are_not_complete(tmp_path):
+def test_real_source_modules_and_missing_originals_are_not_complete(tmp_path: Path) -> None:
     module = load()
     out = tmp_path / "original"
     out.mkdir(mode=0o700)
@@ -120,7 +127,7 @@ def test_real_source_modules_and_missing_originals_are_not_complete(tmp_path):
     assert report["current_environment_or_old_clock_equivalence_asserted"] is False
 
 
-def test_verified_code_bytes_cannot_be_replaced_before_execution(tmp_path):
+def test_verified_code_bytes_cannot_be_replaced_before_execution(tmp_path: Path) -> None:
     module = load()
     scripts = tmp_path / "scripts"
     scripts.mkdir()
@@ -144,7 +151,7 @@ def test_verified_code_bytes_cannot_be_replaced_before_execution(tmp_path):
 
 
 @pytest.mark.parametrize("change", [None, "frozen", "deadline"])
-def test_actual_tiny_resource_capsule_and_schema_valid_mismatch(tmp_path, change):
+def test_actual_tiny_resource_capsule_and_schema_valid_mismatch(tmp_path: Path, change: str | None) -> None:
     # Invented typed observations only; real phase engine, codec, files, ACK andreaders.
     from test_s12_ra_g1_execution import session
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
@@ -163,7 +170,7 @@ def test_actual_tiny_resource_capsule_and_schema_valid_mismatch(tmp_path, change
         if change == "frozen":
             records["opener_return"]["frozen_data_inventory_sha256"] = "b" * 64
             (value.root / "opener_return.record").write_bytes(
-                contract.c.canonical(records["opener_return"])
+                s12_retrieval_contract.canonical(records["opener_return"])
             )
         if change is None:
             report = module.verify_resource(
@@ -200,7 +207,10 @@ def test_actual_tiny_resource_capsule_and_schema_valid_mismatch(tmp_path, change
             value.abort()
 
 
-def test_typed_memoryview_readv_headroom_is_bytes_not_elements(tmp_path, monkeypatch):
+def test_typed_memoryview_readv_headroom_is_bytes_not_elements(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from array import array
 
     module = load()
@@ -219,7 +229,7 @@ def test_typed_memoryview_readv_headroom_is_bytes_not_elements(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("change", [None, "missing", "mixed"])
-def test_actual_bootstrap_family_required_and_associated(tmp_path, change):
+def test_actual_bootstrap_family_required_and_associated(tmp_path: Path, change: str | None) -> None:
     from test_s12_ra_g1_bootstrap30 import actual_session
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -240,7 +250,7 @@ def test_actual_bootstrap_family_required_and_associated(tmp_path, change):
             else:
                 worker["bootstrap_evidence_sha256"] = "b" * 64
             (value.root / "worker_validation.record").write_bytes(
-                contract.c.canonical(worker)
+                s12_retrieval_contract.canonical(worker)
             )
         arguments = (
             value.root,
@@ -265,8 +275,8 @@ def test_actual_bootstrap_family_required_and_associated(tmp_path, change):
 
 
 def test_legacy_later_scope_rejects_mixed_bootstrap_family_before_stream(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_s12_ra_g1_execution import session
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -298,9 +308,9 @@ def test_legacy_later_scope_rejects_mixed_bootstrap_family_before_stream(
             ("opener_return", opened),
             ("monitor_terminal", terminal),
         ):
-            (value.root / (name + ".record")).write_bytes(contract.c.canonical(row))
+            (value.root / (name + ".record")).write_bytes(s12_retrieval_contract.canonical(row))
 
-        def forbidden(*args, **kwargs):
+        def forbidden(*args: Any, **kwargs: Any) -> None:
             raise AssertionError("FAMILY_MUST_REJECT_BEFORE_STREAM")
 
         monkeypatch.setattr(monitor, "read_observations", forbidden)
@@ -321,7 +331,7 @@ def test_legacy_later_scope_rejects_mixed_bootstrap_family_before_stream(
             value.abort()
 
 
-def invented_qualification():
+def invented_qualification() -> tuple[dict[str, Any], dict[str, Any]]:
     """Complete invented control originals for pure gate tests; never live authority."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as win
     import stage12_ra_g1_terminal_parent as pair
@@ -349,12 +359,12 @@ def invented_qualification():
                for label in ("archive","before","after","verification")]
     ready=dict(version=pair.SUCCESSOR_READY_VERSION,scope=pair.NATIVE,context=ctx,artifacts=artifacts,collection_selection=selection,
                parent_controls_byte_limit=16*2**20,local_retention_byte_limit=32,local_receipt_path="/invented/RETENTION_RECEIPT.record",native_or_scientific_acceptance=False)
-    def evidence(rows):
+    def evidence(rows: Any) -> dict[str, Any]:
         return dict(version="stage12_same_session_transfer_v2",domain_before=domain,domain_after=domain,
                     ancestors=[dict(path=path,before=list(directory),after=list(directory)) for path in ("/","/invented")],
                     files=[dict(label=r["label"],path=r["path"],before=list(file),after=list(file),bytes=r["bytes"],sha256=r["sha256"]) for r in rows],
                     exit_code=0,observed_joined=True)
-    def opener(at):
+    def opener(at: Any) -> dict[str, Any]:
         return dict(version="stage12_readonly_collection_archive_open_v1",status="COMPLETE",selection_sha256=selection_sha,
                     archive_sha256="e"*64,summary=dict(members=1,payload_bytes=8,manifest_bytes=8,manifest_sha256="f"*64),
                     actual_read_bytes=64,actual_read_calls=8,entered_epoch_ns=at,completed_epoch_ns=at+1,
@@ -399,7 +409,7 @@ def invented_qualification():
     return bundle,kwargs
 
 
-def test_invented_collection_qualification_exact_bindings():
+def test_invented_collection_qualification_exact_bindings() -> None:
     import stage12_ra_g1_terminal_verify as verify
     bundle,kwargs=invented_qualification()
     assert verify.validate_qualification(bundle,**kwargs) is bundle
@@ -413,7 +423,7 @@ def test_invented_collection_qualification_exact_bindings():
     ("review","independent_review",False),
     ("opener","status","INCOMPLETE"),
 ])
-def test_invented_collection_qualification_fails_closed(part,key,value):
+def test_invented_collection_qualification_fails_closed(part: str,key: str,value: str | bool) -> None:
     import copy
     import stage12_ra_g1_terminal_verify as verify
     bundle,kwargs=invented_qualification()

@@ -6,6 +6,8 @@ or automatic job resubmission. The existing O-r2 coordinator owns all HTTP work.
 
 from __future__ import annotations
 import os
+from types import ModuleType
+from collections.abc import Callable, Iterator
 import platform
 import resource
 import ssl
@@ -33,6 +35,7 @@ from . import s12_storage as io
 from . import s12_transport as transport
 from . import s12_public_timing as timing
 from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
+from typing import Any, Protocol
 
 VERSION = "stage12_public_runtime_configuration_v1"
 LOWER_VERSION = "stage12_public_lower_rate_configuration_v1"
@@ -46,7 +49,7 @@ WF_CONFIGS = (AP2_CONFIG, RA_CONFIG)
 SAMPLING_CONFIGS = ("stage12_public_sampling_runtime_configuration_v1", *WF_CONFIGS)
 
 
-def sampling_contract(profile=None, config=None):
+def sampling_contract(profile: Any=None, config: dict[str, Any] | None=None) -> Any:
     version = (profile or {}).get("schema_version")
     config_version = (config or {}).get("version")
     if version == "stage12_transport_operations_rep_coverage_ra_g1_v1" or config_version == REP_COVERAGE_CONFIG:
@@ -92,20 +95,26 @@ OUTPUT_PARENT = Path(
 )
 
 
+class RuntimeClock(Protocol):
+    def now_ns(self) -> int: ...
+    def utc(self) -> str: ...
+    def wait_until(self, ns: int) -> None: ...
+
+
 class Clock:
-    def now_ns(self):
+    def now_ns(self) -> int:
         return time.monotonic_ns()
 
-    def utc(self):
+    def utc(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    def wait_until(self, ns):
+    def wait_until(self, ns: int) -> None:
         while (left := ns - self.now_ns()) > 0:
             time.sleep(min(left / 1e9, 0.05))
 
 
 class Envelope:
-    def __init__(self, clock, attempts, seconds, *, matrix=False, started_ns=None):
+    def __init__(self, clock: RuntimeClock, attempts: int, seconds: int, *, matrix: bool = False, started_ns: int | None = None) -> None:
         o.require(
             type(matrix) is bool
             and type(attempts) is int
@@ -125,22 +134,23 @@ class Envelope:
         self.attempts = 0
         self.lock = threading.Lock()
         self.matrix = matrix
-        self.last_started = self.last_emitted = None
+        self.last_started: int | None = None
+        self.last_emitted: int | None = None
 
-    def check(self):
+    def check(self) -> None:
         o.require(self.clock.now_ns() < self.deadline, "S12_PUBLIC_WINDOW_CLOSED")
 
-    def charge(self):
+    def charge(self) -> None:
         with self.lock:
             self.check()
             o.require(self.attempts < self.cap, "S12_PUBLIC_ATTEMPT_BUDGET")
             self.attempts += 1
 
-    def wrap(self, hooks):
+    def wrap(self, hooks: Any) -> Any:
         owner = self
 
         class Hooks:
-            def started(self, ns):
+            def started(self, ns: int) -> None:
                 if owner.matrix:
                     with owner.lock:
                         o.require(
@@ -151,21 +161,21 @@ class Envelope:
                         owner.last_started = ns
                 hooks.started(ns)
 
-            def signal(self, *args):
+            def signal(self, *args: Any) -> None:
                 hooks.signal(*args)
 
-            def completed(self, result):
+            def completed(self, result: dict[str, Any]) -> None:
                 hooks.completed(result)
 
-            def attempt_deadline_ns(self, started, maximum):
+            def attempt_deadline_ns(self, started: Any, maximum: int) -> Any:
                 return min(maximum, owner.deadline)
 
-            def emit(self, write, deadline):
-                def check():
+            def emit(self, write: Callable[[], Any], deadline: Callable[[], None]) -> None:
+                def check() -> None:
                     owner.check()
                     deadline()
 
-                def paced_write():
+                def paced_write() -> None:
                     if owner.matrix:
                         with owner.lock:
                             now = owner.clock.now_ns()
@@ -182,11 +192,11 @@ class Envelope:
         return Hooks()
 
 
-def read_object(path):
+def read_object(path: Path) -> dict[str, Any]:
     return io.metadata(io.read(path, limit=8 * 1024 * 1024))
 
 
-def validation_for(identity):
+def validation_for(identity: str) -> validation.Validation:
     for version in validation.VERSIONS:
         adapter = validation.Validation(version)
         if o.digest(adapter.descriptor()) == identity:
@@ -194,7 +204,7 @@ def validation_for(identity):
     raise c.Stage12Error("S12_PUBLIC_VALIDATION_BINDING_INVALID")
 
 
-def verify_successor_assets(repository, *, contract=None, rep_admin_successor=False, first64_512_successor=False, foreground_successor=False, ack_queue_successor=False, fair_service_successor=False, coverage_successor=False):
+def verify_successor_assets(repository: Path, *, contract: ModuleType | None = None, rep_admin_successor: bool = False, first64_512_successor: bool = False, foreground_successor: bool = False, ack_queue_successor: bool = False, fair_service_successor: bool = False, coverage_successor: bool = False) -> None:
     from . import s12_wf_ap2_contract as successor
 
     successor = successor if contract is None else contract
@@ -221,15 +231,20 @@ def verify_successor_assets(repository, *, contract=None, rep_admin_successor=Fa
         o.require(raw == c.canonical(value), "S12_ASSET_MISMATCH")
 
 
-def successor_timing(config, output, review, clock, deadline):
+def successor_timing(config: dict[str, Any], output: Path, review: dict[str, Any], clock: RuntimeClock, deadline: Any) -> Any:
     """Fresh whole-task reservation; no reuse of historical file/event limits."""
-    from . import s12_wf_ap2_assurance as assurance
-    from . import s12_wf_ap2_contract as ap
+    ap: ModuleType
+    assurance: ModuleType
+    from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+    assurance = _selected_s12_wf_ap2_assurance
+    from . import s12_wf_ap2_contract as _selected_s12_wf_ap2_contract
+    ap = _selected_s12_wf_ap2_contract
     from . import s12_public_checkpoints as checkpoints
 
     if config.get("version") == RA_CONFIG:
         ap = sampling_contract(config=config)
-        from . import s12_ra_g1_assurance as assurance
+        from . import s12_ra_g1_assurance as _selected_s12_ra_g1_assurance
+        assurance = _selected_s12_ra_g1_assurance
 
     phases = config["campaigns"]
     selected_bytes = sum(x["plan"]["budgets"]["storage_bytes"] for x in phases)
@@ -265,7 +280,7 @@ def successor_timing(config, output, review, clock, deadline):
         791452 if config.get("version") == RA_CONFIG else timing.TASK_FILE_CAP
     )
     resource_limits = (
-        ap.resources_view({"resources": config["resources"]})
+        getattr(ap, "resources_view")({"resources": config["resources"]})
         if getattr(ap, "RA_ENABLED", False)
         else config["resources"]
     )
@@ -277,13 +292,14 @@ def successor_timing(config, output, review, clock, deadline):
         and selected_bytes + reserved_bytes <= resource_limits["allocated_disk_bytes"],
         "WF_AP2_TELEMETRY_BUDGET",
     )
+    timing_options: dict[str, Any] = {"max_files": maximum_files} if getattr(ap, "RA_ENABLED", False) else {}
     observer = timing.SamplingTiming(
         output / "public_path_timing",
         phase_count=len(phases),
         timing_schema=checkpoints.RA_SCHEMA
         if getattr(ap, "RA_ENABLED", False)
         else checkpoints.WF_SCHEMA,
-        **({"max_files": maximum_files} if getattr(ap, "RA_ENABLED", False) else {}),
+        **timing_options,
         timing_binding={
             "policy_sha256": ap.POLICY_SHA,
             "source_sha256": o.digest(review["source_files"]),
@@ -306,16 +322,22 @@ def successor_timing(config, output, review, clock, deadline):
     return observer
 
 
-def verify_successor_timing(config, output, review, summary, check):
+def verify_successor_timing(config: dict[str, Any], output: Path, review: dict[str, Any], summary: dict[str, Any], check: Callable[[], None]) -> dict[str, Any]:
     """Original T3 rows must match every exact sampling/hard event once."""
-    from . import s12_wf_ap2_contract as ap
-    from . import s12_wf_ap2_assurance as assurance
+    ap: ModuleType
+    assurance: ModuleType
+    from . import s12_wf_ap2_contract as _selected_s12_wf_ap2_contract
+    ap = _selected_s12_wf_ap2_contract
+    from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+    assurance = _selected_s12_wf_ap2_assurance
     from . import s12_public_checkpoints as checkpoints
     from .s12_paged_history import selected
 
     if config.get("version") == RA_CONFIG:
-        from . import s12_ra_g1_contract as ap
-        from . import s12_ra_g1_assurance as assurance
+        from . import s12_ra_g1_contract as _selected_s12_ra_g1_contract
+        ap = _selected_s12_ra_g1_contract
+        from . import s12_ra_g1_assurance as _selected_s12_ra_g1_assurance
+        assurance = _selected_s12_ra_g1_assurance
 
     o.require(
         type(summary) is dict and summary.get("final_timing_coverage_complete") is True,
@@ -325,14 +347,14 @@ def verify_successor_timing(config, output, review, summary, check):
     last = [[0, 0] for _ in phases]
     counts = [[0, 0] for _ in phases]
 
-    def joined(_ordinal, row):
+    def joined(_ordinal: Any, row: dict[str, Any]) -> None:
         check()
         hard = row["row_kind"] == "HARD_SYNC"
         phase = row["legacy_row"][0] if hard else row["phase_id"]
         ap.uint(phase, True)
         ap.require(phase <= len(phases))
         item = phases[phase - 1]
-        values = row["legacy_row"] if hard else None
+        values: Any = row["legacy_row"] if hard else None
         sequence = values[4] if hard else row["sample_event_seq"]
         kind = 1 if hard else 0
         ap.uint(sequence, True)
@@ -400,7 +422,7 @@ def verify_successor_timing(config, output, review, summary, check):
     }
 
 
-def validate_config(config):
+def validate_config(config: dict[str, Any]) -> None:
     if config.get("version") == RA_CONFIG:
         from .s12_ra_g1_public_configuration import validate
 
@@ -571,14 +593,14 @@ def validate_config(config):
 
 
 def runtime_inventory(
-    validation_sha256=None,
+    validation_sha256: str | None=None,
     *,
-    successor=False,
-    check=lambda: None,
-    backend_reader=None,
-    resource_assurance=None,
-    environment_observation_sha256=None,
-):
+    successor: bool=False,
+    check: Callable[[], None]=lambda: None,
+    backend_reader: Any=None,
+    resource_assurance: Any=None,
+    environment_observation_sha256: str | None=None,
+) -> Any:
     result = {
         "python": platform.python_version(),
         "implementation": platform.python_implementation(),
@@ -596,9 +618,9 @@ def runtime_inventory(
         from .s12_wf_ap2_assurance import runtime_facts
 
         if resource_assurance == "RA-G1-r1":
-            from .s12_ra_g1_assurance import runtime_facts
+            from .s12_ra_g1_assurance import runtime_facts as ra_runtime_facts
 
-            result["wf_ap2_runtime"] = runtime_facts(
+            result["wf_ap2_runtime"] = ra_runtime_facts(
                 check=check,
                 backend_reader=backend_reader,
                 environment_observation_sha256=environment_observation_sha256,
@@ -619,16 +641,17 @@ class Authority:
 
     def __init__(
         self,
-        config,
-        bundle,
-        review,
-        review_hash,
-        repository,
-        git_sha,
-        clock,
+        config: dict[str, Any],
+        bundle: Any,
+        review: dict[str, Any],
+        review_hash: Any,
+        repository: Any,
+        git_sha: str,
+        clock: RuntimeClock,
         *,
-        deadline_check=None,
-    ):
+        deadline_check: Any=None,
+    ) -> None:
+        assurance: ModuleType
         self.config, self.bundle, self.review, self.review_hash = (
             config,
             bundle,
@@ -638,8 +661,8 @@ class Authority:
         self.clock = clock
         self._deadline_check = deadline_check or (lambda: None)
         self.git_sha = git_sha
-        self.active = None
-        self.start = None
+        self.active: Any = None
+        self.start: Any = None
         self.test_only = False
         self._enforcement_lock = threading.Lock()
         self._enforcement_checks = 0
@@ -648,7 +671,8 @@ class Authority:
         self.configuration_scope_sha256 = None
         successor = config.get("version") in WF_CONFIGS
         if successor:
-            from . import s12_wf_ap2_assurance as assurance
+            from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+            assurance = _selected_s12_wf_ap2_assurance
 
             self.configuration_scope_sha256 = assurance.configuration_scope(config)
         o.require(
@@ -694,8 +718,10 @@ class Authority:
             )
         self.recheck()
 
-    def _sampling_evidence(self, digest, role):
-        from . import s12_wf_ap2_assurance as assurance
+    def _sampling_evidence(self, digest: str, role: str) -> bytes:
+        assurance: ModuleType
+        from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+        assurance = _selected_s12_wf_ap2_assurance
 
         getattr(self, "_deadline_check", lambda: None)()
         selected = self.review["sampling_evidence"]
@@ -723,13 +749,15 @@ class Authority:
         o.require(o.digest(io.metadata(raw)) == digest, "WF_AP2_EVIDENCE_CHANGED")
         return raw
 
-    def _m2_bound(self, profile, start, contract):
+    def _m2_bound(self, profile: Any, start: Any, contract: Any) -> Any:
+        assurance: ModuleType
         raw = self._sampling_evidence(
             profile["sampling_runtime_bound_sha256"], "runtime_bounds"
         )
         record = contract.parse(raw, contract.BOUND)
         contract.validate_bound(record, profile, start)
-        from . import s12_wf_ap2_assurance as assurance
+        from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+        assurance = _selected_s12_wf_ap2_assurance
 
         assurance.validate_record(
             record, profile, start, contract, self.configuration_scope_sha256
@@ -763,12 +791,14 @@ class Authority:
             self._sampling_evidence(item["evidence_sha256"], "logical")
         return record
 
-    def enforcement_facts(self, record):
-        from . import s12_wf_ap2_assurance as assurance
+    def enforcement_facts(self, record: dict[str, Any]) -> Any:
+        assurance: ModuleType
+        from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+        assurance = _selected_s12_wf_ap2_assurance
 
         return assurance.observe_linux_domain(record["domain"])
 
-    def charge_enforcement_check(self, record):
+    def charge_enforcement_check(self, record: dict[str, Any]) -> None:
         with self._enforcement_lock:
             self._enforcement_checks += 1
             o.require(
@@ -780,7 +810,7 @@ class Authority:
             "WF_AP2_EXPIRED",
         )
 
-    def charge_runtime_inventory_check(self, record):
+    def charge_runtime_inventory_check(self, record: dict[str, Any]) -> None:
         with self._enforcement_lock:
             value = record["maximum_runtime_inventory_checks"]
             self._runtime_inventory_limit = (
@@ -790,12 +820,15 @@ class Authority:
             )
             self._runtime_inventory_checks += 1
             o.require(
-                self._runtime_inventory_checks <= self._runtime_inventory_limit,
+                self._runtime_inventory_limit is not None
+                and self._runtime_inventory_checks <= self._runtime_inventory_limit,
                 "WF_AP2_RUNTIME_INVENTORY_BUDGET",
             )
 
-    def runtime_inventory_budget(self):
-        from . import s12_wf_ap2_assurance as assurance
+    def runtime_inventory_budget(self) -> dict[str, Any]:
+        assurance: ModuleType
+        from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+        assurance = _selected_s12_wf_ap2_assurance
 
         minimum = None
         for item in self.config["campaigns"]:
@@ -809,7 +842,7 @@ class Authority:
         o.require(minimum is not None, "WF_AP2_RUNTIME_INVENTORY_BUDGET")
         return {"maximum_runtime_inventory_checks": minimum}
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: Any, start: Any) -> Any:
         ap = sampling_contract(profile)
         o.require(ap is not None, "WF_AP2_FAMILY_REQUIRED")
         if getattr(ap, "M2_ENABLED", False):
@@ -827,7 +860,8 @@ class Authority:
         )
         return record
 
-    def recheck(self, *, enforcement=False):
+    def recheck(self, *, enforcement: bool=False) -> None:
+        assurance: ModuleType
         getattr(self, "_deadline_check", lambda: None)()
         o.require(
             self.config["window_start"] <= self.clock.utc() < self.config["window_end"],
@@ -843,16 +877,17 @@ class Authority:
             and self.active is not None
             and self.config.get("version") in WF_CONFIGS
         ):
-            from . import s12_wf_ap2_assurance as assurance
+            from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+            assurance = _selected_s12_wf_ap2_assurance
 
             record = self.sampling_bound(self.active[0]["profile"], self.start)
             assurance.verify_current_facts(record, self)
 
-    def bind(self, item, plan, start):
+    def bind(self, item: dict[str, Any], plan: dict[str, Any], start: dict[str, Any]) -> None:
         self.active = (item, plan)
         self.start = start
 
-    def require(self, purpose, evidence_sha256, context):
+    def require(self, purpose: str, evidence_sha256: str, context: dict[str, Any]) -> None:
         self.recheck(enforcement=purpose == "dispatch")
         o.require(
             self.active is not None and self.start is not None,
@@ -993,9 +1028,10 @@ class Authority:
 
 
 def reopen_completed(
-    root, profile, plan, start, *, validation_sha256=None, control_adapters=None
-):
+    root: Path, profile: Any, plan: dict[str, Any], start: Any, *, validation_sha256: str | None=None, control_adapters: Any=None
+) -> Any:
     """A new bounded original-source stage; no publication cache is accepted."""
+    FreshReads: type[Any]
     from .s12_public_fresh_reads import FreshReads
 
     if profile.get("schema_version") in (
@@ -1005,9 +1041,11 @@ def reopen_completed(
         "stage12_transport_operations_rep_fair_service_ra_g1_v1",
         "stage12_transport_operations_rep_coverage_ra_g1_v1",
     ):
-        from .s12_paged_history import Fresh as FreshReads
+        from .s12_paged_history import Fresh as _selected_PagedFresh
+        FreshReads = _selected_PagedFresh
     elif sampling_contract(profile) is not None:
-        from .s12_public_history import Fresh as FreshReads
+        from .s12_public_history import Fresh as _selected_PublicFresh
+        FreshReads = _selected_PublicFresh
 
     with ExitStack() as stack:
         if profile.get("schema_version") in (
@@ -1050,27 +1088,27 @@ def reopen_completed(
 
 
 def _reopen_completed(
-    root, profile, plan, start, *, validation_sha256=None, control_adapters=None
-):
+    root: Path, profile: Any, plan: dict[str, Any], start: Any, *, validation_sha256: str | None=None, control_adapters: Any=None
+) -> dict[str, Any]:
     """Existing event/receipt/ledger/report readers, no trusted aggregate shortcut."""
     io._checkpoint()
     root_info = root.stat(follow_symlinks=False)
     root_identity = (root.resolve(), root_info.st_dev, root_info.st_ino)
     adapter = validation_for(validation_sha256 or o.digest(validation.descriptor()))
 
-    def works():
+    def works() -> Any:
         return iter(plan_work(root, plan))
 
     projection = None
 
-    def events():
+    def events() -> Any:
         return (
             projection.events()
             if projection is not None
             else journal.read_events(root, o.digest(start))
         )
 
-    def receipt(work, event):
+    def receipt(work: Any, event: dict[str, Any]) -> Any:
         name = audit.name_for(work["work_id"], event["attempt"])
         path = root / "attempts" / name
         if work["kind"] == "SERVICE_CONTROL":
@@ -1161,10 +1199,10 @@ def _reopen_completed(
     block = read_object(root / "block_report.json")
     o.validate_type(block, "BlockReport")
     comparisons = list(journal.read_array(root / "repeat_comparison.json"))
-
     # Raw bytes and their exact structural repeat relation are checked anew.
-    def structural(work, final):
+    def structural(work: Any, final: dict[str, Any] | None) -> Any:
         o.require(final is not None)
+        assert final is not None
         terminal = receipt(work, final)
         name = audit.name_for(work["work_id"], final["attempt"])
         path = root / "attempts" / name
@@ -1181,7 +1219,7 @@ def _reopen_completed(
         works, lambda key: read_object(root / "work" / f"{key:020d}.json"), plan
     )
 
-    def pairs():
+    def pairs() -> Iterator[Any]:
         yield from work_index.pairs(1)
 
     expected_comparisons = 0
@@ -1216,7 +1254,7 @@ def _reopen_completed(
             )
     o.require(len(comparisons) == expected_comparisons)
 
-    def before():
+    def before() -> Any:
         return (e for e in events() if e["seq"] <= block["input_last_event_seq"])
 
     recomputed = reporting.block_report(
@@ -1294,17 +1332,18 @@ def _reopen_completed(
 
 
 def _reopen_sampling_completed(
-    root,
-    profile,
-    plan,
-    start,
+    root: Path,
+    profile: Any,
+    plan: dict[str, Any],
+    start: Any,
     *,
-    validation_sha256=None,
-    control_adapters=None,
-    _allow_paused=False,
-    _verify_history=True,
-):
+    validation_sha256: str | None=None,
+    control_adapters: Any=None,
+    _allow_paused: bool=False,
+    _verify_history: bool=True,
+) -> dict[str, Any]:
     """Existing event/receipt/ledger/report readers, no trusted aggregate shortcut."""
+    FreshReads: type[Any]
     from . import s12_public_operations as o
 
     if sampling_contract(profile) is not None:
@@ -1314,12 +1353,12 @@ def _reopen_sampling_completed(
     root_identity = (root.resolve(), root_info.st_dev, root_info.st_ino)
     adapter = validation_for(validation_sha256 or o.digest(validation.descriptor()))
 
-    def works():
+    def works() -> Any:
         return iter(plan_work(root, plan))
 
-    def attempt_path(name):
-        node = root
-        seen = set()
+    def attempt_path(name: str) -> Any:
+        node: Path | None = root
+        seen: set[str] = set()
         while node is not None:
             o.require(
                 str(node) not in seen
@@ -1334,14 +1373,14 @@ def _reopen_sampling_completed(
 
     projection = None
 
-    def events():
+    def events() -> Any:
         return (
             projection.events()
             if projection is not None
             else journal.read_events(root, o.digest(start), contract=o)
         )
 
-    def receipt(work, event):
+    def receipt(work: Any, event: dict[str, Any]) -> Any:
         name = audit.name_for(work["work_id"], event["attempt"])
         path = attempt_path(name)
         if work["kind"] == "SERVICE_CONTROL":
@@ -1462,12 +1501,13 @@ def _reopen_sampling_completed(
     o.validate_type(block, "BlockReport")
     from .s12_public_history import hash_file
 
-    def comparisons():
+    def comparisons() -> Any:
         return journal.read_array(root / "repeat_comparison.json")
 
     # Raw bytes and their exact structural repeat relation are checked anew.
-    def structural(work, final):
+    def structural(work: Any, final: dict[str, Any] | None) -> Any:
         o.require(final is not None)
+        assert final is not None
         terminal = receipt(work, final)
         name = audit.name_for(work["work_id"], final["attempt"])
         path = attempt_path(name)
@@ -1484,7 +1524,7 @@ def _reopen_sampling_completed(
         works, lambda key: read_object(root / "work" / f"{key:020d}.json"), plan
     )
 
-    def pairs():
+    def pairs() -> Iterator[Any]:
         yield from work_index.pairs(1)
 
     expected_comparisons = 0
@@ -1523,7 +1563,7 @@ def _reopen_sampling_completed(
             )
     o.require(sum(1 for _ in comparisons()) == expected_comparisons)
 
-    def before():
+    def before() -> Any:
         return (e for e in events() if e["seq"] <= block["input_last_event_seq"])
 
     recomputed = reporting.block_report(
@@ -1590,9 +1630,11 @@ def _reopen_sampling_completed(
                 "stage12_transport_operations_rep_fair_service_ra_g1_v1",
         "stage12_transport_operations_rep_coverage_ra_g1_v1",
             ):
-                from .s12_paged_history import Fresh as FreshReads
+                from .s12_paged_history import Fresh as _selected_PagedFresh
+                FreshReads = _selected_PagedFresh
             else:
-                from .s12_public_history import Fresh as FreshReads
+                from .s12_public_history import Fresh as _selected_PublicFresh
+                FreshReads = _selected_PublicFresh
 
             with FreshReads(
                 node,
@@ -1684,7 +1726,7 @@ def _reopen_sampling_completed(
     return block
 
 
-def plan_work(root, plan):
+def plan_work(root: Path, plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
     total = sum(
         plan["budgets"][key]
         for key in (
@@ -1697,7 +1739,7 @@ def plan_work(root, plan):
         yield read_object(root / "work" / f"{i:020d}.json")
 
 
-def qualifies(block, *, smoke=False, advance40=False):
+def qualifies(block: dict[str, Any], *, smoke: bool = False, advance40: bool = False) -> bool:
     expected = "EXPLORATORY_ONLY" if smoke else "PASS"
     if block["reasons"] != (["EXPLORATORY_NO_QUALIFICATION"] if smoke else []):
         return False
@@ -1733,7 +1775,7 @@ def qualifies(block, *, smoke=False, advance40=False):
     return True
 
 
-def progression(root, label, block, clock, envelope, seconds, *, next_rate=None):
+def progression(root: Path, label: str, block: Any, clock: RuntimeClock, envelope: Envelope, seconds: int, *, next_rate: Any=None) -> Any:
     """No automatic reviewed disposition: wait for the actual non-author review."""
     expected = {
         "version": "stage12_public_progression_review_v1",
@@ -1771,13 +1813,13 @@ def progression(root, label, block, clock, envelope, seconds, *, next_rate=None)
     raise c.Stage12Error("S12_PUBLIC_PROGRESSION_REVIEW_UNAVAILABLE")
 
 
-def filesystem_free_bytes(path):
+def filesystem_free_bytes(path: Path) -> int:
     """The actual public runtime free-space adapter; no synthetic substitution."""
     observed = os.statvfs(path)
     return observed.f_bavail * observed.f_frsize
 
 
-def resource_transition_window(clock, previous_records, duration_ms, task_end_ns):
+def resource_transition_window(clock: RuntimeClock, previous_records: dict[str, Any], duration_ms: int, task_end_ns: int) -> tuple[int, recovery.Deadline]:
     """Carry an actual FINAL through the next scope's preparation.
 
     This is not a new observation or an independent original-opening claim.
@@ -1804,24 +1846,25 @@ def resource_transition_window(clock, previous_records, duration_ms, task_end_ns
 
 
 def execute(
-    config,
+    config: dict[str, Any],
     *,
-    bundle,
-    review,
-    review_hash,
-    repository,
-    git_sha,
-    key_provider=transport.Secret.runtime,
-    clock=None,
-    timing_observer=None,
-    task_started_ns=None,
-    source_counter_ledger=None,
-    allocation_controls=None,
-    setup_session=None,
-    setup_opener=None,
-    processing_deadline_ns=None,
-    resource_start_to_start=False,
-):
+    bundle: Any,
+    review: dict[str, Any],
+    review_hash: Any,
+    repository: Any,
+    git_sha: str,
+    key_provider: Any=transport.Secret.runtime,
+    clock: RuntimeClock | None=None,
+    timing_observer: Any=None,
+    task_started_ns: int | None=None,
+    source_counter_ledger: Any=None,
+    allocation_controls: Any=None,
+    setup_session: Any=None,
+    setup_opener: Any=None,
+    processing_deadline_ns: int | None=None,
+    resource_start_to_start: bool=False,
+) -> Any:
+    assurance: ModuleType
     setup_cpu = time.process_time_ns()
     from ..stage12_probe_cli import run_operations_block
     from .s12_public_diagnostics import Failures, classify
@@ -1887,6 +1930,7 @@ def execute(
             started_ns=task_started_ns,
         )
         if config.get("version") == RA_CONFIG:
+            assert processing_deadline_ns is not None
             envelope.deadline = min(envelope.deadline, processing_deadline_ns)
         envelope.check()
     validate_config(config)
@@ -1916,7 +1960,7 @@ def execute(
         ),
         "PUBLIC_PROBE_EXECUTABLE_MISMATCH",
     )
-    authority_type = Authority
+    authority_type: Any = Authority
     if config.get("version") == RA_CONFIG:
         from .s12_ra_g1_public import Authority as authority_type
     authority = authority_type(
@@ -1928,7 +1972,7 @@ def execute(
         git_sha,
         clock,
         **(
-            {"deadline_check": envelope.check}
+            {"deadline_check": envelope.check if envelope is not None else None}
             if config["version"] in WF_CONFIGS
             else {}
         ),
@@ -1943,8 +1987,9 @@ def execute(
     )
     from contextlib import nullcontext
 
-    allocation_scope = nullcontext()
+    allocation_scope: Any = nullcontext()
     if config.get("version") == RA_CONFIG:
+        assert envelope is not None
         from .s12_ra_g1_public import ApplicationControls
 
         first = config["campaigns"][0]
@@ -1995,7 +2040,7 @@ def execute(
             ),
         )
         r = (
-            o.resources_view({"resources": config["resources"]})
+            getattr(o, "resources_view")({"resources": config["resources"]})
             if getattr(o, "RA_ENABLED", False)
             else config["resources"]
         )
@@ -2011,7 +2056,7 @@ def execute(
             "S12_PUBLIC_MEMORY_ALLOCATION_UNVERIFIED",
         )
 
-        def free():
+        def free() -> Any:
             return filesystem_free_bytes(output)
 
         o.require(
@@ -2027,7 +2072,7 @@ def execute(
         if config["version"] in WF_CONFIGS:
             runtime_budget = authority.runtime_inventory_budget()
             authority.charge_runtime_inventory_check(runtime_budget)
-        ra_inventory = {}
+        ra_inventory: dict[str, Any] = {}
         if getattr(o, "RA_ENABLED", False):
             first = config["campaigns"][0]
             preview = {"client_git_sha": git_sha, "runtime_inventory_sha256": None}
@@ -2046,14 +2091,11 @@ def execute(
                     "initial_environment_observation_sha256"
                 ],
             }
+        successor_options: dict[str, Any] = ({"successor": True, "check": envelope.check} if envelope is not None and config["version"] in WF_CONFIGS else {})
         runtime = runtime_inventory(
             config["public_validation_sha256"],
             **ra_inventory,
-            **(
-                {"successor": True, "check": envelope.check}
-                if config["version"] in WF_CONFIGS
-                else {}
-            ),
+            **successor_options,
         )
         io.write(output / "runtime_inventory.json", c.canonical(runtime))
         io.write(output / "configuration.json", c.canonical(config))
@@ -2071,10 +2113,12 @@ def execute(
                     preview,
                 )
                 if config["version"] in WF_CONFIGS:
-                    from . import s12_wf_ap2_assurance as assurance
+                    from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+                    assurance = _selected_s12_wf_ap2_assurance
 
                     if getattr(o, "RA_ENABLED", False):
-                        from . import s12_ra_g1_assurance as assurance
+                        from . import s12_ra_g1_assurance as _selected_s12_ra_g1_assurance
+                        assurance = _selected_s12_ra_g1_assurance
 
                     authority.bind(item, item["plan"], preview)
                     assurance.verify_runtime(
@@ -2124,7 +2168,7 @@ def execute(
             authority.resource_monitor = setup_session.monitor
             key_holder = []
 
-            def open_setup_and_provider():
+            def open_setup_and_provider() -> dict[str, Any]:
                 setup_opener()
                 authority.source_fence()
                 authority.recheck(enforcement=True)
@@ -2170,7 +2214,7 @@ def execute(
             t["header_limit"],
         )
 
-        def dispatch(work, target, hooks):
+        def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
             envelope.charge()
             if config["version"] in WF_CONFIGS:
                 authority.recheck(enforcement=True)
@@ -2196,7 +2240,7 @@ def execute(
         )
         rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         runtime_operation = "RUNTIME"
-        runtime_failure = None
+        runtime_failure: BaseException | None = None
         persistence_failed = False
         timing_init_failed = False
         active_timing_phase = None
@@ -2253,11 +2297,11 @@ def execute(
                     "created_utc": clock.utc(),
                 }
                 if config["version"] in SAMPLING_CONFIGS:
-                    start["sampling_policy_sha256"] = o.POLICY_SHA
+                    start["sampling_policy_sha256"] = getattr(o, "POLICY_SHA")
                     if getattr(o, "M2_ENABLED", False) or getattr(
                         o, "RA_ENABLED", False
                     ):
-                        start.update(o.assurance_fields())
+                        start.update(getattr(o, "assurance_fields")())
                 authority.bind(item, plan, start)
                 phase = output / item["label"]
                 source = config["sources"]["owner"]
@@ -2386,7 +2430,7 @@ def execute(
                 with io.cooperative_io(phase_deadline.check):
                     phase_deadline.check()
 
-                    def actual_open():
+                    def actual_open() -> Any:
                         opened = reopen_completed(
                             phase,
                             profile,
@@ -2472,6 +2516,7 @@ def execute(
                     parent = o.digest(block)
             if matrix_mode and matrix_passed == len(config["campaigns"]):
                 runtime_operation = "RUNTIME_REOPEN"
+                whole_deadline: recovery.Deadline | Envelope
                 if getattr(o, "RA_ENABLED", False):
                     authority._source_counter_ledger.enter_stage(12)
                     authority._deadline_check = envelope.check
@@ -2513,6 +2558,7 @@ def execute(
                     output / "matrix_reconciliation.json", c.canonical(reconciliation)
                 )
                 if active_resource is not None:
+                    assert isinstance(whole_deadline, recovery.Deadline)
                     timing_observer.close(
                         timeout_seconds=min(
                             5,
@@ -2522,7 +2568,7 @@ def execute(
                     timing_already_closed = True
                     timing_snapshot = timing_observer.snapshot()
 
-                    def actual_whole_open():
+                    def actual_whole_open() -> Any:
                         with io.cooperative_io(whole_deadline.check):
                             fresh = matrix.reconcile(
                                 config, output, whole_deadline.check
@@ -2680,10 +2726,12 @@ def execute(
                 },
             }
             if config["version"] in WF_CONFIGS:
-                from . import s12_wf_ap2_assurance as assurance
+                from . import s12_wf_ap2_assurance as _selected_s12_wf_ap2_assurance
+                assurance = _selected_s12_wf_ap2_assurance
 
                 if getattr(o, "RA_ENABLED", False):
-                    from . import s12_ra_g1_assurance as assurance
+                    from . import s12_ra_g1_assurance as _selected_s12_ra_g1_assurance
+                    assurance = _selected_s12_ra_g1_assurance
 
                 summary.update(
                     sampling_assurance_method=assurance.METHOD,

@@ -7,6 +7,7 @@ receipt enclose this transfer. This adds no native or scientific acceptance.
 """
 
 from __future__ import annotations
+import io as _stdio
 import argparse
 import base64
 import hashlib
@@ -21,6 +22,9 @@ import time
 import stage12_ra_g1_terminal_collect as tc
 import stage12_ra_g1_terminal_parent as pair
 
+from typing import Any
+from collections.abc import Callable, Sequence
+
 CHUNK = 65536
 MAX_STDERR = 65536
 HOST = "goethe"
@@ -32,7 +36,7 @@ REMOTE_DIRECTORY_SCOPE = pair.REMOTE_DIRECTORY_SCOPE
 REMOTE_TRANSPORT_VERSION = pair.REMOTE_TRANSPORT_VERSION
 
 
-def _remote_scope(value):
+def _remote_scope(value: Any) -> Any:
     need(value is None or type(value) is str and value == REMOTE_DIRECTORY_SCOPE, "SCOPE")
     return value == REMOTE_DIRECTORY_SCOPE
 
@@ -40,12 +44,12 @@ def _remote_scope(value):
 LOCAL_ANCESTRY_DIAGNOSTIC_VERSION = "stage12_task_local_ancestry_failure_v1"
 
 
-def _local_scope(value):
+def _local_scope(value: Any) -> Any:
     need(value is None or type(value) is str and value == TASK_LOCAL_DIRECTORY_SCOPE, "SCOPE")
     return value == TASK_LOCAL_DIRECTORY_SCOPE
 
 
-def _local_mismatch(error, path, ordinal, kind, expected, current, predicate):
+def _local_mismatch(error: BaseException, path: Path, ordinal: int, kind: str, expected: Any, current: Any, predicate: Any) -> Any:
     # Private bounded original-path association, never arbitrary exception text.
     # Do not replace the initiating exception if supplementary retention fails.
     if getattr(error, "local_ancestry_diagnostic", None) is not None:
@@ -53,24 +57,24 @@ def _local_mismatch(error, path, ordinal, kind, expected, current, predicate):
     try:
         raw = os.fsencode(path)
         need(len(raw) <= 8192, "ANCESTOR")
-        error.local_ancestry_diagnostic = dict(
+        setattr(error, 'local_ancestry_diagnostic', dict(
             version=LOCAL_ANCESTRY_DIAGNOSTIC_VERSION, retention="COMPLETE",
             kind=kind, ordinal=ordinal, predicate=predicate,
             path_fsencode_base64=base64.b64encode(raw).decode("ascii"),
             path_bytes=len(raw), path_sha256=hashlib.sha256(raw).hexdigest(),
             path_truncated=False, expected=list(expected),
             current=None if current is None else list(current),
-            observed_mono_ns=time.monotonic_ns())
+            observed_mono_ns=time.monotonic_ns()))
     except BaseException:
         try:
-            error.local_ancestry_diagnostic = dict(
-                version=LOCAL_ANCESTRY_DIAGNOSTIC_VERSION, retention="INCOMPLETE")
+            setattr(error, 'local_ancestry_diagnostic', dict(
+                version=LOCAL_ANCESTRY_DIAGNOSTIC_VERSION, retention="INCOMPLETE"))
         except BaseException:
             pass
     return error
 
 
-def _check_task_local_directories(chain, target, target_identity):
+def _check_task_local_directories(chain: Any, target: Path, target_identity: Any) -> None:
     # One fresh lstat per comparison; preserve the exact rejecting observation.
     fields = ("DEVICE", "INODE", "MODE", "UID", "GID")
     for ordinal, (path, expected) in enumerate((*chain, (target, target_identity))):
@@ -82,18 +86,18 @@ def _check_task_local_directories(chain, target, target_identity):
             raise
         if current != expected:
             predicate = next(fields[i] for i in range(5) if current[i] != expected[i])
-            error = tc.Stop("SOURCE_CHANGED" if kind == "TARGET" else "ANCESTOR_CHANGED")
-            raise _local_mismatch(error, path, ordinal, kind, expected, current, predicate)
+            mismatch_error = tc.Stop("SOURCE_CHANGED" if kind == "TARGET" else "ANCESTOR_CHANGED")
+            raise _local_mismatch(mismatch_error, path, ordinal, kind, expected, current, predicate)
 
 
 
 
-def need(value, code="RETENTION"):
+def need(value: object, code: str="RETENTION") -> None:
     if not value:
         raise tc.Stop(code)
 
 
-def remote_argv(host, path):
+def remote_argv(host: Any, path: str | Path) -> list[Any]:
     need(host == HOST, "PATH")
     path = tc.absolute(str(path))
     # Fixed raw transfer only. Never interpolate a path without shell quoting.
@@ -112,7 +116,7 @@ def remote_argv(host, path):
     ]
 
 
-def copy_process(argv, target, expected, control):
+def copy_process(argv: list[str], target: Path, expected: Any, control: Any) -> dict[str, Any]:
     """One exact framed artifact, no retry and no unbounded stdout/stderr list."""
     need(
         type(expected) is dict
@@ -152,7 +156,9 @@ def copy_process(argv, target, expected, control):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+        assert proc.stdout is not None and proc.stderr is not None
         need(proc.stdout is not None and proc.stderr is not None, "CHILD_LIFECYCLE")
+        assert proc.stdout is not None and proc.stderr is not None
         selector = selectors.DefaultSelector()
         for label, stream in (("stdout", proc.stdout), ("stderr", proc.stderr)):
             os.set_blocking(stream.fileno(), False)
@@ -164,6 +170,7 @@ def copy_process(argv, target, expected, control):
             for key, _ in selector.select(
                 timeout=min(0.05, max(0, (kill_at - time.monotonic_ns()) / 1e9))
             ):
+                assert isinstance(key.fileobj, _stdio.IOBase)
                 n = (
                     min(CHUNK, expected["bytes"] - count + 1)
                     if key.data == "stdout"
@@ -245,10 +252,10 @@ def copy_process(argv, target, expected, control):
                 cleanup = True
         if proc is not None:
             joined = proc.poll() is not None
-            for stream in (proc.stdout, proc.stderr):
-                if stream is not None:
+            for cleanup_stream in (proc.stdout, proc.stderr):
+                if cleanup_stream is not None:
                     try:
-                        stream.close()
+                        cleanup_stream.close()
                     except BaseException:
                         cleanup = True
         if selector is not None:
@@ -269,18 +276,18 @@ def copy_process(argv, target, expected, control):
 
 
 def fetch_ready(
-    ready,
-    ready_sha,
-    local_root,
-    control_root,
+    ready: dict[str, Any],
+    ready_sha: str,
+    local_root: Path,
+    control_root: Any,
     *,
-    host=HOST,
-    testing_command_factory=None,
-    testing_batch_command_factory=None,
-    control=None,
-    local_directory_scope=None,
-    remote_directory_scope=None,
-):
+    host: Any=HOST,
+    testing_command_factory: Callable[..., Any] | None=None,
+    testing_batch_command_factory: Callable[..., Any] | None=None,
+    control: Any=None,
+    local_directory_scope: str | None=None,
+    remote_directory_scope: str | None=None,
+) -> tuple[Any, Any]:
     entered = time.monotonic_ns()
     epoch = time.time_ns()
     selected_local = _local_scope(local_directory_scope)
@@ -350,7 +357,7 @@ def fetch_ready(
         ready, ready_sha, local_root, receipt_path, entered, epoch, control=control, transport_evidence=evidence
     )
     control.check()
-    result = dict(
+    result: dict[str, Any] = dict(
         version="stage12_terminal_bounded_transport_v1",
         status="LOCAL_STREAMS_HASHED_AWAITING_NATIVE_ACK",
         ready_sha256=ready_sha,
@@ -382,7 +389,7 @@ MAX_NAMED_STAT_LINE = 8192 + 512 + 2
 MAX_METADATA = 262144
 
 
-def batch_paths(rows, metadata_paths=()):
+def batch_paths(rows: list[Any], metadata_paths: Sequence[Any]=()) -> tuple[Any, Any, Any]:
     need(type(rows) is list and 1 <= len(rows) <= 16, "FRAME")
     paths, labels = [], set()
     for row in rows:
@@ -406,7 +413,7 @@ def batch_paths(rows, metadata_paths=()):
     return paths, extra, ancestors
 
 
-def _selected_pending_directory(rows, paths, extras, ancestors, selected):
+def _selected_pending_directory(rows: list[Any], paths: Any, extras: Any, ancestors: Any, selected: Any) -> Any:
     """One exact task-selected final directory; never an arbitrary missing ancestor."""
     need(type(selected) is str and len(selected)<=1024
          and __import__("re").fullmatch(r"[A-Za-z0-9_./-]+",selected), "PATH")
@@ -421,7 +428,7 @@ def _selected_pending_directory(rows, paths, extras, ancestors, selected):
     return directory
 
 
-def batch_remote_argv(rows, nonce, *, expected_uid, expected_gid=None, host=HOST, metadata_paths=(), publication=None, terminal_log_labels=(), pending_final_directory=None):
+def batch_remote_argv(rows: list[Any], nonce: str, *, expected_uid: Any, expected_gid: Any=None, host: Any=HOST, metadata_paths: Sequence[Any]=(), publication: Any=None, terminal_log_labels: Sequence[Any]=(), pending_final_directory: Any=None) -> list[Any]:
     need(host == HOST and type(nonce) is str and __import__("re").fullmatch("[0-9a-f]{32}", nonce), "DOMAIN")
     paths, extra, ancestors = batch_paths(rows, metadata_paths)
     directory=None
@@ -437,7 +444,7 @@ def batch_remote_argv(rows, nonce, *, expected_uid, expected_gid=None, host=HOST
     # multi-argument stat still emits its successful named originals.  Capturing
     # its status inside an if prevents errexit from discarding that evidence.
     need(sum(len(os.fsencode(p)) + 513 for p in snapshot) <= MAX_METADATA, "LIMITS")
-    def snapshot_lines(stage, variable):
+    def snapshot_lines(stage: Any, variable: Any) -> list[Any]:
         return [
             f"{variable}_status=0",
             "if " + variable + "=$(stat --printf='%n|%d|%i|%f|%u|%g|%h|%s|%y|%z|%F\\n' -- " + quoted + "); then :; else " + variable + "_status=$?; fi",
@@ -589,14 +596,15 @@ def batch_remote_argv(rows, nonce, *, expected_uid, expected_gid=None, host=HOST
     return ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, command]
 
 
-def _stat_line(raw):
+def _stat_line(raw: bytes) -> Any:
     need(type(raw) is bytes and len(raw) <= 512 and raw.endswith(b"\n"), "FRAME")
     try:
         parts = raw[:-1].decode("ascii").split("|")
         need(len(parts) == 10, "FRAME")
-        def ns(text):
+        def ns(text: Any) -> Any:
             match = __import__("re").fullmatch(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.(\d{9}) \+0000", text)
             need(match is not None, "FRAME")
+            assert match is not None
             stamp = _dt.datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S").replace(tzinfo=_dt.timezone.utc)
             delta = stamp - _dt.datetime(1970,1,1,tzinfo=_dt.timezone.utc)
             return (delta.days*86400+delta.seconds)*10**9+int(match[2])
@@ -613,7 +621,7 @@ def _stat_line(raw):
         raise tc.Stop("FRAME") from None
 
 
-def _named_stat_block(reader, stage, snapshot, values, states):
+def _named_stat_block(reader: Any, stage: Any, snapshot: dict[str, Any], values: list[Any], states: Any) -> Any:
     """Read every selected name before content; generic failures stay unknown."""
     raw = reader.line()
     prefix = (stage + "_STATUS|").encode()
@@ -622,7 +630,7 @@ def _named_stat_block(reader, stage, snapshot, values, states):
     need(status_raw.isdigit() and len(status_raw) <= 3, "FRAME")
     status = int(status_raw)
     need(0 <= status <= 255, "FRAME")
-    seen = set()
+    seen: set[Any] = set()
     total = 0
     while True:
         raw = reader.line(MAX_NAMED_STAT_LINE)
@@ -641,6 +649,7 @@ def _named_stat_block(reader, stage, snapshot, values, states):
         index = next((i for i, expected in enumerate(snapshot)
                       if str(expected) == path and i not in seen), None)
         need(index is not None, "FRAME")
+        assert index is not None
         values[index] = _stat_line(info)
         states[index] = "PRESENT"
         seen.add(index)
@@ -652,7 +661,8 @@ def _named_stat_block(reader, stage, snapshot, values, states):
 
 
 class _PipeReader:
-    def __init__(self, proc, control, kill_at, input_bytes=None, retain_stderr=False):
+    input_eof_sent_mono_ns: Any
+    def __init__(self, proc: Any, control: Any, kill_at: Any, input_bytes: bytes | None=None, retain_stderr: bool=False) -> None:
         self.stderr_capture = bytearray() if retain_stderr else None
         self.input_written_bytes = 0
         self.input_eof_sent_mono_ns = None
@@ -673,12 +683,14 @@ class _PipeReader:
             self.selector.close()
             raise
 
-    def pump(self, wait_timeout=0.05):
+    def pump(self, wait_timeout: float=0.05) -> None:
         need(type(wait_timeout) in (int,float) and 0 <= wait_timeout <= .05, "LIMITS")
         self.control.check()
         need(time.monotonic_ns() < self.kill_at, "DEADLINE")
         for key,_ in self.selector.select(wait_timeout):
+            assert isinstance(key.fileobj, _stdio.IOBase)
             if key.data == "stdin":
+                assert self.input_view is not None
                 try:
                     n=os.write(key.fileobj.fileno(),self.input_view[:CHUNK])
                 except BrokenPipeError:
@@ -706,7 +718,7 @@ class _PipeReader:
                 need(self.stdout_bytes <= 3*2**30 + 2*128*2**20 + 2**20 + 2*MAX_METADATA, "READ_BYTES")
                 self.buffer.extend(raw)
 
-    def read(self, n):
+    def read(self, n: int) -> Any:
         need(0 <= n <= CHUNK, "READ_BYTES")
         while len(self.buffer) < n and "stdout" in self.streams:
             self.pump()
@@ -714,7 +726,7 @@ class _PipeReader:
         del self.buffer[:len(raw)]
         return raw
 
-    def line(self, limit=512):
+    def line(self, limit: int=512) -> Any:
         while True:
             pos = self.buffer.find(b"\n")
             if pos >= 0:
@@ -725,7 +737,7 @@ class _PipeReader:
             need(len(self.buffer) <= limit and "stdout" in self.streams, "TRUNCATED")
             self.pump()
 
-    def finish(self):
+    def finish(self) -> None:
         while self.streams or self.proc.poll() is None:
             self.pump()
             need(not self.buffer, "FRAME")
@@ -740,7 +752,7 @@ PUBLICATION_STAGES = frozenset((
 ))
 
 
-def _publication_failure_diagnostic(reader, proc, nonce, signals, joined):
+def _publication_failure_diagnostic(reader: Any, proc: Any, nonce: str, signals: Any, joined: Any) -> dict[str, Any]:
     """Private bounded stderr, static prefix state and genuine local lifecycle.
 
     These markers are diagnostic observations, never publication acceptance.
@@ -810,8 +822,8 @@ def _publication_failure_diagnostic(reader, proc, nonce, signals, joined):
     )
 
 
-def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
-                metadata_paths=(), testing_argv=None, nonce=None, publication=None, input_bytes=None, terminal_log_labels=(), pending_labels=(), keep_stdin_open=False, pending_final_directory=None, local_directory_scope=None, remote_directory_scope=None):
+def fetch_batch(rows: list[Any], target_root: Any, control: Any, *, expected_uid: Any, expected_gid: Any=None,
+                metadata_paths: Sequence[Any]=(), testing_argv: Any=None, nonce: str | None=None, publication: Any=None, input_bytes: bytes | None=None, terminal_log_labels: Sequence[Any]=(), pending_labels: Sequence[Any]=(), keep_stdin_open: bool=False, pending_final_directory: Any=None, local_directory_scope: str | None=None, remote_directory_scope: str | None=None) -> tuple[Any, dict[str, Any]]:
     """One same-domain before/content/after sequence, preserving failed prefixes."""
     selected_local = _local_scope(local_directory_scope)
     selected_remote = _remote_scope(remote_directory_scope)
@@ -852,12 +864,13 @@ def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
     fd = None
     first = None
     phase = "START"
-    before = after = []
+    before: list[Any] = []
+    after: list[Any] = []
     presence_before = presence_after = None
     before_stat_status = after_stat_status = None
     domain_before = domain_after = None
-    file_reports = []
-    file_report_indices = []
+    file_reports: list[Any] = []
+    file_report_indices: list[Any] = []
     cleanup_uncertain = False
     remote_complete = False
     cleanup_signals = []
@@ -868,18 +881,19 @@ def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
             need(time.monotonic_ns() < kill_at and time.time_ns() < control.epoch_end, "DEADLINE")
         proc = subprocess.Popen(testing_argv if testing_argv is not None else batch_remote_argv(rows, nonce, expected_uid=expected_uid, expected_gid=expected_gid, metadata_paths=metadata_paths, publication=publication, terminal_log_labels=terminal_log_labels, pending_final_directory=pending_final_directory),
                                 stdin=subprocess.PIPE if input_bytes is not None or keep_stdin_open else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        assert proc.stdout is not None and proc.stderr is not None
         reader = _PipeReader(proc,control,kill_at,input_bytes,bool(pending_labels) or publication is not None)
         header = reader.line()
         suffix = f"|{nonce}|{len(paths)}|{len(extras)}|{len(ancestors)}\n".encode()
         need(header in (b"S12B2" + suffix, PRESENCE_WIRE + suffix), "FRAME")
         named_wire = header.startswith(PRESENCE_WIRE + b"|")
-        def domain():
+        def domain() -> Any:
             try:
                 parts = reader.line().decode("ascii").rstrip("\n").split("|")
             except UnicodeError:
                 raise tc.Stop("DOMAIN") from None
             need(len(parts) == 6 and parts[0] == "DOMAIN" and parts[4] == nonce, "DOMAIN")
-            value = dict(host=parts[1],boot_id=parts[2],mount_namespace=parts[3],session_nonce=parts[4],session_pid=int(parts[5]) if parts[5].isascii() and parts[5].isdecimal() else 0)
+            value: dict[str, Any] = dict(host=parts[1],boot_id=parts[2],mount_namespace=parts[3],session_nonce=parts[4],session_pid=int(parts[5]) if parts[5].isascii() and parts[5].isdecimal() else 0)
             pair.validate_transport_domain(value)
             return value
         phase = "BEFORE"
@@ -900,16 +914,19 @@ def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
         for i,info in enumerate(before[len(paths)+len(extras):],len(paths)+len(extras)):
             if selected_absent and i==selected_index:continue
             need(info is not None and _stat.S_ISDIR(info[2]), "ANCESTOR")
+            assert info is not None
         if directory is not None:
             higher=before[len(paths)+len(extras)+ancestors.index(directory.parent)]
             need(higher is not None and _stat.S_ISDIR(higher[2]) and _stat.S_IMODE(higher[2])==0o700
                  and higher[3]==expected_uid and (expected_gid is None or higher[4]==expected_gid),"PRIVATE")
+            assert higher is not None
         if selected_absent:need(named_wire and all(v is None for v in before[:len(paths)]),"SOURCE_CHANGED")
         else:
             for path in paths:
                 parent = ancestors.index(path.parent)+len(paths)+len(extras)
                 info=before[parent]
                 need(info is not None and _stat.S_ISDIR(info[2]) and _stat.S_IMODE(info[2]) == 0o700 and info[3] == expected_uid and (expected_gid is None or info[4] == expected_gid), "PRIVATE")
+                assert info is not None
         for i,(row,path) in enumerate(zip(rows,paths,strict=True)):
             phase = "CONTENT"
             info = before[i]
@@ -994,7 +1011,7 @@ def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
         if named_wire and (before_stat_status or after_stat_status):
             phase = "BEFORE"
             raise tc.Stop("RETENTION")
-        evidence=dict(version=REMOTE_TRANSPORT_VERSION if selected_remote else BATCH_VERSION,domain_before=domain_before,domain_after=domain_after,
+        evidence: dict[str, Any]=dict(version=REMOTE_TRANSPORT_VERSION if selected_remote else BATCH_VERSION,domain_before=domain_before,domain_after=domain_after,
                       ancestors=[dict(path=str(path),before=before[len(paths)+len(extras)+i],after=after[len(paths)+len(extras)+i]) for i,path in enumerate(ancestors)],
                       files=file_reports,exit_code=0,observed_joined=True)
         if selected_remote:
@@ -1004,7 +1021,7 @@ def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
     except BaseException as error:
         first=error
         # No exception text, arbitrary path or stderr is retained.
-        diagnostic=dict(version=REMOTE_TRANSPORT_VERSION if selected_remote else BATCH_VERSION,status="INCOMPLETE",first_phase=phase,
+        diagnostic: dict[str, Any]=dict(version=REMOTE_TRANSPORT_VERSION if selected_remote else BATCH_VERSION,status="INCOMPLETE",first_phase=phase,
                         first_mono_ns=time.monotonic_ns(),first_epoch_ns=time.time_ns(),
                         code=pair.safe_code(error),domain_before=domain_before,domain_after=domain_after,
                         metadata_before=before,metadata_after=after,cleanup_uncertain=False)
@@ -1128,13 +1145,13 @@ def fetch_batch(rows, target_root, control, *, expected_uid, expected_gid=None,
                 diagnostic["publication_check"] = _publication_failure_diagnostic(reader, proc, nonce, cleanup_signals, observed_joined)
             except BaseException:
                 diagnostic["publication_check"] = dict(version="stage12_receipt_publication_diagnostic_v1", retention="UNCERTAIN", code="UNKNOWN")
-        first.transport_diagnostic=diagnostic
+        setattr(first, 'transport_diagnostic', diagnostic)
         raise first
     need(not cleanup_uncertain,"CLOSE_UNCERTAIN")
     return evidence, {str(path):before[len(paths)+i] for i,path in enumerate(extras)}
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> int:
     entered = time.monotonic_ns()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ready", type=Path, required=True)

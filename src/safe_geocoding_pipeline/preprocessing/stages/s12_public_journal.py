@@ -12,12 +12,18 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, TypeVar
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import s12_public_operations as o
 from . import s12_retrieval_contract as c
 from . import s12_storage as io
 from .s12_public_timing import safe_call
+
+if TYPE_CHECKING:
+    from .s12_public_sampling import Sampler
+    from .s12_public_diagnostics import Failures
+    from .s12_public_timing import Trace
 
 T = TypeVar("T")
 
@@ -29,7 +35,7 @@ class Writer:
     latch. A timeout cannot cancel uncertain filesystem work or allow reuse.
     """
 
-    def __init__(self, root: Path, slots: int, guard_ms: int, stop: Callable[[], None]):
+    def __init__(self, root: Path, slots: int, guard_ms: int, stop: Callable[[], None]) -> None:
         o.uint(slots, True)
         o.require(slots <= 4)
         o.uint(guard_ms, True)
@@ -44,14 +50,14 @@ class Writer:
         self.failed = threading.Event()
         self.closed = False
         self.submission_lock = threading.Lock()
-        self.closure_fence = None
-        self.sampling = None
+        self.closure_fence: ClosureFence | None = None
+        self.sampling: Sampler | None = None
         self.ap_credit = False
-        self.ap_active_started = None
+        self.ap_active_started: int | None = None
         # The selected fair-service family owns this through persistence,
         # post-action guards and credit retirement, including their callbacks.
         self.ap_pair_active = False
-        self.failures = None
+        self.failures: Failures | None = None
         self.charge_write: Callable[[Path, int], None] = lambda path, size: None
         self.storage_guard: Callable[[], None] = lambda: None
         self.check_deadline: Callable[[], None] = lambda: None
@@ -87,7 +93,8 @@ class Writer:
             self.mailbox_capacity.release()
             self._execute(item)
 
-    def _ap_turn(self):
+    def _ap_turn(self) -> bool:
+        assert self.sampling is not None
         try:
             try:
                 item = self.mailbox.get_nowait()
@@ -114,7 +121,8 @@ class Writer:
         self.wake.wait(0.001)
         return False
 
-    def _execute_periodic(self):
+    def _execute_periodic(self) -> None:
+        assert self.sampling is not None
         # Sole-writer inline turn: no per-observation/pair Future or callback.
         if self.sampling.fair_checkpoint_service and (
             self.ap_pair_active or self.ap_active_started is not None
@@ -144,7 +152,8 @@ class Writer:
         finally:
             self.ap_active_started = None
 
-    def sampling_pair(self):
+    def sampling_pair(self) -> bool:
+        assert self.sampling is not None
         if not self.sampling.fair_checkpoint_service:
             result = self.sampling.service()
             if result:
@@ -171,7 +180,7 @@ class Writer:
         finally:
             self.ap_pair_active = False
 
-    def cooperative_checkpoint(self):
+    def cooperative_checkpoint(self) -> None:
         """One opportunity after ordinary progress, never inside a pair/lease.
 
         Only the explicit transaction/storage-scan boundaries call this. Generic
@@ -195,9 +204,10 @@ class Writer:
         self.ap_credit = False
         self.sampling_pair()
 
-    def contract_check_empty(self):
+    def contract_check_empty(self) -> None:
+        assert self.sampling is not None
         o.require(
-            self.sampling.closed
+            bool(self.sampling.closed
             and (
                 not self.sampling.occupied
                 or (
@@ -205,7 +215,7 @@ class Writer:
                     and not self.sampling.owner_busy
                     and not any(x in (2, 3, 4) for x in self.sampling.states)
                 )
-            )
+            ))
         )
 
     def _execute(self, item: Any) -> None:
@@ -275,7 +285,7 @@ class Writer:
 
     def cooperative(self, action: Callable[[], T]) -> T:
         def run() -> T:
-            def checkpoint():
+            def checkpoint() -> None:
                 self.cooperative_checkpoint()
 
             with io.cooperative_io(checkpoint):
@@ -284,7 +294,7 @@ class Writer:
         return self.call(run)
 
     def submit(
-        self, action: Callable[[], T], *, periodic: bool = False, timing=None
+        self, action: Callable[[], T], *, periodic: bool = False, timing: Trace | None = None
     ) -> Future[T]:
         with self.submission_lock:
             if self.closure_fence is not None:
@@ -295,7 +305,7 @@ class Writer:
             return self._submit(action, periodic=periodic, timing=timing)
 
     def _submit(
-        self, action: Callable[[], T], *, periodic: bool = False, timing=None
+        self, action: Callable[[], T], *, periodic: bool = False, timing: Trace | None = None
     ) -> Future[T]:
         o.require(
             not self.closed and not self.failed.is_set(),
@@ -332,7 +342,7 @@ class Writer:
         if self.closure_fence is not None:
             o.require(not self.failed.is_set(), "PUBLIC_PROBE_EVIDENCE_WRITE_FAILED")
 
-    def freeze_closure(self):
+    def freeze_closure(self) -> ClosureFence:
         """Exclude producers, then drain their already submitted actions.
 
         Called only after operation drain and sampler join/final observation.
@@ -346,7 +356,7 @@ class Writer:
         return self.closure_fence
 
     def call(
-        self, action: Callable[[], T], *, periodic: bool = False, timing=None
+        self, action: Callable[[], T], *, periodic: bool = False, timing: Trace | None = None
     ) -> T:
         o.require(threading.current_thread() is not self.thread)
         future = None
@@ -421,14 +431,14 @@ class Writer:
 class ClosureFence:
     """Ephemeral ownership/root binding, never evidence-validation authority."""
 
-    def __init__(self, writer):
+    def __init__(self, writer: Writer) -> None:
         self.writer = writer
         self.owner = threading.get_ident()
         self.path = writer.root.resolve()
         info = writer.root.stat(follow_symlinks=False)
         self.identity = (info.st_dev, info.st_ino)
 
-    def check_live(self):
+    def check_live(self) -> None:
         """Cheap live ownership/health/root checks inside a validation stage.
 
         Full ancestor/path checks still bracket the stage and existing snapshot
@@ -452,7 +462,7 @@ class ClosureFence:
             "PUBLIC_PROBE_EVIDENCE_WRITE_FAILED",
         )
 
-    def check(self):
+    def check(self) -> None:
         self.check_live()
         io.private_directory(self.writer.root)
         o.require(
@@ -474,7 +484,7 @@ class Journal:
         closure_events: int,
         predecessor: Path | None = None,
         contract: Any = o,
-    ):
+    ) -> None:
         self.contract = contract
         self.contract.validate(start, self.contract.START)
         for n in (event_budget, storage_budget, closure_events):
@@ -493,9 +503,9 @@ class Journal:
         self.block_event_budget = event_budget
         self.prior_block_events = 0
         self.block_start_seq = 0
-        self.last_hash = None
+        self.last_hash: str | None = None
         self.segment = 0
-        self.epoch = None
+        self.epoch: str | None = None
         self.last_mono = 0
         self.segment_closed = True
         self.start_hash = self.contract.digest(start)
@@ -505,9 +515,9 @@ class Journal:
         self.ap_inventory_calls = 0
         self.ap_inventory_limit = 8
         self.accounted_bytes: int | None = None
-        self.external_write = None
+        self.external_write: Callable[[Path, int], None] | None = None
         self.external_bytes = 0
-        self.root_identity = None
+        self.root_identity: tuple[int, int] | None = None
         writer.call(lambda: self.write("campaign_start.json", start))
         writer.call(lambda: io.reserve(writer.root / "events"))
         if predecessor is not None:
@@ -535,7 +545,7 @@ class Journal:
                 previous["last_event_sha256"],
                 previous["segment_id"],
             )
-            node = predecessor
+            node: Path | None = predecessor
             seen = set()
             while node is not None:
                 self.contract.require(str(node) not in seen)
@@ -554,7 +564,7 @@ class Journal:
         require the original event/receipt readers; this tracks bytes only.
         """
 
-        def enable():
+        def enable() -> None:
             self.writer.assert_owner()
             self.contract.require(self.accounted_bytes is None)
             info = self.writer.root.stat(follow_symlinks=False)
@@ -569,6 +579,7 @@ class Journal:
         self.contract.uint(size)
         if not path.is_relative_to(self.writer.root):
             self.contract.require(callable(self.external_write))
+            assert self.external_write is not None
             self.external_write(path, size)
             with self.ap_budget_lock:
                 self.check_storage(size)
@@ -576,6 +587,7 @@ class Journal:
             return
         with self.ap_budget_lock:
             self.check_storage(size)
+            assert self.accounted_bytes is not None
             self.accounted_bytes = self.contract.checked(self.accounted_bytes + size)
 
     def verify_storage(self) -> int:
@@ -594,11 +606,11 @@ class Journal:
         before_mono = self.last_mono
         events_root = self.writer.root / "events"
 
-        def checkpoint():
+        def checkpoint() -> None:
             self.writer.cooperative_checkpoint()
             self.writer.assert_owner()
 
-        def appended_sample(path):
+        def appended_sample(path: Path) -> bool:
             if path.parent != events_root or not path.name.endswith(".json"):
                 return False
             token = path.name[:-5]
@@ -678,7 +690,7 @@ class Journal:
         before = self.writer.call(lambda: (self.root_identity, self.accounted_bytes))
         actual = tree_bytes(self.writer.root, check=self.writer.check_deadline)
 
-        def bind():
+        def bind() -> int:
             fence.check()
             self.contract.require(
                 before == (self.root_identity, self.accounted_bytes)
@@ -697,7 +709,8 @@ class Journal:
 
     @property
     def stored_bytes(self) -> int:
-        return self.contract.checked(self.prior_bytes + tree_bytes(self.writer.root))
+        result: int = self.contract.checked(self.prior_bytes + tree_bytes(self.writer.root))
+        return result
 
     def check_storage(self, additional: int) -> None:
         with self.ap_budget_lock:
@@ -768,7 +781,7 @@ class Journal:
         self.contract.require(self._readback(self.writer.root / name, raw) == raw)
         return c.sha(raw).hex()
 
-    def claim_inventory(self, name):
+    def claim_inventory(self, name: str) -> None:
         # Cumulative validation inventory versions only, not DATA/control receipt
         # files or unchanged input runtime inventories. Charge before creation;
         # failed/partial attempts retain their invocation charge.
@@ -943,7 +956,7 @@ class Journal:
         closure: bool = False,
         periodic: bool = False,
         periodic_timing: dict[str, int] | None = None,
-        timing=None,
+        timing: Trace | None = None,
         writer_inline: bool = False,
     ) -> str:
         self.contract.require(
@@ -1039,7 +1052,7 @@ class Journal:
                 periodic_timing["writer_done_ns"] = self.clock.now_ns()
             return self.last_hash
 
-        def append():
+        def append() -> str:
             if getattr(self.contract, "AP_ENABLED", False):
                 from .s12_wf_ap2_scratch import lease
 
@@ -1090,7 +1103,7 @@ def read_events(
     o.require(str(root) not in _seen)
     parent = predecessor_root(root)
 
-    def sources():
+    def sources() -> Iterator[tuple[int, bytes]]:
         if parent is not None:
             yield from (
                 (e["seq"], c.canonical(e))
@@ -1157,21 +1170,22 @@ class MeasurementPrefix:
 
     LIMIT = 64 * 1024 * 1024
 
-    def __init__(self, journal):
-        self.journal = journal
+    def __init__(self, journal: Journal) -> None:
+        self.journal: Journal | None = journal
         self.contract = journal.contract
         self.root = journal.writer.root
         self.start_hash = journal.start_hash
+        self.closed_end: tuple[int, str]
         self.seq, self.head = journal.writer.call(
             lambda: (journal.seq, journal.last_hash)
         )
         self.path = self.root / "measurement_event_prefix.json"
         self.bytes = 0
-        self.hash = None
+        self.hash: str | None = None
         self.check = lambda: journal.writer.check_deadline()
 
     @classmethod
-    def from_closed(cls, root, start_hash, seq, *, check, contract=o):
+    def from_closed(cls, root: Path, start_hash: str, seq: int, *, check: Callable[[], None], contract: ModuleType = o) -> MeasurementPrefix:
         """Freshly bind a retained projection to ORIGINAL source, never its label.
 
         The caller has validated sealed snapshot inventories. No authority or
@@ -1202,23 +1216,24 @@ class MeasurementPrefix:
             if event["seq"] == seq:
                 result.head = o.digest(event)
         o.require(last is not None and result.head is not None)
+        assert last is not None
         fingerprint.update(b"]\n")
         result.hash = fingerprint.hexdigest()
         result.closed_end = (last["seq"], o.digest(last))
         return result
 
-    def endpoint(self):
-        if self.journal is None:
+    def endpoint(self) -> tuple[int, str | None]:
+        journal = self.journal
+        if journal is None:
             return self.closed_end
         return (
-            (self.journal.seq, self.journal.last_hash)
-            if threading.current_thread() is self.journal.writer.thread
-            else self.journal.writer.call(
-                lambda: (self.journal.seq, self.journal.last_hash)
-            )
+            (journal.seq, journal.last_hash)
+            if threading.current_thread() is journal.writer.thread
+            else journal.writer.call(lambda: (journal.seq, journal.last_hash))
         )
 
-    def verify_original(self):
+
+    def verify_original(self) -> None:
         o = self.contract
         last = None
         for event in read_events(self.root, self.start_hash, contract=self.contract):
@@ -1226,9 +1241,10 @@ class MeasurementPrefix:
             if event["seq"] == self.seq:
                 o.require(o.digest(event) == self.head)
         o.require(last is not None and last["seq"] >= self.seq)
+        assert last is not None
         o.require((last["seq"], o.digest(last)) == self.endpoint())
 
-    def build(self, *, closure_reserve=0):
+    def build(self, *, closure_reserve: int=0) -> bool:
         o = self.contract
         o.uint(closure_reserve)
         if (
@@ -1248,8 +1264,10 @@ class MeasurementPrefix:
             if size > self.LIMIT:
                 return False  # Original validated factory remains the fallback.
         o.require(last is not None and last["seq"] >= self.seq)
+        assert last is not None
         o.require((last["seq"], o.digest(last)) == self.endpoint())
         journal = self.journal
+        assert journal is not None
         current = journal.reconcile_storage()
         if (
             journal.prior_bytes + current + size + closure_reserve
@@ -1258,7 +1276,7 @@ class MeasurementPrefix:
             > journal.block_byte_budget
         ):
             return False  # Preserve the full selected finalization metadata reserve.
-        self.hash = self.journal.stream_array(
+        self.hash = journal.stream_array(
             self.path.name,
             read_events(self.root, self.start_hash, contract=self.contract),
         )
@@ -1266,7 +1284,7 @@ class MeasurementPrefix:
         self.verify_original()
         return True
 
-    def events(self):
+    def events(self) -> Iterator[dict[str, Any]]:
         o = self.contract
         last, segment, epoch, mono, closed = None, 0, None, 0, True
         fingerprint = hashlib.sha256(b"[")

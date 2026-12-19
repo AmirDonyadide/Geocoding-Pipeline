@@ -1,6 +1,9 @@
 # ruff: noqa: E402
 """Small invented stream checks; no SSH or native allowance is used."""
 
+from __future__ import annotations
+from typing import Any, Sequence
+import subprocess
 import hashlib
 from pathlib import Path
 import sys
@@ -14,7 +17,7 @@ import stage12_ra_g1_terminal_parent as pair
 import stage12_ra_g1_terminal_collect as tc
 
 
-def test_actual_small_stream_child_complete_identity_and_eof(tmp_path):
+def test_actual_small_stream_child_complete_identity_and_eof(tmp_path: Path) -> None:
     source = tmp_path / "invented"
     source.write_bytes(b"invented\0payload")
     out = tmp_path / "retained"
@@ -33,7 +36,7 @@ def test_actual_small_stream_child_complete_identity_and_eof(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["truncated", "excess", "wrong-hash"])
-def test_stream_failure_preserves_prefix_and_never_receipt(tmp_path, kind):
+def test_stream_failure_preserves_prefix_and_never_receipt(tmp_path: Path, kind: str) -> None:
     source = tmp_path / "invented"
     source.write_bytes(b"01234567")
     size = 8 if kind == "wrong-hash" else 9 if kind == "truncated" else 7
@@ -45,7 +48,7 @@ def test_stream_failure_preserves_prefix_and_never_receipt(tmp_path, kind):
     assert out.is_file() and out.stat().st_size <= size
 
 
-def test_fixed_remote_command_quotes_and_never_changes_host():
+def test_fixed_remote_command_quotes_and_never_changes_host() -> None:
     argv = transport.remote_argv("goethe", "/controlled/public invented/file's.bin")
     assert argv[:6] == ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
     assert "iflag=nofollow" in argv[-1]
@@ -55,13 +58,16 @@ def test_fixed_remote_command_quotes_and_never_changes_host():
         transport.remote_argv("goethe", "/controlled/../unsafe")
 
 
-def test_cleanup_reserve_expired_before_open_or_child(tmp_path, monkeypatch):
+def test_cleanup_reserve_expired_before_open_or_child(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     control = pair.Control(time.monotonic_ns(), time.time_ns() + 1_000_000_000, 1)
 
-    def forbidden(*args, **kwargs):
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("NO_CHILD")
 
-    monkeypatch.setattr(transport.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
     output = tmp_path / "not-created"
     with pytest.raises(tc.Stop):
         transport.copy_process(
@@ -70,15 +76,15 @@ def test_cleanup_reserve_expired_before_open_or_child(tmp_path, monkeypatch):
     assert not output.exists()
 
 
-def framed_fixture(tmp_path, rows, *, nonce="1"*32, mutation=None):
+def framed_fixture(tmp_path: Path, rows: Any, *, nonce: str="1"*32, mutation: str | None=None) -> list[str]:
     """Finite source-framed bytes for the actual parser, served by one cat."""
     import datetime as dt
     import os
     import stat
     paths,extra,ancestors=transport.batch_paths(rows)
     snapshots=[list(tc.ident(p.lstat())) for p in paths+extra+ancestors]
-    def line(info):
-        def stamp(ns):
+    def line(info: Any) -> bytes:
+        def stamp(ns: int) -> Any:
             sec,sub=divmod(ns,10**9)
             return dt.datetime.fromtimestamp(sec,dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")+f".{sub:09d} +0000"
         kind="directory" if stat.S_ISDIR(info[2]) else "regular file" if info[6] else "regular empty file"
@@ -113,7 +119,10 @@ def framed_fixture(tmp_path, rows, *, nonce="1"*32, mutation=None):
     return ["/bin/cat",str(wire)]
 
 
-def test_same_domain_actual_interface_retains_full_identity_and_hash(tmp_path,monkeypatch):
+def test_same_domain_actual_interface_retains_full_identity_and_hash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import os
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT","1")
     source=tmp_path/"invented"
@@ -131,7 +140,11 @@ def test_same_domain_actual_interface_retains_full_identity_and_hash(tmp_path,mo
 
 
 @pytest.mark.parametrize("mutation",["domain","metadata","truncated","malformed","excess"])
-def test_same_domain_failure_has_safe_first_evidence_and_cleanup(tmp_path,monkeypatch,mutation):
+def test_same_domain_failure_has_safe_first_evidence_and_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
     import os
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT","1")
     source=tmp_path/"invented"
@@ -144,27 +157,27 @@ def test_same_domain_failure_has_safe_first_evidence_and_cleanup(tmp_path,monkey
     control=pair.Control(time.monotonic_ns(),time.time_ns()+10**10,10)
     with pytest.raises(tc.Stop) as caught:
         transport.fetch_batch([row],out,control,expected_uid=os.geteuid(),testing_argv=argv,nonce="1"*32)
-    diagnostic=caught.value.transport_diagnostic
+    diagnostic=getattr(caught.value, "transport_diagnostic")
     assert diagnostic["status"]=="INCOMPLETE" and diagnostic["code"] in pair.SAFE_CODES
     assert diagnostic["cleanup_completed_mono_ns"] >= diagnostic["first_mono_ns"]
     assert diagnostic["remote_cleanup_status"]=="UNKNOWN" and diagnostic["cleanup_uncertain"]
     assert "INVENTED" not in str(diagnostic)
 
 
-def test_same_domain_deadline_rejects_before_child(tmp_path,monkeypatch):
+def test_same_domain_deadline_rejects_before_child(tmp_path: Path,monkeypatch: pytest.MonkeyPatch) -> None:
     import os
     source=tmp_path/"invented"
     source.write_bytes(b"")
     os.chmod(source,0o600)
     out=tmp_path/"out"
     out.mkdir(mode=0o700)
-    monkeypatch.setattr(transport.subprocess,"Popen",lambda *a,**k:pytest.fail("no child before deadline"))
+    monkeypatch.setattr(subprocess,"Popen",lambda *a,**k:pytest.fail("no child before deadline"))
     control=pair.Control(time.monotonic_ns(),time.time_ns()+10**9,1)
     with pytest.raises(tc.Stop):
         transport.fetch_batch([dict(label="x",path=str(source),bytes=0,sha256=pair.digest(b""))],out,control,expected_uid=os.geteuid())
 
 
-def test_fixed_batch_command_has_one_session_and_only_metadata_dd():
+def test_fixed_batch_command_has_one_session_and_only_metadata_dd() -> None:
     argv=transport.batch_remote_argv([dict(label="x",path="/controlled/x",bytes=0,sha256="1"*64)],"2"*32,expected_uid=1)
     command=argv[-1]
     assert argv.count("goethe")==1
@@ -172,7 +185,7 @@ def test_fixed_batch_command_has_one_session_and_only_metadata_dd():
     assert "dd if=" in command and "python" not in command and "sha256" not in command
 
 
-def archive_fixture(tmp_path, corruption=None):
+def archive_fixture(tmp_path: Path, corruption: Any=None) -> tuple[dict[str, Any], Path, dict[str, Any]]:
     """Small actual collection wire; mutating archive hash too proves parser checks."""
     import os
     import struct
@@ -195,7 +208,7 @@ def archive_fixture(tmp_path, corruption=None):
     lines=[tc.canonical(row) for row in rows]
     manifest=b"".join(lines)
     summary=dict(members=2,payload_bytes=len(payload),manifest_bytes=len(manifest),manifest_sha256=pair.digest(manifest))
-    def frame(value):
+    def frame(value: Any) -> Any:
         raw=tc.canonical(value)
         return struct.pack(">I",len(raw))+raw
     entry=[frame(dict(kind="ENTRY",entry=r)) for r in rows]
@@ -240,7 +253,7 @@ def archive_fixture(tmp_path, corruption=None):
     return ready,retained,summary
 
 
-def test_actual_readonly_archive_opener_complete_semantic_pass(tmp_path):
+def test_actual_readonly_archive_opener_complete_semantic_pass(tmp_path: Path) -> None:
     ready,retained,summary=archive_fixture(tmp_path)
     control=pair.Control(time.monotonic_ns(),time.time_ns()+20*10**9,20)
     got,proof=pair.open_retained_archive(ready,retained,control)
@@ -251,7 +264,7 @@ def test_actual_readonly_archive_opener_complete_semantic_pass(tmp_path):
 
 @pytest.mark.parametrize("corruption",["manifest_missing","manifest_reordered","manifest_corrupt","data_corrupt",
                                       "data_truncated","data_missing_frame","data_reordered","trailing","after_corrupt"])
-def test_actual_readonly_archive_opener_rejects_semantic_corruption(tmp_path,corruption):
+def test_actual_readonly_archive_opener_rejects_semantic_corruption(tmp_path: Path,corruption: str) -> None:
     ready,retained,_=archive_fixture(tmp_path,corruption)
     # READY's archive digest equals the deliberately corrupted current bytes:
     # rejection must occur in a frame/member/payload guard before final hash.
@@ -263,7 +276,7 @@ def test_actual_readonly_archive_opener_rejects_semantic_corruption(tmp_path,cor
     assert not control.cleanup_uncertain
 
 
-def test_actual_bash_metadata_guards_fail_before_fifo_dd():
+def test_actual_bash_metadata_guards_fail_before_fifo_dd() -> None:
     import shlex
     import subprocess
     argv=transport.batch_remote_argv([dict(label="x",path="/controlled/x",bytes=0,sha256="1"*64)],"2"*32,expected_uid=1)
@@ -283,7 +296,14 @@ def test_actual_bash_metadata_guards_fail_before_fifo_dd():
 # Successor parser unit transcripts use actual OS pipes and the real read/hash/
 # fsync path. Their finite pipe owner substitutes only OS child lifecycle;
 # generated GNU-stat producer execution is a separate native metadata probe.
-def named_fixture_wire(rows, *, metadata_paths=(), missing_before=(), missing_after=(), mutation=None):
+def named_fixture_wire(
+    rows: Any,
+    *,
+    metadata_paths: Sequence[Path]=(),
+    missing_before: Sequence[int]=(),
+    missing_after: Sequence[int]=(),
+    mutation: str | None=None,
+) -> bytes:
     import datetime as dt
     import os
     import stat
@@ -292,13 +312,13 @@ def named_fixture_wire(rows, *, metadata_paths=(), missing_before=(), missing_af
     nonce = "1" * 32
     domain = ("DOMAIN|invented-host|11111111-1111-1111-1111-111111111111|mnt:[11]|" + nonce + "|11\n").encode()
     values = [None if i in missing_before else list(tc.ident(p.lstat())) for i, p in enumerate(snapshot)]
-    def stat_line(value):
-        def stamp(ns):
+    def stat_line(value: Any) -> bytes:
+        def stamp(ns: int) -> Any:
             sec, sub = divmod(ns, 10**9)
             return dt.datetime.fromtimestamp(sec, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + f".{sub:09d} +0000"
         kind = "directory" if stat.S_ISDIR(value[2]) else "regular file" if value[6] else "regular empty file"
         return "|".join([str(value[0]), str(value[1]), format(value[2], "x"), *map(str, value[3:7]), stamp(value[7]), stamp(value[8]), kind]).encode() + b"\n"
-    def block(stage, infos, missing):
+    def block(stage: str, infos: Any, missing: Any) -> bytearray:
         raw = bytearray(f"{stage}_STATUS|{1 if missing else 0}\n".encode())
         for i, (path, value) in enumerate(zip(snapshot, infos, strict=True)):
             if i not in missing:
@@ -315,6 +335,8 @@ def named_fixture_wire(rows, *, metadata_paths=(), missing_before=(), missing_af
         raw.extend(f"DATA|{i}|{len(payload)}\n".encode() + payload + b"\n" + f"END_DATA|{i}\n".encode())
     after = [list(value) if value is not None else None for value in values]
     if mutation == "device":
+        assert after is not None
+        assert after[0] is not None
         after[0][0] += 1
     absent_after = set(missing_before) | set(missing_after)
     raw.extend(block("AFTER", after, absent_after))
@@ -333,7 +355,7 @@ def named_fixture_wire(rows, *, metadata_paths=(), missing_before=(), missing_af
     return bytes(raw)
 
 
-def finite_pipe_owner(monkeypatch, raw):
+def finite_pipe_owner(monkeypatch: pytest.MonkeyPatch, raw: bytes) -> Any:
     """No child process: one joined test-only producer, genuine bounded OS pipes."""
     import os
     import threading
@@ -345,11 +367,11 @@ def finite_pipe_owner(monkeypatch, raw):
         stdout = os.fdopen(rfd, "rb", buffering=0)
         stderr = os.fdopen(erfd, "rb", buffering=0)
         pid = 0
-        def poll(self):
+        def poll(self) -> int:
             return 0
-        def wait(self, timeout=None):
+        def wait(self, timeout: Any=None) -> int:
             return 0
-    def emit():
+    def emit() -> None:
         try:
             view = memoryview(raw)
             while view:
@@ -361,11 +383,11 @@ def finite_pipe_owner(monkeypatch, raw):
             os.close(wfd)
     owner = threading.Thread(target=emit, name="invented-finite-pipe-owner", daemon=False)
     owner.start()
-    monkeypatch.setattr(transport.subprocess, "Popen", lambda *args, **kwargs: PipeProcess())
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: PipeProcess())
     return owner
 
 
-def named_inputs(tmp_path):
+def named_inputs(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
     import os
     source = tmp_path / "present"
     source.write_bytes(b"INVENTED")
@@ -375,7 +397,10 @@ def named_inputs(tmp_path):
     return source, out, dict(label="present", path=str(source), bytes=8, sha256=pair.digest(b"INVENTED"))
 
 
-def test_named_pipe_full_identity_hash_and_legacy_evidence(tmp_path, monkeypatch):
+def test_named_pipe_full_identity_hash_and_legacy_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import os
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT", "1")
     source, out, row = named_inputs(tmp_path)
@@ -412,7 +437,10 @@ def test_named_pipe_full_identity_hash_and_legacy_evidence(tmp_path, monkeypatch
         assert not legacy_owner.is_alive()
 
 
-def test_named_pipe_missing_required_preserves_each_status_before_content(tmp_path, monkeypatch):
+def test_named_pipe_missing_required_preserves_each_status_before_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import os
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT", "1")
     source, out, row = named_inputs(tmp_path)
@@ -423,7 +451,7 @@ def test_named_pipe_missing_required_preserves_each_status_before_content(tmp_pa
         control = pair.Control(time.monotonic_ns(), time.time_ns()+10**10, 10)
         with pytest.raises(tc.Stop) as caught:
             transport.fetch_batch(rows, out, control, expected_uid=os.geteuid(), testing_argv=["invented-finite-pipe"], nonce="1"*32, terminal_log_labels=["present", "not_yet"])
-        detail = caught.value.transport_diagnostic
+        detail = getattr(caught.value, "transport_diagnostic")
         assert detail["code"] == "RETENTION" and detail["presence"]["before_stat_exit"] == 1
         assert detail["presence"]["entries"][0]["before"] == "PRESENT"
         assert detail["presence"]["entries"][1]["before"] == "UNAVAILABLE"
@@ -451,7 +479,7 @@ def test_named_pipe_missing_required_preserves_each_status_before_content(tmp_pa
             transport.fetch_batch(flipped_rows, flipped_out, flipped_control, expected_uid=os.geteuid(),
                                   testing_argv=["invented-finite-pipe"], nonce="1"*32,
                                   terminal_log_labels=["present", "not_yet"])
-        detail = flipped.value.transport_diagnostic
+        detail = getattr(flipped.value, "transport_diagnostic")
         assert detail["code"] == "RETENTION"
         assert [r["before"] for r in detail["presence"]["entries"][:2]] == ["UNAVAILABLE", "PRESENT"]
         assert detail["retained_files"][0]["label"] == "present"
@@ -465,12 +493,16 @@ def test_named_pipe_missing_required_preserves_each_status_before_content(tmp_pa
 
 
 @pytest.mark.parametrize("mutation", ["device", "truncated", "badstatus", "duplicate", "unknown", "statuszero_missing", "missing_after"])
-def test_named_pipe_rejects_mutation_and_invalid_or_incomplete_metadata(tmp_path, monkeypatch, mutation):
+def test_named_pipe_rejects_mutation_and_invalid_or_incomplete_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
     import os
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT", "1")
     source, out, row = named_inputs(tmp_path)
     rows = [row]
-    kwargs = dict(mutation=mutation)
+    kwargs: dict[str, Any] = dict(mutation=mutation)
     if mutation == "statuszero_missing":
         rows.append(dict(label="not_yet", path=str(tmp_path / "not_yet"), maximum=65536))
         kwargs["missing_before"] = [1]
@@ -482,7 +514,7 @@ def test_named_pipe_rejects_mutation_and_invalid_or_incomplete_metadata(tmp_path
         control = pair.Control(time.monotonic_ns(), time.time_ns()+10**10, 10)
         with pytest.raises(tc.Stop) as caught:
             transport.fetch_batch(rows, out, control, expected_uid=os.geteuid(), testing_argv=["invented-finite-pipe"], nonce="1"*32)
-        detail = caught.value.transport_diagnostic
+        detail = getattr(caught.value, "transport_diagnostic")
         assert detail["code"] in {"SOURCE_CHANGED", "TRUNCATED", "FRAME", "LIMITS"}
         assert detail["presence"]["entries"][0]["label"] == "present"
         if mutation == "missing_after":
@@ -493,7 +525,7 @@ def test_named_pipe_rejects_mutation_and_invalid_or_incomplete_metadata(tmp_path
         assert not owner.is_alive()
 
 
-def test_named_generator_preserves_surviving_stats_and_exact_process_bound(monkeypatch):
+def test_named_generator_preserves_surviving_stats_and_exact_process_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     argv = transport.batch_remote_argv([dict(label="x", path="/controlled/x", maximum=65536),
                                        dict(label="pending", path="/controlled/pending", maximum=65536)], "2"*32, expected_uid=1)
     command = argv[-1]

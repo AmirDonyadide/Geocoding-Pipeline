@@ -1,12 +1,15 @@
 """Matched coverage producer/handoff/assets. All approvals and clocks TEST_ONLY."""
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any, Iterator
 from copy import deepcopy
 import hashlib
 from pathlib import Path
 
 import pytest
 
-from test_stage12_public_operations_v2 import offline  # noqa:F401
-from test_stage12_ra_g1_production_binding import private_source, production  # noqa:F401
+from test_stage12_public_operations_v2 import offline as offline  # noqa:F401
+from test_stage12_ra_g1_production_binding import private_source as private_source, production as production  # noqa:F401
 from test_stage12_rep_fair_service import fair_upgrade, fair_adoption
 from test_stage12_foreground_accounting import FLAGS
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_fair_contract as fair
@@ -19,7 +22,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def coverage_adoption():
+def coverage_adoption() -> dict[str, Any]:
     return dict(fair_adoption(),schema_version=assurance.REP_COVERAGE_ADOPTION,
         policy_sha256=coverage.POLICY_SHA,prior_policy_sha256=fair.POLICY_SHA,
         positive_AP_gap_fail_stop_withdrawn=True,coverage_limit_ms=100,
@@ -27,7 +30,7 @@ def coverage_adoption():
         administrative_monitor_limit_ms=1000,historical_strict_families_preserved=True)
 
 
-def coverage_upgrade(value):
+def coverage_upgrade(value: Any) -> Any:
     from test_stage12_ra_g1_rep_admin_budget import allocation
     result=fair_upgrade(value);result['version']=allocation.REP_COVERAGE_VERSION
     result.pop('rep_fair_policy_adoption');result.pop('rep_fair_policy_adoption_sha256')
@@ -40,17 +43,17 @@ def coverage_upgrade(value):
 
 
 @pytest.fixture
-def matched(production,monkeypatch):
+def matched(production: SimpleNamespace,monkeypatch: pytest.MonkeyPatch) -> Any:
     import test_stage12_ra_g1_review_handoff as prior
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     production.bootstrap['created_utc']=windows.SIMPLE_WINDOW_START
     monkeypatch.setattr(prior,'upgrade',coverage_upgrade)
-    case=prior.handoff.__wrapped__(production)
+    case=getattr(prior.handoff, "__wrapped__")(production)
     case.plan_kwargs['observed_utc']=windows.SIMPLE_WINDOW_START
     return case
 
 
-def test_actual_matched_builder_handoff_and_exact_resource_family(matched):
+def test_actual_matched_builder_handoff_and_exact_resource_family(matched: Any) -> None:
     import test_stage12_ra_g1_review_handoff as prior
     case=matched;data=case.controller.parse(case.originals['input']);selected=case.controller.parse(case.selection_raw)
     assert selected['version']==case.controller.REP_COVERAGE_VERSION
@@ -80,7 +83,7 @@ def test_actual_matched_builder_handoff_and_exact_resource_family(matched):
 
 
 @pytest.mark.parametrize('damage',['allocation_family','input_family','resource_family','adoption','source','window','hash'])
-def test_actual_production_handoff_rejects_mixed_or_stale(matched,damage):
+def test_actual_production_handoff_rejects_mixed_or_stale(matched: Any,damage: str) -> None:
     case=matched
     if damage=='allocation_family':
         selected=case.controller.parse(case.selection_raw);selected['version']=case.controller.REP_FAIR_VERSION
@@ -101,7 +104,7 @@ def test_actual_production_handoff_rejects_mixed_or_stale(matched,damage):
     with pytest.raises((RuntimeError,ValueError)):case.plan()
 
 
-def test_exact_new_descriptor_asset_and_historical_assets_unchanged():
+def test_exact_new_descriptor_asset_and_historical_assets_unchanged() -> None:
     from test_stage12_ra_g1_rep_admin_budget import allocation,diagnostic
     for wire,producer in ((allocation.REP_COVERAGE_VERSION,allocation.descriptor),(diagnostic.REP_COVERAGE_VERSION,diagnostic.descriptor)):
         assert(ROOT/'docs/scientific_assets'/(wire+'.json')).read_bytes()==c.canonical(producer(wire))
@@ -113,10 +116,10 @@ def test_exact_new_descriptor_asset_and_historical_assets_unchanged():
 
 
 @pytest.fixture
-def connected_start(production,monkeypatch):
+def connected_start(production: SimpleNamespace,monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     import test_stage12_rep_fair_adoption_startup as prior
     monkeypatch.setattr(prior,'fair_upgrade',coverage_upgrade)
-    lifecycle=prior.connected.__wrapped__(production,monkeypatch)
+    lifecycle=getattr(prior.connected, "__wrapped__")(production,monkeypatch)
     case=next(lifecycle)
     try:yield case
     finally:
@@ -124,7 +127,7 @@ def connected_start(production,monkeypatch):
         except StopIteration:pass
 
 
-def start_coverage(case,authority):
+def start_coverage(case: Any,authority: Any) -> Any:
     import time
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as execution,s12_ra_g1_monitor as monitor
     entered=time.monotonic_ns()
@@ -135,7 +138,7 @@ def start_coverage(case,authority):
       native_paths=(case.native,),native_roots=(case.output,),scope_start_ns=entered)
 
 
-def test_coverage_actual_authority_adoption_session_START_ACK(connected_start):
+def test_coverage_actual_authority_adoption_session_START_ACK(connected_start: Any) -> None:
     import test_stage12_rep_fair_adoption_startup as prior
     case=connected_start;authority=prior.actual_authority(case)
     selected=case.objects['resource_selection'];identity=selected['rep_coverage_policy_adoption_sha256']
@@ -152,7 +155,7 @@ def test_coverage_actual_authority_adoption_session_START_ACK(connected_start):
 
 
 @pytest.mark.parametrize('damage',['missing','changed','mixed'])
-def test_coverage_actual_adoption_original_rejected_before_START(connected_start,damage):
+def test_coverage_actual_adoption_original_rejected_before_START(connected_start: Any,damage: str) -> None:
     import test_stage12_rep_fair_adoption_startup as prior
     case=connected_start;authority=prior.actual_authority(case)
     selected=case.objects['resource_selection'];identity=selected['rep_coverage_policy_adoption_sha256']
@@ -166,7 +169,10 @@ def test_coverage_actual_adoption_original_rejected_before_START(connected_start
     with pytest.raises((c.Stage12Error,OSError,ValueError)):start_coverage(case,authority)
 
 
-def test_coverage_adoption_read_through_actual_installed_audit(connected_start,monkeypatch):
+def test_coverage_adoption_read_through_actual_installed_audit(
+    connected_start: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import sys
     import test_stage12_rep_fair_adoption_startup as prior
     from test_stage12_ra_g1_production_binding import installed_production_audit
@@ -180,7 +186,7 @@ def test_coverage_adoption_read_through_actual_installed_audit(connected_start,m
         assert state['events']>0 and authority._source_verified
 
 
-def coverage_gate_binding(case):
+def coverage_gate_binding(case: Any) -> tuple[Any, Any, dict[str, Any]]:
     import stage12_ra_g1_environment_launch as gate
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     H='a'*64;selected=deepcopy(case.allocation)
@@ -193,7 +199,7 @@ def coverage_gate_binding(case):
         selected['source_files'],selected['accounting_inventory']['backends'],selected['scope'],
         foreground_successor=True,fair_service_successor=True,coverage_successor=True,**FLAGS)
     window=selected['rep_admin_budget_adoption']['window']
-    binding=dict(version=gate.COVERAGE_DIRECT_COLLECTION_BINDING,source_tree='c'*40,
+    binding: dict[str, Any]=dict(version=gate.COVERAGE_DIRECT_COLLECTION_BINDING,source_tree='c'*40,
       **{key:H for key in gate.DIRECT_BINDING_HASHES},
       remote_directory_scope=gate.REMOTE_DIRECTORY_SCOPE,transport_evidence_version=gate.REMOTE_TRANSPORT_VERSION,
       remote_directory_adoption_sha256=H,direct_recovery_software_source_sha='d'*40)
@@ -211,7 +217,7 @@ def coverage_gate_binding(case):
     return gate,selected,binding
 
 
-def test_coverage_gate_binding_is_explicit_and_not_legacy(matched):
+def test_coverage_gate_binding_is_explicit_and_not_legacy(matched: Any) -> None:
     gate,selected,binding=coverage_gate_binding(matched)
     assert gate.validate_binding(binding,selected)==binding
     descriptor=gate.direct_collection_descriptor(fair_service_successor=True,coverage_successor=True)
@@ -225,7 +231,7 @@ def test_coverage_gate_binding_is_explicit_and_not_legacy(matched):
         with pytest.raises(RuntimeError):gate.validate_binding(wrong,selected)
 
 
-def test_actual_terminal_producer_assignment_has_versioned_separate_outcomes():
+def test_actual_terminal_producer_assignment_has_versioned_separate_outcomes() -> None:
     """Actual emitter expression only; no invented complete native workflow."""
     import ast
     from types import SimpleNamespace
@@ -240,7 +246,7 @@ def test_actual_terminal_producer_assignment_has_versioned_separate_outcomes():
     for version in (controller.REP_COVERAGE_VERSION,controller.REP_FAIR_VERSION):
         env=dict(controller.__dict__,s=dict(version=version,source_sha='a'*40),data={},summary=summary,
             child={},reports=[],administrative_reports=[],counter_originals={},run=SimpleNamespace(end=10**18))
-        exec(compile(ast.Module(body=assignments,type_ignores=[]),str(controller.__file__),'exec'),env)
+        exec(compile(ast.Module(body=[*assignments],type_ignores=[]),str(controller.__file__),'exec'),env)
         value=env['result']
         if version==controller.REP_COVERAGE_VERSION:
             assert value['version']=='stage12_ra_g1_coverage_allocation_terminal_v1'

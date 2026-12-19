@@ -1,6 +1,10 @@
 """Prospective bootstrap successor author fixtures; never live authority."""
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations
 from test_s12_ra_g1_core import selection, binding, Authority, observation, original_observation, H
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
@@ -8,7 +12,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def bootstrap_inputs():
+def bootstrap_inputs() -> tuple[Any, dict[str, Any], Any]:
     selected = selection("REPRESENTATIVE_NO_SERVICE")
     selected["limits"].update(a.SCOPE_CEILINGS["REPRESENTATIVE_NO_SERVICE"])
     stage = selected["limits"]["stages"][0]
@@ -16,26 +20,31 @@ def bootstrap_inputs():
         "reserve_ms":1,"attempts":10 if i<5 else 0,"events":100 if i<5 else 0,
         "logical_write_bytes":16*2**20,"creations":2000} for i in range(1,8)]
     adoption = dict(schema_version=a.BOOTSTRAP_ADOPTION,scope="REPRESENTATIVE_NO_SERVICE",
-        policy_sha256=a.old.digest(a.bootstrap_policy_descriptor()),owner_decision_original_sha256=H,
+        policy_sha256=s12_public_operations.digest(a.bootstrap_policy_descriptor()),owner_decision_original_sha256=H,
         owner_decision_canonical_sha256=H,provenance="CURRENT_USER_DIRECT_RELAY_NOT_INDEPENDENT_AUTHENTICATION",
         prospective_only=True,startup_ceiling_ns=30_000_000_000,historical_job1811420_cause="UNKNOWN")
     selected.update(schema_version=a.BOOTSTRAP_SELECTION,
-        bootstrap_prefix_policy_sha256=a.old.digest(a.bootstrap_policy_descriptor()),
-        bootstrap_prefix_adoption_sha256=a.old.digest(adoption))
-    def reader(identity):
-        assert identity == a.old.digest(adoption)
+        bootstrap_prefix_policy_sha256=s12_public_operations.digest(a.bootstrap_policy_descriptor()),
+        bootstrap_prefix_adoption_sha256=s12_public_operations.digest(adoption))
+    def reader(identity: Any) -> Any:
+        assert identity == s12_public_operations.digest(adoption)
         return deepcopy(adoption)
     return selected,adoption,reader
 
 
-def actual_session(tmp_path,phase=1,ack=9_000_000_000,deadline=60_000_000_000):
+def actual_session(
+    tmp_path: Path,
+    phase: int=1,
+    ack: int=9_000_000_000,
+    deadline: int=60_000_000_000,
+) -> tuple[Any, list[int]]:
     selected,adoption,reader=bootstrap_inputs()
     entry=100
     end=entry+min(ack,29_999_999_999)
     clock=[end]
     authority=Authority(selected)
-    def factory(retain):
-        def observer(kind):
+    def factory(retain: Any) -> Any:
+        def observer(kind: str) -> dict[Any, Any]:
             if kind != "START":
                 clock[0] += 1
             enter=clock[0]
@@ -52,7 +61,7 @@ def actual_session(tmp_path,phase=1,ack=9_000_000_000,deadline=60_000_000_000):
         session_type=e.AdministrativePhaseSession
         bound=dict(schema_version=e.ADMIN_BINDING,scope="REPRESENTATIVE_NO_SERVICE",method=a.METHOD,
             role=a.BOOTSTRAP_ROLES[phase],phase_id=phase,source_git_sha=selected["source_git_sha"],
-            selection_sha256=a.old.digest(selected),adoption_sha256=H,supervisor_context_sha256=H,
+            selection_sha256=s12_public_operations.digest(selected),adoption_sha256=H,supervisor_context_sha256=H,
             risk_inventory_sha256=H,process_pid=123,process_start_ticks=1,process_uid=1,
             scope_start_mono_ns=entry,deadline_mono_ns=entry+deadline,
             service_authority="DENIED",protected_input_authority="DENIED",ap_dispatch_authority="DENIED")
@@ -68,7 +77,7 @@ def actual_session(tmp_path,phase=1,ack=9_000_000_000,deadline=60_000_000_000):
 
 @pytest.mark.parametrize("phase",[1,6,7])
 @pytest.mark.parametrize("ack",[9_000_000_000,30_000_000_000])
-def test_genuine_bootstrap_start_and_inclusive_ceiling(tmp_path,phase,ack):
+def test_genuine_bootstrap_start_and_inclusive_ceiling(tmp_path: Path,phase: int,ack: int) -> None:
     value,clock=actual_session(tmp_path,phase=phase,ack=ack)
     try:
         value.start()
@@ -83,14 +92,18 @@ def test_genuine_bootstrap_start_and_inclusive_ceiling(tmp_path,phase,ack):
 
 
 @pytest.mark.parametrize("ack,deadline",[(30_000_000_001,60_000_000_000),(30_000_000_000,30_000_000_000)])
-def test_late_ack_or_earlier_original_deadline_never_qualifies(tmp_path,ack,deadline):
+def test_late_ack_or_earlier_original_deadline_never_qualifies(
+    tmp_path: Path,
+    ack: int,
+    deadline: int,
+) -> None:
     value,clock=actual_session(tmp_path,ack=ack,deadline=deadline)
     with pytest.raises(c.Stage12Error):
         value.start()
     assert value.bootstrap_record is None
 
 
-def test_missing_or_tampered_original_prevents_readiness_and_actual_opener(tmp_path):
+def test_missing_or_tampered_original_prevents_readiness_and_actual_opener(tmp_path: Path) -> None:
     value,clock=actual_session(tmp_path)
     try:
         value.start()
@@ -104,7 +117,7 @@ def test_missing_or_tampered_original_prevents_readiness_and_actual_opener(tmp_p
         value.abort()
 
 
-def test_later_phase_no_exception_and_strict_old_selection(tmp_path):
+def test_later_phase_no_exception_and_strict_old_selection(tmp_path: Path) -> None:
     with pytest.raises(c.Stage12Error):
         actual_session(tmp_path,phase=2)
     selected,adoption,reader=bootstrap_inputs()
@@ -112,21 +125,21 @@ def test_later_phase_no_exception_and_strict_old_selection(tmp_path):
     selected.pop("bootstrap_prefix_policy_sha256")
     selected.pop("bootstrap_prefix_adoption_sha256")
     assert a.validate_selection(selected)["schema_version"]==a.SELECTION
-    scope=m.Coverage(binding_sha256=H,selection_sha256=a.old.digest(selected),phase_id=1,
+    scope=m.Coverage(binding_sha256=H,selection_sha256=s12_public_operations.digest(selected),phase_id=1,
         seed_sha256=H,selected=selected,scope_start_ns=100)
     row=observation(selected,enter=1_000_000_101)
     with pytest.raises(c.Stage12Error,match="RA_G1_MONITOR_GAP"):
         scope.add(row)
 
 
-def test_fresh_worker_opener_and_parent_require_bootstrap_sidecar(tmp_path):
+def test_fresh_worker_opener_and_parent_require_bootstrap_sidecar(tmp_path: Path) -> None:
     value,clock=actual_session(tmp_path)
     value.start()
     _,records=value.freeze_and_open(frozen_data_inventory_sha256=H,actual_opener=lambda:None)
     assert records["preopening"]["schema_version"]==m.BOOTSTRAP_PROTOCOL_IDS[m.CLOSURE]
     with pytest.raises(c.Stage12Error):
         m.validate(records["preopening"],m.CLOSURE)
-    protocol=m.reopen_phase_protocol(binding_sha256=a.old.digest(value.binding),selection_sha256=a.old.digest(value.selection),
+    protocol=m.reopen_phase_protocol(binding_sha256=s12_public_operations.digest(value.binding),selection_sha256=s12_public_operations.digest(value.selection),
         phase_id=1,closure=records["preopening"],opener_return=records["opener_return"],monitor_terminal=records["monitor_terminal"],
         deadline_ns=value.deadline,check=lambda:None,clock_ns=lambda:clock[0])
     (value.root/"bootstrap_prefix.record").unlink()

@@ -560,8 +560,9 @@ def event_paths(root: Any) -> Any:
     """Canonical numeric event names need no sorting/Path list or packed index."""
     from . import s12_paged_history as paged
 
-    if paged.current() is not None:
-        yield from paged.event_paths(root, paged.current())
+    selected_limits = paged.current()
+    if selected_limits is not None:
+        yield from paged.event_paths(root, selected_limits)
         return
     count, low, high = 0, None, 0
     io.private_directory(root)

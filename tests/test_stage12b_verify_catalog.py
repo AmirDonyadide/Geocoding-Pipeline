@@ -1,5 +1,7 @@
 """Nonempty, network-denied process rehearsal with invented postflight originals."""
 
+from __future__ import annotations
+from typing import Any
 import os
 from pathlib import Path
 import sqlite3
@@ -25,7 +27,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 
 @pytest.fixture
-def invocation(world, monkeypatch, request):  # noqa: F811
+def invocation(world: Any, monkeypatch: pytest.MonkeyPatch, request: Any) -> tuple[list[Any], Any, Any, Any, Any, Any, Any]:  # noqa: F811
     path, native, (context, config, output, scratch) = successor(
         world, monkeypatch, case=getattr(request, "param", "valid"), catalog_only=True
     )
@@ -56,7 +58,7 @@ def invocation(world, monkeypatch, request):  # noqa: F811
     return argv, context, config, path, native, output, scratch
 
 
-def test_process_chain(invocation):
+def test_process_chain(invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any]) -> None:
     argv, context, config, path, native, output, usage = invocation
     before = snapshot(path.parent)
     started = time.monotonic_ns()
@@ -112,7 +114,7 @@ def test_process_chain(invocation):
     assert original == (output.read_bytes(), success.read_bytes())
 
 
-def completion(config):
+def completion(config: dict[str, Any]) -> Any:
     r = config["runtime"]
     return ra.completion_root(r["output_parent"], r["resource_retention"]["model_sha256"])
 
@@ -131,7 +133,12 @@ def completion(config):
         ("changed_report", "S12B_REPORT_CHANGED"),
     ],
 )
-def test_partial_is_never_success(invocation, fault, reason, capfd):
+def test_partial_is_never_success(
+    invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any],
+    fault: str,
+    reason: str,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     argv, context, config, path, native, output, usage = invocation
     context["fault"] = fault
     before = snapshot(path.parent)
@@ -151,7 +158,7 @@ def test_partial_is_never_success(invocation, fault, reason, capfd):
         ).is_file()
 
 
-def test_version_and_zero_roster(invocation):
+def test_version_and_zero_roster(invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any]) -> None:
     from copy import deepcopy
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_ra_g1_contract as old
 
@@ -176,9 +183,9 @@ def test_version_and_zero_roster(invocation):
     oversized["slots"][0]["max_memory_bytes"] += 1
     with pytest.raises(c.Stage12Error, match="S12B_CATALOG_ROSTER"):
         graph.validate_model(oversized)
-    for change in ("data_attempts", "control_attempts", "commands", "selection_rows"):
+    for limit in ("data_attempts", "control_attempts", "commands", "selection_rows"):
         model = deepcopy(io.metadata(original))
-        model["limits"][change] += 1
+        model["limits"][limit] += 1
         with pytest.raises(c.Stage12Error):
             graph.validate_model(model)
     with pytest.raises(ExecutionPolicyError):
@@ -196,7 +203,12 @@ def test_version_and_zero_roster(invocation):
         ("unauthorized_file", "S12B_TEMP_IDENTITY"),
     ],
 )
-def test_cheap_refusal(invocation, fault, reason, capfd):
+def test_cheap_refusal(
+    invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any],
+    fault: str,
+    reason: str,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     argv, context, config, path, native, output, _ = invocation
     if fault == "phase":
         argv[argv.index("--authorization-sha256") + 1] = "2" * 64
@@ -218,7 +230,10 @@ def test_cheap_refusal(invocation, fault, reason, capfd):
     assert not output.exists() and not completion(config).exists()
 
 
-def test_bounded_file_temp_and_cleanup(invocation, monkeypatch):
+def test_bounded_file_temp_and_cleanup(
+    invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Force an isolated real TEMP spill, separate from the measured command."""
     import tempfile
 
@@ -227,10 +242,10 @@ def test_bounded_file_temp_and_cleanup(invocation, monkeypatch):
     db = sqlite3.connect(":memory:")
     previous = db.execute("pragma temp_store_directory").fetchone()
 
-    def route(path):
+    def route(path: Path | str) -> None:
         db.execute("pragma temp_store_directory='" + str(path).replace("'", "''") + "'")
 
-    def spills():
+    def spills() -> dict[tuple[int, int], int]:
         files = {}
         root = Path("/proc/self/fd") if Path("/proc/self/fd").is_dir() else Path("/dev/fd")
         for entry in root.iterdir():
@@ -286,7 +301,11 @@ def test_bounded_file_temp_and_cleanup(invocation, monkeypatch):
     ],
     indirect=["invocation"],
 )
-def test_refuse_before_catalogue(invocation, reason, capfd):
+def test_refuse_before_catalogue(
+    invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any],
+    reason: str,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     argv, context, config, _, _, output, _ = invocation
     with pytest.raises(c.Stage12Error):
         command.main(argv, _test=context)
@@ -295,7 +314,9 @@ def test_refuse_before_catalogue(invocation, reason, capfd):
     assert not output.exists() and not completion(config).exists()
 
 
-def test_timeout_includes_post_frame_exit(invocation):
+def test_timeout_includes_post_frame_exit(
+    invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any],
+) -> None:
     argv, context, config, _, _, output, _ = invocation
     context["fault"] = "hang_after_frame"
     start = context["clock"].now_ns()
@@ -305,7 +326,10 @@ def test_timeout_includes_post_frame_exit(invocation):
 
 
 @pytest.mark.parametrize("invocation", ["tight_terminal"], indirect=True)
-def test_terminal_has_no_fresh_budget(invocation, capfd):
+def test_terminal_has_no_fresh_budget(
+    invocation: tuple[list[Any], Any, Any, Any, Any, Any, Any],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     argv, context, config, _, native, output, _ = invocation
     with pytest.raises(c.Stage12Error, match="S12B_CHILD_INCOMPLETE"):
         command.main(argv, _test=context)

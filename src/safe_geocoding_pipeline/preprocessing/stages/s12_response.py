@@ -53,7 +53,7 @@ class Parser:
 
     def __init__(
         self, raw: bytes, *, max_body: int = MAX_BODY, max_depth: int = MAX_DEPTH
-    ):
+    ) -> None:
         c.require(len(raw) <= max_body, "RESPONSE_RESOURCE_LIMIT")
         try:
             raw.decode("utf-8", "strict")

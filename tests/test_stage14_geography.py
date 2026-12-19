@@ -1,5 +1,8 @@
 """Adversarial geographic inputs independently bound before admission."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Callable
 from dataclasses import replace
 import math
 import pytest
@@ -14,19 +17,19 @@ from safe_geocoding_pipeline.matching_v01.fixtures import (
 from safe_geocoding_pipeline.matching_v01.authority import code
 
 
-def modify(p, fn):
+def modify(p: Any, fn: Callable[..., Any]) -> Any:
     facts = tuple((key, fn(g)) for key, g in p.authority.by_feature)
     return boundary.bind(
         p.row, p.raw, p.anchors, replace(p.authority, by_feature=facts)
     )
 
 
-def inspect(scratch, *rows):
+def inspect(scratch: Any, *rows: Any) -> list[Any]:
     with stream.admitted(stream.fixture_feed(lambda: rows), scratch) as inv:
         return [r.decision for _, r in inv.results()]
 
 
-def geo(scratch, fn):
+def geo(scratch: Any, fn: Any) -> Any:
     return inspect(scratch, modify(example(1)[0], fn))[0]
 
 
@@ -45,8 +48,8 @@ def geo(scratch, fn):
         ("outside", True, "SPATIAL_CONFLICT"),
     ],
 )
-def test_control_gates(tmp_path, kind, review, blocked):
-    def alter(g):
+def test_control_gates(tmp_path: Path, kind: str, review: bool, blocked: str) -> None:
+    def alter(g: Any) -> Any:
         c = g.controls[0]
         u = g.uncertainty
         return {
@@ -82,7 +85,7 @@ def test_control_gates(tmp_path, kind, review, blocked):
     assert d["uncertainty"] is d["longitude"] is d["latitude"] is None
 
 
-def test_conditional_and_hard_bounds(tmp_path):
+def test_conditional_and_hard_bounds(tmp_path: Path) -> None:
     d = geo(
         tmp_path,
         lambda g: replace(
@@ -122,8 +125,8 @@ def test_conditional_and_hard_bounds(tmp_path):
         "binding",
     ],
 )
-def test_invalid_geography(tmp_path, kind):
-    def alter(g):
+def test_invalid_geography(tmp_path: Path, kind: str) -> None:
+    def alter(g: Any) -> Any:
         address, street, post, *other = g.scopes
         wrong = code("DE", "elsewhere", "street-1")
         other_country = code("AT", "town-1", "street-1")
@@ -175,8 +178,8 @@ def test_invalid_geography(tmp_path, kind):
 @pytest.mark.parametrize(
     "field", ["expired", "unresolved", "missing", "unstable", "stable"]
 )
-def test_scope_independence(tmp_path, field):
-    def alter(g):
+def test_scope_independence(tmp_path: Path, field: str) -> None:
+    def alter(g: Any) -> Any:
         first, *rest = g.scopes
         scope = {
             "expired": replace(first, end="2025-01-01"),
@@ -199,7 +202,7 @@ def test_scope_independence(tmp_path, field):
         assert "TIME_UNRESOLVED" in d["reasons"]
 
 
-def test_repeated_control_and_geodesy(tmp_path):
+def test_repeated_control_and_geodesy(tmp_path: Path) -> None:
     f = Feature(controlled=True, exact="unit")
     second = replace(f, point=(10.125, 50.250108))
     distance = spatial.metres(f.point, second.point)
@@ -228,7 +231,7 @@ def test_repeated_control_and_geodesy(tmp_path):
         ((0.0, -90.0), (155.0, -90.0)),
     ],
 )
-def test_coarse_collision(tmp_path, points):
+def test_coarse_collision(tmp_path: Path, points: tuple[tuple[float, float], tuple[float, float]]) -> None:
     fine = Feature(controlled=True, exact="unit", point=points[0])
     coarse = Feature("CL", "locality", point=points[1], record="CENTROID")
     p = make((Request(1, (fine,)),))
@@ -242,15 +245,17 @@ def test_coarse_collision(tmp_path, points):
     assert b["granularity"] == "LOCALITY" and not b["point_usable"]
 
 
-def test_documented_coincidence(tmp_path):
+def test_documented_coincidence(tmp_path: Path) -> None:
     p, q = example(39)
-    targets = tuple(sorted(x.authority.by_feature[0][1].exact_key for x in (p, q)))
+    keys = [x.authority.by_feature[0][1].exact_key for x in (p, q)]
+    assert all(key is not None for key in keys)
+    targets = tuple(sorted(key for key in keys if key is not None))
     proof = model.Coincidence(targets, (10.125, 50.25), "2026-01-01", "survey")
     revised = [modify(x, lambda g: replace(g, coincidence=proof)) for x in (p, q)]
     assert all(r["point_usable"] for r in inspect(tmp_path, *revised))
 
 
-def test_civic_range_box_and_suffix(tmp_path):
+def test_civic_range_box_and_suffix(tmp_path: Path) -> None:
     for value in ("007", "07B", "7", "07"):
         p = make((Request(1, (Feature(values=(("H", value),)),)),))
         assert inspect(tmp_path, p)[0]["granularity"] == "STREET"
@@ -267,7 +272,7 @@ def test_civic_range_box_and_suffix(tmp_path):
     assert inspect(tmp_path, both)[0]["point_usable"]
 
 
-def test_nfc_native_and_ref_resolution(tmp_path):
+def test_nfc_native_and_ref_resolution(tmp_path: Path) -> None:
     p = make(
         (
             Request(
@@ -316,7 +321,7 @@ def test_nfc_native_and_ref_resolution(tmp_path):
         ),
     ],
 )
-def test_cross_feature_target_conflict(tmp_path, second):
+def test_cross_feature_target_conflict(tmp_path: Path, second: Any) -> None:
     first = Feature(exact="unit1", controlled=True, entrances=("east",))
     p = make((Request(1, (first, second)),))
     for variant in (
@@ -333,7 +338,7 @@ def test_cross_feature_target_conflict(tmp_path, second):
         assert not d["point_usable"] and "TARGET_AMBIGUOUS" in d["reasons"]
 
 
-def test_gid_cross_file_definitions(tmp_path):
+def test_gid_cross_file_definitions(tmp_path: Path) -> None:
     a = Feature(exact="unit1", controlled=True)
     b = replace(a, point=(11.0, 52.0), values=(("H", "07B"),), civic="civic-2")
     first = make((Request(1, (a,)),))
@@ -359,7 +364,7 @@ def test_gid_cross_file_definitions(tmp_path):
 
 
 @pytest.mark.parametrize("layer,fields", [("street", "CPLS"), ("locality", "CPL")])
-def test_gid_parallel_postal_code(tmp_path, layer, fields):
+def test_gid_parallel_postal_code(tmp_path: Path, layer: str, fields: str) -> None:
     a = Feature(fields, layer)
     b = replace(a, values=(("P", "12345"),), point=(10.135, 50.25))
     result = inspect(tmp_path, make((Request(1, (a, b)),)))[0]
@@ -370,7 +375,7 @@ def test_gid_parallel_postal_code(tmp_path, layer, fields):
 @pytest.mark.parametrize(
     "source,box", [({"house": "09B"}, None), ({"house": "", "street": ""}, "007")]
 )
-def test_cross_source_rebinding(tmp_path, source, box):
+def test_cross_source_rebinding(tmp_path: Path, source: dict[str, Any], box: str | None) -> None:
     p = make((Request(1, (Feature(exact="unit1", controlled=True),)),))
     q = make((Request(1, (Feature(),)),), source=source, box=box)
     rebound = boundary.bind(
@@ -380,7 +385,7 @@ def test_cross_source_rebinding(tmp_path, source, box):
         inspect(tmp_path, rebound)
 
 
-def test_unregistered_designation(tmp_path):
+def test_unregistered_designation(tmp_path: Path) -> None:
     f = Feature(values=(("H", "not-a-number"),), exact="unit1", controlled=True)
     p = make((Request(1, (f,)),), source={"house": "not-a-number"})
     d = inspect(tmp_path, p)[0]
@@ -397,7 +402,11 @@ def test_unregistered_designation(tmp_path):
     ],
 )
 @pytest.mark.parametrize("shared_row", [False, True])
-def test_untrusted_control_cannot_resolve_pair(tmp_path, change, shared_row):
+def test_untrusted_control_cannot_resolve_pair(
+    tmp_path: Path,
+    change: dict[str, Any],
+    shared_row: bool,
+) -> None:
     a = Feature(exact="unit1", controlled=True)
     b = replace(a, gid="b", point=(10.125, 50.25002))
     if shared_row:
@@ -406,7 +415,7 @@ def test_untrusted_control_cannot_resolve_pair(tmp_path, change, shared_row):
         pool = [make((Request(1, (a,)),)), make((Request(2, (b,)),), name="other.csv")]
     assert all(r["point_usable"] for r in inspect(tmp_path, *pool))
 
-    def revise(g):
+    def revise(g: Any) -> Any:
         (ctrl,) = g.controls
         return (
             replace(g, controls=(replace(ctrl, **change),))

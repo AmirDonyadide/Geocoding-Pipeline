@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any, Iterator
 import hashlib
 import json
 from pathlib import Path
@@ -49,7 +50,7 @@ def test_pair_selection_skips_ineligible_and_breaks_ties() -> None:
         pilot._eligible_pair([_entry("a", 10000), _entry("b", 10001)])
 
 
-def _stage1_fixture(tmp_path, monkeypatch, files):
+def _stage1_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: Any) -> tuple[Path, Path, Any]:
     for module in (inputs, run, pilot):
         monkeypatch.setattr(module, "require_goethe_nhr_slurm", lambda _: None)
     for module in (run, pilot):
@@ -111,7 +112,7 @@ def _stage1_fixture(tmp_path, monkeypatch, files):
 
 
 def test_pilot_reopens_originals_and_shared_requests(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     records = {
         name: [
@@ -152,13 +153,13 @@ def test_pilot_reopens_originals_and_shared_requests(
 
 
 def test_blocked_pair_preserves_metadata_only_result(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pilot, "require_goethe_nhr_slurm", lambda _: None)
     monkeypatch.setattr(pilot, "validate_stage03_runtime", lambda: None)
     monkeypatch.setenv("SLURM_JOB_ID", "synthetic-pilot-preflight")
 
-    def read_metadata_only(_, *, approved_pair=False):
+    def read_metadata_only(_: Any, *, approved_pair: bool=False) -> None:
         raise pilot.NoPairWithinBudget((10_001, 10_002))
 
     monkeypatch.setattr(pilot, "_load_pair", read_metadata_only)
@@ -197,17 +198,17 @@ def test_approved_pair_does_not_change_default_or_allow_other_populations() -> N
 
 
 def test_wrong_approved_pair_is_recorded_before_shard_preflight(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pilot, "require_goethe_nhr_slurm", lambda _: None)
     monkeypatch.setattr(pilot, "validate_stage03_runtime", lambda: None)
     monkeypatch.setenv("SLURM_JOB_ID", "synthetic-wrong-pair")
 
-    def read_metadata_only(_, *, approved_pair=False):
+    def read_metadata_only(_: Any, *, approved_pair: bool=False) -> None:
         assert approved_pair
         raise pilot.WrongApprovedPair((48_583, 99_999))
 
-    def shard_preflight(*_):
+    def shard_preflight(*_: Any) -> None:
         pytest.fail("wrong-pair campaign attempted shard preflight")
 
     monkeypatch.setattr(pilot, "_load_pair", read_metadata_only)
@@ -225,7 +226,12 @@ def test_wrong_approved_pair_is_recorded_before_shard_preflight(
     assert (campaign / "verification-synthetic-wrong-pair.json").is_file()
 
 
-def _approved_fixture(tmp_path, monkeypatch, *, late_record=""):
+def _approved_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    late_record: str="",
+) -> tuple[Path, Path, Any]:
     # Keep real selection, exact manifest/shard hashing and provenance checks.
     # Only the approved sizes are replaced with a small two-file fixture pair.
     monkeypatch.setattr(pilot, "APPROVED_PAIR", (2, 3))
@@ -265,7 +271,7 @@ def _approved_fixture(tmp_path, monkeypatch, *, late_record=""):
     return _stage1_fixture(tmp_path, monkeypatch, records)
 
 
-def _semantic_id(text):
+def _semantic_id(text: Any) -> Any:
     core = {
         **semantic.CONSTANTS,
         **dict.fromkeys(semantic.NULLABLE),
@@ -277,7 +283,7 @@ def _semantic_id(text):
     return semantic.semantic_id(semantic.core_bytes(core))
 
 
-def _assert_approved_publication(output, originals):
+def _assert_approved_publication(output: Any, originals: Any) -> None:
     manifest = json.loads((output / "manifest.json").read_bytes())
     expected = {
         "a.csv": [
@@ -342,7 +348,10 @@ def _assert_approved_publication(output, originals):
     assert singleton_chunks == [("b.csv", 2, 2)]
 
 
-def test_approved_pilot_publishes_and_reopens_with_singleton(tmp_path, monkeypatch):
+def test_approved_pilot_publishes_and_reopens_with_singleton(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stage1, campaign, originals = _approved_fixture(tmp_path, monkeypatch)
     first = pilot.execute_pilot(stage1, campaign, commit="1" * 40, approved_pair=True)
     assert first["pilot_outcome"] == "PILOT_VERIFIED"
@@ -388,11 +397,14 @@ def test_approved_pilot_publishes_and_reopens_with_singleton(tmp_path, monkeypat
     } == before
 
 
-def test_approved_pilot_memory_failure_precedes_row_scan(tmp_path, monkeypatch):
+def test_approved_pilot_memory_failure_precedes_row_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stage1, campaign, _ = _approved_fixture(tmp_path, monkeypatch)
     monkeypatch.setenv("SLURM_MEM_PER_NODE", "256")
 
-    def unexpected_decode(*_):
+    def unexpected_decode(*_: Any) -> None:
         pytest.fail("row decoder called before memory admission")
 
     monkeypatch.setattr(inputs, "verified_rows", unexpected_decode)
@@ -409,7 +421,10 @@ def test_approved_pilot_memory_failure_precedes_row_scan(tmp_path, monkeypatch):
     assert not (campaign / "cleaned-with-planned-requests").exists()
 
 
-def test_approved_pilot_rejects_late_record_before_delivery(tmp_path, monkeypatch):
+def test_approved_pilot_rejects_late_record_before_delivery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # The last row has fewer than 16 MiB code points but exceeds 16 MiB
     # after UTF-8 accounting. Country eligibility must not skip the check.
     stage1, campaign, _ = _approved_fixture(
@@ -420,12 +435,12 @@ def test_approved_pilot_rejects_late_record_before_delivery(tmp_path, monkeypatc
     verified_rows = inputs.verified_rows
     seen = []
 
-    def record_decoded(source, scope):
+    def record_decoded(source: Any, scope: str) -> Iterator[Any]:
         for row in verified_rows(source, scope):
             seen.append(row["id"])
             yield row
 
-    def unexpected_delivery(*_):
+    def unexpected_delivery(*_: Any) -> None:
         pytest.fail("delivery called with an inadmissible record")
 
     monkeypatch.setattr(inputs, "verified_rows", record_decoded)

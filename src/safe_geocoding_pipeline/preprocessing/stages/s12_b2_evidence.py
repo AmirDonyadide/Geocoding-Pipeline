@@ -7,10 +7,18 @@ claims. Callers must provide an actually reviewed authority implementation.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Protocol, TYPE_CHECKING
 from datetime import timedelta
 import threading
 import re
+
+if TYPE_CHECKING:
+    from typing import Sequence, Iterable
+    from . import s12_public_scheduler as scheduler
+    from . import s12_b2_catalog as catalog_module
+    from . import s12_b2_evidence as evidence
+
+from . import s12_public_operations as public
 
 from . import s12_b2_contract as b
 from . import s12_storage as io
@@ -31,14 +39,18 @@ REQUIRED_SUBJECTS = frozenset(
 )
 
 
-def version(stem):
+def version(stem: str) -> str:
     return PREFIX + stem + "_b2_v1"
+
+
+class RecordAuthority(public.Authority, Protocol):
+    records: Records
 
 
 class Records:
     """Bounded content-addressed record reader; rechecks every use, no cache."""
 
-    def __init__(self, root: Path, *, max_bytes: int = b.MAX_METADATA):
+    def __init__(self, root: Path, *, max_bytes: int = b.MAX_METADATA) -> None:
         io.private_directory(root)
         b.uint(max_bytes, True)
         b.require(max_bytes <= b.MAX_METADATA, "B2_METADATA_LIMIT")
@@ -50,7 +62,7 @@ class Records:
         b.require(b.sha(raw).hex() == digest, "B2_EVIDENCE_CHANGED")
         return raw
 
-    def get(self, digest: str, stem: str | None = None):
+    def get(self, digest: str, stem: str | None = None) -> Any:
         return b.parse(self.raw(digest), version(stem) if stem else None)
 
     def put(
@@ -73,7 +85,7 @@ class Records:
         return digest
 
 
-def attribution(records: Records, subject: str, review: str, authority) -> None:
+def attribution(records: Records, subject: str, review: str, authority: public.Authority) -> None:
     obj = records.get(review, "authority_review")
     b.require(
         obj["subject_record_sha256"] == subject
@@ -105,7 +117,7 @@ def privacy(
     *,
     now: str,
     until: str,
-    authority,
+    authority: public.Authority,
     revocation: Callable[[str, str], str],
 ) -> dict[str, Any]:
     permission = records.get(permission_hash, "privacy_permission")
@@ -165,11 +177,12 @@ def privacy(
         permission_hash,
         {"permission": permission, "arrangement": arrangement},
     )
-    return permission
+    validated_result: dict[str, Any] = (permission)
+    return validated_result
 
 
 def facts(
-    records: Records, inventory_hash: str, authority
+    records: Records, inventory_hash: str, authority: public.Authority
 ) -> dict[str, dict[str, Any]]:
     inventory = records.get(inventory_hash, "evidence_inventory")
     b.require(
@@ -263,7 +276,7 @@ def facts(
     return result
 
 
-def observation(records, observation_hash, plan_hash, segment_nonce, phase, authority):
+def observation(records: evidence.Records, observation_hash: str, plan_hash: str, segment_nonce: str | None, phase: str, authority: public.Authority) -> tuple[Any, ...]:
     obs = records.get(observation_hash, "window_observation")
     plan = records.get(plan_hash, "window_plan")
     b.require(
@@ -302,8 +315,8 @@ def observation(records, observation_hash, plan_hash, segment_nonce, phase, auth
 
 
 def compare_observed_fields(
-    records, left_inventory, right_inventory, window_hash, authority
-):
+    records: evidence.Records, left_inventory: str, right_inventory: str, window_hash: str, authority: public.Authority
+) -> None:
     """Equality of declared fields only, never continuous-state verification."""
     window = records.get(window_hash, "window_plan")
     left, right = (
@@ -333,19 +346,19 @@ class Gate:
     def __init__(
         self,
         records: Records,
-        authority,
+        authority: public.Authority,
         *,
         population_scope: str,
-        clock,
+        clock: scheduler.Clock,
         window_hash: str,
         permission_hash: str,
         scientific_hash: str,
         interpretation_hash: str,
-        revocation: Callable,
-        window_state: Callable,
+        revocation: Callable[..., Any],
+        window_state: Callable[..., Any],
         binding_hash: str,
         selection_hash: str,
-    ):
+    ) -> None:
         if population_scope != V01_SCOPE:
             b.validate_type(population_scope, "PopulationScope")
         self.records, self.authority, self.scope, self.clock = (
@@ -366,12 +379,13 @@ class Gate:
         self.selection_hash = selection_hash
         self.slot = None
         self.closed = False
-        self.notice = None
+        self.notice: str | None = None
         self.first_emitted = False
         self.emission_lock = threading.Lock()
-        self.preflight_hash = self.segment_nonce = None
+        self.preflight_hash: str | None = None
+        self.segment_nonce: str | None = None
 
-    def require(self, purpose, evidence_sha256, context):
+    def require(self, purpose: str, evidence_sha256: str, context: dict[str, Any]) -> None:
         self.authority.require(purpose, evidence_sha256, context)
         if purpose == "prior_segment_closure":
             self.reconcile_closures([evidence_sha256])
@@ -396,17 +410,20 @@ class Gate:
         ):
             self.check()
 
-    def register_coordinator(self,coordinator):
+    def register_coordinator(self,coordinator: Any) -> Any:
         provider=getattr(self.authority,"register_coordinator",None)
         b.require(callable(provider),"B2_RA_COORDINATOR_REQUIRED")
+        assert callable(provider)
         return provider(coordinator)
 
-    def resource_prewrite(self,*,next_write_bytes,next_creations):
+    def resource_prewrite(self,*,next_write_bytes: int,next_creations: int) -> dict[str, Any]:
         provider=getattr(self.authority,"resource_prewrite",None)
         b.require(callable(provider),"B2_RA_MONITOR_REQUIRED")
-        return provider(next_write_bytes=next_write_bytes,next_creations=next_creations)
+        assert callable(provider)
+        validated_result: dict[str, Any] = (provider(next_write_bytes=next_write_bytes,next_creations=next_creations))
+        return validated_result
 
-    def check(self):
+    def check(self) -> Any:
         b.require(self.notice is None, "OBSERVATION_CONTRACT_FAILURE")
         if self.scope in (b.DEVELOPMENT, V01_SCOPE):
             from ...execution_policy import require_goethe_nhr_slurm
@@ -469,7 +486,7 @@ class Gate:
         )
         return plan
 
-    def admit(self, preflight_hash, segment_nonce):
+    def admit(self, preflight_hash: str, segment_nonce: str) -> None:
         plan = self.check()
         obs, _ = observation(
             self.records,
@@ -516,8 +533,9 @@ class Gate:
         self.preflight_hash, self.segment_nonce = preflight_hash, segment_nonce
         self.first_emitted = False
 
-    def before_dispatch(self):
+    def before_dispatch(self) -> None:
         b.require(self.preflight_hash is not None, "PREFLIGHT_MISSING")
+        assert self.preflight_hash is not None
         # Only first-dispatch age applies per segment; every dispatch still checks
         # current permission/window/notices. No periodic service-state claim.
         plan = self.check()
@@ -554,11 +572,11 @@ class Gate:
                     "PREFLIGHT_MISSING",
                 )
 
-    def emitted(self):
+    def emitted(self) -> None:
         with self.emission_lock:
             self.first_emitted = True
 
-    def validate_campaign(self, start, plan, admission):
+    def validate_campaign(self, start: dict[str, Any], plan: dict[str, Any], admission: dict[str, Any]) -> None:
         self.predecessor_closure = admission["predecessor_closure_sha256"]
         window = self.check()
         binding = self.records.get(self.binding_hash, "observation_binding")
@@ -591,7 +609,7 @@ class Gate:
             self.records, binding["initial_evidence_inventory_sha256"], self.authority
         )
 
-    def reconcile_closures(self, closure_hashes):
+    def reconcile_closures(self, closure_hashes: Any) -> None:
         baseline = self.records.get(self.binding_hash, "observation_binding")[
             "initial_evidence_inventory_sha256"
         ]
@@ -636,7 +654,7 @@ class Gate:
             )
             previous = post["inventory_sha256"]
 
-    def validate_workload(self, catalog, profile, plan, works, admission, scratch):
+    def validate_workload(self, catalog: catalog_module.Catalog, profile: dict[str, Any], plan: dict[str, Any], works: Any, admission: dict[str, Any], scratch: Path) -> Any:
         from . import s12_b2_planning as planning
 
         selection, _ = planning.load_selection(
@@ -656,27 +674,29 @@ class Gate:
             admission,
             authority=self.authority,
         )
+        assert profile is not None
+        assert self.slot is not None
         b.require(
             self.slot["administrative_bounds"] == profile["administrative"],
             "B2_ADMIN_BOUND",
         )
         return self.slot
 
-    def interrupt(self, notice_hash):
+    def interrupt(self, notice_hash: str) -> None:
         self.records.raw(notice_hash)
         self.notice = notice_hash
 
     def segment_closure(
         self,
-        closure_hash,
+        closure_hash: str,
         *,
-        start_hash,
-        attempt_inventory,
-        controller_reconciliation,
-        resource_report,
-        last_response_utc,
-        predecessor=None,
-    ):
+        start_hash: str,
+        attempt_inventory: str,
+        controller_reconciliation: str,
+        resource_report: str,
+        last_response_utc: str,
+        predecessor: dict[str, Any] | None=None,
+    ) -> dict[str, Any]:
         plan = self.check()
         x = self.records.get(closure_hash, "segment_closure")
         b.require(
@@ -744,25 +764,26 @@ class Gate:
             "operator_segment_account", x["operator_account_sha256"], x
         )
         self.authority.require("segment_closure", x["review_decision_sha256"], x)
-        return x
+        validated_result: dict[str, Any] = (x)
+        return validated_result
 
 
 def acquire(
     records: Records,
     raw_factory: Callable[[], tuple[Callable[[], bytes], ...]],
     *,
-    writer,
-    clock,
-    campaign_id,
-    segment_nonce,
-    epoch_id,
-    bounds,
-    authority,
-    authority_hash,
-    ordinal,
-    secret_guard,
-    predecessor_begin=None,
-):
+    writer: Any,
+    clock: scheduler.Clock,
+    campaign_id: str,
+    segment_nonce: str,
+    epoch_id: str,
+    bounds: Any,
+    authority: public.Authority,
+    authority_hash: str,
+    ordinal: int,
+    secret_guard: Callable[[bytes], None],
+    predecessor_begin: dict[str, Any] | None=None,
+) -> tuple[Any, ...]:
     """One bounded local administrative transaction; durable begin before reads.
 
     Unexpected interruption leaves the begin with no finish: unknown spending,
@@ -791,7 +812,7 @@ def acquire(
     writer.call(
         lambda: io.write(writer.root / f"admin_{ordinal:020d}_begin.json", begin_raw)
     )
-    retain = lambda raw: records.put(
+    retain: Callable[[bytes], str] = lambda raw: records.put(
         raw,
         owner=writer.assert_owner,
         secret_guard=lambda body: authority.require(
@@ -799,7 +820,7 @@ def acquire(
         ),
     )
     writer.call(lambda: retain(begin_raw))
-    hashes = []
+    hashes: list[str] = []
     total = 0
     outcome = "ACQUIRED"
     try:
@@ -878,8 +899,8 @@ def acquire(
 
 
 def campaign_closure(
-    records, closure_hash, *, plan, start, segments, authority, population_scope
-):
+    records: evidence.Records, closure_hash: str, *, plan: dict[str, Any], start: dict[str, Any], segments: Iterable[Any], authority: public.Authority, population_scope: str
+) -> dict[str, Any]:
     x = records.get(closure_hash, "campaign_closure")
     b.require(
         x["window_plan_sha256"] == plan["window_plan_sha256"]
@@ -923,10 +944,11 @@ def campaign_closure(
         "operator_campaign_account", x["operator_campaign_account_sha256"], x
     )
     authority.require("campaign_closure", x["review_decision_sha256"], x)
-    return x
+    validated_result: dict[str, Any] = (x)
+    return validated_result
 
 
-def window_closure(records, closure_hash, *, window_hash, campaigns, authority):
+def window_closure(records: evidence.Records, closure_hash: str, *, window_hash: str, campaigns: Sequence[str], authority: public.Authority) -> dict[str, Any]:
     x = records.get(closure_hash, "window_closure")
     window = records.get(window_hash, "window_plan")
     b.require(
@@ -977,12 +999,13 @@ def window_closure(records, closure_hash, *, window_hash, campaigns, authority):
         "operator_window_account", x["operator_campaign_account_sha256"], x
     )
     authority.require("window_closure", x["review_decision_sha256"], x)
-    return x
+    validated_result: dict[str, Any] = (x)
+    return validated_result
 
 
 def append_administration(
-    records, *, previous_hash, begin, finish, plan, authority_hash, writer
-):
+    records: evidence.Records, *, previous_hash: str | None, begin: dict[str, Any], finish: dict[str, Any], plan: dict[str, Any], authority_hash: str, writer: Any
+) -> str:
     previous = (
         records.get(previous_hash, "bootstrap_administration")
         if previous_hash
@@ -1014,14 +1037,15 @@ def append_administration(
         "status": "SEALED" if finish["outcome"] == "ACQUIRED" else "INCOMPLETE",
     }
     b.validate(obj)
-    return writer.call(
+    validated_result: str = (writer.call(
         lambda: records.put(
             b.canonical(obj), owner=writer.assert_owner, secret_guard=lambda raw: None
         )
-    )
+    ))
+    return validated_result
 
 
-def release_authority(records, h, *, campaign_id, segment_nonce, now, authority):
+def release_authority(records: evidence.Records, h: str, *, campaign_id: str, segment_nonce: str, now: str, authority: public.Authority) -> dict[str, Any]:
     x = records.get(h, "writer_release_authority")
     b.require(
         x["campaign_id"] == campaign_id
@@ -1031,4 +1055,5 @@ def release_authority(records, h, *, campaign_id, segment_nonce, now, authority)
     )
     records.raw(x["issuer_delegation_sha256"])
     authority.require("writer_release", h, x)
-    return x
+    validated_result: dict[str, Any] = (x)
+    return validated_result

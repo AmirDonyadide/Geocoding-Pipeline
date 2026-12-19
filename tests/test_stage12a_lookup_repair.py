@@ -1,5 +1,8 @@
 """Invented exact lookup scaling/equivalence, never native performance forecasts."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import json
 import time
 from copy import deepcopy
@@ -9,6 +12,10 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
+import duckdb
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_allocation_limits
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage12_b2_lineage import project
@@ -25,16 +32,16 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 class TypedPrototype(contexts.ReferenceAccess):
     """TEST_ONLY proposed lineage-local miss path; cache policy stays original."""
 
-    def __init__(self, db):
+    def __init__(self, db: Any) -> None:
         super().__init__(db)
-        self.point = None
+        self.point: duckdb.DuckDBPyConnection | None = None
 
-    def close(self):
+    def close(self) -> None:
         value, self.point = self.point, None
         if value is not None:
             value.close()
 
-    def _material(self, name, key, identifier):
+    def _material(self, name: str, key: str, identifier: Any) -> tuple[Any, Any]:
         assert self.prepared is None
         cache_key = name.encode() + identifier
         material = self.cache.get(cache_key)
@@ -47,10 +54,11 @@ class TypedPrototype(contexts.ReferenceAccess):
                 )
                 columns = [column[0] for column in result.description]
                 row, extra = result.fetchone(), result.fetchone()
-                contexts.c.require(
+                s10_query_contract.require(
                     row is not None and extra is None,
                     "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
                 )
+                assert row is not None
                 record = dict(zip(columns, row))
                 relation = {
                     "capabilities": "reference_capability",
@@ -58,7 +66,7 @@ class TypedPrototype(contexts.ReferenceAccess):
                     "registry": "reference_registry",
                 }[name]
                 payload = contexts.encoded(
-                    contexts.c.ordered_values(
+                    s10_query_contract.ordered_values(
                         record, contexts.reference_schema(relation)
                     )
                 )
@@ -73,7 +81,7 @@ class TypedPrototype(contexts.ReferenceAccess):
         return material[0], material[1]
 
 
-def add_country_shape(p):
+def add_country_shape(p: Any) -> None:
     base = contexts.one(
         p.db,
         "select * from stage10_objects where object_kind='ISO_COUNTRY' limit 1",
@@ -109,7 +117,7 @@ def add_country_shape(p):
     p.db.register(
         "test_only_countries",
         pa.Table.from_pylist(
-            rows, schema=lineage.s9.relation_schema("reference_object")
+            rows, schema=s09_reference_contract.relation_schema("reference_object")
         ),
     )
     p.db.execute("insert into stage10_objects select * from test_only_countries")
@@ -119,7 +127,7 @@ def add_country_shape(p):
     )
 
 
-def test_measured_same_table_country_index_scaling(synthetic_inputs, tmp_path):
+def test_measured_same_table_country_index_scaling(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         p.db.execute("set memory_limit='268435456B'")  # TEST_ONLY fixture sort ceiling.
@@ -234,7 +242,7 @@ def test_measured_same_table_country_index_scaling(synthetic_inputs, tmp_path):
         p.close()
 
 
-def add_points(p, count=512):
+def add_points(p: Any, count: int=512) -> list[Any]:
     p.db.execute(
         "create temp table test_only_points as select p.* replace(from_hex(sha256('TEST_ONLY_POINT_'||i::varchar)) as reference_object_id) from (select * from stage10_objects where object_kind<>'ISO_COUNTRY' limit 1) p cross join range(?) t(i)",
         [count],
@@ -249,8 +257,8 @@ def add_points(p, count=512):
 
 
 def test_measured_reused_typed_point_rows_and_payload_are_identical(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     typed = None
     try:
@@ -258,6 +266,7 @@ def test_measured_reused_typed_point_rows_and_payload_are_identical(
         p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
         typed = p.access
         baseline = contexts.ReferenceAccess(p.db)
+        expected: list[Any]
         measurements, expected = [], []
         plain = TypedPrototype(p.db)
         for access in (baseline, plain, typed):
@@ -310,7 +319,7 @@ def test_measured_reused_typed_point_rows_and_payload_are_identical(
         p.close()
 
 
-def test_prepared_point_probes(synthetic_inputs, tmp_path):
+def test_prepared_point_probes(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     cursor = p.db.cursor()
     try:
@@ -354,7 +363,7 @@ def test_prepared_point_probes(synthetic_inputs, tmp_path):
         p.close()
 
 
-def test_complete_real_catalog_prototype_equivalence(synthetic_inputs, tmp_path):
+def test_complete_real_catalog_prototype_equivalence(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         p.db.execute(
@@ -375,7 +384,7 @@ def test_complete_real_catalog_prototype_equivalence(synthetic_inputs, tmp_path)
         p.close()
 
 
-def add_fanout(p, count=384):
+def add_fanout(p: Any, count: int=384) -> tuple[Any, int, int]:
     evidence = witness = None
     for candidate in contexts.sql_rows(
         p.db,
@@ -387,6 +396,7 @@ def add_fanout(p, count=384):
         if evidence is not None:
             break
     assert evidence is not None
+    assert witness is not None
     ids = {
         witness["reference_object_id"],
         *(x["reference_object_id"] for x in witness["fields"]),
@@ -416,6 +426,7 @@ def add_fanout(p, count=384):
                         else row["object_kind"],
                     }
                 )
+        assert witness is not None
         current = {
             **witness,
             "reference_object_id": keys[witness["reference_object_id"]],
@@ -431,7 +442,7 @@ def add_fanout(p, count=384):
     ):
         p.db.register(
             "test_only_fanout",
-            pa.Table.from_pylist(values, schema=lineage.s9.relation_schema(relation)),
+            pa.Table.from_pylist(values, schema=s09_reference_contract.relation_schema(relation)),
         )
         p.db.execute(f"insert into stage10_{table} select * from test_only_fanout")
         p.db.unregister("test_only_fanout")
@@ -451,7 +462,7 @@ def add_fanout(p, count=384):
     p.db.register(
         "test_only_parser",
         pa.Table.from_pylist(
-            [parser], schema=lineage.s9.relation_schema("candidate_reference_evidence")
+            [parser], schema=s09_reference_contract.relation_schema("candidate_reference_evidence")
         ),
     )
     p.db.execute("insert into b2_evidence select * from test_only_parser")
@@ -460,8 +471,8 @@ def add_fanout(p, count=384):
 
 
 def test_combined_high_fanout_full_catalog_digest_and_measurement(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         add_country_shape(p)
@@ -521,8 +532,8 @@ def test_combined_high_fanout_full_catalog_digest_and_measurement(
 )
 @pytest.mark.parametrize("namespace", ["UNKNOWN", "ISO_ALPHA2", "ISO_ALPHA3"])
 def test_frozen_country_preserves_original_edge_cases(
-    synthetic_inputs, tmp_path, case, namespace
-):
+    synthetic_inputs: Any, tmp_path: Path, case: str, namespace: str
+) -> None:
     p = project(synthetic_inputs, tmp_path, namespace)
     try:
         row = contexts.one(
@@ -557,7 +568,7 @@ def test_frozen_country_preserves_original_edge_cases(
             [fields, row["reference_object_id"]],
         )
 
-        def result():
+        def result() -> tuple[str, Any] | tuple[Any, Any]:
             try:
                 return "VALUE", p.country("DE")
             except Exception as error:
@@ -571,8 +582,8 @@ def test_frozen_country_preserves_original_edge_cases(
 
 
 def test_frozen_owner_rejects_root_and_cursor_mutation_and_keeps_all_views(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         expected = list(p.source_rows())
@@ -582,14 +593,14 @@ def test_frozen_owner_rejects_root_and_cursor_mutation_and_keeps_all_views(
                 "select * from stage10_objects where object_kind='ISO_COUNTRY' order by reference_object_id",
             )
         )
-        original = lineage.limits.duck_connect
+        original = s12_b2_allocation_limits.duck_connect
         calls = []
 
-        def tracked(connect, *args, **kwargs):
+        def tracked(connect: Any, *args: Any, **kwargs: Any) -> Any:
             calls.append(kwargs)
             return original(connect, *args, **kwargs)
 
-        monkeypatch.setattr(lineage.limits, "duck_connect", tracked)
+        monkeypatch.setattr(s12_b2_allocation_limits, "duck_connect", tracked)
         checkpoints = []
         with io.cooperative_io(lambda: checkpoints.append(True)):
             p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
@@ -611,7 +622,7 @@ def test_frozen_owner_rejects_root_and_cursor_mutation_and_keeps_all_views(
         for db in (p.db, p.db.cursor()):
             try:
                 for table in ("stage10_objects", "b2_iso_countries", "stage10_members"):
-                    with pytest.raises(lineage.sqlio.base.duckdb.Error):
+                    with pytest.raises(duckdb.Error):
                         db.execute("delete from " + table)
             finally:
                 if db is not p.db:
@@ -625,12 +636,12 @@ def test_frozen_owner_rejects_root_and_cursor_mutation_and_keeps_all_views(
 
 
 def test_reopen_rejects_byte_equal_file_replacement(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path)
-    original = lineage.sqlio.base.duckdb.connect
+    original = duckdb.connect
 
-    def replacement(path, **kwargs):
+    def replacement(path: Path, **kwargs: Any) -> Any:
         source = tmp_path / "projection/working.duckdb"
         backup = tmp_path / "projection/TEST_ONLY_original.duckdb"
         source.rename(backup)
@@ -639,7 +650,7 @@ def test_reopen_rejects_byte_equal_file_replacement(
         return original(path, **kwargs)
 
     try:
-        monkeypatch.setattr(lineage.sqlio.base.duckdb, "connect", replacement)
+        monkeypatch.setattr(duckdb, "connect", replacement)
         with pytest.raises(Exception, match="B2_REFERENCE_GENERATION"):
             p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
     finally:
@@ -647,30 +658,30 @@ def test_reopen_rejects_byte_equal_file_replacement(
 
 
 def test_reopen_check_error_survives_failed_close(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = project(synthetic_inputs, tmp_path)
-    original = lineage.sqlio.base.duckdb.connect
+    original = duckdb.connect
     primary = OSError("SECRET_CHECK")
     closed = []
 
     class BrokenClose:
-        def __init__(self, db):
+        def __init__(self, db: Any) -> None:
             self.db = db
 
-        def execute(self, query):
+        def execute(self, query: Any) -> Any:
             if query.startswith("select current_setting"):
                 raise primary
             return self.db.execute(query)
 
-        def close(self):
+        def close(self) -> None:
             self.db.close()
             closed.append(True)
             raise ValueError("SECRET_CLOSE")
 
     try:
         monkeypatch.setattr(
-            lineage.sqlio.base.duckdb,
+            duckdb,
             "connect",
             lambda *a, **kw: BrokenClose(original(*a, **kw)),
         )
@@ -681,7 +692,7 @@ def test_reopen_check_error_survives_failed_close(
         p.close()
 
 
-def test_freeze_binds_the_current_database_before_mutation(synthetic_inputs, tmp_path):
+def test_freeze_binds_the_current_database_before_mutation(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path)
     other_root = tmp_path / "other"
     other_root.mkdir(mode=0o700)
@@ -703,8 +714,8 @@ def test_freeze_binds_the_current_database_before_mutation(synthetic_inputs, tmp
 
 @pytest.mark.parametrize("multiplicity", [0, 2])
 def test_typed_point_missing_duplicate_and_error_recovery(
-    synthetic_inputs, tmp_path, multiplicity
-):
+    synthetic_inputs: Any, tmp_path: Path, multiplicity: int
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         key, good = p.db.execute(
@@ -720,10 +731,10 @@ def test_typed_point_missing_duplicate_and_error_recovery(
                 "insert into stage10_objects select * from stage10_objects where reference_object_id=?",
                 [key],
             )
-        with pytest.raises(contexts.c.Stage10Error) as baseline:
+        with pytest.raises(s10_query_contract.Stage10Error) as baseline:
             contexts.ReferenceAccess(p.db).object(key)
         p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
-        with pytest.raises(contexts.c.Stage10Error) as observed:
+        with pytest.raises(s10_query_contract.Stage10Error) as observed:
             p.access.object(key)
         assert (
             observed.value.args
@@ -740,24 +751,24 @@ def test_typed_point_missing_duplicate_and_error_recovery(
 @pytest.mark.parametrize(
     "key", [b"", b"x" * 31, b"x" * 33, "SECRET_CANARY", None, bytearray(32)]
 )
-def test_prepared_point_rejects_noncanonical_blob_before_sql(key):
+def test_prepared_point_rejects_noncanonical_blob_before_sql(key: Any) -> None:
     db = SimpleNamespace(cursor=lambda: pytest.fail("SQL must not start"))
     access = lineage._PointReferenceAccess(db)
     with pytest.raises(
-        contexts.c.Stage10Error, match="STAGE10_EXACT_KEY_CARDINALITY_INVALID"
+        s10_query_contract.Stage10Error, match="STAGE10_EXACT_KEY_CARDINALITY_INVALID"
     ):
         access.object(key)
     assert access.point is None
 
 
-def test_point_cleanup_clears_all_statements_and_preserves_primary():
+def test_point_cleanup_clears_all_statements_and_preserves_primary() -> None:
     primary = OSError("SECRET_PRIMARY")
 
     class Broken:
-        def execute(self, *args):
+        def execute(self, *args: Any) -> None:
             raise primary
 
-        def close(self):
+        def close(self) -> None:
             raise ValueError("SECRET_CLEANUP")
 
     access = lineage._PointReferenceAccess(SimpleNamespace(cursor=Broken))
@@ -770,8 +781,8 @@ def test_point_cleanup_clears_all_statements_and_preserves_primary():
 
 
 def test_exact_boundary_blob_ids_and_registry_statement_lifetime(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         template = contexts.one(
@@ -786,7 +797,7 @@ def test_exact_boundary_blob_ids_and_registry_statement_lifetime(
         p.db.register(
             "test_only_boundary_ids",
             pa.Table.from_pylist(
-                rows, schema=lineage.s9.relation_schema("reference_object")
+                rows, schema=s09_reference_contract.relation_schema("reference_object")
             ),
         )
         p.db.execute("insert into stage10_objects select * from test_only_boundary_ids")
@@ -819,7 +830,7 @@ def test_exact_boundary_blob_ids_and_registry_statement_lifetime(
         point = p.access.point
         p.close()
         assert p.access.point is None and p.access.prepared_points == set()
-        with pytest.raises(lineage.sqlio.base.duckdb.Error):
+        with pytest.raises(duckdb.Error):
             point.execute("select 1")
     finally:
         p.close()
@@ -827,8 +838,8 @@ def test_exact_boundary_blob_ids_and_registry_statement_lifetime(
 
 @pytest.mark.parametrize("fault", ["ordinal", "count", "representation"])
 def test_witness_count_ordinal_representation_guards_unchanged(
-    synthetic_inputs, tmp_path, fault
-):
+    synthetic_inputs: Any, tmp_path: Path, fault: str
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         add_country_shape(p)
@@ -843,10 +854,10 @@ def test_witness_count_ordinal_representation_guards_unchanged(
             evidence["witness_count"] = 4
         else:
             evidence["witness_count"] = 0
-        with pytest.raises(contexts.c.Stage10Error) as baseline:
+        with pytest.raises(s10_query_contract.Stage10Error) as baseline:
             list(contexts.ReferenceAccess(p.db).witnesses(evidence))
         p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
-        with pytest.raises(contexts.c.Stage10Error) as observed:
+        with pytest.raises(s10_query_contract.Stage10Error) as observed:
             list(p.access.witnesses(evidence))
         assert observed.value.args == baseline.value.args
     finally:

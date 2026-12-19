@@ -26,6 +26,9 @@ import sys
 import threading
 import time
 
+from typing import Any
+from collections.abc import Callable
+
 SCOPE = "INVENTED_SYNTHETIC_MATRIX_REPLAY_NO_SERVICE_AUTHORITY"
 MAX_SECONDS = 7200
 MAX_BYTES = 256 * 2**20
@@ -43,7 +46,7 @@ CHECKPOINT_LIMITS = {
 }
 
 
-def main():
+def main() -> Any:
     started = time.monotonic_ns()
     cpu_started = time.process_time_ns()
     signal.signal(signal.SIGALRM, lambda *_: os._exit(124))
@@ -114,11 +117,12 @@ def main():
     spec = importlib.util.spec_from_file_location(
         "scale120_guard", source / "scripts/stage12_scale120_diagnostic.py"
     )
+    assert spec is not None and spec.loader is not None
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     network_guard = guard.deny_linux_network()
 
-    def denied(*_args, **_kwargs):
+    def denied(*_args: Any, **_kwargs: Any) -> None:
         raise PermissionError("SYNTHETIC_DIAGNOSTIC_ACCESS_DENIED")
 
     allowed = [
@@ -134,7 +138,7 @@ def main():
     created_entries = 64
     entry_lock = threading.Lock()
 
-    def charge_entry(path):
+    def charge_entry(path: Any) -> None:
         nonlocal created_entries
         path = Path(os.path.realpath(os.fsdecode(path)))
         if path == args.output.resolve() or path.is_relative_to(args.output.resolve()):
@@ -142,7 +146,7 @@ def main():
                 assert created_entries < MAX_FILES
                 created_entries += 1
 
-    def audit(event, values):
+    def audit(event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(
             ("socket.", "subprocess.", "os.exec", "os.spawn")
         ) or event in ("os.system", "os.fork", "os.posix_spawn"):
@@ -169,7 +173,8 @@ def main():
         setattr(socket.socket, name, denied)
     for name in ("Popen", "run", "call", "check_output", "check_call"):
         setattr(subprocess, name, denied)
-    transport.Secret.runtime = transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     sys.addaudithook(audit)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_BYTES, MAX_BYTES))
@@ -194,7 +199,7 @@ def main():
         chunk_records=CHECKPOINT_LIMITS["records_per_checkpoint"],
     )
 
-    def limit_check():
+    def limit_check() -> None:
         if time.monotonic_ns() >= started + MAX_SECONDS * 10**9:
             raise recovery.FinalizationExpired()
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -202,7 +207,7 @@ def main():
         assert not budget.snapshot()["exceeded"]
         checkpoints.check()
 
-    def watchdog():
+    def watchdog() -> None:
         while not stop_watchdog.wait(0.25):
             try:
                 limit_check()
@@ -234,6 +239,7 @@ def main():
         "stage12_resource_observer",
         source / "scripts/stage12_resource_characterization.py",
     )
+    assert resource_spec is not None and resource_spec.loader is not None
     resource_module = importlib.util.module_from_spec(resource_spec)
     resource_spec.loader.exec_module(resource_module)
     resource_observation = resource_module.characterize(args.output / "resource")
@@ -251,16 +257,16 @@ def main():
     active_stage = "MATRIX_PREPARE"
 
     class Clock:
-        def now_ns(self):
+        def now_ns(self) -> int:
             return time.monotonic_ns()
 
-        def utc(self):
+        def utc(self) -> str:
             return (
                 datetime(2026, 1, 1, tzinfo=timezone.utc)
                 + timedelta(microseconds=(self.now_ns() - started) // 1000)
             ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-        def wait_until(self, until):
+        def wait_until(self, until: Any) -> None:
             time.sleep(max(0, until - self.now_ns()) / 1e9)
 
     clock = Clock()
@@ -287,7 +293,7 @@ def main():
     output = args.output / "matrix"
     storage.reserve(output)
     storage.write(output / "configuration.json", contract.canonical(config))
-    runtime_inventory = {
+    runtime_inventory: dict[str, Any] = {
         "scope": SCOPE,
         "transport": "RETAINED_PUBLIC_BODY_REPLAY_PLUS_INVENTED_CONTROLS",
         "authority": "INVENTED_TEST_ONLY",
@@ -299,19 +305,19 @@ def main():
         output / "runtime_inventory.json", contract.canonical(runtime_inventory)
     )
     attempts = 0
-    current = None
+    current: Any = None
     phase_periodic = 0
     totals = {"periodic_samples": 0, "event_files": 0}
-    phase_metrics = []
-    operation_metrics = {}
+    phase_metrics: list[Any] = []
+    operation_metrics: dict[str, Any] = {}
     metrics_lock = threading.Lock()
-    sample_records = deque(maxlen=4096)
+    sample_records: deque[Any] = deque(maxlen=4096)
     sample_records_dropped = 0
     sample_local = threading.local()
     collection_stage = "CAPTURE"
     last_phase_report_complete = None
 
-    def retain_sample(row):
+    def retain_sample(row: list[Any]) -> None:
         nonlocal sample_records_dropped
         with metrics_lock:
             if len(sample_records) == sample_records.maxlen:
@@ -321,8 +327,8 @@ def main():
         # checkpoint thread performs all supplementary disk work.
         checkpoints.record(row)
 
-    def measured(tag, fn):
-        def run(*a, **kw):
+    def measured(tag: str, fn: Callable[..., Any]) -> Any:
+        def run(*a: Any, **kw: Any) -> Any:
             begin = time.monotonic_ns()
             try:
                 return fn(*a, **kw)
@@ -346,15 +352,15 @@ def main():
         setattr(owner, name, measured(tag, getattr(owner, name)))
     old_init = scheduler.Coordinator.__init__
 
-    def initialize(self, *a, **kw):
+    def initialize(self: Any, *a: Any, **kw: Any) -> None:
         nonlocal current
         old_init(self, *a, **kw)
         current = self
 
-    scheduler.Coordinator.__init__ = initialize
+    setattr(scheduler.Coordinator, '__init__', initialize)
     old_event = journal.Journal.event
 
-    def event(self, kind, body, **kw):
+    def event(self: Any, kind: str, body: Any, **kw: Any) -> Any:
         nonlocal phase_periodic
         enqueue = time.monotonic_ns()
         phase_at_entry, stage_at_entry = active_phase, collection_stage
@@ -380,10 +386,10 @@ def main():
                 sample_local.row = row
         return result
 
-    journal.Journal.event = event
+    setattr(journal.Journal, 'event', event)
     old_sample = scheduler.Coordinator.sample_if_due
 
-    def sampled(self):
+    def sampled(self: Any) -> Any:
         sample_local.entered = time.monotonic_ns()
         sample_local.row = None
         try:
@@ -395,12 +401,12 @@ def main():
             sample_local.entered = None
             sample_local.row = None
 
-    scheduler.Coordinator.sample_if_due = sampled
+    setattr(scheduler.Coordinator, 'sample_if_due', sampled)
     old_call = journal.Writer.call
     hold_done = False
     sample_target = MIN_PERIODIC_PER_PHASE
 
-    def hold_call(self, action, *a, **kw):
+    def hold_call(self: Any, action: Callable[..., Any], *a: Any, **kw: Any) -> Any:
         nonlocal hold_done, collection_stage
         if (
             current is not None
@@ -419,20 +425,20 @@ def main():
             checkpoints.set_phase(active_phase, collection_stage)
         return old_call(self, action, *a, **kw)
 
-    journal.Writer.call = hold_call
+    setattr(journal.Writer, 'call', hold_call)
     synthetic_records = {}
     for name in config["sources"]:
         value = contract.canonical({"scope": SCOPE, "role": name})
         synthetic_records[contract.sha(value).hex()] = value
 
     class Authority:
-        def __init__(self, item, start):
+        def __init__(self, item: Any, start: Any) -> None:
             self.item, self.start = item, start
 
-        def require(self, purpose, identity, context):
+        def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> None:
             limit_check()
             profile, plan = self.item["profile"], self.item["plan"]
-            values = {
+            values: dict[str, Any] = {
                 "policy_freeze_record_sha256": config["sources"]["policy_freeze"],
                 "implementation_authorization_sha256": config["sources"]["owner"],
                 "implementation_review_sha256": H,
@@ -476,7 +482,7 @@ def main():
         }
     )
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
         nonlocal attempts
         limit_check()
         assert attempts < 584
@@ -540,7 +546,7 @@ def main():
             )
             profile, plan = item["profile"], item["plan"]
             controls = matrix.adapters(plan)
-            start = {
+            start: dict[str, Any] = {
                 "schema_version": operations.START,
                 "scope": operations.SCOPE,
                 "campaign_id": os.urandom(32).hex(),
@@ -671,7 +677,7 @@ def main():
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         files = [p for p in args.output.rglob("*") if p.is_file()]
         artifact_bytes = sum(p.stat().st_size for p in files)
-        summary = {
+        summary: dict[str, Any] = {
             "scope": SCOPE,
             "resource_observation_complete": resource_observation is not None,
             "active_stage_at_summary": active_stage,

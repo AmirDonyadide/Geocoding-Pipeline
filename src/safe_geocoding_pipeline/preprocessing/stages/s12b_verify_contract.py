@@ -4,6 +4,11 @@ from copy import deepcopy
 import os
 import tempfile
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any
+    from pathlib import Path
+
 from . import s12_b2_contract as b
 from . import s12a_handoff_v1 as handoff
 
@@ -24,14 +29,14 @@ temporary_identity
 )
 
 
-def require_release():
+def require_release() -> None:
     from ...execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("Stage 12B verify-catalog")
     b.require(False, "S12B_SUPERVISOR_RELEASE_UNISSUED")
 
 
-def selected(config):
+def selected(config: 'dict[str, Any]') -> 'bool':
     if not isinstance(config, dict):
         return False
     version = config.get("schema_version") == handoff.CATALOG_CONFIG
@@ -40,7 +45,7 @@ def selected(config):
     return version
 
 
-def asset():
+def asset() -> 'dict[str, Any]':
     from . import s12_b2_ra_g1_local as local
 
     result = deepcopy(local.ASSET)
@@ -52,10 +57,11 @@ def asset():
         schema["schema_version"] = "=" + version
         if name != "current":
             schema["phase"] = "=" + PHASES[PHASE]
-    return result
+    validated_result: 'dict[str, Any]' = (result)
+    return validated_result
 
 
-def configuration(config):
+def configuration(config: 'dict[str, Any]') -> None:
     from . import s12_b2_ra_g1_contract as contract
     from . import s12_b2_ra_g1_local as local
 
@@ -101,7 +107,7 @@ def configuration(config):
     )
 
 
-def check_temp(config, *, db=None):
+def check_temp(config: 'dict[str, Any]', *, db: 'Any'=None) -> 'Path':
     """The registered root itself is the entire spill namespace. No named spills."""
     from .s12_ra_g1_assurance import private_root_identity
 
@@ -128,12 +134,13 @@ def check_temp(config, *, db=None):
     return root
 
 
-def deadline(entry_ns, stage):
+def deadline(entry_ns: 'int', stage: 'dict[str, Any]') -> 'int':
     """Keep the selected shutdown margin untouched on the normal success path."""
-    return entry_ns + (stage["deadline_ms"] - stage["reserve_ms"]) * 1_000_000
+    validated_result: 'int' = (entry_ns + (stage["deadline_ms"] - stage["reserve_ms"]) * 1_000_000)
+    return validated_result
 
 
-def phase_usage(previous, current, stage):
+def phase_usage(previous: 'dict[str, Any]', current: 'dict[str, Any]', stage: 'dict[str, Any]') -> None:
     for key, limit in (
         ("source_read_calls", "source_read_calls"),
         ("source_read_bytes", "source_read_bytes"),
@@ -144,7 +151,7 @@ def phase_usage(previous, current, stage):
         b.require(0 <= current[key] - previous.get(key, 0) <= stage[limit], "S12B_PHASE_BUDGET")
 
 
-def resource_selection(config, selection):
+def resource_selection(config: 'dict[str, Any]', selection: 'dict[str, Any]') -> None:
     charges = 7 if config.get("schema_version") == handoff.PLAN_CONFIG else 3
     limits = selection["limits"]
     stages = limits["stages"]
@@ -165,7 +172,7 @@ def resource_selection(config, selection):
     )
 
 
-def roster_schema():
+def roster_schema() -> 'dict[str, Any]':
     from . import s12_b2_ra_g1_graph as graph
 
     schema = deepcopy(graph.MODEL_SCHEMA)
@@ -176,7 +183,7 @@ def roster_schema():
     return schema
 
 
-def roster(model):
+def roster(model: 'dict[str, Any]') -> None:
     from . import s12_b2_ra_g1_graph as graph
 
     graph.shape(model, roster_schema())

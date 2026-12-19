@@ -65,7 +65,7 @@ def raw_digest(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def read_template(raw: bytes, *, test_only: bool = False) -> dict[str, Any]:
+def read_template(raw: bytes, *, test_only: bool = False) -> Any:
     c.require(
         type(test_only) is bool and type(raw) is bytes and len(raw) <= 4 * 2**20,
         "RA_G1_PUBLIC_TEMPLATE",
@@ -304,7 +304,7 @@ def compile_selection(
         CONTROL_BEGIN=40,
         CONTROL_FINISH=40,
     )
-    selected = dict(
+    selected: dict[str, Any] = dict(
         schema_version=assurance.SELECTION,
         scope=SCOPE,
         policy_sha256=policy_sha256,
@@ -428,7 +428,7 @@ def prepare(
     bootstrap: dict[str, Any],
     *,
     role_originals: dict[str, bytes],
-    source_files: list[dict[str, str]],
+    source_files: list[dict[str, Any]],
     implementation_report: bytes,
     adoption: dict[str, Any],
     project_approval: dict[str, Any],
@@ -440,6 +440,7 @@ def prepare(
     test_only: bool = False,
 ) -> dict[str, Any]:
     """Build an unissued subject using retained originals; review happens later."""
+    evidence: Any
     c.require(allocation.get("version") == SHARED_LEASE_ALLOCATION_VERSION,
               "RA_G1_PUBLIC_CURRENT_MODEL_REQUIRED")
     template = read_template(template_raw, test_only=test_only)
@@ -506,7 +507,7 @@ def prepare(
     )
     descriptors = public_descriptor_inventory()
     policy = contract.descriptors()[assurance.POLICY]
-    paths = dict(
+    paths: dict[str, Any] = dict(
         scope=SCOPE,
         paths=deepcopy(allocation["paths"]),
         source_git_sha=source_sha,
@@ -541,7 +542,7 @@ def prepare(
             bootstrap["capacity_method"],
             bootstrap["capacity_restrictions"],
         )
-    resources = dict(
+    resources: dict[str, Any] = dict(
         application_admission_memory_bytes=4 * 2**30,
         requested_memory_bytes=6 * 2**30,
         logical_process_overhead_bytes=2**30,
@@ -631,7 +632,7 @@ def prepare(
         # Work identities/corpus/targets/repetitions and warning policy are fixed.
         plan["work_manifest_sha256"] = contract.manifest_digest(item["work"])
         contract.validate_plan(plan, profile)
-    risk = dict(
+    risk: dict[str, Any] = dict(
         schema_version=assurance.RISK,
         scope=SCOPE,
         method=assurance.METHOD,
@@ -658,7 +659,7 @@ def prepare(
     assurance.validate_risk_inventory(risk)
     scratch_bytes = shared_allocation_descriptor()["logical_scratch_bytes"]
     sizes = [65536, 8 * 2**20, 2**21, scratch_bytes, 32768, 16384, 5 * 2**20]
-    bound = dict(
+    bound: dict[str, Any] = dict(
         schema_version=assurance.BOUND,
         scope=SCOPE,
         method=assurance.METHOD,
@@ -794,7 +795,7 @@ def finalize(
         "RA_G1_CONFIGURATION_CYCLE",
     )
     runtime.validate_config(config)
-    review = dict(
+    review: dict[str, Any] = dict(
         version=REVIEW,
         scope=SCOPE,
         disposition="PASS",

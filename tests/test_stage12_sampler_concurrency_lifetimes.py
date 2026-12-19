@@ -1,5 +1,7 @@
 """Bounded actual sampler/writer paths; invented authority, no provider work."""
 
+from __future__ import annotations
+from typing import Any
 import json
 from pathlib import Path
 import threading
@@ -7,6 +9,7 @@ import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage
 from test_stage12_public_operations_v2 import FakeClock, H, offline  # noqa: F401
 from test_stage12_public_sampling import component
 from test_stage12_wf_ap2_public_integration import inputs, IntegrationAuthority
@@ -17,12 +20,12 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_contract as 
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def retain(path, value):
+def retain(path: Path, value: Any) -> None:
     path.write_bytes(c.canonical(value))
     path.chmod(0o600)
 
 
-def successor_inputs(family, clock):
+def successor_inputs(family: Any, clock: Any) -> tuple[Any, Any, Any, Any, Any]:
     if family == "M2":
         profile, plan, start, record, work, _, _ = inputs(control=False)
         authority = IntegrationAuthority(profile, plan, start, record, work, clock)
@@ -31,11 +34,11 @@ def successor_inputs(family, clock):
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract
     assert family == "RA"
     profile, plan, start, record, selected, work, _ = ra_inputs()
-    authority = SyntheticAuthority(profile, plan, start, record, selected, work, clock)
-    return profile, plan, start, authority, s12_ra_g1_contract
+    diagnostic_authority = SyntheticAuthority(profile, plan, start, record, selected, work, clock)
+    return profile, plan, start, diagnostic_authority, s12_ra_g1_contract
 
 
-def test_health_clock_read_is_serialized_with_acquisition_commit(tmp_path):
+def test_health_clock_read_is_serialized_with_acquisition_commit(tmp_path: Path) -> None:
     sampler, co, _, _ = component()
     read_entered, allow_read_return = threading.Event(), threading.Event()
     committed = threading.Event()
@@ -44,7 +47,7 @@ def test_health_clock_read_is_serialized_with_acquisition_commit(tmp_path):
         value = 0
         paused = False
 
-        def now_ns(self):
+        def now_ns(self) -> Any:
             result = self.value
             if threading.current_thread().name == "TEST_ONLY_HEALTH" and not self.paused:
                 self.paused = True
@@ -56,13 +59,13 @@ def test_health_clock_read_is_serialized_with_acquisition_commit(tmp_path):
     sampler.clock = co.clock = clock
     errors = []
 
-    def health():
+    def health() -> None:
         try:
             sampler.health(caller_context="COORDINATOR_SNAPSHOT")
         except BaseException as error:
             errors.append(type(error).__name__)
 
-    def acquire():
+    def acquire() -> None:
         sampler.owner_ident = threading.get_ident()
         clock.value = 1
         if sampler.acquire():
@@ -90,7 +93,10 @@ def test_health_clock_read_is_serialized_with_acquisition_commit(tmp_path):
 
 @pytest.mark.parametrize("health_time,expected", [
     (-1, "CLOCK_INVALID"), (100_000_000, None), (100_000_001, "ACQUISITION_GAP")])
-def test_genuine_clock_regression_and_inclusive_freshness_remain(health_time, expected):
+def test_genuine_clock_regression_and_inclusive_freshness_remain(
+    health_time: int,
+    expected: str | None,
+) -> None:
     sampler, _, _, clock = component()
     clock.value = health_time
     sampler.health()
@@ -99,17 +105,17 @@ def test_genuine_clock_regression_and_inclusive_freshness_remain(health_time, ex
 
 @pytest.mark.parametrize("family", ["M2", "RA"])
 def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
-    offline, tmp_path, monkeypatch, family
-):
+    offline: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
     # Clock advances are selected explicitly; the actual writer really blocks
     # in persistence for200ms. Neither fixture clock nor authority is native.
     clock = FakeClock()
     profile, plan, start, authority, wire = successor_inputs(family, clock)
     entered, persisted = threading.Event(), threading.Event()
-    timing = {}
-    original_write = journal.io.write
+    timing: dict[str, Any] = {}
+    original_write = s12_storage.write
 
-    def delayed_write(path, raw):
+    def delayed_write(path: Path, raw: bytes) -> Any:
         if (not entered.is_set() and path.parent.name == "events"
                 and b'"kind":"RESOURCE_SAMPLE"' in raw):
             timing["persist_enter_ns"] = clock.now_ns()
@@ -127,7 +133,7 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
             return result
         return original_write(path, raw)
 
-    monkeypatch.setattr(journal.io, "write", delayed_write)
+    monkeypatch.setattr(s12_storage, "write", delayed_write)
     co = scheduler.Coordinator(profile, plan, start, authority=authority, clock=clock,
         root=tmp_path / "run", block_id=1, segment_authority=H,
         writer_exclusion_evidence=H, epoch=H, free_bytes=lambda: 2**42,
@@ -139,7 +145,9 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
     try:
         clock.advance(50_000_000)
         assert entered.wait(1)
+        assert sampler is not None
         with sampler.lock:
+            assert sampler is not None
             before = sampler.acquired
             occupied_at_entry = sampler.occupied
             in_service = next(i for i, state in enumerate(sampler.states) if state == 3)
@@ -153,7 +161,9 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
             end = time.monotonic() + 0.025
             while co.last_sample_ns < target and time.monotonic() < end:
                 time.sleep(0.001)
+        assert sampler is not None
         with sampler.lock:
+            assert sampler is not None
             progress_during_persistence = sampler.acquired - before
             observed_during_persistence = sampler.last_observed
             occupied_during_persistence = sampler.occupied
@@ -167,6 +177,7 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
             closed = sampler.close()
             co.writer.release({"scope": "TEST_ONLY_SAMPLER_WRITER", "scientific_pass": False})
             released = True
+        assert sampler is not None
         result = dict(scope="TEST_ONLY_REAL_WF_AP2_SAMPLER_WRITER_NO_ATTEMPTS",
             assurance_family=family, clock="CONTROLLED_MONOTONIC_NOT_NATIVE",
             queue_available=queue_available,
@@ -185,9 +196,12 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
             co.writer.abort()
         if result is not None:
             result["writer_joined"] = not co.writer.thread.is_alive()
+            assert sampler is not None
+            assert sampler.thread is not None
             result["sampler_joined"] = not sampler.thread.is_alive()
             retain(tmp_path / "writer-lifecycle.json", result)
     assert result is not None
+    assert sampler is not None
     assert len(sampler.arena) == 16 * 2048
     assert queue_available
     assert progress_during_persistence >= 2, result
@@ -196,12 +210,13 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
     assert sampler.failure is None and not co.writer.failed.is_set(), result
     assert sampler.maximum_gap <= 100_000_000
     assert 200_000_000 <= sampler.maximum_age <= 500_000_000
-    assert closed["result"] == "COMPLETE" and released
+    assert closed is not None and closed["result"] == "COMPLETE" and released
     assert result["writer_joined"] and result["sampler_joined"]
     events = list(journal.read_events(tmp_path / "run", wire.digest(start), contract=wire))
     samples = {e["body"]["observation"]["acquisition_seq"]: e
                for e in events if e["kind"] == "RESOURCE_SAMPLE"}
     acks = [e for e in events if e["kind"] == "SAMPLE_ACK"]
+    assert sampler is not None
     assert len(samples) == len(acks) == sampler.witnessed
     for ack in acks:
         body = ack["body"]
@@ -216,21 +231,21 @@ def test_real_successor_writer_200ms_persistence_does_not_block_acquisition(
 
 @pytest.mark.parametrize("family", ["M2", "RA"])
 def test_partial_ack_write_never_releases_credit_or_manufactures_closure(
-    offline, tmp_path, monkeypatch, family
-):
+    offline: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
     clock = FakeClock()
     profile, plan, start, authority, wire = successor_inputs(family, clock)
     broken = threading.Event()
-    original_write = journal.io.write
+    original_write = s12_storage.write
 
-    def partial_ack(path, raw):
+    def partial_ack(path: Path, raw: bytes) -> Any:
         if path.parent.name == "events" and b'"kind":"SAMPLE_ACK"' in raw:
             original_write(path, raw[: len(raw) // 2])
             broken.set()
             raise OSError(5)
         return original_write(path, raw)
 
-    monkeypatch.setattr(journal.io, "write", partial_ack)
+    monkeypatch.setattr(s12_storage, "write", partial_ack)
     co = scheduler.Coordinator(profile, plan, start, authority=authority, clock=clock,
         root=tmp_path / "run", block_id=1, segment_authority=H,
         writer_exclusion_evidence=H, epoch=H, free_bytes=lambda: 2**42, contract=wire)
@@ -239,8 +254,11 @@ def test_partial_ack_write_never_releases_credit_or_manufactures_closure(
         clock.advance(50_000_000)
         assert broken.wait(1)
         assert co.writer.failed.wait(1)
+        assert sampler is not None
         with sampler.condition:
+            assert sampler is not None
             assert sampler.condition.wait_for(lambda: sampler.failure is not None, timeout=1)
+        assert sampler is not None
         assert sampler.failure == "WRITE_UNCERTAIN"
         assert sampler.occupied == 1 and sampler.states[0] == 4
         assert sampler.appended == sampler.acknowledged == 1
@@ -248,6 +266,7 @@ def test_partial_ack_write_never_releases_credit_or_manufactures_closure(
         assert sampler.association == sampler.seed
         assert not sampler.closed and sampler.final_ack is None
         with pytest.raises(sampling.SamplingFailure):
+            assert sampler is not None
             sampler.close()
         with pytest.raises((ValueError, c.Stage12Error)):
             list(journal.read_events(tmp_path / "run", wire.digest(start), contract=wire))
@@ -255,10 +274,10 @@ def test_partial_ack_write_never_releases_credit_or_manufactures_closure(
         assert not (tmp_path / "run" / "_SEGMENT_SEALED").exists()
     finally:
         co.writer.abort()
-    assert not co.writer.thread.is_alive() and not sampler.thread.is_alive()
+    assert sampler.thread is not None and not co.writer.thread.is_alive() and not sampler.thread.is_alive()
 
 
-def test_legacy_arena_and_successor_outstanding_credit_are_preserved():
+def test_legacy_arena_and_successor_outstanding_credit_are_preserved() -> None:
     legacy, co, _, _ = component()
     assert len(legacy.arena) == 65536 and legacy.encoded_slot_bytes == 4096
     co.contract = contract
@@ -274,7 +293,7 @@ def test_legacy_arena_and_successor_outstanding_credit_are_preserved():
     assert sampler.occupied == 16
 
 
-def test_real_writer_exclusion_precedes_prepared_body_access(offline, tmp_path):
+def test_real_writer_exclusion_precedes_prepared_body_access(offline: bool, tmp_path: Path) -> None:
     clock = FakeClock()
     profile, plan, start, authority, wire = successor_inputs("M2", clock)
     co = scheduler.Coordinator(profile, plan, start, authority=authority, clock=clock,
@@ -283,9 +302,10 @@ def test_real_writer_exclusion_precedes_prepared_body_access(offline, tmp_path):
     try:
         before = co.journal.seq
         with pytest.raises(c.Stage12Error):
+            assert co.ap_sampler is not None
             co.ap_sampler.service()
         assert co.journal.seq == before
-        assert co.ap_sampler.reserved == 0 and not co.writer.failed.is_set()
+        assert co.ap_sampler is not None and co.ap_sampler.reserved == 0 and not co.writer.failed.is_set()
     finally:
         co.writer.abort()
-    assert not co.writer.thread.is_alive() and not co.ap_sampler.thread.is_alive()
+    assert not co.writer.thread.is_alive() and co.ap_sampler is not None and co.ap_sampler.thread is not None and not co.ap_sampler.thread.is_alive()

@@ -195,7 +195,7 @@ class Capture:
 
 
 class _Connection(http.client.HTTPSConnection):
-    def __init__(self, hostname: str, port: int, approved_ip: str, timeout: float):
+    def __init__(self, hostname: str, port: int, approved_ip: str, timeout: float) -> None:
         self.tls_context = ssl.create_default_context()
         super().__init__(hostname, port, timeout=timeout, context=self.tls_context)
         self.approved_ip = approved_ip
@@ -224,13 +224,14 @@ class TimingHooks(Protocol):
     def completed(self, capture: Capture) -> None: ...
 
 
-def attempt_deadline_ns(started, operations, hooks):
+def attempt_deadline_ns(started: int, operations: ops.Operations, hooks: TimingHooks | None) -> int:
     """Optional stricter caller deadline; never widens the frozen transport cap."""
     maximum = started + operations.attempt_timeout_ms * 1_000_000
     select = getattr(hooks, "attempt_deadline_ns", None) if hooks is not None else None
     selected = maximum if select is None else select(started, maximum)
     c.require(type(selected) is int and started < selected <= maximum, "TIMEOUT")
-    return selected
+    result: int = selected
+    return result
 
 
 def send(

@@ -1,4 +1,6 @@
 """Real session/writer/readback boundaries; injected faults are explicitly synthetic."""
+from __future__ import annotations
+from typing import Any
 import ast
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,18 +14,22 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 from test_s12_ra_g1_execution import H, session
 
 
-def owner():
+def owner() -> Any:
     return d.Failures(SimpleNamespace(now_ns=time.monotonic_ns), closure=True)
 
 
-def test_success_uses_actual_ack_original_reads_and_opener(tmp_path):
+def test_success_uses_actual_ack_original_reads_and_opener(tmp_path: Path) -> None:
     value, _, reads = session(tmp_path)
     failures = owner()
     value.start()
     called = []
+    def record_call() -> Any:
+        called.append(True)
+        return 'actual-test-return'
+
     result, records = value.freeze_and_open(
         frozen_data_inventory_sha256=H,
-        actual_opener=lambda: called.append(True) or "actual-test-return",
+        actual_opener=record_call,
         diagnostics=failures,
     )
     snap = failures.snapshot()["resource_preopening"]
@@ -34,20 +40,24 @@ def test_success_uses_actual_ack_original_reads_and_opener(tmp_path):
 
 
 @pytest.mark.parametrize("stage", ["CHECK", "STATE", "START_ACK", "BARRIER", "FREEZE", "PREFIX", "PREOPEN_PERSIST", "PREOPEN_BIND"])
-def test_exact_boundary_is_retained_before_real_abort(tmp_path, monkeypatch, stage):
+def test_exact_boundary_is_retained_before_real_abort(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     value.start()
     primary = c.Stage12Error("RA_G1_PROTOCOL")
 
-    def reject(*args, **kwargs):
+    def reject(*args: Any, **kwargs: Any) -> None:
         raise primary
 
     expected_code = "RA_G1_PROTOCOL"
     if stage == "CHECK":
         original = value.external_check
         main_thread = threading.current_thread()
-        def external():
+        def external() -> None:
             if threading.current_thread() is main_thread:
                 raise primary
             original()
@@ -86,7 +96,10 @@ def test_exact_boundary_is_retained_before_real_abort(tmp_path, monkeypatch, sta
         assert "preopening" in value.records and not value.completed
 
 
-def test_primary_precedes_cleanup_and_earlier_failure_is_unchanged(tmp_path, monkeypatch):
+def test_primary_precedes_cleanup_and_earlier_failure_is_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     earlier = TimeoutError("INVENTED_SECRET")
@@ -96,7 +109,7 @@ def test_primary_precedes_cleanup_and_earlier_failure_is_unchanged(tmp_path, mon
     cleanup = OSError(28, "INVENTED_SECRET_PATH")
     monkeypatch.setattr(value, "require_start_acknowledged", lambda: (_ for _ in ()).throw(primary))
     actual_abort = value.abort
-    def abort():
+    def abort() -> None:
         actual_abort()
         raise cleanup
     monkeypatch.setattr(value, "abort", abort)
@@ -114,7 +127,7 @@ def test_primary_precedes_cleanup_and_earlier_failure_is_unchanged(tmp_path, mon
     assert failures.snapshot()["resource_preopening"]["first_failure"]["failure"]["code"] == "RA_G1_BOOTSTRAP_REQUIRED"
 
 
-def test_poison_and_real_monitor_primary_are_kept_separate(tmp_path):
+def test_poison_and_real_monitor_primary_are_kept_separate(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     value.start()
@@ -127,7 +140,10 @@ def test_poison_and_real_monitor_primary_are_kept_separate(tmp_path):
     assert not value.completed
 
 
-def test_diagnostic_fault_cannot_replace_real_boundary_failure(tmp_path, monkeypatch):
+def test_diagnostic_fault_cannot_replace_real_boundary_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     value.start()
@@ -139,13 +155,16 @@ def test_diagnostic_fault_cannot_replace_real_boundary_failure(tmp_path, monkeyp
     assert caught.value is primary and failures.snapshot()["closure_boundary"]["retention_uncertain"]
 
 
-def test_unknown_exception_and_unsafe_snapshot_values_are_not_retained(tmp_path, monkeypatch):
+def test_unknown_exception_and_unsafe_snapshot_values_are_not_retained(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     value.start()
     primary = RuntimeError("INVENTED_SECRET_PATH")
     original_snapshot = value.monitor.diagnostic_snapshot
-    def unsafe():
+    def unsafe() -> Any:
         snap = original_snapshot()
         snap["first_primary"] = dict(family="INVENTED_SECRET", code="INVENTED_SECRET", errno=2**50,
             mono_ns=123, source="INVENTED_SECRET", stage="INVENTED_SECRET", unsafe="INVENTED_SECRET")
@@ -160,7 +179,7 @@ def test_unknown_exception_and_unsafe_snapshot_values_are_not_retained(tmp_path,
     assert snap["resource_preopening"]["first_failure"]["failure"]["family"] == "UNCLASSIFIED"
 
 
-def test_actual_deadline_error_remains_the_original_phase_error(tmp_path):
+def test_actual_deadline_error_remains_the_original_phase_error(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     value.start()
@@ -177,7 +196,7 @@ def test_actual_deadline_error_remains_the_original_phase_error(tmp_path):
     assert not value.monitor.thread.is_alive() and not value.writer.thread.is_alive()
 
 
-def test_legacy_snapshot_and_real_production_wiring():
+def test_legacy_snapshot_and_real_production_wiring() -> None:
     historical = d.Failures(SimpleNamespace(now_ns=time.monotonic_ns))
     assert "resource_preopening" not in historical.snapshot()
     source = Path(__file__).resolve().parents[1]/"scripts/stage12_ra_g1_diagnostic.py"
@@ -187,7 +206,10 @@ def test_legacy_snapshot_and_real_production_wiring():
     assert any(any(k.arg=="diagnostics" and isinstance(k.value,ast.Name) and k.value.id=="capture_failures" for k in n.keywords) for n in calls)
 
 
-def test_actual_cursor_cleanup_cannot_replace_actual_opener_failure(tmp_path, monkeypatch):
+def test_actual_cursor_cleanup_cannot_replace_actual_opener_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
     value, _, _ = session(tmp_path)
     failures = owner()
@@ -195,11 +217,11 @@ def test_actual_cursor_cleanup_cannot_replace_actual_opener_failure(tmp_path, mo
     primary = c.Stage12Error("RA_G1_PROTOCOL")
     cleanup = OSError(5, "INVENTED_SECRET_CLOSE")
     actual_close = e.GrowingPrefix.close
-    def close(cursor):
+    def close(cursor: Any) -> None:
         actual_close(cursor)
         raise cleanup
     monkeypatch.setattr(e.GrowingPrefix, "close", close)
-    def opener():
+    def opener() -> None:
         assert value.cursor is not None
         raise primary
     with pytest.raises(c.Stage12Error) as caught:
@@ -212,7 +234,7 @@ def test_actual_cursor_cleanup_cannot_replace_actual_opener_failure(tmp_path, mo
     assert value.cursor.closed and not value.monitor.thread.is_alive() and not value.writer.thread.is_alive()
 
 
-def test_caller_precheck_is_captured_before_any_session_abort(tmp_path):
+def test_caller_precheck_is_captured_before_any_session_abort(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path)
     failures = owner()
     value.start()

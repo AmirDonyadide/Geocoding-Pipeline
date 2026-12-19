@@ -7,6 +7,8 @@ from pathlib import Path
 import stat
 import sys
 import threading
+from typing import Any
+from collections.abc import Callable, Collection
 
 VERSION = "stage12_a2_accounting_inventory_v1"
 CHUNK = 4096
@@ -20,28 +22,28 @@ class AccountingError(RuntimeError):
     pass
 
 
-def need(condition, code="A2_ACCOUNTING_INVALID"):
+def need(condition: object, code: str="A2_ACCOUNTING_INVALID") -> None:
     if not condition:
         raise AccountingError(code)
 
 
-def fields(row, names):
+def fields(row: dict[str, Any], names: Collection[str]) -> None:
     need(type(row) is dict and set(row) == set(names))
 
 
-def uint(value, positive=False):
+def uint(value: object, positive: bool = False) -> None:
     need(type(value) is int and (value > 0 if positive else value >= 0) and value < 2**63)
 
 
-def identity(info):
+def identity(info: os.stat_result) -> dict[str, int]:
     return dict(zip(IDENTITY, (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid, info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)))
 
 
-def runtime_roots():
+def runtime_roots() -> tuple[Path, ...]:
     return tuple(Path(p).resolve(strict=True) for p in (sys.prefix, sys.base_prefix))
 
 
-def validate(inventory, source_rows):
+def validate(inventory: dict[str, Any], source_rows: list[dict[str, Any]]) -> dict[str, Any]:
     fields(inventory, ("version", "backends", "sources"))
     need(inventory["version"] == VERSION)
     backends, sources = inventory["backends"], inventory["sources"]
@@ -78,7 +80,7 @@ def validate(inventory, source_rows):
     return inventory
 
 
-def bounds(inventory):
+def bounds(inventory: dict[str, Any]) -> dict[str, int]:
     """Closed invocation graph; pessimistic one-byte short reads/writes allowed.
 
     Each hash pass: <=bytes+1 read calls/file (short reads included), one
@@ -130,7 +132,7 @@ def bounds(inventory):
     return result
 
 
-def validate_watermarks(row, inventory, stage=0):
+def validate_watermarks(row: dict[str, Any], inventory: dict[str, Any], stage: int=0) -> None:
     fields(row, ("version", "stage", "phase_ordinal", "operation_ordinal", "backend_ordinal", "backend_pass_ordinal", "source_ordinal", "checks", "backend_calls", "source_calls", "completed_bytes", "completed_chunks", "read_calls", "read_bytes", "active_bytes", "active_chunks", "collect_checks_reserved", "cumulative_checks_reserved"))
     need(row["version"] == "stage12_a2_accounting_watermarks_v1")
     for key, value in row.items():
@@ -154,7 +156,7 @@ def validate_watermarks(row, inventory, stage=0):
          and row["checks"] >= row["read_calls"])
 
 
-def validate_prefix(row, inventory, context):
+def validate_prefix(row: dict[str, Any], inventory: dict[str, Any], context: str) -> None:
     need(context in ("capture", "final_write", "terminal"))
     stage = 0 if context == "capture" else 1
     validate_watermarks(row, inventory, stage)
@@ -179,7 +181,7 @@ def validate_prefix(row, inventory, context):
 
 
 class Ledger:
-    def __init__(self, inventory, stage):
+    def __init__(self, inventory: dict[str, Any], stage: str) -> None:
         need(stage in ("collect", "final")); self.inventory = inventory
         self.stage = stage; self.bound = bounds(inventory); self.lock = threading.RLock()
         self.runtime_roots = runtime_roots()
@@ -190,24 +192,24 @@ class Ledger:
         self.active_bytes = self.active_chunks = 0
         self.backend_calls = self.source_calls = 0
 
-    def enter(self, name):
+    def enter(self, name: str) -> None:
         ordinal = PHASES.index(name)
         with self.lock:
             need(ordinal >= self.phase, "A2_ACCOUNTING_PHASE_ORDER")
             self.phase = ordinal
             self.operation = 0
 
-    def op(self, ordinal):
+    def op(self, ordinal: int) -> None:
         with self.lock:
             need(type(ordinal) is int and 0 <= ordinal <= 9)
             self.operation = ordinal
 
-    def tick(self):
+    def tick(self) -> None:
         with self.lock:
             self.checks += 1
             need(self.checks <= self.bound[self.stage + "_checks"], "A2_DERIVED_CHECK_LIMIT")
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return dict(version="stage12_a2_accounting_watermarks_v1", stage=0 if self.stage == "collect" else 1,
                         phase_ordinal=self.phase, operation_ordinal=self.operation, backend_ordinal=self.backend_ordinal,
@@ -219,13 +221,13 @@ class Ledger:
                         collect_checks_reserved=self.bound["collect_checks"],
                         cumulative_checks_reserved=self.bound["collect_checks"] + (self.bound["final_checks"] if self.stage == "final" else 0))
 
-    def _hash(self, path, expected_size, check, expected_identity=None, *, reader=None, preparation_identity=False):
+    def _hash(self, path: Path, expected_size: int, check: Callable[[], None], expected_identity: dict[str, int] | None = None, *, reader: Callable[[int, list[memoryview[int]]], int] | None = None, preparation_identity: bool = False) -> str:
         from .s12_wf_ap2_scratch import lease
         with lease("HASH"):
             return self._hash_leased(path, expected_size, check, expected_identity,
                                      reader=reader, preparation_identity=preparation_identity)
 
-    def _hash_leased(self, path, expected_size, check, expected_identity=None, *, reader=None, preparation_identity=False):
+    def _hash_leased(self, path: Path, expected_size: int, check: Callable[[], None], expected_identity: dict[str, int] | None = None, *, reader: Callable[[int, list[memoryview[int]]], int] | None = None, preparation_identity: bool = False) -> str:
         self.active_bytes = self.active_chunks = 0
         self.op(1)
         path = Path(path); check()
@@ -275,7 +277,7 @@ class Ledger:
             except OSError:
                 if not primary: raise
 
-    def backend(self, name, path, check):
+    def backend(self, name: str, path: Path, check: Callable[[], None]) -> str:
         need(name in MODULES, "A2_BACKEND_UNSUPPORTED")
         ordinal = MODULES.index(name) + 1
         with self.lock:
@@ -290,7 +292,7 @@ class Ledger:
         need(digest == row["sha256"], "A2_BACKEND_HASH_CHANGED")
         return digest
 
-    def sources(self, selection, check, root=None):
+    def sources(self, selection: dict[str, Any], check: Callable[[], None], root: Path | None = None) -> None:
         with self.lock:
             self.source_calls += 1
             need(self.source_calls <= (2 if self.stage == "collect" else 3), "A2_SOURCE_INVOCATION_LIMIT")
@@ -299,7 +301,7 @@ class Ledger:
             need(source["path"] == size["path"], "A2_SOURCE_INVENTORY_CHANGED")
             need(self._hash(Path(root or selection["paths"]["source"]) / source["path"], size["bytes"], check) == source["sha256"], "A2_SOURCE_HASH_CHANGED")
 
-    def verify_backends(self, runtime, check):
+    def verify_backends(self, runtime: dict[str, Any], check: Callable[[], None]) -> None:
         rows = runtime["wf_ap2_runtime"]["backends"]
         need(type(rows) is list and len(rows) == 5, "A2_RUNTIME_INVENTORY_INCOMPLETE")
         for row, selected in zip(rows, self.inventory["backends"]):

@@ -1,10 +1,14 @@
 """Exact task-scoped collection coordinator; no retries or automatic replacement."""
+from __future__ import annotations
 import hashlib,os,stat,subprocess,time,types,sys
 from pathlib import Path
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as diagnostics
 if sys.flags.optimize!=0:raise RuntimeError("CONTROLLER_OPTIMIZATION_UNSUPPORTED")
 
 # The supplementary mechanism is part of this exact reviewed driver dependency.
+from typing import Any
+from collections.abc import Callable
+
 DIAGNOSTICS_SHA256 = "f9377d24164e65b5763fd1e86ca66ace6871471fd68c8216cf8dfb78728595e1"
 COLLECTION_OPERATIONS = frozenset(("SUBMIT", "OBSERVE", "READY", "FETCH", "RECEIPT",
                                  "WAIT_TERMINAL", "FINAL_OPEN", "COMPLETE"))
@@ -13,14 +17,14 @@ SOURCE_MAP_READ_ATTEMPTS = 64
 
 class _DiagnosticSourceReader:
  """A small pre-read stop inside the SAME original controller owner."""
- def __init__(self,overall):
+ def __init__(self,overall: Any) -> None:
   self.overall=overall;self.read_calls=0;self.read_bytes=0
  @property
- def cleanup_uncertain(self):return self.overall.cleanup_uncertain
+ def cleanup_uncertain(self) -> Any:return self.overall.cleanup_uncertain
  @cleanup_uncertain.setter
- def cleanup_uncertain(self,value):self.overall.cleanup_uncertain=value
- def check(self):self.overall.check()
- def read(self,fd,amount):
+ def cleanup_uncertain(self,value: Any) -> None:self.overall.cleanup_uncertain=value
+ def check(self) -> None:self.overall.check()
+ def read(self,fd: int,amount: int) -> Any:
   if self.read_calls>=SOURCE_MAP_READ_ATTEMPTS:
    raise RuntimeError("DIAGNOSTIC_MAP_READ_LIMIT")
   self.read_calls+=1
@@ -29,7 +33,7 @@ class _DiagnosticSourceReader:
   return raw
 
 
-def prepare_failure_descriptor(modules, observer, terminal, admission, overall):
+def prepare_failure_descriptor(modules: Any, observer: Any, terminal: Any, admission: Any, overall: Any) -> Any:
  """Fresh existing-reader pins, once, before submission; no I/O during capture."""
  tc,pair,transport,verify=modules
  pin_reader=_DiagnosticSourceReader(overall)
@@ -52,7 +56,7 @@ def prepare_failure_descriptor(modules, observer, terminal, admission, overall):
   inventory=dict(diagnostics.COLLECTION_MODULES)
   rows=[dict(path=inventory[label],bytes=(root/inventory[label]).lstat().st_size,sha256=digest)
         for label,_,digest in selected]
-  def verify_source(path,row):
+  def verify_source(path: Path,row: dict[str, Any]) -> bool:
    pair.source_hash(path,row["sha256"],pin_reader)
    return True
   prepared=diagnostics.prepare_collection_failure_descriptor(
@@ -66,7 +70,7 @@ def prepare_failure_descriptor(modules, observer, terminal, admission, overall):
  return prepared
 
 
-def capture_failure_descriptor(prepared,error,stage):
+def capture_failure_descriptor(prepared: Any,error: BaseException,stage: Any) -> Any:
  """Capture before safe-code classification without retaining the exception."""
  operation=stage if type(stage) is str and stage in COLLECTION_OPERATIONS else "UNAVAILABLE"
  try:
@@ -81,7 +85,7 @@ def capture_failure_descriptor(prepared,error,stage):
   return dict(version=diagnostics.COLLECTION_FAILURE_VERSION,operation=operation,
               exception_class="UNKNOWN",frames=[],retention_uncertain=True)
 
-def validate_prelude(raw,rows,ancestors,transport,uid,gid,*,remote_directory_scope=None):
+def validate_prelude(raw: bytes,rows: list[Any],ancestors: Any,transport: Any,uid: int,gid: int,*,remote_directory_scope: str | None=None) -> Any:
  lines=raw.splitlines(keepends=True); n=len(rows)+len(ancestors)
  selected_remote=transport._remote_scope(remote_directory_scope)
  assert len(raw)<=32768 and len(lines)==(2*n+len(rows)+4 if selected_remote else n+len(rows)+2) and lines[0]==b"BEFORE\n"
@@ -95,6 +99,7 @@ def validate_prelude(raw,rows,ancestors,transport,uid,gid,*,remote_directory_sco
  assert lines[1+n:1+n+len(rows)]==[(r["path"]+": OK\n").encode() for r in rows]
  assert lines[-1]==b"S12_CANONICAL_BINDINGS_AND_SOURCE_VERIFIED\n"
  if selected_remote:
+  assert remote_directory_scope is not None
   after_at=1+n+len(rows)
   assert lines[after_at]==b"AFTER\n"
   after=[transport._stat_line(v) for v in lines[after_at+1:after_at+1+n]]
@@ -104,10 +109,12 @@ def validate_prelude(raw,rows,ancestors,transport,uid,gid,*,remote_directory_sco
  return ids
 
 class SubmissionStreams:
- def __init__(self,proc,files,owner,wait_module,nonce,epoch,seconds,rows,ancestors,transport,uid,gid,record):
+ parser: Any
+ prelude_ids: Any
+ def __init__(self,proc: Any,files: Any,owner: Any,wait_module: Any,nonce: str,epoch: int,seconds: int,rows: list[Any],ancestors: Any,transport: Any,uid: int,gid: int,record: Callable[..., Any]) -> None:
   self.proc=proc;self.files=files;self.owner=owner;self.wait=wait_module;self.nonce=nonce;self.epoch=epoch;self.seconds=seconds;self.rows=rows;self.ancestors=ancestors;self.transport=transport;self.uid=uid;self.gid=gid;self.record=record
   self.offset={k:0 for k in files};self.raw=bytearray();self.parser=None;self.prelude_ids=None;self.recorded=False;self.busy=False;self.next_pump=0
- def pump(self,force=False):
+ def pump(self,force: bool=False) -> None:
   if self.busy:return
   now=time.monotonic_ns()
   if not force and now<self.next_pump:return
@@ -131,7 +138,7 @@ class SubmissionStreams:
       if self.parser is not None and self.parser.submitted is not None and not self.recorded:
        self.record("SUBMITTED_ID_OBSERVED.record",dict(submission=self.parser.submitted,observed_mono_ns=time.monotonic_ns(),observed_epoch_ns=time.time_ns(),native_acceptance=False));self.recorded=True
   finally:self.busy=False
- def terminal(self):
+ def terminal(self) -> Any:
   assert self.proc.poll() is not None
   self.proc.wait(timeout=0)
   while True:
@@ -142,11 +149,14 @@ class SubmissionStreams:
 
 
 class OrdinarySubmissionStreams:
- def __init__(self,proc,files,owner,module,nonce,epoch,seconds,rows,ancestors,transport,uid,gid,record,*,remote_directory_scope=None):
+ parser: Any
+ prelude_ids: Any
+ facts: Any
+ def __init__(self,proc: Any,files: Any,owner: Any,module: Any,nonce: str,epoch: int,seconds: int,rows: list[Any],ancestors: Any,transport: Any,uid: int,gid: int,record: Callable[..., Any],*,remote_directory_scope: str | None=None) -> None:
   self.proc=proc;self.files=files;self.owner=owner;self.module=module;self.nonce=nonce;self.epoch=epoch;self.seconds=seconds;self.rows=rows;self.ancestors=ancestors;self.transport=transport;self.uid=uid;self.gid=gid;self.record=record
   self.remote_directory_scope=remote_directory_scope
   self.offset={k:0 for k in files};self.raw=bytearray();self.parser=None;self.prelude_ids=None;self.recorded=False;self.busy=False;self.next_pump=0;self.finished=False;self.facts=None
- def pump(self,force=False):
+ def pump(self,force: bool=False) -> None:
   if self.busy or self.finished:return
   now=time.monotonic_ns()
   if not force and now<self.next_pump:return
@@ -171,7 +181,7 @@ class OrdinarySubmissionStreams:
        self.module.need(self.parser.submitted["cluster"] is None,"SUBMIT_CLUSTER")
        self.record("SUBMITTED_ID_OBSERVED.record",dict(version=self.module.SUBMIT_VERSION,submission=self.parser.submitted,observed_mono_ns=time.monotonic_ns(),observed_epoch_ns=time.time_ns(),native_acceptance=False));self.recorded=True
   finally:self.busy=False
- def submission_complete(self):
+ def submission_complete(self) -> Any:
   assert self.proc.poll() is not None
   self.proc.wait(timeout=0)
   while True:
@@ -182,13 +192,13 @@ class OrdinarySubmissionStreams:
   return self.facts
 
 
-def phase_control(pair,overall,seconds,epoch):
+def phase_control(pair: Any,overall: Any,seconds: int,epoch: int) -> Any:
  start=time.monotonic_ns();phase=pair.Control(start,min(epoch,overall.epoch_end),seconds);original=phase.check
- def check(self):
+ def check(self: Any) -> None:
   overall.check();original()
  phase.check=types.MethodType(check,phase)
  original_read=phase.read
- def read(self,fd,amount):
+ def read(self: Any,fd: int,amount: int) -> Any:
   selected_read_precharge(overall,pair)
   return original_read(fd,amount)
  phase.read=types.MethodType(read,phase)
@@ -197,23 +207,23 @@ def phase_control(pair,overall,seconds,epoch):
 SELECTED_OVERALL_READ_ATTEMPTS = 173646
 
 
-def selected_read_precharge(overall,pair):
+def selected_read_precharge(overall: Any,pair: Any) -> None:
  pair.need(overall.selected_read_attempts<SELECTED_OVERALL_READ_ATTEMPTS,"READ_CALLS")
  overall.selected_read_attempts+=1  # One shared attempted-read owner; no refunds.
 
 
-def install_selected_read_limit(overall, pair):
+def install_selected_read_limit(overall: Any, pair: Any) -> None:
  """Precharge each attempted read before any reentrant stream servicing."""
  pair.need(not hasattr(overall,"selected_read_attempts"),"BINDING")
  original_read=overall.read
  overall.selected_read_attempts=0
- def selected_read(self,fd,amount):
+ def selected_read(self: Any,fd: int,amount: int) -> Any:
   selected_read_precharge(self,pair)
   return original_read(fd,amount)
  overall.read=types.MethodType(selected_read,overall)
 
 
-def load_verified_admission(plan, command, overall, pair, transport, observer, *, nonwaiting_module=None):
+def load_verified_admission(plan: dict[str, Any], command: Any, overall: Any, pair: Any, transport: Any, observer: Any, *, nonwaiting_module: Any=None) -> Any:
  """Read the actual canonical controls; a claimed scalar is never admission."""
  from pathlib import Path
  pair.need("actual_admission_process_cap" not in command, "AUTHORITY")
@@ -274,10 +284,10 @@ def load_verified_admission(plan, command, overall, pair, transport, observer, *
  return admission
 
 
-def run_irreversible_failure_hook(callback, *, overall, streams, proc, plan, command, first_failure, pair, tc):
+def run_irreversible_failure_hook(callback: Callable[..., Any], *, overall: Any, streams: Any, proc: Any, plan: dict[str, Any], command: Any, first_failure: Any, pair: Any, tc: Any) -> Any:
  """One task-owned hook; it cannot rewrite the retained initiating failure."""
  entered=time.monotonic_ns()
- disposition=dict(status="FAILED_OR_UNCERTAIN",invoked=False,entry_mono_ns=entered,
+ disposition: dict[str, Any]=dict(status="FAILED_OR_UNCERTAIN",invoked=False,entry_mono_ns=entered,
                   original_deadline_mono_ns=overall.end,original_window_end_epoch_ns=overall.epoch_end)
  try:
   pair.need(callable(callback),"BINDING")
@@ -295,19 +305,19 @@ def run_irreversible_failure_hook(callback, *, overall, streams, proc, plan, com
  return disposition
 
 
-def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,handoff,charge,mark_slot,record,handles, *, on_irreversible_failure=None, nonwaiting=False, entry=None):
+def _execute(plan: dict[str, Any],command: Any,rows: list[Any],ancestors: Any,base: Any,modules: Any,observer: Any,wait_module: Any,handoff: Any,charge: Callable[..., Any],mark_slot: Callable[..., Any],record: Callable[..., Any],handles: Any, *, on_irreversible_failure: Any=None, nonwaiting: bool=False, entry: tuple[int, int] | None=None) -> Any:
  tc,pair,transport,_=modules;started,epoch=(time.monotonic_ns(),time.time_ns()) if entry is None else entry;overall=pair.Control(started,plan["window_end_epoch_ns"],1800)
  install_selected_read_limit(overall,pair)
  handles["control"]=overall
  if nonwaiting:handles["terminal_query_bank"]=wait_module.new_query_bank()
  original_check=overall.check;streams=None;stage="SUBMIT";phase_owners=[];proc=None;fds={};readers={};failure=None;result=None;failure_hook=None
  failure_descriptor=diagnostics.FirstFailureDescriptor()
- def check(self):
+ def check(self: Any) -> None:
   original_check()
   if streams is not None:streams.pump()
   original_check()
  overall.check=types.MethodType(check,overall)
- def action_control(name,seconds,end):
+ def action_control(name: str,seconds: int,end: Any) -> Any:
   c=phase_control(pair,overall,seconds,end);phase_owners.append((name,c));return c
  try:
   assert "observer_argv" not in command
@@ -315,7 +325,7 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
   failure_descriptor=prepare_failure_descriptor(modules,observer,wait_module if nonwaiting else None,actual_admission,overall)
   pair.need(plan.get("local_directory_scope") == transport.TASK_LOCAL_DIRECTORY_SCOPE, "BINDING")
   policy=actual_admission["one_shot_control_policy"]
-  task_keys=("version","maximum_probes","probe_seconds","minimum_start_spacing_seconds","spacing_anchor","directory_readiness","selected_remote_pair")
+  task_keys: tuple[str, ...]=("version","maximum_probes","probe_seconds","minimum_start_spacing_seconds","spacing_anchor","directory_readiness","selected_remote_pair")
   if actual_admission["version"]!=getattr(pair,"OPERATING_ADMISSION_VERSION",None):
    task_keys+=("maximum_process_units",)
   expected_task_selection={key:policy[key] for key in task_keys}
@@ -323,7 +333,7 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
   assert (observer.REMOTE_VERSION if plan.get("remote_directory_scope") is not None else observer.VERSION)==(policy["readiness_reader_version"] if nonwaiting else policy["version"]) and policy["selected_remote_pair"]==plan["remote_pair"]
   for label in ("stdout","stderr"):
    path=base/("submission."+label+".raw");fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);fds[label]=(fd,path);readfd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW);assert os.fstat(readfd).st_ino==os.fstat(fd).st_ino and os.fstat(readfd).st_dev==os.fstat(fd).st_dev;readers[label]=(readfd,path)
-  entry_record=dict(entry_mono_ns=started,entry_epoch_ns=epoch,role_deadline_mono_ns=overall.end,window_end_epoch_ns=overall.epoch_end,source=plan["source_git_sha"],nonce=command["nonce"],actual_admission_sha256=command["admission_sha256"],actual_admission_version=actual_admission["version"],actual_admission_process_cap=actual_admission.get("maximum_preparation_and_native_processes"))
+  entry_record: dict[str, Any]=dict(entry_mono_ns=started,entry_epoch_ns=epoch,role_deadline_mono_ns=overall.end,window_end_epoch_ns=overall.epoch_end,source=plan["source_git_sha"],nonce=command["nonce"],actual_admission_sha256=command["admission_sha256"],actual_admission_version=actual_admission["version"],actual_admission_process_cap=actual_admission.get("maximum_preparation_and_native_processes"))
   if actual_admission["version"]==getattr(pair,"OPERATING_ADMISSION_VERSION",None):
    entry_record["task_administrative_process_cap_retired"]=True
   record("EXECUTION_ENTRY.record",entry_record)
@@ -336,6 +346,7 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
   streams=(OrdinarySubmissionStreams if nonwaiting else SubmissionStreams)(proc,readers,overall,wait_module,command["nonce"],command["selected_original_submission_epoch_ceiling"],1800,rows,ancestors,transport,plan["source_uid"],plan["source_gid"],record,**({"remote_directory_scope":plan.get("remote_directory_scope")} if nonwaiting else {}))
   if nonwaiting:
    while proc.poll() is None:overall.check();time.sleep(.05)
+   assert isinstance(streams, OrdinarySubmissionStreams)
    overall.check();submission_facts=streams.submission_complete()
    record("SUBMISSION_CLIENT_FACTS.record",submission_facts)
   stage="OBSERVE"
@@ -380,16 +391,18 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
     if facts["status"]=="AUTHORITATIVE_TERMINAL":terminal_facts=facts;break
     wait_module.need(facts["status"] in ("ACCOUNTING_PENDING","NONTERMINAL"),"QUERY_FRAME")
    wait_module.need(terminal_facts is not None,"QUERY_LIMIT")
+   assert terminal_facts is not None
    wait_module.need(terminal_facts["all_completed_zero"],"JOB_FAILED")
    top=terminal_facts["terminal"]
-   terminal=dict(version="stage12_terminal_collection_scheduler_v1",collection_job_id=terminal_facts["job_id"],source_git_sha=plan["source_git_sha"],binding_sha256=command["binding_sha256"],scope=pair.NATIVE,scheduler_state="COMPLETED",exit_code="0:0",start_epoch_ns=top["start_epoch_ns"],end_epoch_ns=top["end_epoch_ns"],observed_epoch_ns=terminal_facts["observed_epoch_ns"])
+   terminal: dict[str, Any]=dict(version="stage12_terminal_collection_scheduler_v1",collection_job_id=terminal_facts["job_id"],source_git_sha=plan["source_git_sha"],binding_sha256=command["binding_sha256"],scope=pair.NATIVE,scheduler_state="COMPLETED",exit_code="0:0",start_epoch_ns=top["start_epoch_ns"],end_epoch_ns=top["end_epoch_ns"],observed_epoch_ns=terminal_facts["observed_epoch_ns"])
   else:
    while proc.poll() is None:overall.check();time.sleep(.05)
+   assert isinstance(streams, SubmissionStreams)
    overall.check();terminal_facts=streams.terminal();record("WAIT_AND_QUERY_FACTS.record",terminal_facts)
    assert terminal_facts["wait_exit"]==0 and terminal_facts["ssh_query_exit"]==0 and terminal_facts["terminal"]["state"]=="COMPLETED" and terminal_facts["terminal"]["exit_code"]=="0:0"
    assert terminal_facts["submission"]["job_id"]==ready["context"]["collection_job_id"]
    top=terminal_facts["terminal"];start_ns=__import__("datetime").datetime.strptime(top["start"],"%Y-%m-%dT%H:%M:%S").replace(tzinfo=__import__("datetime").timezone.utc).timestamp();end_ns=__import__("datetime").datetime.strptime(top["end"],"%Y-%m-%dT%H:%M:%S").replace(tzinfo=__import__("datetime").timezone.utc).timestamp()
-   terminal=dict(version="stage12_terminal_collection_scheduler_v1",collection_job_id=terminal_facts["submission"]["job_id"],source_git_sha=plan["source_git_sha"],binding_sha256=command["binding_sha256"],scope=pair.NATIVE,scheduler_state="COMPLETED",exit_code="0:0",start_epoch_ns=int(start_ns)*10**9,end_epoch_ns=int(end_ns)*10**9,observed_epoch_ns=time.time_ns())
+   terminal = dict(version="stage12_terminal_collection_scheduler_v1",collection_job_id=terminal_facts["submission"]["job_id"],source_git_sha=plan["source_git_sha"],binding_sha256=command["binding_sha256"],scope=pair.NATIVE,scheduler_state="COMPLETED",exit_code="0:0",start_epoch_ns=int(start_ns)*10**9,end_epoch_ns=int(end_ns)*10**9,observed_epoch_ns=time.time_ns())
   record("COLLECTION_TERMINAL.record",terminal)
   stage="FINAL_OPEN";charge("QUALIFICATION_POSTTERMINAL_SIX_ORIGINALS_AND_ACTUAL_OPENER",12);c=action_control(stage,120,min(ready["context"]["overall_deadline_epoch_ns"],terminal["start_epoch_ns"]+1800*10**9));open_entry=time.monotonic_ns();result=handoff.finish_collected(plan,terminal,__import__("pathlib").Path(plan["local_final_logs"]),__import__("pathlib").Path(plan["local_retained"]),c)
   overall.check();record("ACTUAL_OPENER_COMPLETION.record",dict(invoked_mono_ns=open_entry,complete_mono_ns=time.monotonic_ns(),complete_epoch_ns=time.time_ns(),status=result["status"],result=result));stage="COMPLETE"
@@ -397,10 +410,10 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
   # The existing first-failure owner retains initiation before generic mapping,
   # hooks, stream draining or close failures can obscure the original traceback.
   first_descriptor=capture_failure_descriptor(failure_descriptor,error,stage)
-  failure=dict(stage=stage,code=(wait_module.safe_code(error) if nonwaiting and type(error) is wait_module.Stop else pair.safe_code(error)),kind=("TC_STOP" if type(error) is tc.Stop else "ASSERTION" if type(error) is AssertionError else "OS_ERROR" if isinstance(error,OSError) else "UNCLASSIFIED"),observed_mono_ns=time.monotonic_ns(),observed_epoch_ns=time.time_ns(),transport=getattr(error,"transport_diagnostic",None),historical_cause_not_inferred=True)
+  failure = dict(stage=stage,code=(wait_module.safe_code(error) if nonwaiting and type(error) is wait_module.Stop else pair.safe_code(error)),kind=("TC_STOP" if type(error) is tc.Stop else "ASSERTION" if type(error) is AssertionError else "OS_ERROR" if isinstance(error,OSError) else "UNCLASSIFIED"),observed_mono_ns=time.monotonic_ns(),observed_epoch_ns=time.time_ns(),transport=getattr(error,"transport_diagnostic",None),historical_cause_not_inferred=True)
   failure["first_failure_descriptor"]=first_descriptor
   if nonwaiting and getattr(error,"terminal_query_diagnostic",None) is not None:
-   failure["terminal_query"]=error.terminal_query_diagnostic
+   failure["terminal_query"]=getattr(error, 'terminal_query_diagnostic')
    failure["query_persistence_uncertain"]=getattr(error,"query_persistence_uncertain",False)
   try:record("FIRST_FAILURE.record",failure)
   except BaseException:failure["diagnostic_retention"]="INCOMPLETE"
@@ -410,13 +423,17 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
  finally:
   if proc is not None and proc.poll() is None:
    while time.monotonic_ns()<overall.end and time.time_ns()<overall.epoch_end and proc.poll() is None:
-    try:streams.pump(True)
+    try:
+     assert streams is not None
+     streams.pump(True)
     except BaseException:break
     time.sleep(.1)
   actual_exit=proc.poll() if proc is not None else None
   if actual_exit is not None:
+   assert proc is not None
    proc.wait(timeout=0)
    if streams is not None and not nonwaiting:
+    assert isinstance(streams, SubmissionStreams)
     try:record("FINAL_WAIT_AND_QUERY_FACTS.record",streams.terminal())
     except BaseException:pass
   # Final mandatory draining above is complete; no checks may service closed FDs.
@@ -424,16 +441,16 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
   for readfd,path in readers.values():
    try:os.close(readfd)
    except BaseException:
-    if failure is None:failure=dict(stage="LOCAL_LOG_READ_CLOSE",code="CLOSE_UNCERTAIN")
+    if failure is None:failure = dict(stage="LOCAL_LOG_READ_CLOSE",code="CLOSE_UNCERTAIN")
   for fd,path in fds.values():
    try:os.fsync(fd);os.close(fd)
    except BaseException:
-    if failure is None:failure=dict(stage="LOCAL_LOG_CLOSE",code="CLOSE_UNCERTAIN")
+    if failure is None:failure = dict(stage="LOCAL_LOG_CLOSE",code="CLOSE_UNCERTAIN")
   final_check_mono=time.monotonic_ns();final_check_epoch=time.time_ns()
   if final_check_mono>=overall.end or final_check_epoch>=overall.epoch_end:
-   if failure is None:failure=dict(stage="LOCAL_FINALIZATION",code="DEADLINE",observed_mono_ns=final_check_mono,observed_epoch_ns=final_check_epoch)
+   if failure is None:failure = dict(stage="LOCAL_FINALIZATION",code="DEADLINE",observed_mono_ns=final_check_mono,observed_epoch_ns=final_check_epoch)
   status="COMPLETE_PENDING_INDEPENDENT_REVIEW" if result is not None and failure is None and actual_exit==0 else "INCOMPLETE"
-  output=dict(status=status,first_failure=failure,stage=stage,actual_client_exit=actual_exit,client_joined=actual_exit is not None,entry_mono_ns=started,entry_epoch_ns=epoch,role_deadline_mono_ns=overall.end,window_end_epoch_ns=overall.epoch_end,complete_mono_ns=time.monotonic_ns(),selected_read_attempts=overall.selected_read_attempts,selected_read_attempt_limit=SELECTED_OVERALL_READ_ATTEMPTS,phase_counters=[dict(role=n,entered=c.entered,end=c.end,read_calls=c.read_calls,read_bytes=c.read_bytes,write_bytes=c.write_bytes,creations=c.creations,cleanup_uncertain=c.cleanup_uncertain) for n,c in phase_owners],old_observer_termination="UNKNOWN",public_authorized=False,protected_authorized=False,scientific_acceptance=False)
+  output: dict[str, Any]=dict(status=status,first_failure=failure,stage=stage,actual_client_exit=actual_exit,client_joined=actual_exit is not None,entry_mono_ns=started,entry_epoch_ns=epoch,role_deadline_mono_ns=overall.end,window_end_epoch_ns=overall.epoch_end,complete_mono_ns=time.monotonic_ns(),selected_read_attempts=overall.selected_read_attempts,selected_read_attempt_limit=SELECTED_OVERALL_READ_ATTEMPTS,phase_counters=[dict(role=n,entered=c.entered,end=c.end,read_calls=c.read_calls,read_bytes=c.read_bytes,write_bytes=c.write_bytes,creations=c.creations,cleanup_uncertain=c.cleanup_uncertain) for n,c in phase_owners],old_observer_termination="UNKNOWN",public_authorized=False,protected_authorized=False,scientific_acceptance=False)
   if failure_hook is not None:output["irreversible_failure_hook"]=failure_hook
   if nonwaiting:output["terminal_query_bank"]=dict(handles["terminal_query_bank"])
   output["persisted_timestamp_scope"]="BEFORE_OUTCOME_RECORD_FSYNC_NOT_FINAL_RETURN"
@@ -444,11 +461,11 @@ def _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,hando
  return output
 
 
-def execute(plan,command,rows,ancestors,base,modules,observer,wait_module,handoff,charge,mark_slot,record,handles, *, on_irreversible_failure=None):
+def execute(plan: dict[str, Any],command: Any,rows: list[Any],ancestors: Any,base: Any,modules: Any,observer: Any,wait_module: Any,handoff: Any,charge: Callable[[int], None],mark_slot: Any,record: Callable[..., Any],handles: Any, *, on_irreversible_failure: Any=None) -> Any:
  return _execute(plan,command,rows,ancestors,base,modules,observer,wait_module,handoff,charge,mark_slot,record,handles,on_irreversible_failure=on_irreversible_failure,nonwaiting=False)
 
 
-def execute_nonwaiting(plan,command,rows,ancestors,base,modules,observer,terminal_module,handoff,charge,mark_slot,record,handles, *, on_irreversible_failure=None):
+def execute_nonwaiting(plan: dict[str, Any],command: Any,rows: list[Any],ancestors: Any,base: Any,modules: Any,observer: Any,terminal_module: Any,handoff: Any,charge: Callable[[int], None],mark_slot: Any,record: Callable[..., Any],handles: Any, *, on_irreversible_failure: Any=None) -> Any:
  """Versioned operating successor; submit-client exit is never a --wait result."""
  entry=(time.monotonic_ns(),time.time_ns())
  return _execute(plan,command,rows,ancestors,base,modules,observer,terminal_module,handoff,charge,mark_slot,record,handles,on_irreversible_failure=on_irreversible_failure,nonwaiting=True,entry=entry)

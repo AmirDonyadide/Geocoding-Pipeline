@@ -4,8 +4,9 @@ The endpoint fixture serves real producer bytes with genuine cat children. It
 replaces only authenticated SSH's endpoint representation, never a validator.
 """
 from __future__ import annotations
+from typing import Any, Callable
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics
 from copy import deepcopy
-from typing import Any
 import importlib.util
 import json
 import os
@@ -15,16 +16,19 @@ import sys
 import time
 import pytest
 
-ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/"scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import stage12_ra_g1_terminal_verify
 import stage12_ra_g1_direct_recovery as direct
 import stage12_ra_g1_terminal_collect as tc
 
+ROOT=Path(__file__).resolve().parents[1]
+
 spec=importlib.util.spec_from_file_location("direct_transport_fixture",ROOT/"tests/test_stage12_ra_g1_terminal_transport.py")
+assert spec is not None and spec.loader is not None
 fixture_module=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture_module)
 
 
-def put(path,raw):
+def put(path: Path,raw: bytes) -> None:
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     try:
         view=memoryview(raw)
@@ -65,9 +69,9 @@ def case(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
     consumers=[]
     for name in sorted(direct.DIRECT_CONSUMER_PATHS):
         raw=(ROOT/name).read_bytes();consumers.append(dict(path=name,bytes=len(raw),sha256=direct.digest(raw)))
-    original=lambda role,job,kind:dict(role=role,job_id=job,source_git_sha="a"*40,
+    original: Callable[[str, int, str], dict[str, Any]] = lambda role,job,kind: dict(role=role,job_id=job,source_git_sha="a"*40,
         identity_kind=kind,identity_sha256="1"*64,terminal_sha256="2"*64)
-    plan=dict(version=direct.PLAN_VERSION,scope=direct.SCOPE,nonce="1"*32,
+    plan: dict[str, Any]=dict(version=direct.PLAN_VERSION,scope=direct.SCOPE,nonce="1"*32,
         approval_sha256="3"*64,purpose="OLD_B_F_RECOVERY",
         originals=[original("B",11,"ALLOCATION_SELECTION"),original("F",12,"COLLECTION_BINDING")],
         software=dict(source_git_sha="d"*40,inventory_sha256=direct.consumer_digest(consumers),consumer_inventory=consumers),
@@ -101,22 +105,30 @@ def exported(root: Path, plan: dict[str, Any]) -> tuple[int, bytes, bytes]:
     return proc.returncode,stdout,stderr
 
 
-def endpoints(root,mutation=None):
+def endpoints(root: Path,mutation: Any=None) -> Any:
     counter=[0]
-    def batch(rows):
+    def batch(rows: Any) -> Any:
         counter[0]+=1;here=root/f"endpoint{counter[0]:02d}";here.mkdir(mode=0o700)
         return fixture_module.framed_fixture(here,rows,mutation=mutation if counter[0]==2 else None)
     return batch
 
 
-def recover(root: Path, plan: dict[str, Any], monkeypatch: pytest.MonkeyPatch, mutation: str | None = None) -> dict[str, Any]:
+def recover(
+    root: Path,
+    plan: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str | None = None,
+) -> dict[str, Any]:
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT","1")
     return direct.recover_archive(plan,root/"export",root/"local",offline=True,test_root=root,
         export_terminal=dict(kind="TEST_ONLY_ACTUAL_LOCAL_CHILD",exit_code=0),
         testing_batch_factory=endpoints(root,mutation))
 
 
-def complete_fixture(tmp_path,monkeypatch):
+def complete_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any, dict[str, Any], dict[str, Any]]:
     """Portable TEST_ONLY real-child specimen for matched-gate regression."""
     root,plan=case(tmp_path);code,_,stderr=exported(root,plan);assert code==0,stderr
     proof=recover(root,plan,monkeypatch)
@@ -129,7 +141,10 @@ def complete_fixture(tmp_path,monkeypatch):
     return root,plan,proof,review
 
 
-def test_actual_export_child_transport_decode_and_independent_reopening(tmp_path,monkeypatch):
+def test_actual_export_child_transport_decode_and_independent_reopening(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root,plan,proof,review=complete_fixture(tmp_path,monkeypatch)
     assert proof["archive_open"]["status"]=="COMPLETE"
     assert proof["originals"][0]["source_git_sha"]=="a"*40!=proof["software_source_sha"]
@@ -155,7 +170,7 @@ def test_actual_export_child_transport_decode_and_independent_reopening(tmp_path
     # Match the real native gate's read-only source-loader namespace. This is
     # the actual validator, with only the explicit TEST_ONLY unit opt-in.
     source=ROOT/"scripts/stage12_ra_g1_direct_recovery.py"
-    namespace={"__file__":str(source),"__name__":"actual_collection_qualification"}
+    namespace: dict[str, Any]={"__file__":str(source),"__name__":"actual_collection_qualification"}
     exec(compile(source.read_bytes(),str(source),"exec"),namespace)
     assert namespace["validate_recovery_proof"](proof,allow_test_only=True,**kwargs) is proof
     with pytest.raises(RuntimeError,match="DIRECT_PROOF"):
@@ -172,10 +187,14 @@ def test_actual_export_child_transport_decode_and_independent_reopening(tmp_path
 
 
 @pytest.mark.parametrize("mutation",["metadata","domain","truncated","excess"])
-def test_real_transport_rejects_changed_or_truncated_framing(tmp_path,monkeypatch,mutation):
+def test_real_transport_rejects_changed_or_truncated_framing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
     root,plan=case(tmp_path);assert exported(root,plan)[0]==0
     with pytest.raises((tc.Stop,RuntimeError)) as caught: recover(root,plan,monkeypatch,mutation)
-    failure=caught.value.direct_recovery_failure
+    failure=getattr(caught.value, "direct_recovery_failure")
     assert failure["operation"]=="COMPLETE_TRANSFER" and failure["status"]=="INCOMPLETE"
     assert not (root/"local/DIRECT_RECOVERY_RESULT.record").exists()
     assert (root/"local/DIRECT_RECOVERY_INCOMPLETE.record").exists()
@@ -183,7 +202,7 @@ def test_real_transport_rejects_changed_or_truncated_framing(tmp_path,monkeypatc
 
 
 @pytest.mark.parametrize("kind",["missing-log","missing-fifo","unknown-fifo","symlink"])
-def test_exporter_actual_entry_rejects_missing_or_unsafe_originals(tmp_path,kind):
+def test_exporter_actual_entry_rejects_missing_or_unsafe_originals(tmp_path: Path,kind: str) -> None:
     root,plan=case(tmp_path)
     if kind=="missing-log": (root/"records/slurm.err").unlink()
     elif kind=="missing-fifo": (root/"allocation/supervisor_wait.fifo").unlink()
@@ -197,7 +216,7 @@ def test_exporter_actual_entry_rejects_missing_or_unsafe_originals(tmp_path,kind
     assert all("text" not in row and "locals" not in row for row in failure["first_failure"]["frames"])
 
 
-def test_full_mirror_reopen_rejects_changed_content(tmp_path,monkeypatch):
+def test_full_mirror_reopen_rejects_changed_content(tmp_path: Path,monkeypatch: pytest.MonkeyPatch) -> None:
     root,plan=case(tmp_path);assert exported(root,plan)[0]==0;proof=recover(root,plan,monkeypatch)
     path=root/"local/mirror/originals/allocation/input.json"
     with path.open("ab") as stream: stream.write(b"MUTATED")
@@ -207,7 +226,11 @@ def test_full_mirror_reopen_rejects_changed_content(tmp_path,monkeypatch):
 
 
 @pytest.mark.parametrize("label",["selection","export","export_stdout","export_stderr","workload"])
-def test_independent_reopen_rehashes_all_retained_controls_and_logs(tmp_path,monkeypatch,label):
+def test_independent_reopen_rehashes_all_retained_controls_and_logs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+) -> None:
     root,plan=case(tmp_path);assert exported(root,plan)[0]==0;proof=recover(root,plan,monkeypatch)
     with (root/"local/artifacts"/(label+".original")).open("ab") as stream: stream.write(b"MUTATED")
     with pytest.raises((tc.Stop,RuntimeError)):
@@ -215,15 +238,18 @@ def test_independent_reopen_rehashes_all_retained_controls_and_logs(tmp_path,mon
     assert (root/"independent/DIRECT_REOPEN_INCOMPLETE.record").exists()
 
 
-def test_changed_archive_hash_is_rejected_by_actual_transfer(tmp_path,monkeypatch):
+def test_changed_archive_hash_is_rejected_by_actual_transfer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root,plan=case(tmp_path);assert exported(root,plan)[0]==0
     path=root/"export/terminal.s12c"
     with path.open("r+b") as stream: stream.seek(16);stream.write(b"BAD")
     with pytest.raises(tc.Stop) as caught: recover(root,plan,monkeypatch)
-    assert caught.value.direct_recovery_failure["operation"]=="COMPLETE_TRANSFER"
+    assert getattr(caught.value, "direct_recovery_failure")["operation"]=="COMPLETE_TRANSFER"
 
 
-def test_optional_fifo_absence_retained_explicitly(tmp_path,monkeypatch):
+def test_optional_fifo_absence_retained_explicitly(tmp_path: Path,monkeypatch: pytest.MonkeyPatch) -> None:
     root,plan=case(tmp_path);plan["required_inert_fifos"]=[]
     (root/"allocation/supervisor_wait.fifo").unlink()
     assert exported(root,plan)[0]==0
@@ -233,7 +259,10 @@ def test_optional_fifo_absence_retained_explicitly(tmp_path,monkeypatch):
 
 
 @pytest.mark.parametrize("field",["roots","approval_sha256","valid_until_epoch_ns","limits"])
-def test_actual_issued_selection_replay_rejects_mixed_plan_before_data_open(tmp_path,field):
+def test_actual_issued_selection_replay_rejects_mixed_plan_before_data_open(
+    tmp_path: Path,
+    field: str,
+) -> None:
     root,plan=case(tmp_path);assert exported(root,plan)[0]==0
     issued=json.loads((root/"export/selection.record").read_bytes())
     assert direct._selected_cohort(plan,issued,offline=True,test_root=root).sha==direct.digest(tc.canonical(issued))
@@ -250,7 +279,7 @@ def test_actual_issued_selection_replay_rejects_mixed_plan_before_data_open(tmp_
         direct._selected_cohort(wrong,issued,offline=True,test_root=root)
 
 
-def test_shared_pre_read_stops_include_codec_and_direct_reads(tmp_path):
+def test_shared_pre_read_stops_include_codec_and_direct_reads(tmp_path: Path) -> None:
     root,plan=case(tmp_path);selected=direct.validate_plan(plan,offline=True,test_root=root)
     role=direct.Role(selected,time.monotonic_ns(),plan["window_end_epoch_ns"])
     fd=os.open(root/"records/slurm.log",os.O_RDONLY)
@@ -262,24 +291,28 @@ def test_shared_pre_read_stops_include_codec_and_direct_reads(tmp_path):
 
 
 @pytest.mark.parametrize("kind",[KeyboardInterrupt,SystemExit])
-def test_optional_scientific_negative_handler_never_absorbs_interruption(tmp_path,monkeypatch,kind):
+def test_optional_scientific_negative_handler_never_absorbs_interruption(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: type[BaseException],
+) -> None:
     root,plan=case(tmp_path);selected=direct.validate_plan(plan,offline=True,test_root=root)
     role=direct.Role(selected,time.monotonic_ns(),plan["window_end_epoch_ns"],native_export=True)
     original=kind()
-    def interrupted(*args,**kwargs): raise original
-    monkeypatch.setattr(direct.verifier,"verify_original_workload",interrupted)
+    def interrupted(*args: Any,**kwargs: Any) -> None: raise original
+    monkeypatch.setattr(stage12_ra_g1_terminal_verify,"verify_original_workload",interrupted)
     with pytest.raises(kind) as caught:
-        direct._workload(plan,role,direct.diagnostics.FirstFailureDescriptor())
+        direct._workload(plan,role,s12_public_diagnostics.FirstFailureDescriptor())
     assert caught.value is original
 
 
-def test_candidate_b_only_archive_cannot_cover_failed_collection(tmp_path):
+def test_candidate_b_only_archive_cannot_cover_failed_collection(tmp_path: Path) -> None:
     root,plan=case(tmp_path);old=deepcopy(plan["selection_template"])
     old["roots"]=old["roots"][:2];old["external_files"]=[]
     assert not direct.cohort_matches(plan,old)
 
 
-def test_native_export_guard_precedes_plan_input(tmp_path):
+def test_native_export_guard_precedes_plan_input(tmp_path: Path) -> None:
     env=dict(os.environ,PYTHONPATH=str(ROOT/"src"));env.pop("SAFE_EXECUTION_SITE",None);env.pop("SLURM_JOB_ID",None)
     argv=[str(ROOT/".venv/bin/python"),"-B",str(ROOT/"scripts/stage12_ra_g1_direct_recovery.py"),"export",
         "--plan",str(tmp_path/"must-not-open"),"--plan-sha256","0"*64,"--output",str(tmp_path/"must-not-create"),

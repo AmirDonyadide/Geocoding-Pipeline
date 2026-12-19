@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import json
 import stat
 from pathlib import Path
@@ -89,7 +90,7 @@ def test_controlling_conclusion_is_derived_from_mixed_evidence() -> None:
 
 
 def test_quality_diagnostic_rejects_holdout_and_empty_registry() -> None:
-    common = dict(
+    common: dict[str, Any] = dict(
         selection_path=Path("selection.parquet"),
         classifications_path=Path("classifications.json"),
         comments_path=Path("comments.json"),

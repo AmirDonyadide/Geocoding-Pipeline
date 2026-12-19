@@ -2,6 +2,10 @@
 """Bounded invented control tests; the pair case invokes both actual workers."""
 
 from __future__ import annotations
+from typing import Any, cast
+import selectors
+import subprocess
+from types import SimpleNamespace
 import os
 from pathlib import Path
 import sys
@@ -12,12 +16,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import stage12_ra_g1_terminal_collect
 import stage12_ra_g1_terminal_parent as pair
 
-tc = pair.tc
+tc = stage12_ra_g1_terminal_collect
 
 
-def put(path, value, raw=False):
+def put(path: Path, value: Any, raw: bool=False) -> Any:
     data = value if raw else tc.canonical(value)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
@@ -32,7 +37,7 @@ def put(path, value, raw=False):
     return pair.digest(data)
 
 
-def case(root):
+def case(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     root.mkdir(mode=0o700)
     allocation, records = root / "allocation", root / "records"
     allocation.mkdir(mode=0o700)
@@ -189,7 +194,7 @@ def case(root):
     return binding, authority, template, terminal
 
 
-def copy_stream(source, target):
+def copy_stream(source: Any, target: Any) -> None:
     src = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
     dst = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
@@ -207,8 +212,8 @@ def copy_stream(source, target):
 
 @pytest.mark.parametrize("same_domain", [False, True])
 def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
-    tmp_path, monkeypatch, same_domain
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_domain: bool | str
+) -> None:
     # Real test source-entry precedes all fixture setup; no fake or reset clock.
     entered = time.monotonic_ns()
     epoch = time.time_ns()
@@ -273,7 +278,7 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
     worker_results = []
     stop_transport = threading.Event()
 
-    def transport():
+    def transport() -> None:
         try:
             deadline = time.monotonic() + 20
             path = output / "TRANSPORT_READY.record"
@@ -304,7 +309,7 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
                 testing_command_factory=None if same_domain else lambda row: ["/bin/cat", row["path"]],
                 testing_batch_command_factory=(lambda rows: framed_fixture(root,rows)) if same_domain else None,
                 control=owner,
-                **(dict(local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
+                **cast(dict[str, Any], dict(local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
                         remote_directory_scope=adapter.REMOTE_DIRECTORY_SCOPE) if selected_remote else {}),
             )
             assert transport_report["artifacts"] and not owner.cleanup_uncertain
@@ -449,7 +454,7 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
         log_rows=[dict(label=r["label"],path=r["remote_path"],bytes=r["bytes"],sha256=r["sha256"]) for r in logs]
         evidence,_=adapter.fetch_batch(log_rows,log_copy,pair.Control(time.monotonic_ns(),time.time_ns()+10**10,10),
                          expected_uid=os.geteuid(),testing_argv=framed_fixture(wire_root,log_rows),nonce="1"*32,
-                         **(dict(local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
+                         **cast(dict[str, Any], dict(local_directory_scope=adapter.TASK_LOCAL_DIRECTORY_SCOPE,
                                  remote_directory_scope=adapter.REMOTE_DIRECTORY_SCOPE) if selected_remote else {}))
         index["transport_evidence"]=evidence
     final = pair.verify_final_logs(
@@ -472,7 +477,10 @@ def test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
         assert result["context"]["version"] == pair.SUCCESSOR_VERSION
 
 
-def test_actual_selected_remote_pair_entrypoint_receipt_ack_and_reopen(tmp_path, monkeypatch):
+def test_actual_selected_remote_pair_entrypoint_receipt_ack_and_reopen(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Current r4/v5, real pair workers/transport/opener; all scheduler facts TEST_ONLY."""
     test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
         tmp_path, monkeypatch, "remote_directory")
@@ -489,7 +497,7 @@ def test_actual_selected_remote_pair_entrypoint_receipt_ack_and_reopen(tmp_path,
         "original_job_id",
     ],
 )
-def test_authority_rejects_bool_numeric_fields(tmp_path, key):
+def test_authority_rejects_bool_numeric_fields(tmp_path: Path, key: str) -> None:
     binding, authority, _, _ = case(tmp_path / "case")
     authority[key] = True
     with pytest.raises(tc.Stop):
@@ -500,8 +508,8 @@ def test_authority_rejects_bool_numeric_fields(tmp_path, key):
     "change", ["job", "source", "selection", "scope", "state", "stale"]
 )
 def test_original_workload_binding_rejected_before_children(
-    tmp_path, change, monkeypatch
-):
+    tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     binding, authority, template, terminal = case(tmp_path / "case")
     if change == "job":
         terminal["job_id"] = 1
@@ -516,7 +524,7 @@ def test_original_workload_binding_rejected_before_children(
     else:
         terminal["observed_epoch_ns"] = 1
     monkeypatch.setattr(
-        pair.subprocess,
+        subprocess,
         "Popen",
         lambda *a, **k: pytest.fail("must not dispatch children"),
     )
@@ -534,7 +542,7 @@ def test_original_workload_binding_rejected_before_children(
         )
 
 
-def test_late_bound_fifo_identity_and_version_are_exact(tmp_path):
+def test_late_bound_fifo_identity_and_version_are_exact(tmp_path: Path) -> None:
     binding, _, template, _ = case(tmp_path / "case")
     control = pair.Control(time.monotonic_ns(), binding["valid_until_epoch_ns"], 10)
     actual, selected = pair.bind_template(
@@ -548,8 +556,8 @@ def test_late_bound_fifo_identity_and_version_are_exact(tmp_path):
 
 
 def test_native_practical_caps_are_closed_without_protected_or_public_extension(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     binding, _, _, _ = case(tmp_path / "case")
     with pytest.raises(tc.Stop):
         pair.validate_binding(
@@ -564,7 +572,7 @@ def test_native_practical_caps_are_closed_without_protected_or_public_extension(
     )
 
 
-def test_source_hash_mutation_and_deadline_reject(tmp_path):
+def test_source_hash_mutation_and_deadline_reject(tmp_path: Path) -> None:
     binding, _, _, _ = case(tmp_path / "case")
     path = tmp_path / "case/authority.record"
     control = pair.Control(time.monotonic_ns(), time.time_ns() + 10**9, 10)
@@ -575,7 +583,7 @@ def test_source_hash_mutation_and_deadline_reject(tmp_path):
         pair.hash_original(path, late, 65536)
 
 
-def test_control_publication_is_exclusive_and_pending_is_not_ready(tmp_path):
+def test_control_publication_is_exclusive_and_pending_is_not_ready(tmp_path: Path) -> None:
     control = pair.Control(time.monotonic_ns(), time.time_ns() + 10**9, 10)
     path = tmp_path / "ready.record"
     control.record(path, dict(status="INVENTED"))
@@ -586,7 +594,7 @@ def test_control_publication_is_exclusive_and_pending_is_not_ready(tmp_path):
         control.record(path, dict(status="OTHER"))
 
 
-def test_per_role_launch_and_terminal_deadline_boundary():
+def test_per_role_launch_and_terminal_deadline_boundary() -> None:
     pair.require_role_time(dict(deadline_ns=900), 899)
     with pytest.raises(tc.Stop):
         pair.require_role_time(dict(deadline_ns=900), 900)
@@ -596,22 +604,22 @@ def test_per_role_launch_and_terminal_deadline_boundary():
         pair.require_role_time(dict(deadline_ns=900), True)
 
 
-def test_selector_cleanup_cannot_replace_primary(tmp_path, monkeypatch):
+def test_selector_cleanup_cannot_replace_primary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     binding, authority, template, terminal = case(tmp_path / "case")
 
     class BadSelector:
-        def get_map(self):
+        def get_map(self) -> None:
             raise OSError(5, "INVENTED sensitive cleanup text")
 
-        def close(self):
+        def close(self) -> None:
             raise OSError(5, "INVENTED second cleanup")
 
-    monkeypatch.setattr(pair.selectors, "DefaultSelector", BadSelector)
+    monkeypatch.setattr(selectors, "DefaultSelector", BadSelector)
 
-    def reject(*args, **kwargs):
+    def reject(*args: Any, **kwargs: Any) -> None:
         raise tc.Stop("CHILD_EXIT")
 
-    monkeypatch.setattr(pair.subprocess, "Popen", reject)
+    monkeypatch.setattr(subprocess, "Popen", reject)
     with pytest.raises(tc.Stop) as raised:
         pair.run_pair(
             binding,
@@ -625,10 +633,10 @@ def test_selector_cleanup_cannot_replace_primary(tmp_path, monkeypatch):
             time.time_ns(),
         )
     assert raised.value.args == ("CHILD_EXIT",)
-    assert raised.value.cleanup_uncertain is True
+    assert getattr(raised.value, "cleanup_uncertain") is True
 
 
-def test_control_counter_exhaustion_is_prewrite(tmp_path):
+def test_control_counter_exhaustion_is_prewrite(tmp_path: Path) -> None:
     control = pair.Control(time.monotonic_ns(), time.time_ns() + 10**9, 10)
     control.creations = 128
     with pytest.raises(tc.Stop):
@@ -651,7 +659,11 @@ def test_control_counter_exhaustion_is_prewrite(tmp_path):
         ("COMPLETED", False, 0),
     ],
 )
-def test_failed_original_scheduler_cannot_be_rescued_by_content_true(state, code, sig):
+def test_failed_original_scheduler_cannot_be_rescued_by_content_true(
+    state: str,
+    code: int | bool,
+    sig: int,
+) -> None:
     assert (
         pair.original_candidate_eligible(
             dict(scheduler_state=state, exit_code=code, signal=sig), dict(complete=True)
@@ -660,7 +672,7 @@ def test_failed_original_scheduler_cannot_be_rescued_by_content_true(state, code
     )
 
 
-def test_original_scheduler_raw_binding_is_exact():
+def test_original_scheduler_raw_binding_is_exact() -> None:
     terminal = dict(job_id=12, scheduler_state="FAILED", exit_code=1, signal=0)
     pair.validate_original_scheduler(b"12|FAILED|1:0\n12.batch|FAILED|1:0\n", terminal)
     for raw in [
@@ -673,7 +685,7 @@ def test_original_scheduler_raw_binding_is_exact():
             pair.validate_original_scheduler(raw, terminal)
 
 
-def test_original_allocation_unicode_uses_actual_producer_bytes(tmp_path):
+def test_original_allocation_unicode_uses_actual_producer_bytes(tmp_path: Path) -> None:
     binding, _, _, _ = case(tmp_path / "case")
     control = pair.Control(time.monotonic_ns(), binding["valid_until_epoch_ns"], 10)
     producer_sha = pair.digest(
@@ -695,7 +707,7 @@ def test_original_allocation_unicode_uses_actual_producer_bytes(tmp_path):
         )  # the terminal-wire UTF8 canonical contract is deliberately different
 
 
-def retained_component_case(root):
+def retained_component_case(root: Path) -> tuple[dict[str, Any], Any, Path, Any]:
     """Schema-boundary fixture, not a wire/native workload completion claim."""
     root.mkdir(mode=0o700)
     source = root / "source"
@@ -776,8 +788,8 @@ def retained_component_case(root):
     "mutation", ["changed_bytes", "replaced_same_bytes", "missing", "root_replaced"]
 )
 def test_final_retained_original_changes_after_owned_ack_are_rejected(
-    tmp_path, mutation
-):
+    tmp_path: Path, mutation: str
+) -> None:
     ready, receipt, local, control = retained_component_case(tmp_path / "case")
     path = local / "archive.original"
     if mutation == "changed_bytes":
@@ -800,7 +812,7 @@ def test_final_retained_original_changes_after_owned_ack_are_rejected(
         pair.verify_local_retained(ready, receipt, local, control)
 
 
-def test_role_cleanup_reserve_is_inside_unchanged_deadlines():
+def test_role_cleanup_reserve_is_inside_unchanged_deadlines() -> None:
     assert pair.role_kill_at(900 * 10**9, 1680 * 10**9) == 895 * 10**9
     assert pair.role_kill_at(1700 * 10**9, 1680 * 10**9) == 1675 * 10**9
     pair.require_role_time(dict(deadline_ns=900 * 10**9), 899 * 10**9)
@@ -808,7 +820,7 @@ def test_role_cleanup_reserve_is_inside_unchanged_deadlines():
         pair.require_role_time(dict(deadline_ns=900 * 10**9), 900 * 10**9)
 
 
-def test_native_full_collection_and_independent_review_window_is_not_truncated():
+def test_native_full_collection_and_independent_review_window_is_not_truncated() -> None:
     end = pair.WINDOW_END_NS
     pair.require_full_collection_window(
         dict(valid_until_epoch_ns=end), end - 1920 * 10**9
@@ -822,8 +834,8 @@ def test_native_full_collection_and_independent_review_window_is_not_truncated()
 
 
 def test_reported_zero_destination_space_stops_before_worker_start(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from types import SimpleNamespace
 
     binding, authority, template, terminal = case(tmp_path / "case")
@@ -846,13 +858,13 @@ def test_reported_zero_destination_space_stops_before_worker_start(
     values["f_bavail"] = 0
     calls = []
 
-    def observed_zero(fd):
+    def observed_zero(fd: int) -> SimpleNamespace:
         calls.append(fd)
         return SimpleNamespace(**values)
 
-    monkeypatch.setattr(pair.os, "fstatvfs", observed_zero)
+    monkeypatch.setattr(os, "fstatvfs", observed_zero)
     monkeypatch.setattr(
-        pair.subprocess,
+        subprocess,
         "Popen",
         lambda *a, **k: pytest.fail("zero space must not start workers"),
     )
@@ -879,7 +891,7 @@ def test_reported_zero_destination_space_stops_before_worker_start(
 @pytest.mark.parametrize(
     "change", ["scope", "version", "root", "external_log", "required_log"]
 )
-def test_original_scope_and_exact_roots_logs_rejected_before_export(tmp_path, change):
+def test_original_scope_and_exact_roots_logs_rejected_before_export(tmp_path: Path, change: str) -> None:
     binding, _, template, _ = case(tmp_path / "case")
     control = pair.Control(time.monotonic_ns(), binding["valid_until_epoch_ns"], 10)
     producer = pair.allocation_producer(control, binding["allocation_producer_sha256"])
@@ -903,7 +915,7 @@ def test_original_scope_and_exact_roots_logs_rejected_before_export(tmp_path, ch
         pair.validate_original_namespace(original, template, binding, producer, True)
 
 
-def test_control_publication_never_overwrites_dangling_symlink(tmp_path):
+def test_control_publication_never_overwrites_dangling_symlink(tmp_path: Path) -> None:
     control = pair.Control(time.monotonic_ns(), time.time_ns() + 10**9, 10)
     path = tmp_path / "ready.record"
     path.symlink_to("missing-target")
@@ -918,7 +930,7 @@ def test_control_publication_never_overwrites_dangling_symlink(tmp_path):
     assert path.with_name("ready.record.reservation").is_file()
 
 
-def test_parent_stderr_operating_boundary_within_control_graph():
+def test_parent_stderr_operating_boundary_within_control_graph() -> None:
     pair.require_stderr_bytes(2 * 2**20 - 1)
     pair.require_stderr_bytes(2 * 2**20)
     for amount in [2 * 2**20 + 1, True, -1]:
@@ -926,7 +938,7 @@ def test_parent_stderr_operating_boundary_within_control_graph():
             pair.require_stderr_bytes(amount)
 
 
-def test_retention_carries_transport_owner_and_rejects_its_expiry(tmp_path):
+def test_retention_carries_transport_owner_and_rejects_its_expiry(tmp_path: Path) -> None:
     ready, _, local, _ = retained_component_case(tmp_path / "case")
     ready_sha = pair.digest(tc.canonical(ready))
     fresh = tmp_path / "fresh-local"
@@ -972,7 +984,7 @@ def test_retention_carries_transport_owner_and_rejects_its_expiry(tmp_path):
 
 
 @pytest.mark.parametrize("mixed",["legacy_with_admission","successor_with_legacy_gate","successor_both","wrong_authority_family"])
-def test_collection_admission_and_legacy_environment_gate_never_mix(tmp_path,mixed):
+def test_collection_admission_and_legacy_environment_gate_never_mix(tmp_path: Path,mixed: str) -> None:
     binding,authority,_,_=case(tmp_path/"case")
     if mixed=="legacy_with_admission":
         authority["collection_admission_sha256"]="1"*64
@@ -991,7 +1003,7 @@ def test_collection_admission_and_legacy_environment_gate_never_mix(tmp_path,mix
         pair.validate_authority(authority,binding,True)
 
 
-def test_collection_admission_has_no_B_or_public_permissions(tmp_path):
+def test_collection_admission_has_no_B_or_public_permissions(tmp_path: Path) -> None:
     binding,authority,_,_=case(tmp_path/"case")
     binding.update(window={"scope":"TEST_ONLY"},collection_purpose="POST_B",original_source_root=str(ROOT),historical_collection=None)
     value=dict(version="stage12_collection_only_admission_v1",scope="TERMINAL_COLLECTION_NO_SERVICE",state="TEST_ONLY",
@@ -1013,7 +1025,7 @@ def test_collection_admission_has_no_B_or_public_permissions(tmp_path):
     ("QUALIFICATION","source"),("QUALIFICATION","job"),("QUALIFICATION","selection"),
     ("POST_B","source"),("POST_B","historical_job"),("POST_B","historical_collector"),
 ])
-def test_collection_source_scope_rejects_unselected_originals(purpose,changed):
+def test_collection_source_scope_rejects_unselected_originals(purpose: str,changed: str) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as win
     binding=dict(collection_purpose=purpose,original_job_id=int(win.ORIGINAL_JOB) if purpose=="QUALIFICATION" else 1900001,
                  original_source_git_sha=win.ORIGINAL_SOURCE if purpose=="QUALIFICATION" else "b"*40,

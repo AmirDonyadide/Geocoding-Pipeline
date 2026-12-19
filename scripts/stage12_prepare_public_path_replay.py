@@ -19,9 +19,11 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s12_retrieval_contract as contract,
 )
 
+from typing import Any
+
 SCOPE = "TEST_ONLY_REAL_PUBLIC_ADAPTER_REPLAY_NO_SERVICE_AUTHORITY"
 VERSION = "stage12_public_path_replay_input_v2"
-LIMITS = {
+LIMITS: dict[str, Any] = {
     "seconds": 7200,
     "artifact_bytes": 256 * 2**20,
     "creations": 50000,
@@ -70,7 +72,7 @@ DIAGNOSTIC_PATHS = (
 )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path, required=True)
     parser.add_argument("--template-sha256", required=True)
@@ -195,7 +197,7 @@ def main():
     assert all(
         not Path(name).is_absolute() and ".." not in Path(name).parts for name in names
     )
-    value = {
+    value: dict[str, Any] = {
         "scope": SCOPE,
         "version": VERSION,
         "source_sha": args.source_sha,

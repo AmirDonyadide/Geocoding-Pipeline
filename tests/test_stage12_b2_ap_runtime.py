@@ -5,6 +5,8 @@ explicit test port. The controller clock publishes actual outcome-bound local
 postflight records and exact grants through the normal private file interface.
 """
 
+from __future__ import annotations
+from typing import Any, Callable, cast
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -37,11 +39,16 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 
 class Issuer(Grants):
-    def __init__(self, records):
+    clock: Any
+    configuration_scope_sha256: str
+    sampling_bound: Callable[..., dict[str, Any]]
+    enforcement_facts: Callable[..., dict[str, Any]]
+
+    def __init__(self, records: Any) -> None:
         super().__init__()
         self.records = records
 
-    def supported_size(self, digest):
+    def supported_size(self, digest: Any) -> Any:
         record = io.metadata(self.records.raw(digest))
         self.require("supported_size", digest, record)
         assert record["complete_required_matrix"] is True
@@ -49,14 +56,14 @@ class Issuer(Grants):
 
 
 class ControllerClock(RealClock):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.controller = None
         self.controller_ready = lambda: False
         self._controller_lock = threading.Lock()
         self.controller_done = False
 
-    def now_ns(self):
+    def now_ns(self) -> Any:
         if (
             self.controller is not None
             and not self.controller_done
@@ -67,7 +74,7 @@ class ControllerClock(RealClock):
                 self.controller_done = True
                 result, errors = [], []
 
-                def external_controller():
+                def external_controller() -> None:
                     try:
                         result.append(bool(self.controller()))
                     except BaseException as error:
@@ -89,7 +96,7 @@ class ControllerClock(RealClock):
         return super().now_ns()
 
 
-def exact_grants(world, config, issuer):
+def exact_grants(world: World, config: dict[str, Any], issuer: Any) -> None:
     directory = Path(config["runtime"]["source_root"]) / (
         "grants_" + config["runtime"]["phase"]
     )
@@ -106,10 +113,10 @@ def exact_grants(world, config, issuer):
             io.write(path, b.canonical(value))
 
 
-def actual_sp_world(tmp_path):
+def actual_sp_world(tmp_path: Path) -> tuple[Any, Issuer]:
     world = World(tmp_path, count=2)
     issuer = Issuer(world.records)
-    world.gate.authority = issuer
+    setattr(world.gate, "authority", issuer)
     old_window = world.records.get(world.window_hash, "window_plan")
     core = world.records.get(old_window["calibration_plan_sha256"], "calibration_plan")
     capability = world.put(
@@ -147,7 +154,7 @@ def actual_sp_world(tmp_path):
     return world, issuer
 
 
-def composed(tmp_path):
+def composed(tmp_path: Path) -> tuple[Any, Any, Any, Any, list[Any], Any, Any]:
     world, issuer = actual_sp_world(tmp_path)
     values = ap_inputs(world)
     world.clock = ControllerClock()
@@ -223,7 +230,7 @@ def composed(tmp_path):
         phase_generation_max_files=model["slots"][0]["max_generated_inodes"],
     )
     actual_inventory = runtime.RuntimePort._actual_runtime_inventory(
-        SimpleNamespace(population_scope=b.SYNTHETIC, settings=config["runtime"]),
+        cast(runtime.RuntimePort, SimpleNamespace(population_scope=b.SYNTHETIC, settings=config["runtime"])),
         successor=True,
     )
     world.runtime = actual_inventory
@@ -343,7 +350,7 @@ def composed(tmp_path):
     exact_grants(world, config, issuer)
     calls = []
 
-    def send(target, _profile, _key, _operations, *, hooks):
+    def send(target: Any, _profile: Any, _key: Any, _operations: Any, *, hooks: Any) -> Any:
         for row in rows:
             if row["kind"] == "SERVICE_CONTROL":
                 if target == b"/synthetic-control-only":
@@ -387,7 +394,7 @@ def composed(tmp_path):
 
     controller_state = {"postflight": False}
 
-    def publish_controller():
+    def publish_controller() -> bool:
         if controller_state["postflight"]:
             if not (output / "snapshot.json").exists():
                 return False
@@ -480,7 +487,7 @@ def composed(tmp_path):
     return world, values, config, port, calls, ledger, binding
 
 
-def test_actual_graph_bound_ap_cli_capture_close_and_original_reopen(tmp_path):
+def test_actual_graph_bound_ap_cli_capture_close_and_original_reopen(tmp_path: Path) -> None:
     world, values, config, port, calls, ledger, binding = composed(tmp_path)
     result = cli.execute(
         "run-campaign",
@@ -531,19 +538,19 @@ def test_actual_graph_bound_ap_cli_capture_close_and_original_reopen(tmp_path):
     ["missing_m2_facts", "changed_source", "changed_graph", "wrong_command_paths"],
 )
 def test_composed_guards_reject_before_workfile_catalog_or_send(
-    tmp_path, monkeypatch, failure
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog as catalogs
 
     world, values, config, port, calls, ledger, binding = composed(tmp_path)
     reads = {"workfile": 0, "catalog": 0}
     old_work, old_catalog = runtime.WorkFile.__init__, catalogs.Catalog.__init__
 
-    def work(self, *args, **kwargs):
+    def work(self: Any, *args: Any, **kwargs: Any) -> Any:
         reads["workfile"] += 1
         return old_work(self, *args, **kwargs)
 
-    def catalog(self, *args, **kwargs):
+    def catalog(self: Any, *args: Any, **kwargs: Any) -> Any:
         reads["catalog"] += 1
         return old_catalog(self, *args, **kwargs)
 

@@ -1,4 +1,6 @@
 """REP-only budget successor; synthetic fixtures never issue live authority."""
+from __future__ import annotations
+from typing import Any, Callable, Never
 from copy import deepcopy
 import importlib.util
 from pathlib import Path
@@ -6,6 +8,7 @@ import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as contract
@@ -22,8 +25,9 @@ from test_stage12_ra_g1_production_binding import (  # noqa: F401
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def module(name):
+def module(name: str) -> Any:
     spec = importlib.util.spec_from_file_location("rep_admin_" + name, ROOT / "scripts" / (name + ".py"))
+    assert spec is not None and spec.loader is not None
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
@@ -34,7 +38,7 @@ preparer = module("stage12_prepare_ra_g1")
 diagnostic = module("stage12_ra_g1_diagnostic")
 
 
-def synthetic_adoption():
+def synthetic_adoption() -> Any:
     # Deliberately invented hashes: this is not the retained authority original.
     return deepcopy(SYNTHETIC_ADOPTION)
 
@@ -76,7 +80,7 @@ SYNTHETIC_ADOPTION = {'additional_prospective_units': 128,
  'unchanged_window_end': '2026-11-11T19:13:21.620987Z'}
 
 
-def upgrade(value):
+def upgrade(value: Any) -> Any:
     result = deepcopy(value)
     result["version"] = allocation.REP_ADMIN_VERSION
     result["limits"] = deepcopy(allocation.REP_ADMIN_LIMITS)
@@ -88,7 +92,7 @@ def upgrade(value):
     return result
 
 
-def selected():
+def selected() -> Any:
     sources, backends = inputs()
     _, prefix, _ = bootstrap_inputs()
     inv, totals = ac.compile_inventory(sources, backends, allocation.SCOPE,
@@ -102,7 +106,7 @@ def selected():
         descriptor_inventory_sha256=H, graph_sha256=H, paths_sha256=H, implementation_review_sha256=H)
 
 
-def test_new_selection_caps_and_conservation():
+def test_new_selection_caps_and_conservation() -> None:
     new = selected()
     assert new["schema_version"] == a.REP_ADMIN_SELECTION
     stages = new["limits"]["stages"]
@@ -117,16 +121,16 @@ def test_new_selection_caps_and_conservation():
 
 
 @pytest.mark.parametrize("phase,maximum", [(7,480000),(8,240000)])
-def test_new_caps_inclusive_and_one_above_rejects(phase, maximum):
+def test_new_caps_inclusive_and_one_above_rejects(phase: int, maximum: int) -> None:
     value = selected()
     value["limits"]["stages"][phase - 1]["deadline_ms"] = maximum
     a.validate_selection(value)
     value["limits"]["stages"][phase - 1]["deadline_ms"] += 1
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_selection(value)
 
 
-def test_legacy_and_public_keep_original_caps():
+def test_legacy_and_public_keep_original_caps() -> None:
     old, _, _ = bootstrap_inputs()
     old["limits"]["stages"][6]["deadline_ms"] = 600000
     a.validate_selection(old)
@@ -144,10 +148,10 @@ def test_legacy_and_public_keep_original_caps():
                     shared_lease_successor=True, rep_admin_successor=True)
     assert a.REP_ADMIN_POLICY not in contract.descriptors()
     for name, value in contract.descriptors().items():
-        assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == a.c.canonical(value)
+        assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == s12_retrieval_contract.canonical(value)
 
 
-def test_accounting_monitor_transfer_and_both_poll_loops():
+def test_accounting_monitor_transfer_and_both_poll_loops() -> None:
     sources, backends = inputs()
     old, old_totals = ac.compile_inventory(sources, backends, allocation.SCOPE,
         bootstrap_successor=True, shared_lease_successor=True)
@@ -167,7 +171,7 @@ def test_accounting_monitor_transfer_and_both_poll_loops():
         ac.validate_inventory(bad)
 
 
-def test_new_input_rejects_mixed_resource_families():
+def test_new_input_rejects_mixed_resource_families() -> None:
     new = selected()
     diagnostic.validate_resource_family(diagnostic.REP_ADMIN_VERSION, new)
     with pytest.raises(RuntimeError):
@@ -177,17 +181,20 @@ def test_new_input_rejects_mixed_resource_families():
         diagnostic.validate_resource_family(diagnostic.REP_ADMIN_VERSION, old)
 
 
-def test_real_wait_record_and_native_deadline_do_not_reset(tmp_path, monkeypatch):
+def test_real_wait_record_and_native_deadline_do_not_reset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = [100]
     calls = []
     class Run:
-        def check(self):
+        def check(self) -> None:
             calls.append(clock[0])
-        def original(self, path):
+        def original(self, path: Path) -> Any:
             return allocation.canonical(dict(disposition="PASS"))
     path = tmp_path / "release.record"
     monkeypatch.setattr(allocation.time, "monotonic_ns", lambda: clock[0])
-    def sleep(seconds):
+    def sleep(seconds: Any) -> None:
         assert seconds == 0.25
         clock[0] += 250000000
     monkeypatch.setattr(allocation.time, "sleep", sleep)
@@ -197,7 +204,7 @@ def test_real_wait_record_and_native_deadline_do_not_reset(tmp_path, monkeypatch
     assert len(calls) == 961
 
 
-def test_original_adoption_digest_provenance_and_fields_are_required():
+def test_original_adoption_digest_provenance_and_fields_are_required() -> None:
     new = selected()
     value = synthetic_adoption()
     a.validate_rep_admin_adoption(value, new)
@@ -207,11 +214,14 @@ def test_original_adoption_digest_provenance_and_fields_are_required():
             bad[field]["binder_complete"] += 1
         else:
             bad[field] = not bad[field]
-        with pytest.raises(a.c.Stage12Error):
+        with pytest.raises(s12_retrieval_contract.Stage12Error):
             a.validate_rep_admin_adoption(bad, new)
 
 
-def test_actual_builder_writes_new_adoption_and_real_consumers_accept(request, monkeypatch):
+def test_actual_builder_writes_new_adoption_and_real_consumers_accept(
+    request: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = request.getfixturevalue("production")
     case.allocation = upgrade(case.allocation)
     data, objects = case.preparer.build(case.allocation, case.bootstrap, **case.kwargs)
@@ -225,7 +235,7 @@ def test_actual_builder_writes_new_adoption_and_real_consumers_accept(request, m
         bad["version"] = outer
         if inv == ac.SHARED_LEASE_VERSION:
             bad["accounting_inventory"], bad["accounting"] = ac.compile_inventory(bad["source_files"], bad["accounting_inventory"]["backends"], allocation.SCOPE, bootstrap_successor=True, shared_lease_successor=True)
-        with pytest.raises((RuntimeError,a.c.Stage12Error)):
+        with pytest.raises((RuntimeError,s12_retrieval_contract.Stage12Error)):
             case.controller.validate_selection(bad)
     run = case.controller.Run(case.allocation, stage="bind", stage_seconds=720)
     try:
@@ -236,7 +246,10 @@ def test_actual_builder_writes_new_adoption_and_real_consumers_accept(request, m
             case.diagnostic.validate_workloads(actual)
             case.diagnostic.validate_resource_family(actual["version"], objects["resource_selection"])
             class Originals:
-                def read(self, path, *, limit, original):
+                def output(self, path: Path, digest: str) -> Never:
+                    raise AssertionError("Unexpected write to a read-only fixture")
+
+                def read(self, path: Path, *, limit: int, original: Callable[..., Any]) -> Any:
                     return run.original(path, limit=limit)
             with s12_storage.read_view(Originals()):
                 case.diagnostic.validate_grants(actual, bundle)
@@ -246,16 +259,19 @@ def test_actual_builder_writes_new_adoption_and_real_consumers_accept(request, m
 
 
 @pytest.mark.parametrize("mutate", [False, True])
-def test_real_phase_session_requires_fresh_adoption_at_start_and_opener(tmp_path, mutate):
+def test_real_phase_session_requires_fresh_adoption_at_start_and_opener(
+    tmp_path: Path,
+    mutate: bool,
+) -> None:
     chosen = selected()
     authority = Authority(chosen)
     original = synthetic_adoption()
     calls = []
-    def reader(identity):
+    def reader(identity: Any) -> Any:
         calls.append(identity)
         return deepcopy(original)
-    def factory(retain):
-        def observed(kind):
+    def factory(retain: Any) -> Any:
+        def observed(kind: str) -> dict[Any, Any]:
             row = observation(chosen, enter=time.monotonic_ns(), kind=kind)
             row["phase_id"] = 8
             row["visible_identity_inventory_sha256"] = retain(original_observation(row))
@@ -273,7 +289,7 @@ def test_real_phase_session_requires_fresh_adoption_at_start_and_opener(tmp_path
         value.require_start_acknowledged()
         if mutate:
             original["adopted_representative_admin_seconds"]["binder_complete"] -= 1
-            with pytest.raises(a.c.Stage12Error):
+            with pytest.raises(s12_retrieval_contract.Stage12Error):
                 value.freeze_and_open(frozen_data_inventory_sha256=H, actual_opener=lambda: True)
             assert not value.completed and "worker_validation" not in value.records
         else:
@@ -289,7 +305,10 @@ def test_real_phase_session_requires_fresh_adoption_at_start_and_opener(tmp_path
         assert not value.monitor.thread.is_alive() and not value.writer.thread.is_alive()
 
 
-def test_actual_native_deadline_expires_at_original_240s_anchor(request, monkeypatch):
+def test_actual_native_deadline_expires_at_original_240s_anchor(
+    request: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = request.getfixturevalue("production")
     chosen = upgrade(case.allocation)
     run = case.controller.Run(chosen, stage="bind", stage_seconds=720)
@@ -311,7 +330,7 @@ def test_actual_native_deadline_expires_at_original_240s_anchor(request, monkeyp
         run.close()
 
 
-def test_bind_source_keeps_both_review_and_release_original_deadlines():
+def test_bind_source_keeps_both_review_and_release_original_deadlines() -> None:
     import ast
     tree = ast.parse((ROOT / "scripts/stage12_ra_g1_allocation.py").read_text())
     bind_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "bind")
@@ -328,7 +347,7 @@ def test_bind_source_keeps_both_review_and_release_original_deadlines():
 
 
 @pytest.mark.parametrize("field", ["bytes", "creations"])
-def test_new_family_keeps_non_b_failure_partitions(request, field):
+def test_new_family_keeps_non_b_failure_partitions(request: Any, field: str) -> None:
     case = request.getfixturevalue("production")
     chosen = upgrade(case.allocation)
     run = case.controller.Run(chosen, stage="bind", stage_seconds=720)
@@ -349,14 +368,14 @@ def test_new_family_keeps_non_b_failure_partitions(request, field):
         run.close()
 
 
-def test_new_selection_and_all_six_nonlive_assets_remain_bounded():
+def test_new_selection_and_all_six_nonlive_assets_remain_bounded() -> None:
     chosen = selected()
-    assert len(a.c.canonical(chosen)) <= 8192
+    assert len(s12_retrieval_contract.canonical(chosen)) <= 8192
     exports = contract.descriptors(rep_admin_successor=True)
     for name in (a.REP_ADMIN_POLICY, a.REP_ADMIN_SELECTION, a.REP_ADMIN_ADOPTION, ac.REP_ADMIN_VERSION):
         value = exports[name]
         assert value["live_instance"] is False
-        assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == a.c.canonical(value)
+        assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == s12_retrieval_contract.canonical(value)
     for owner in (allocation, diagnostic):
         name = owner.REP_ADMIN_VERSION
         assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == owner.canonical(owner.descriptor(name))

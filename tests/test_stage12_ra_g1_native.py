@@ -1,5 +1,7 @@
 """Offline boundary probes. No site impersonation, submission, work or issuer."""
 
+from __future__ import annotations
+from typing import Any, cast
 import hashlib
 from pathlib import Path
 import sys
@@ -7,18 +9,25 @@ from types import SimpleNamespace
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / x) for x in ("scripts", "src", "tests")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import stage12_ra_g1_direct_recovery
 import stage12_ra_g1_native as n
 import stage12_ra_g1_native_post as post
 import stage12_ra_g1_diagnostic as diagnostic
 import stage12_ra_g1_environment_launch as launch
-from stage12_ra_g1_native import M, S, digest, allocation
-from test_stage12_rep_coverage_producer import matched, production, private_source, offline  # noqa:F401
+import stage12_ra_g1_terminal_collect
+import stage12_ra_g1_terminal_parent
+from stage12_ra_g1_native import M as M, S as S, digest
+import stage12_ra_g1_allocation as allocation
+from test_stage12_rep_coverage_producer import matched as matched, production as production, private_source as private_source, offline as offline  # noqa:F401
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as app
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as coverage
+
+ROOT = Path(__file__).resolve().parents[1]
 
 JOB = 70000000000071
 UID = 60099
@@ -27,7 +36,7 @@ VALID = (S, 20000 * S, 10)
 SOURCE = "e" * 40
 
 
-def test_native_liability(matched):  # noqa:F811
+def test_native_liability(matched: Any) -> None:  # noqa:F811
     data = allocation.parse(matched.originals["input"])
     selected = allocation.parse(matched.originals["resource_selection"])
     original = matched.originals["resource_selection"]
@@ -71,15 +80,15 @@ def test_native_liability(matched):  # noqa:F811
     print("CLOSED COUNTER EXPERIMENT", cost)
 
 
-def test_separate_export_envelope():
-    p = post.direct.parent.PRACTICAL
-    assert 3 * p["write_bytes"] == post.direct.POOL_BYTES == 24 * 2**30
-    assert 3 * p["creations"] == 420000 and post.direct.POOL_CREATIONS == 450000
+def test_separate_export_envelope() -> None:
+    p = stage12_ra_g1_terminal_parent.PRACTICAL
+    assert 3 * p["write_bytes"] == stage12_ra_g1_direct_recovery.POOL_BYTES == 24 * 2**30
+    assert 3 * p["creations"] == 420000 and stage12_ra_g1_direct_recovery.POOL_CREATIONS == 450000
     assert p["seconds"] == 900 and p["members"] == 131072
     assert 0 < 4 * M < p["manifest_bytes"]
 
 
-def selected(root):
+def selected(root: Path) -> dict[str, Any]:
     from test_stage12_rep_coverage_producer import coverage_adoption
 
     policy = coverage_adoption()
@@ -108,7 +117,7 @@ def selected(root):
     )
 
 
-def stream(stdout):
+def stream(stdout: Any) -> dict[str, Any]:
     return dict(
         exit=0,
         joined=True,
@@ -121,7 +130,7 @@ def stream(stdout):
     )
 
 
-def delivery(s):
+def delivery(s: Any) -> dict[str, Any]:
     stop = VALID[1] - VALID[2] - 11220 * S
     intent = dict(
         nonce=NONCE,
@@ -162,7 +171,7 @@ def delivery(s):
 @pytest.mark.parametrize(
     "damage", ["early", "swap", "hardlink", "mode", "missing_boot", "synthetic_facts"]
 )
-def test_private_receipt_at_real_collector_boundary(tmp_path, damage):
+def test_private_receipt_at_real_collector_boundary(tmp_path: Path, damage: str) -> None:
     root = tmp_path.resolve()
     root.chmod(0o700)
     run = SimpleNamespace(s=selected(root), original=allocation.read, check=lambda: None)
@@ -228,7 +237,7 @@ def test_private_receipt_at_real_collector_boundary(tmp_path, damage):
         "offline",
     ],
 )
-def test_submit_veto(tmp_path, damage):
+def test_submit_veto(tmp_path: Path, damage: str) -> None:
     s = selected(tmp_path)
     kw = delivery(s)
     if damage == "selection":
@@ -249,7 +258,7 @@ def test_submit_veto(tmp_path, damage):
         n.receipt_bytes(s, **kw)
 
 
-def test_no_fallback_or_grant(tmp_path):
+def test_no_fallback_or_grant(tmp_path: Path) -> None:
     s = selected(tmp_path)
     with pytest.raises(RuntimeError, match="CREATION_PLAN_UNPROVEN"):
         allocation.validate_selection(s)
@@ -264,7 +273,7 @@ def test_no_fallback_or_grant(tmp_path):
 
 
 @pytest.mark.parametrize("edge", [11220, 2840, 2820, 1020, 120])
-def test_reserves(edge):
+def test_reserves(edge: int) -> None:
     n.interval((1, 2), (1, edge * S + 13, 10), edge)
     with pytest.raises(RuntimeError):
         n.interval((1, 3), (1, edge * S + 13, 10), edge)
@@ -272,7 +281,7 @@ def test_reserves(edge):
         n.interval((0, 1), (1, edge * S + 13, 10), edge)
 
 
-def test_handoff():
+def test_handoff() -> None:
     n.admission([S, S + 1], [2 * S, 2 * S + 1], [8401 * S - 2, 8401 * S - 1], VALID, remaining=8160)
     with pytest.raises(RuntimeError):
         n.admission([S, S + 1], [2 * S, 2 * S + 1], [8401 * S - 1, 8401 * S], VALID, remaining=8160)
@@ -281,7 +290,7 @@ def test_handoff():
 @pytest.mark.parametrize(
     "damage", ["none", "missing", "wrong", "failed", "late", "wrong_step", "partial"]
 )
-def test_original_accounting(damage):
+def test_original_accounting(damage: str) -> None:
     top = 1660000000
     body = f"S12TERM1|BEGIN|{NONCE}|{JOB}|{top + 300}.000000\n"
     for suffix in ("", ".batch", ".extern"):
@@ -290,7 +299,7 @@ def test_original_accounting(damage):
         code = "1:0" if suffix and damage == "failed" else "0:0"
         body += f"{JOB}{suffix}|COMPLETED|{code}|2022-08-08T23:06:40|2022-08-08T23:10:00|{UID if not suffix else ''}|footprint|{'general1' if not suffix else ''}\n"
 
-    def read():
+    def read() -> Any:
         return post.terminal_rows(
             stream(body[:-1] if damage == "partial" else body),
             job=JOB + (damage == "wrong"),
@@ -310,7 +319,7 @@ def test_original_accounting(damage):
             read()
 
 
-def test_export_clock_no_new_origin():
+def test_export_clock_no_new_origin() -> None:
     assert post.watch_offsets(20 * S) == [i * S for i in range(20, 1701, 120)]
     assert post.watch_offsets(105 * S)[-1] == 1665 * S
     post.observation_due(0, 1580 * S, 1700 * S, 1715 * S - 1, 14)
@@ -325,14 +334,14 @@ def test_export_clock_no_new_origin():
             post.observation_due(*args)
 
 
-def test_exact_readback_and_historical_grammar(matched):  # noqa:F811
+def test_exact_readback_and_historical_grammar(matched: Any) -> None:  # noqa:F811
     case = matched
     data = allocation.parse(case.originals["input"])
     obj = case.objects
     report = case.kwargs["implementation_report"]
     bundle = Path(case.allocation["paths"]["binding"])
 
-    def write(name, raw):
+    def write(name: str, raw: bytes) -> None:
         path = bundle / name
         if path.exists():
             assert allocation.read(path) == raw
@@ -364,7 +373,7 @@ def test_exact_readback_and_historical_grammar(matched):  # noqa:F811
         n.reopen_materialization(run, data, obj, report)
 
 
-def test_native_waits(tmp_path):
+def test_native_waits(tmp_path: Path) -> None:
     s = selected(tmp_path)
     ctx = dict(supervisor=dict(pid=1234))
     pids = [17701, 17702, 17703]
@@ -423,7 +432,7 @@ def test_native_waits(tmp_path):
         )
 
 
-def source_rows(base, names):
+def source_rows(base: Any, names: Any) -> list[Any]:
     rows = []
     for name in sorted(names):
         raw = (base / name).read_bytes()
@@ -431,9 +440,9 @@ def source_rows(base, names):
     return rows
 
 
-def post_inputs():
+def post_inputs() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     # Path strings only. Never stat, read or write the represented site.
-    direct = post.direct
+    direct = stage12_ra_g1_direct_recovery
     base = "/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/derived/controlled/stage12/client_diagnostics/FICTION_ONLY"
     s = selected(Path(base) / "records")
     project = base.split("/derived/")[0]
@@ -459,7 +468,7 @@ def post_inputs():
         terminal_sha256="7" * 64,
     )
     template = dict(
-        version=direct.tc.FIFO_VERSION,
+        version=stage12_ra_g1_terminal_collect.FIFO_VERSION,
         scope="NATIVE_TERMINAL_ORIGINALS",
         state="TEMPLATE",
         approval_sha256=None,
@@ -472,7 +481,7 @@ def post_inputs():
         required_logs=["records/slurm.log", "records/slurm.err"],
         inert_fifos=[],
         valid_until_epoch_ns=VALID[1],
-        limits=direct.parent.PRACTICAL.copy(),
+        limits=stage12_ra_g1_terminal_parent.PRACTICAL.copy(),
     )
     plan = dict(
         version=direct.PLAN_VERSION,
@@ -519,7 +528,7 @@ def post_inputs():
     )
 
 
-def test_controller_keeps_private_receipt(tmp_path):
+def test_controller_keeps_private_receipt(tmp_path: Path) -> None:
     s = selected(tmp_path)
     s["rep_admin_budget_adoption"] = n.bounded_terms()
     s["rep_admin_budget_adoption_sha256"] = digest(s["rep_admin_budget_adoption"])
@@ -528,7 +537,7 @@ def test_controller_keeps_private_receipt(tmp_path):
     assert allocation.parse(raw)["version"] == n.BOUNDED
     reads = []
 
-    def first_read(path, **kw):
+    def first_read(path: Path, **kw: Any) -> None:
         reads.append(path)
         raise FileNotFoundError(path)
 
@@ -563,7 +572,7 @@ def test_controller_keeps_private_receipt(tmp_path):
 
 
 @pytest.mark.parametrize("bounded", [False, True])
-def test_direct_parser_and_no_activation(tmp_path, bounded):
+def test_direct_parser_and_no_activation(tmp_path: Path, bounded: bool) -> None:
     plan, s, kw = post_inputs()
     if bounded:
         s["rep_admin_budget_adoption"] = n.bounded_terms()
@@ -574,7 +583,7 @@ def test_direct_parser_and_no_activation(tmp_path, bounded):
         plan["original_workload"]["selection_sha256"] = digest(s)
     post.post_join(plan, s, **kw)
     with pytest.raises(RuntimeError, match="DIRECT_UNISSUED"):
-        post.direct.recover_archive(
+        stage12_ra_g1_direct_recovery.recover_archive(
             plan, tmp_path / "remote", tmp_path / "local", export_terminal={}
         )
     assert not list(tmp_path.iterdir())
@@ -596,7 +605,7 @@ def test_direct_parser_and_no_activation(tmp_path, bounded):
         "fifo",
     ],
 )
-def test_export_binding(damage):
+def test_export_binding(damage: str) -> None:
     plan, s, kw = post_inputs()
     if damage == "source":
         plan["software"]["source_git_sha"] = "f" * 40
@@ -626,7 +635,7 @@ def test_export_binding(damage):
 
 @pytest.mark.parametrize("size", [0, 4 * M + 1])
 @pytest.mark.parametrize("field", ["manifest", "report"])
-def test_publication_bounds(size, field):
+def test_publication_bounds(size: int, field: str) -> None:
     inputs = dict(report=b"test", manifest=b"test")
     inputs[field] = b"x" * size
     with pytest.raises(RuntimeError, match="NATIVE_PUBLICATION_SIZE"):
@@ -637,14 +646,14 @@ def test_publication_bounds(size, field):
             source=SOURCE,
             selection_sha256="a" * 64,
             input_sha256="b" * 64,
-            outcome=None,
-            review=None,
-            review_sha256=None,
+            outcome=cast(Any, None),
+            review=cast(Any, None),
+            review_sha256=cast(Any, None),
             **inputs,
         )
 
 
-def paths(base):
+def paths(base: Any) -> list[Any]:
     names = (
         set(n.ROLES)
         | set(n.DOCS)
@@ -656,7 +665,7 @@ def paths(base):
     return sorted(names)
 
 
-def package(base, destination):
+def package(base: Any, destination: Path) -> list[Any]:
     """Project only the tracked code and frozen assets from a clean Git export."""
     destination.mkdir(mode=0o700)
     rows = source_rows(base, paths(base))
@@ -671,7 +680,7 @@ def package(base, destination):
     return rows
 
 
-def test_new_source_compiles_with_reviewed_controls(tmp_path, matched):  # noqa:F811
+def test_new_source_compiles_with_reviewed_controls(tmp_path: Path, matched: Any) -> None:  # noqa:F811
     base = tmp_path.resolve() / "source"
     rows = package(ROOT, base)
     identity = n.check_layout(base, rows)
@@ -719,7 +728,7 @@ def test_new_source_compiles_with_reviewed_controls(tmp_path, matched):  # noqa:
 
 
 @pytest.mark.parametrize("damage", ["window", "policy", "status", "truncated", "admin", "grant"])
-def test_rehashed_mixed_originals(tmp_path, damage):
+def test_rehashed_mixed_originals(tmp_path: Path, damage: str) -> None:
     s = selected(tmp_path)
     if damage == "window":
         s["rep_admin_budget_adoption"]["window"] = {"legacy": True}
@@ -741,7 +750,7 @@ def test_rehashed_mixed_originals(tmp_path, damage):
 
 
 @pytest.mark.parametrize("role", ["records", "allocation_root"])
-def test_original_namespace_never_export_logs(role):
+def test_original_namespace_never_export_logs(role: str) -> None:
     plan, s, kw = post_inputs()
     plan["export_logs"][0]["path"] = s["paths"][role] + "/slurm.log"
     with pytest.raises(RuntimeError, match="NATIVE_EXPORT_PATH"):
@@ -762,7 +771,7 @@ def test_original_namespace_never_export_logs(role):
         "substitute",
     ],
 )
-def test_negative_phase_evidence(damage):
+def test_negative_phase_evidence(damage: str) -> None:
     # Only the verifier's row shape. No proof, job result or outcome is created.
     data = [
         dict(
@@ -772,7 +781,7 @@ def test_negative_phase_evidence(damage):
         )
         for k in ("first64", "deep32_size40", "controls8", "malformed")
     ]
-    resources = [
+    resources: list[dict[str, Any]] = [
         dict(
             phase_id=i,
             rows=3,

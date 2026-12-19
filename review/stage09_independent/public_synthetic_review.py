@@ -1,5 +1,7 @@
 """Public frozen assets and invented inputs only; no protected data access."""
 
+from __future__ import annotations
+from typing import Any
 import json
 from pathlib import Path
 import re
@@ -32,8 +34,8 @@ with duckdb.connect() as db:
     view = e.SmallReferenceView(registry, matrix + rules, iso + metadata, connection=db)
 
     def evaluate(
-        case, country, question, postcode="", admin="", locality="", expected=None
-    ):
+        case: Any, country: str, question: Any, postcode: str="", admin: str="", locality: str="", expected: Any=None
+    ) -> None:
         candidate = {
             "stage06_exact_candidate_id": b"c" * 32,
             "stage07_trusted_country_iso_code": country.lower() if country else None,

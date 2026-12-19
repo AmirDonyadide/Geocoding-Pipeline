@@ -3,6 +3,9 @@
 All clocks, authorities, resource/kernel facts and transport responses here are
 explicit TEST_ONLY fixtures. No provider request or native qualification runs.
 """
+from __future__ import annotations
+from typing import Any, Callable, cast
+from pathlib import Path
 from copy import deepcopy
 import threading
 from types import SimpleNamespace
@@ -31,7 +34,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_timing as co
 from safe_geocoding_pipeline.preprocessing.stages.s12_public_response import Validation
 
 
-def selected_inputs(clock):
+def selected_inputs(clock: Any) -> tuple[Any, Any, Any, Any]:
     p, plan, start, previous = fair_inputs(clock)
     selected, record = deepcopy(previous.selected), deepcopy(previous.record)
     selected.update(schema_version=assurance.REP_COVERAGE_SELECTION,
@@ -54,14 +57,14 @@ def selected_inputs(clock):
     authority.service_authority = False
     # TEST_ONLY current-resource ACK endpoint for the small programmatic
     # campaign; the actual production adapter/monitor are tested separately.
-    def resource_current(**kwargs):
+    def resource_current(**kwargs: Any) -> None:
         c.require(authority.reject != "resource_current", "SYNTHETIC_RESOURCE_DENIED")
         c.require(kwargs["next_write_bytes"] > 0 and kwargs["next_creations"] == 1)
     authority.resource_current = resource_current
     return p, plan, start, authority
 
 
-def coverage_component():
+def coverage_component() -> tuple[Any, Any, Any, Any]:
     _, co, log, clock = component()
     co.contract = wire
     ap = sampling.Sampler(co)
@@ -72,7 +75,7 @@ def coverage_component():
 
 
 @pytest.mark.parametrize("gap", [100_000_000, 100_000_001, 200_000_000])
-def test_positive_health_gap_retains_operands_and_continues_actual_acquisition(gap):
+def test_positive_health_gap_retains_operands_and_continues_actual_acquisition(gap: int) -> None:
     ap, co, _, clock = coverage_component()
     clock.value = gap
     ap.health(caller_context="OWNER")
@@ -98,7 +101,7 @@ def test_positive_health_gap_retains_operands_and_continues_actual_acquisition(g
     ("uncertain", "WRITE_UNCERTAIN"), ("exhausted", "OBSERVATION_COUNT_LIMIT"),
     ("action", "WRITE_UNCERTAIN"), ("close", "DRAIN_EXPIRED"),
 ])
-def test_positive_coverage_policy_keeps_real_fatal_guards(fault, expected):
+def test_positive_coverage_policy_keeps_real_fatal_guards(fault: str, expected: str) -> None:
     ap, co, _, clock = coverage_component()
     if fault == "reverse_health":
         ap.last_observed = 1
@@ -127,7 +130,7 @@ def test_positive_coverage_policy_keeps_real_fatal_guards(fault, expected):
     assert ap.failure == expected and co.stop_reason is not None
 
 
-def test_legacy_positive_gap_stays_fail_closed_and_flag_cannot_select_successor():
+def test_legacy_positive_gap_stays_fail_closed_and_flag_cannot_select_successor() -> None:
     ap, co, _, clock = component()
     clock.value = 100_000_001
     ap.health()
@@ -135,14 +138,14 @@ def test_legacy_positive_gap_stays_fail_closed_and_flag_cannot_select_successor(
     assert sampling.positive_coverage_only(wire) is True
     assert sampling.positive_coverage_only(strict) is False
     forged = SimpleNamespace(AP_COVERAGE_ONLY=True, POLICY=wire.POLICY)
-    assert sampling.positive_coverage_only(forged) is False
+    assert sampling.positive_coverage_only(cast(Any, forged)) is False
 
 
-def test_concurrent_health_retains_one_episode_and_later_poison_stops():
+def test_concurrent_health_retains_one_episode_and_later_poison_stops() -> None:
     ap, co, _, clock = coverage_component()
     clock.value = 200_000_000
     gate = threading.Barrier(3)
-    def check():
+    def check() -> None:
         gate.wait()
         ap.health(caller_context="SERVICE")
     threads = [threading.Thread(target=check) for _ in range(2)]
@@ -162,43 +165,49 @@ def test_concurrent_health_retains_one_episode_and_later_poison_stops():
 
 class OffsetClock(RealClock):
     """One explicit monotone TEST_ONLY positive gap, no timestamp reset."""
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.offset = 0
         self.lock = threading.RLock()
 
-    def now_ns(self):
+    def now_ns(self) -> Any:
         with self.lock:
             return super().now_ns() + self.offset
 
-    def add_gap(self):
+    def add_gap(self) -> None:
         with self.lock:
             self.offset += 200_000_000
 
 
 @pytest.mark.parametrize("positive_gap", [False, True], ids=["gap_free", "coverage_failure"])
-def test_actual_cli_workload_report_snapshot_release_and_reopening(offline, tmp_path, monkeypatch, request, positive_gap):
+def test_actual_cli_workload_report_snapshot_release_and_reopening(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: Any,
+    positive_gap: bool,
+) -> None:
     clock = OffsetClock()
     p, plan, start, authority = selected_inputs(clock)
     calls, direct = [], []
     original_require = authority.require
     original_barrier = authority.resource_prewrite
-    def require(purpose, digest, context):
+    def require(purpose: str, digest: Any, context: Any) -> Any:
         if purpose == "dispatch":
             direct.append(("AUTHORITY", context["work"]["work_id"]))
         return original_require(purpose, digest, context)
-    def barrier(**kwargs):
+    def barrier(**kwargs: Any) -> Any:
         direct.append(("RESOURCE_ACK", kwargs["next_creations"]))
         return original_barrier(**kwargs)
     authority.require = require
     authority.resource_prewrite = barrier
     owner = sampling.Sampler._owner
-    def selected_owner(ap):
+    def selected_owner(ap: Any) -> Any:
         if positive_gap:
             clock.add_gap()
         return owner(ap)
     monkeypatch.setattr(sampling.Sampler, "_owner", selected_owner)
-    def invented_dispatch(work, target, hooks):
+    def invented_dispatch(work: Any, target: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
         hooks.emit(lambda: None, lambda: None)
         calls.append(work["work_id"])
@@ -214,7 +223,7 @@ def test_actual_cli_workload_report_snapshot_release_and_reopening(offline, tmp_
         timing_binding=timing_binding, max_files=2980,
         phase_windows=[dict(phase_id=1, selected_phase_ms=20000)],
         cumulative_deadline_ns=clock.now_ns()+180*10**9, clock_ns=clock.now_ns)
-    def cleanup_observer():
+    def cleanup_observer() -> None:
         if not observer.closed:
             observer.close(timeout_seconds=2)
     request.addfinalizer(cleanup_observer)
@@ -252,7 +261,7 @@ def test_actual_cli_workload_report_snapshot_release_and_reopening(offline, tmp_
     assert timing_result["persistence_complete"] and timing_result["final_timing_coverage_complete"]
     by_seq = {event["seq"]: event for event in events}
     counts = {"HARD_SYNC": 0, "PERIODIC_ASYNC": 0}
-    def association(_ordinal, row):
+    def association(_ordinal: Any, row: dict[str, Any]) -> None:
         hard = row["row_kind"] == "HARD_SYNC"
         seq = row["legacy_row"][4] if hard else row["sample_event_seq"]
         event = by_seq[seq]
@@ -299,7 +308,12 @@ def test_actual_cli_workload_report_snapshot_release_and_reopening(offline, tmp_
 
 @pytest.mark.parametrize("stage", ["START", "EMISSION"])
 @pytest.mark.parametrize("reject", ["authority", "resource", "storage", "state"])
-def test_actual_start_emission_direct_checks_do_not_use_stale_AP(offline, tmp_path, stage, reject):
+def test_actual_start_emission_direct_checks_do_not_use_stale_AP(
+    offline: bool,
+    tmp_path: Path,
+    stage: str,
+    reject: str,
+) -> None:
     clock = FakeClock()
     p, plan, start, authority = selected_inputs(clock)
     co = scheduler.Coordinator(p, plan, start, authority=authority, clock=clock,
@@ -314,6 +328,7 @@ def test_actual_start_emission_direct_checks_do_not_use_stale_AP(offline, tmp_pa
             co.started(slot, clock.now_ns())
         # The last AP snapshot is healthy. Each changed direct fact must still
         # reject before a started/emission outcome; no callback writes occur.
+        assert co.ap_sampler is not None
         assert co.ap_sampler.failure is None
         if reject == "authority":
             authority.reject = "dispatch"
@@ -333,11 +348,16 @@ def test_actual_start_emission_direct_checks_do_not_use_stale_AP(offline, tmp_pa
         assert not writes
     finally:
         co.writer.abort()
+    assert co.ap_sampler is not None and co.ap_sampler.thread is not None
     assert not co.writer.thread.is_alive() and not co.ap_sampler.thread.is_alive()
 
 
 @pytest.mark.parametrize("reject", ["stop", "writer", "authority", "resource", "resource_current", "storage", "state", "deadline", "deadline_callback"])
-def test_actual_postcommit_failures_prevent_the_write_callback(offline, tmp_path, reject):
+def test_actual_postcommit_failures_prevent_the_write_callback(
+    offline: bool,
+    tmp_path: Path,
+    reject: str,
+) -> None:
     clock = FakeClock()
     p, plan, start, authority = selected_inputs(clock)
     co = scheduler.Coordinator(p, plan, start, authority=authority, clock=clock,
@@ -349,8 +369,9 @@ def test_actual_postcommit_failures_prevent_the_write_callback(offline, tmp_path
     try:
         co.queue(scheduler.Pending(authority.rows[0], b"/TEST_ONLY", 1, clock.now_ns()))
         slot = co.admit(lambda _: H)
+        assert slot is not None
         co.started(slot, clock.now_ns())
-        def event(kind, value, **kwargs):
+        def event(kind: str, value: Any, **kwargs: Any) -> Any:
             nonlocal committed
             result = original(kind, value, **kwargs)
             if kind == "EMIT_COMMITTED":
@@ -373,8 +394,8 @@ def test_actual_postcommit_failures_prevent_the_write_callback(offline, tmp_path
                 elif reject == "deadline":
                     clock.advance(60_000_000_000)
             return result
-        co.journal.event = event
-        def check():
+        setattr(co.journal, "event", event)
+        def check() -> None:
             if committed and reject == "deadline_callback":
                 co.terminal("RESOURCE")
         with pytest.raises((c.Stage12Error, transport.DispatchBlocked)):
@@ -383,11 +404,17 @@ def test_actual_postcommit_failures_prevent_the_write_callback(offline, tmp_path
         assert not writes and slot.emitted_ns is None
     finally:
         co.writer.abort()
+    assert co.ap_sampler is not None and co.ap_sampler.thread is not None
     assert not co.writer.thread.is_alive() and not co.ap_sampler.thread.is_alive()
 
 
 @pytest.mark.parametrize("selected", [wire, strict], ids=["coverage_final_barrier", "legacy_early_barrier"])
-def test_actual_authority_resource_barrier_order_after_capacity_IO(offline, tmp_path, monkeypatch, selected):
+def test_actual_authority_resource_barrier_order_after_capacity_IO(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Any,
+) -> None:
     """Real Authority method/capacity validator; TEST_ONLY bound/kernel facts.
 
     The ACK endpoint is an explicit test callback, not a fabricated native ACK.
@@ -405,16 +432,16 @@ def test_actual_authority_resource_barrier_order_after_capacity_IO(offline, tmp_
     authority.allocation_controls = authority.controls
     bound = authority.sampling_bound
     capacity_original = authority.capacity_observation
-    def read_bound(profile, campaign):
+    def read_bound(profile: Any, campaign: Any) -> Any:
         order.append("BOUND_ORIGINAL")
         return bound(profile, campaign)
-    def read_capacity(record):
+    def read_capacity(record: Any) -> Any:
         order.append("CAPACITY_ORIGINAL")
         return capacity_original(record)
     authority.sampling_bound = read_bound
     authority.capacity_observation = read_capacity
     observe = assurance.observe_capacity
-    def actual_observe(*args, **kwargs):
+    def actual_observe(*args: Any, **kwargs: Any) -> Any:
         result = observe(*args, **kwargs)
         order.append("ACTUAL_CAPACITY_OBSERVATION")
         return result
@@ -429,7 +456,7 @@ def test_actual_authority_resource_barrier_order_after_capacity_IO(offline, tmp_
     assert order == expected
 
 
-def test_original_attempt_deadline_after_emission_resource_barrier(offline, tmp_path):
+def test_original_attempt_deadline_after_emission_resource_barrier(offline: bool, tmp_path: Path) -> None:
     clock = FakeClock()
     p, plan, start, authority = selected_inputs(clock)
     co = scheduler.Coordinator(p, plan, start, authority=authority, clock=clock,
@@ -441,25 +468,28 @@ def test_original_attempt_deadline_after_emission_resource_barrier(offline, tmp_
     try:
         co.queue(scheduler.Pending(authority.rows[0], b"/TEST_ONLY", 1, clock.now_ns()))
         slot = co.admit(lambda _: H)
+        assert slot is not None
         co.started(slot, clock.now_ns())
         original_deadline = clock.now_ns() + 500_000
-        def barrier(**kwargs):
+        def barrier(**kwargs: Any) -> Any:
             result = original_barrier(**kwargs)
             clock.advance(1_000_000)
             return result
-        def event(kind, value, **kwargs):
+        def event(kind: str, value: Any, **kwargs: Any) -> Any:
             result = original_event(kind, value, **kwargs)
             if kind == "EMIT_COMMITTED":
                 authority.resource_prewrite = barrier
             return result
-        co.journal.event = event
-        def check():
+        setattr(co.journal, "event", event)
+        def check() -> None:
             if clock.now_ns() >= original_deadline:
                 raise original_error
         with pytest.raises(TimeoutError) as caught:
             co.emit(slot, lambda: writes.append(True), check)
         assert caught.value is original_error
         assert not writes and slot.emitted_ns is None
+        assert slot is not None
+        assert slot.started_ns is not None
         assert clock.now_ns() - slot.started_ns < 60_000_000_000
     finally:
         co.writer.abort()
@@ -471,7 +501,10 @@ def test_original_attempt_deadline_after_emission_resource_barrier(offline, tmp_
     ("poison", "RA_G1_WRITE_UNCERTAIN"), ("unacked", "RA_G1_WRITE_UNCERTAIN"),
     ("threshold", "RA_G1_MONITOR_THRESHOLD"), ("latched", "RA_G1_MONITOR_THRESHOLD"),
 ])
-def test_actual_final_monitor_current_guard_is_strict_and_zero_IO(condition, expected):
+def test_actual_final_monitor_current_guard_is_strict_and_zero_IO(
+    condition: str,
+    expected: str | None,
+) -> None:
     """Actual consumer; the retained START/ACK state is explicitly TEST_ONLY."""
     from test_s12_ra_g1_core import selection, observation
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as monitor
@@ -501,7 +534,7 @@ def test_actual_final_monitor_current_guard_is_strict_and_zero_IO(condition, exp
     elif condition == "latched":
         resource.failure = "RA_G1_MONITOR_THRESHOLD"
     if expected is None:
-        assert resource.require_current() is None
+        assert cast(Callable[[], object], resource.require_current)() is None
     else:
         with pytest.raises(c.Stage12Error) as caught:
             resource.require_current()

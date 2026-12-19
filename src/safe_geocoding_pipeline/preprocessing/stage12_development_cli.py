@@ -8,6 +8,7 @@ port cannot replace calibration, capture, recovery or publication algorithms.
 from __future__ import annotations
 
 # ruff: noqa: E402 -- the source-owned role clock must precede native imports.
+from typing import Callable
 import time as _entry_clock
 
 # Source-owned worker entry precedes all stage/native imports and input reads.
@@ -61,12 +62,12 @@ class Session:
     """Runtime injection only; never serialized as authority or scientific data."""
 
     port: Any
-    configuration: dict
+    configuration: dict[str, Any]
     output: Path
     scratch: Path
     authorization_sha256: str
 
-    def require(self, phase):
+    def require(self, phase: str) -> None:
         if hasattr(self.port, "bind_session"):
             self.port.bind_session(
                 phase,
@@ -103,7 +104,7 @@ class Session:
         io.private_directory(self.scratch.parent)
 
 
-def execute(phase: str, session: Session):
+def execute(phase: str, session: Session) -> Any:
     if getattr(session.port,"ra_enabled",False):
         from .stages import s12_b2_ra_g1_resources as ra
         return ra.execute_phase(phase,session)
@@ -124,13 +125,14 @@ def execute(phase: str, session: Session):
     return result
 
 
-def catalog_for(session, resources):
+def catalog_for(session: Session, resources: ExitStack) -> catalogs.Catalog:
     if session.port.test_only:
-        return session.port.open_catalog()  # Explicit invented-fixture adapter only.
+        fixture: catalogs.Catalog = session.port.open_catalog()
+        return fixture
     return admitted_catalog_for(session, resources)
 
 
-def admitted_catalog_for(session, resources):
+def admitted_catalog_for(session: Session, resources: ExitStack) -> catalogs.Catalog:
     """Open and verify a fresh catalog through the shared admission path."""
     port, config = session.port, session.configuration
     port.gate.check()
@@ -138,19 +140,19 @@ def admitted_catalog_for(session, resources):
     port.authority.require("protected_input", b.digest(binding), binding)
     from .stages import s12a_catalog_admission as admission
 
-    catalog = admission.open_catalog(config, binding, port.records, port.authority)
+    catalog: catalogs.Catalog = admission.open_catalog(config, binding, port.records, port.authority)
     resources.callback(catalog.close)
     catalog.verify()
     return catalog
 
 
-def open_observations(session, catalog, resources):
+def open_observations(session: Session, catalog: catalogs.Catalog, resources: ExitStack) -> tuple[Any, ...]:
     return tuple(
         reader.observation for reader in open_readers(session, catalog, resources)
     )
 
 
-def open_readers(session, catalog, resources):
+def open_readers(session: Session, catalog: catalogs.Catalog, resources: ExitStack) -> tuple[publication.ArtifactReader, ...]:
     port = session.port
     result = []
     specs = session.configuration["calibration_publications"]
@@ -183,8 +185,8 @@ def open_readers(session, catalog, resources):
         counter = [0]
 
         def validate(
-            root=root, expected=expected, campaign=campaign, counter=counter, i=i
-        ):
+            root: Path = root, expected: bytes = expected, campaign: Any = campaign, counter: list[int] = counter, i: int = i
+        ) -> Any:
             counter[0] += 1
             return publication.validate_terminal(
                 root,
@@ -215,7 +217,7 @@ def open_readers(session, catalog, resources):
     return tuple(result)
 
 
-def calibration_checks(session, catalog, resources, plan):
+def calibration_checks(session: Session, catalog: catalogs.Catalog, resources: ExitStack, plan: dict[str, Any]) -> tuple[dict[str, Any] | None, Callable[[], Any] | None, Callable[[], None] | None]:
     port, config = session.port, session.configuration
     reader_root = session.scratch.parent / (session.scratch.name + "_readers")
     io.reserve(reader_root)
@@ -234,7 +236,7 @@ def calibration_checks(session, catalog, resources, plan):
     )
     b.require(n is None or bool(observations), "B2_CALIBRATION_TOTALITY")
 
-    def adequacy():
+    def adequacy() -> Any:
         selection, _ = planning.load_selection(
             port.records,
             port.gate.selection_hash,
@@ -253,7 +255,8 @@ def calibration_checks(session, catalog, resources, plan):
             comparison_writer=lambda row: None,
         )
 
-    def retention():
+    def retention() -> None:
+        assert n is not None
         full = next(x for x in observations if x.kind == "FULL_C")
         if n["result_limit"] == full.size:
             candidate = full
@@ -291,7 +294,7 @@ def calibration_checks(session, catalog, resources, plan):
     return n, adequacy if n else None, retention if n else None
 
 
-def _execute(phase: str, session: Session, resources):
+def _execute(phase: str, session: Session, resources: ExitStack) -> Any:
     """Return metadata only; source fields and exception bodies never go to CLI."""
     session.require(phase)
     if phase == "verify-catalog":
@@ -572,7 +575,7 @@ def _execute(phase: str, session: Session, resources):
     return result
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=(*PHASES, *v01.PHASES, observational.PREFLIGHT, observational.RUN))
     parser.add_argument("--configuration", type=Path, required=True)
@@ -584,6 +587,7 @@ def main(argv=None):
     parser.add_argument("--scratch", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        result: dict[str, Any]
         if args.phase == observational.RUN:
             result = observational.run_phase(args)
             print(json.dumps({"phase": args.phase, **result, "stage12_accepted": False}, sort_keys=True))
@@ -621,6 +625,7 @@ def main(argv=None):
             "_stage12_explicit_reviewed_port", args.runtime_port
         )
         b.require(spec is not None and spec.loader is not None, "B2_PORT_REQUIRED")
+        assert spec is not None
         module = importlib.util.module_from_spec(spec)
         # Execute the exact verified bytes, avoiding a path reread/import race.
         exec(compile(code, str(args.runtime_port), "exec"), module.__dict__)

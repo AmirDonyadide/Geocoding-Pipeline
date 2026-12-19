@@ -5,6 +5,7 @@ No protected I/O occurs at import. Never put row values in exceptions or reports
 
 from __future__ import annotations
 
+from typing import Any, Iterator, Sequence
 import hashlib
 import json
 import struct
@@ -14,7 +15,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -27,7 +28,7 @@ def canonical(value):
     ).encode("ascii")
 
 
-def file_sha(path):
+def file_sha(path: Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
         for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
@@ -35,7 +36,7 @@ def file_sha(path):
     return digest.hexdigest()
 
 
-def encode(value):
+def encode(value: Any) -> Iterator[Any]:
     if value is None:
         yield b"\x00"
     elif type(value) is bool:
@@ -63,21 +64,21 @@ def encode(value):
         raise TypeError("REVIEW_UNTYPED_VALUE")
 
 
-def framed(values):
+def framed(values: Any) -> Iterator[Any]:
     yield struct.pack(">Q", len(values))
     for value in values:
         yield from encode(value)
 
 
-def identity(domain, *values):
+def identity(domain: str, *values: Any) -> bytes:
     digest = hashlib.sha256(b"SAFE:" + domain.encode("ascii") + b"\0")
     for chunk in framed(values):
         digest.update(chunk)
     return digest.digest()
 
 
-def ordered(row, schema):
-    def convert(value, kind):
+def ordered(row: Any, schema: Any) -> tuple[Any, ...]:
+    def convert(value: Any, kind: pa.DataType) -> Any:
         if value is None:
             return None
         if pa.types.is_struct(kind):
@@ -89,7 +90,7 @@ def ordered(row, schema):
     return tuple(convert(row[field.name], field.type) for field in schema)
 
 
-def rows(db, sql, parameters=()):
+def rows(db: Any, sql: str, parameters: Sequence[Any] = ()) -> Iterator[Any]:
     cursor = db.cursor()
     try:
         for batch in cursor.execute(sql, list(parameters)).to_arrow_reader(
@@ -100,18 +101,18 @@ def rows(db, sql, parameters=()):
         cursor.close()
 
 
-def parquet_rows(paths):
+def parquet_rows(paths: Any) -> Iterator[Any]:
     for path in paths:
         with pq.ParquetFile(path, page_checksum_verification=True) as reader:
             for batch in reader.iter_batches(batch_size=1, use_threads=False):
                 yield batch.to_pylist()[0]
 
 
-def scalar(db, sql, parameters=()):
+def scalar(db: Any, sql: str, parameters: Sequence[Any] = ()) -> int:
     return int(db.execute(sql, list(parameters)).fetchone()[0])
 
 
-def certificate(values):
+def certificate(values: Any) -> dict[str, Any]:
     digest = hashlib.sha256()
     count = 0
     for row in values:
@@ -154,7 +155,7 @@ SELECTORS = (
 )
 
 
-def full_intent(text, country):
+def full_intent(text: Any, country: str) -> dict[str, Any]:
     return dict(
         zip(
             INTENT_FIELDS,
@@ -176,7 +177,7 @@ def full_intent(text, country):
     )
 
 
-def step(transform, before, after, ordinal=0, asset=None):
+def step(transform: Any, before: Any, after: Any, ordinal: int=0, asset: Any=None) -> dict[str, Any]:
     return {
         "ordinal": ordinal,
         "transform_id": transform,

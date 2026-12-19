@@ -1,4 +1,7 @@
 """TEST_ONLY accounted foreground pass; no live facts, workload or authority."""
+from __future__ import annotations
+from typing import Any, Callable, Never
+from types import SimpleNamespace
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -29,8 +32,8 @@ FLAGS = dict(bootstrap_successor=True, shared_lease_successor=True,
 LEGACY_GOLDEN = {'strict_rep': '821afadc1d12b63128d9cfce070a4fd1ef046b58f2104f04e8c6059dc8e554dd', 'bootstrap_rep': 'dc477952f395a83ed634f86b844c86e77bf90a71c39c263b38c6de5e9e771d52', 'shared_rep': '2cfabe2ad63aa6e1e44c4cd9586f465f52c8d3711002c07ad740c74143c2fad6', 'admin_rep': 'cb88bbc11b42850a98b90df33a23ac7a8e6a7a54532aaf811ceacf2042ce8c82', 'rep512': '3f260fb4c780c9c0bbd7637705fbd1c04bcc0a9be7884b24ae299fe6928f566e', 'public_shared': 'a72a6d7f486c4a4149925e4689a924c6c00488d0eafafaa4ec861ccf990e5de9'}
 
 
-def inputs():
-    rows = [dict(path=p, bytes=i+1, sha256="a"*64)
+def inputs() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    rows: list[dict[str, Any]] = [dict(path=p, bytes=i+1, sha256="a"*64)
             for i, (_,p) in enumerate(ac.FOREGROUND_MEMBERS)]
     rows.sort(key=lambda row:row["path"])
     backends = [dict(ordinal=i,module=m,path="/fixture/linux/"+m+".so",
@@ -41,11 +44,11 @@ def inputs():
     return rows, backends
 
 
-def compile_new(rows, backends):
+def compile_new(rows: Any, backends: Any) -> Any:
     return ac.compile_inventory(rows,backends,ac.SCOPES[0],foreground_successor=True,**FLAGS)
 
 
-def upgrade(value):
+def upgrade(value: dict[str, Any]) -> Any:
     value = old_upgrade(value)
     value["version"] = allocation.REP_FOREGROUND_VERSION
     value["accounting_inventory"], value["accounting"] = compile_new(
@@ -53,7 +56,7 @@ def upgrade(value):
     return value
 
 
-def test_legacy_compiler_bytes_and_descriptors_are_frozen():
+def test_legacy_compiler_bytes_and_descriptors_are_frozen() -> None:
     rows, backends = inputs()
     cases = [("strict_rep",ac.SCOPES[0],{}),
         ("bootstrap_rep",ac.SCOPES[0],dict(bootstrap_successor=True)),
@@ -68,7 +71,7 @@ def test_legacy_compiler_bytes_and_descriptors_are_frozen():
         assert (ROOT/"docs/scientific_assets"/(name+".json")).read_bytes()==c.canonical(value)
 
 
-def test_only_stage1_is_funded_once_with_exact_selected_bytes():
+def test_only_stage1_is_funded_once_with_exact_selected_bytes() -> None:
     rows, backends = inputs()
     old,oldtotals = ac.compile_inventory(rows,backends,ac.SCOPES[0],**FLAGS)
     new,totals = compile_new(rows,backends)
@@ -94,20 +97,20 @@ def test_only_stage1_is_funded_once_with_exact_selected_bytes():
 
 
 @pytest.mark.parametrize("missing",tuple(FLAGS))
-def test_no_partial_successor_flags(missing):
+def test_no_partial_successor_flags(missing: Any) -> None:
     rows,backends=inputs();flags=dict(FLAGS);flags[missing]=False
     with pytest.raises(ac.AccountingError):
         ac.compile_inventory(rows,backends,ac.SCOPES[0],foreground_successor=True,**flags)
 
 
 @pytest.mark.parametrize("scope",ac.SCOPES[1:])
-def test_no_public_or_protected_map_funding(scope):
+def test_no_public_or_protected_map_funding(scope: str) -> None:
     rows,backends=inputs()
     with pytest.raises(ac.AccountingError):
         ac.compile_inventory(rows,backends,scope,foreground_successor=True,**FLAGS)
 
 
-def test_exact_1mib_and_missing_member_and_mutated_inventory():
+def test_exact_1mib_and_missing_member_and_mutated_inventory() -> None:
     rows,backends=inputs()
     for row in rows:row["bytes"]=0
     rows[0]["bytes"]=2**20
@@ -131,14 +134,14 @@ def test_exact_1mib_and_missing_member_and_mutated_inventory():
     (diagnostic.REP512_VERSION,assurance.REP_FOREGROUND_SELECTION,False),
     (diagnostic.REP_FOREGROUND_VERSION,assurance.REP512_SELECTION,False),
 ])
-def test_exact_input_resource_pair(input_version,resource_version,valid):
+def test_exact_input_resource_pair(input_version: Any,resource_version: Any,valid: bool) -> None:
     selected=dict(scope=allocation.SCOPE,schema_version=resource_version)
     if valid:diagnostic.validate_resource_family(input_version,selected)
     else:
         with pytest.raises(RuntimeError):diagnostic.validate_resource_family(input_version,selected)
 
 
-def source_authority(root,rows,deadline):
+def source_authority(root: Path,rows: Any,deadline: Any) -> Any:
     owner=public.Authority.__new__(public.Authority)
     owner.repository=root;owner.review={"source_files":rows}
     owner._source_root_identity=assurance.private_root_identity(root)
@@ -148,9 +151,12 @@ def source_authority(root,rows,deadline):
     return owner
 
 
-def test_actual_source_map_positive_one_byte_eof_and_prefix_carry(tmp_path,monkeypatch):
+def test_actual_source_map_positive_one_byte_eof_and_prefix_carry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root=tmp_path/"TEST_ONLY_SOURCE";root.mkdir(mode=0o700)
-    rows=[];specs=[]
+    rows: list[dict[str, Any]]=[];specs=[]
     for module_id,relative in diagnostics.FOREGROUND_MODULES:
         path=root/relative;path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         raw=b"def fail():\n    raise RuntimeError('TEST_ONLY')\n"
@@ -160,7 +166,7 @@ def test_actual_source_map_positive_one_byte_eof_and_prefix_carry(tmp_path,monke
         exec(compile(raw,str(path),"exec"),module.__dict__);specs.append((module_id,module))
     rows.sort(key=lambda row:row["path"])
     checks=[0];real_require=c.require;real_read=os.read
-    def counted_require(ok,code="STAGE12_INVALID"):
+    def counted_require(ok: Any,code: str="STAGE12_INVALID") -> Any:
         checks[0]+=1;return real_require(ok,code)
     monkeypatch.setattr(c,"require",counted_require)
     owner=source_authority(root,rows,lambda: c.require(True))
@@ -188,19 +194,23 @@ def test_actual_source_map_positive_one_byte_eof_and_prefix_carry(tmp_path,monke
 
 
 @pytest.mark.parametrize("change",["grow","truncate","mutate","unsafe_parent","deadline"])
-def test_actual_reader_failures_stay_failures(tmp_path,monkeypatch,change):
+def test_actual_reader_failures_stay_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
     root=tmp_path/"TEST_ONLY_SOURCE";root.mkdir(mode=0o700)
     path=root/"src/member.py";path.parent.mkdir(mode=0o700)
     raw=b"abcdefgh";path.write_bytes(raw);path.chmod(0o600)
     row=dict(path="src/member.py",bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
     ticks=[0]
-    def deadline():
+    def deadline() -> None:
         ticks[0]+=1
         if change=="deadline" and ticks[0]>=3:raise TimeoutError()
     owner=source_authority(root,[row],deadline)
     if change=="unsafe_parent":path.parent.chmod(0o777)
     real_read=os.read;changed=[False]
-    def read(fd,n):
+    def read(fd: int,n: int) -> Any:
         value=real_read(fd,min(n,1))
         if value and not changed[0]:
             changed[0]=True
@@ -216,7 +226,10 @@ def test_actual_reader_failures_stay_failures(tmp_path,monkeypatch,change):
     assert counts["source_read_bytes"]<=len(raw)+1
 
 
-def test_actual_new_builder_audit_exact_gates_and_mixed_accounting(production,monkeypatch):
+def test_actual_new_builder_audit_exact_gates_and_mixed_accounting(
+    production: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case=production;case.allocation=upgrade(case.allocation)
     data,objects=case.preparer.build(case.allocation,case.bootstrap,**case.kwargs)
     case.allocation["resource_selection_sha256"]=allocation.digest(objects["resource_selection"])
@@ -232,7 +245,10 @@ def test_actual_new_builder_audit_exact_gates_and_mixed_accounting(production,mo
             case.diagnostic.validate_envelope(actual,case.allocation["source_sha"],for_execution=False)
             case.diagnostic.validate_resource_family(actual["version"],objects["resource_selection"])
             class Originals:
-                def read(self,path,*,limit,original):return run.original(path,limit=limit)
+                def output(self, path: Path, digest: str) -> Never:
+                    raise AssertionError("Unexpected write to a read-only fixture")
+
+                def read(self,path: Path,*,limit: int,original: Callable[..., Any]) -> Any:return run.original(path,limit=limit)
             with s12_storage.read_view(Originals()):case.diagnostic.validate_grants(actual,bundle)
     finally:run.close()
     for allocation_version,inventory_new in [(allocation.REP512_VERSION,True),(allocation.REP_FOREGROUND_VERSION,False)]:
@@ -242,7 +258,7 @@ def test_actual_new_builder_audit_exact_gates_and_mixed_accounting(production,mo
         with pytest.raises(RuntimeError):case.controller.validate_selection(changed)
 
 
-def test_new_assets_exact_and_no_legacy_map_call():
+def test_new_assets_exact_and_no_legacy_map_call() -> None:
     assert allocation.descriptor(allocation.REP_FOREGROUND_VERSION)["required_resource_selection"]==assurance.REP_FOREGROUND_SELECTION
     runtime.verify_successor_assets(ROOT,contract=contract,rep_admin_successor=True,
         first64_512_successor=True,foreground_successor=True)
@@ -267,10 +283,13 @@ def test_new_assets_exact_and_no_legacy_map_call():
     assert calls==[True]
 
 
-def test_actual_foreground_handoff_and_resealed_cross_families(production,monkeypatch):
+def test_actual_foreground_handoff_and_resealed_cross_families(
+    production: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import test_stage12_ra_g1_review_handoff as legacy
     monkeypatch.setattr(legacy,"upgrade",upgrade)
-    case=legacy.handoff.__wrapped__(production)
+    case=getattr(legacy.handoff, "__wrapped__")(production)
     selected=case.controller.parse(case.selection_raw)
     assert selected["version"]==allocation.REP_FOREGROUND_VERSION
     resource=case.controller.parse(case.originals["resource_selection"])
@@ -303,14 +322,14 @@ def test_actual_foreground_handoff_and_resealed_cross_families(production,monkey
             legacy.helper.publication_plan(selected_raw,release_raw,originals,**kwargs)
 
 
-def test_fixed_snapshot_schema_maximum_stays_inside_4k_summary_sublimit():
+def test_fixed_snapshot_schema_maximum_stays_inside_4k_summary_sublimit() -> None:
     # Deliberately maximal fixed-schema scalar fixture. These are TEST_ONLY
     # serialization operands, never captured facts or a permissible live record.
     descriptor=diagnostics.FirstFailureDescriptor()
     descriptor.source_map_sha256="f"*64
     descriptor.preparation_uncertain=False
     class Clock:
-        def now_ns(self):return 1
+        def now_ns(self) -> int:return 1
     owner=diagnostics.Failures(Clock(),first_failure_descriptor=descriptor,sampling=True)
     owner.foreground_first=dict(exception_class=max((label for _,label in diagnostics._FOREGROUND_CLASSES),key=len),
         frames=[dict(module=max((m for m,_ in diagnostics.FOREGROUND_MODULES),key=len),

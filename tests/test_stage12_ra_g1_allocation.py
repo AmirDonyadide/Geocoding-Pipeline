@@ -1,5 +1,7 @@
 """Builder metadata fixtures are UNISSUED and wholly synthetic."""
 
+from __future__ import annotations
+from typing import Any
 import importlib.util
 from pathlib import Path
 import pytest
@@ -11,7 +13,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def synthetic_accounting(sources):
+def synthetic_accounting(sources: Any) -> Any:
     """Explicit nonexistent backend originals: accounting math only, never issued."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
 
@@ -33,14 +35,15 @@ def synthetic_accounting(sources):
     return ac.compile_inventory(sources, backends, "REPRESENTATIVE_NO_SERVICE")
 
 
-def module(name):
+def module(name: str) -> Any:
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
 
 
-def test_successor_entrypoint_descriptors_match_exact_assets():
+def test_successor_entrypoint_descriptors_match_exact_assets() -> None:
     import tomllib
 
     assert (
@@ -63,10 +66,10 @@ def test_successor_entrypoint_descriptors_match_exact_assets():
     )
 
 
-def test_unissued_builder_exact_shapes_and_no_strict_capacity_certificate():
+def test_unissued_builder_exact_shapes_and_no_strict_capacity_certificate() -> None:
     m = module("stage12_prepare_ra_g1")
     d = module("stage12_ra_g1_diagnostic")
-    allocation = dict(
+    allocation: dict[str, Any] = dict(
         source_sha=G,
         valid_from="2026-01-01T00:00:00.000000Z",
         valid_until="2026-01-02T00:00:00.000000Z",
@@ -159,14 +162,14 @@ def test_unissued_builder_exact_shapes_and_no_strict_capacity_certificate():
         )
 
 
-def test_safe_failure_never_expands_tuple_or_echoes_secret():
+def test_safe_failure_never_expands_tuple_or_echoes_secret() -> None:
     diagnostic = module("stage12_ra_g1_diagnostic")
     row = diagnostic.safe_failure(RuntimeError("INVENTED_SECRET_MUST_NOT_APPEAR"))
     assert row == {"family": "UNCLASSIFIED", "code": None, "errno": None}
     assert "INVENTED_SECRET" not in str(row)
 
 
-def test_successor_cli_completion_requires_matrix_and_diagnostics():
+def test_successor_cli_completion_requires_matrix_and_diagnostics() -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_operations_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_runtime as runtime,
@@ -189,20 +192,20 @@ def test_successor_cli_completion_requires_matrix_and_diagnostics():
         assert cli.result_exit_status(config, bad) == 1
 
 
-def test_allocation_non_b_partitions_do_not_reset_the_envelope():
+def test_allocation_non_b_partitions_do_not_reset_the_envelope() -> None:
     allocation = module("stage12_ra_g1_allocation")
     assert allocation.LIMITS["non_b_bytes"] == (32 + 160 + 32 + 16) * 2**20
     assert allocation.LIMITS["non_b_creations"] == 256 + 1024 + 128 + 136
 
 
-def test_canonical_duplicate_keys_and_reformatted_bytes_reject():
+def test_canonical_duplicate_keys_and_reformatted_bytes_reject() -> None:
     allocation = module("stage12_ra_g1_allocation")
     for raw in (b'{"a":1,"a":1}\n', b'{"a": 1}\n'):
         with pytest.raises(RuntimeError):
             allocation.parse(raw)
 
 
-def test_new_read_rejects_changed_mode_link_and_oversized_original(tmp_path):
+def test_new_read_rejects_changed_mode_link_and_oversized_original(tmp_path: Path) -> None:
     allocation = module("stage12_ra_g1_allocation")
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
@@ -222,7 +225,7 @@ def test_new_read_rejects_changed_mode_link_and_oversized_original(tmp_path):
         allocation.read(link)
 
 
-def test_exact_successor_layout_and_no_old_root_alias(tmp_path):
+def test_exact_successor_layout_and_no_old_root_alias(tmp_path: Path) -> None:
     d = module("stage12_ra_g1_diagnostic")
     controlled = tmp_path / "controlled"
     controlled.mkdir(mode=0o700)
@@ -238,13 +241,13 @@ def test_exact_successor_layout_and_no_old_root_alias(tmp_path):
     )
 
 
-def test_canonical_unicode_agrees_with_runtime_bytes():
+def test_canonical_unicode_agrees_with_runtime_bytes() -> None:
     allocation = module("stage12_ra_g1_allocation")
     value = {"invented": "Σão\\\n東京"}
     assert allocation.canonical(value) == c.canonical(value)
 
 
-def test_context_read_grant_is_readonly_and_does_not_cover_neighbors(tmp_path):
+def test_context_read_grant_is_readonly_and_does_not_cover_neighbors(tmp_path: Path) -> None:
     d = module("stage12_ra_g1_diagnostic")
     params = dict(
         source=ROOT,

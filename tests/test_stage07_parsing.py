@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import json
 import shutil
 from dataclasses import replace
@@ -10,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages.s07_output_schema import one_component_list_array
 from safe_geocoding_pipeline.preprocessing import stage07_cli
 from safe_geocoding_pipeline.preprocessing.stages import s07_parsing
 from safe_geocoding_pipeline.preprocessing.stages.s06_exact_deduplication import (
@@ -139,7 +141,7 @@ def _fixture_stage06(root: Path) -> tuple[Path, tuple[str, ...], tuple[bytes, ..
     return registry_path, candidates, candidate_ids
 
 
-def _binding(tmp_path: Path) -> tuple[Path, str, object]:
+def _binding(tmp_path: Path) -> tuple[Path, str, s07_parsing.Stage07InputBinding]:
     binding = replace(
         accepted_stage07_input_binding(),
         stage06_registry_rows=3,
@@ -153,7 +155,7 @@ def _binding(tmp_path: Path) -> tuple[Path, str, object]:
 
 
 def _patch_protected_dependencies(
-    monkeypatch: pytest.MonkeyPatch, stage06_root: Path, binding: object
+    monkeypatch: pytest.MonkeyPatch, stage06_root: Path, binding: s07_parsing.Stage07InputBinding
 ) -> None:
     # These synthetic materialization tests exercise Stage 7 logic, not the
     # separately tested exact Goethe runtime binding. The developer venv may
@@ -182,7 +184,7 @@ def _run(
     input_batch_rows: int,
     output_batch_rows: int,
     output_shard_rows: int,
-) -> tuple[object, tuple[str, ...], Path, Stage07RunConfig]:
+) -> tuple[s07_parsing.Stage07MaterializationOutcome, tuple[str, ...], Path, Stage07RunConfig]:
     fixture_root = tmp_path / f"inputs_{output_name}"
     stage05 = _private_directory(fixture_root / "stage05")
     stage06 = fixture_root / "stage06"
@@ -244,7 +246,7 @@ def test_binding_fails_closed_for_each_controlling_identity() -> None:
             Stage07ValidationError, match="AUTHORITATIVE_DEVELOPMENT_BINDING_MISMATCH"
         ):
             validate_stage07_input_binding(
-                replace(binding, **{field: "0" * 64}), authoritative_development=True
+                replace(binding, **dict[str, Any]({field: "0" * 64})), authoritative_development=True
             )
 
 
@@ -414,7 +416,7 @@ def test_large_list_serializes_giant_repeated_label_result(tmp_path: Path) -> No
         pa.array((1,), type=pa.uint64()),
         pa.array((0,), type=pa.uint64()),
         pa.array((PARSED_NONEMPTY,), type=pa.string()),
-        s07_parsing.one_component_list_array(components),
+        one_component_list_array(components),
     ]
     table = pa.Table.from_arrays(arrays, schema=schema)
     path = tmp_path / "giant_nested.parquet"

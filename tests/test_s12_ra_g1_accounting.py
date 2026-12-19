@@ -1,5 +1,7 @@
 """Compiler arithmetic/reader tests; invented inventories never issue authority."""
 
+from __future__ import annotations
+from typing import Any, cast
 from copy import deepcopy
 import hashlib
 from pathlib import Path
@@ -8,12 +10,13 @@ import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as a
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as monitor
 from test_s12_ra_g1_core import H, selection, observation, original_observation
 
 
-def inputs(size=9):
+def inputs(size: int=9) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     sources = [dict(path="src/SYNTHETIC_ONLY.py", bytes=size, sha256=H)]
     backends = [
         dict(
@@ -47,8 +50,8 @@ def inputs(size=9):
     ],
 )
 def test_closed_derived_graph_stage_totals_and_original_scan_counts(
-    scope, rows, scans, stages, source_passes, backend_passes
-):
+    scope: str, rows: int, scans: int, stages: int, source_passes: int, backend_passes: int
+) -> None:
     sources, backends = inputs()
     inventory, accounting = a.compile_inventory(sources, backends, scope)
     assert a.validate_inventory(inventory) == inventory
@@ -80,7 +83,7 @@ def test_closed_derived_graph_stage_totals_and_original_scan_counts(
     assert all(0 < value <= a.MAX_U for value in accounting.values())
 
 
-def test_exact_source_byte_limits_missing_backend_unknown_graph_and_mutations():
+def test_exact_source_byte_limits_missing_backend_unknown_graph_and_mutations() -> None:
     sources, backends = inputs(a.SOURCE_MAX)
     inventory, _ = a.compile_inventory(sources, backends, "REPRESENTATIVE_NO_SERVICE")
     sources[0]["bytes"] += 1
@@ -108,7 +111,7 @@ def test_exact_source_byte_limits_missing_backend_unknown_graph_and_mutations():
         a.stage_accounting(protected, 1)
 
 
-def test_source_or_backend_size_changes_force_new_inventory_and_no_host_identity_claim():
+def test_source_or_backend_size_changes_force_new_inventory_and_no_host_identity_claim() -> None:
     sources, backends = inputs()
     before, _ = a.compile_inventory(sources, backends, "REPRESENTATIVE_NO_SERVICE")
     sources[0]["bytes"] += 1
@@ -130,14 +133,14 @@ def test_source_or_backend_size_changes_force_new_inventory_and_no_host_identity
 
 
 def test_one_byte_short_read_eof_and_failure_bytes_charge_actuals(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "SYNTHETIC_ONLY"
     path.write_bytes(b"abc")
     import os
 
     original = os.read
-    monkeypatch.setattr(monitor.os, "read", lambda fd, size: original(fd, min(size, 1)))
+    monkeypatch.setattr(os, "read", lambda fd, size: original(fd, min(size, 1)))
     charges = []
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -161,7 +164,7 @@ def test_one_byte_short_read_eof_and_failure_bytes_charge_actuals(
     assert charges[-2:] == [(1, 0), (0, 0)]
 
 
-def test_monitor_writer_real_original_and_codec_readbacks_are_charged(tmp_path):
+def test_monitor_writer_real_original_and_codec_readbacks_are_charged(tmp_path: Path) -> None:
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
     originals = root / "originals"
@@ -194,14 +197,14 @@ def test_monitor_writer_real_original_and_codec_readbacks_are_charged(tmp_path):
     )
 
 
-def test_descriptor_asset_matches_exact_export():
+def test_descriptor_asset_matches_exact_export() -> None:
     root = Path(__file__).resolve().parents[1]
     assert (
         root / "docs/scientific_assets" / (a.VERSION + ".json")
     ).read_bytes() == a.canonical(a.descriptor())
 
 
-def test_representative_stage_costs_match_actual_preparer_attempts_writes_and_creation_guards():
+def test_representative_stage_costs_match_actual_preparer_attempts_writes_and_creation_guards() -> None:
     """Counterexample: phase2 is160attempts, not55; phase3 is40, not20."""
     import importlib.util
 
@@ -209,6 +212,7 @@ def test_representative_stage_costs_match_actual_preparer_attempts_writes_and_cr
     spec = importlib.util.spec_from_file_location(
         "SYNTHETIC_ONLY_actual_b_preparer", root / "scripts/stage12_prepare_ra_g1.py"
     )
+    assert spec is not None and spec.loader is not None
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
     sources, backends = inputs()
@@ -261,8 +265,8 @@ def test_representative_stage_costs_match_actual_preparer_attempts_writes_and_cr
 
 
 def test_source_parent_guards_follow_exact_depth_even_for_empty_files(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """RC01: before/after source-parent checks add4*depth+files per sweep."""
     from types import SimpleNamespace
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as public
@@ -274,12 +278,12 @@ def test_source_parent_guards_follow_exact_depth_even_for_empty_files(
     (root / "one/two/three").mkdir(mode=0o700, parents=True)
     calls = dict(deadline=0, predicate=0)
 
-    def checkpoint():
+    def checkpoint() -> None:
         calls["deadline"] += 1
 
-    original_require = public.o.require
+    original_require = s12_public_operations.require
 
-    def predicate(condition, reason=None):
+    def predicate(condition: Any, reason: str | None=None) -> Any:
         calls["predicate"] += 1
         return (
             original_require(condition)
@@ -287,15 +291,15 @@ def test_source_parent_guards_follow_exact_depth_even_for_empty_files(
             else original_require(condition, reason)
         )
 
-    monkeypatch.setattr(public.o, "require", predicate)
+    monkeypatch.setattr(s12_public_operations, "require", predicate)
     owner = SimpleNamespace(
         repository=root,
         _deadline_check=checkpoint,
         _stat_identity=public.Authority._stat_identity,
     )
     relative = Path(deep[0]["path"])
-    first = public.Authority._source_parent_identities(owner, relative)
-    second = public.Authority._source_parent_identities(owner, relative)
+    first = public.Authority._source_parent_identities(cast(public.Authority, owner), relative)
+    second = public.Authority._source_parent_identities(cast(public.Authority, owner), relative)
     predicate(first == second)
     actual_parent_guards = calls["deadline"] + calls["predicate"]
     assert actual_parent_guards == 4 * 3 + 1

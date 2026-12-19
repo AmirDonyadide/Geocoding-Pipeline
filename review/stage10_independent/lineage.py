@@ -6,15 +6,19 @@ all reached witness sets/ancestors. The sample is never exported or tuned.
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
 import hashlib
 from collections import Counter
 
-from common import certificate, framed, ordered, rows, scalar
+if TYPE_CHECKING:
+    from review.stage10_independent.common import certificate, framed, ordered, rows, scalar
+else:
+    from common import certificate, framed, ordered, rows, scalar
 from safe_geocoding_pipeline.preprocessing.stages import s08_address_evidence as s8
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract as s9
 
 
-def run(db, check):
+def run(db: Any, check: Callable[..., Any]) -> dict[str, Any]:
     # At most 40 contexts, fixed independently of observed protected strings.
     choices = [
         "SELECT query_context_id FROM contexts ORDER BY query_context_id LIMIT 16"
@@ -58,8 +62,8 @@ def run(db, check):
         "SOURCE_REFERENCE_V1": s9.relation_schema("candidate_reference_evidence"),
     }
     selected = 0
-    comparisons = Counter()
-    failures = Counter()
+    comparisons: Counter[str] = Counter()
+    failures: Counter[str] = Counter()
     for context in rows(
         db,
         "SELECT k.* FROM contexts k JOIN review_lineage_sample x USING(query_context_id) ORDER BY query_context_id",
@@ -134,7 +138,7 @@ def run(db, check):
         digest = hashlib.sha256()
         count = 0
 
-        def append(section, payload):
+        def append(section: Any, payload: Any) -> None:
             nonlocal count
             for chunk in framed((section,)):
                 digest.update(chunk)

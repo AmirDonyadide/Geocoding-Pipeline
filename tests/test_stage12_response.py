@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import copy
 import hashlib
 import json
@@ -12,8 +13,8 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 from stage12_synthetic import HASH, body, feature
 
 
-def project(raw, size=3, **overrides):
-    args = {
+def project(raw: bytes, size: int=3, **overrides: Any) -> Any:
+    args: dict[str, Any] = {
         "size": size,
         "http_status": 200,
         "content_type": "application/json",
@@ -26,7 +27,7 @@ def project(raw, size=3, **overrides):
     return r.extract(raw, HASH, **args)
 
 
-def test_rank_duplicates_slices_and_descriptive_metadata():
+def test_rank_duplicates_slices_and_descriptive_metadata() -> None:
     raw = body()
     result = project(raw)
     assert result.outcome == "SUCCESS_WITH_CANDIDATES"
@@ -57,7 +58,7 @@ def test_rank_duplicates_slices_and_descriptive_metadata():
 
 
 @pytest.mark.parametrize("level", [-1, 1, 3, 9])
-def test_compression_exact_bytes_offline_reextraction(level):
+def test_compression_exact_bytes_offline_reextraction(level: int) -> None:
     raw = body()
     frame = r.compress(raw, level=level)
     restored = r.decompress(frame, length=len(raw), expected_hash=c.sha(raw))
@@ -66,7 +67,7 @@ def test_compression_exact_bytes_offline_reextraction(level):
     assert project(restored) == project(raw)
 
 
-def test_raw_whitespace_and_key_order_are_distinct_but_structures_equal():
+def test_raw_whitespace_and_key_order_are_distinct_but_structures_equal() -> None:
     raw = body()
     altered = json.dumps(json.loads(raw), sort_keys=True, indent=2).encode()
     a, b = project(raw), project(altered)
@@ -95,7 +96,7 @@ def test_raw_whitespace_and_key_order_are_distinct_but_structures_equal():
         b'{"type":"FeatureCollection","features":[]} trailing',
     ],
 )
-def test_strict_json(raw):
+def test_strict_json(raw: bytes) -> None:
     with pytest.raises(c.Stage12Error):
         project(raw)
 
@@ -123,7 +124,7 @@ def test_strict_json(raw):
         ("crs", None),
     ],
 )
-def test_one_malformed_feature_fails_complete_response(path, value):
+def test_one_malformed_feature_fails_complete_response(path: str, value: Any) -> None:
     bad = copy.deepcopy(feature())
     parts = path.split(".")
     target = bad
@@ -134,7 +135,7 @@ def test_one_malformed_feature_fails_complete_response(path, value):
         project(body([feature(), bad, feature()]))
 
 
-def test_optional_null_empty_and_unknown_preserved():
+def test_optional_null_empty_and_unknown_preserved() -> None:
     f = feature()
     f["properties"].update(
         gid=None, name="", match_type=None, confidence=None, new_detail={"invented": 17}
@@ -162,14 +163,14 @@ def test_optional_null_empty_and_unknown_preserved():
         {"crs": {}},
     ],
 )
-def test_envelope_failures(patch):
+def test_envelope_failures(patch: dict[str, Any]) -> None:
     obj = json.loads(body([]))
     obj.update(patch)
     with pytest.raises(c.Stage12Error):
         project(json.dumps(obj).encode())
 
 
-def test_zero_and_antimeridian():
+def test_zero_and_antimeridian() -> None:
     obj = json.loads(body([]))
     obj["bbox"] = [170, -30, -170, 30]
     result = project(json.dumps(obj).encode())
@@ -188,12 +189,12 @@ def test_zero_and_antimeridian():
         {"size": 1},
     ],
 )
-def test_http_contract(overrides):
+def test_http_contract(overrides: dict[str, Any]) -> None:
     with pytest.raises(c.Stage12Error):
         project(body(), **overrides)
 
 
-def test_bound_depth_body_and_expected_hash():
+def test_bound_depth_body_and_expected_hash() -> None:
     with pytest.raises(c.Stage12Error, match="RESOURCE"):
         r.Parser(b"[]", max_body=1)
     with pytest.raises(c.Stage12Error, match="RESOURCE"):
@@ -202,7 +203,7 @@ def test_bound_depth_body_and_expected_hash():
         project(body(), expected_hash=c.sha(b"different"))
 
 
-def test_secret_canary_not_in_exception():
+def test_secret_canary_not_in_exception() -> None:
     secret = b"invented-test-secret-never-real"
     with pytest.raises(c.Stage12Error) as caught:
         r.secret_guard(b"response " + secret, secret)
@@ -210,7 +211,7 @@ def test_secret_canary_not_in_exception():
     assert secret.decode() not in str(caught.value)
 
 
-def test_exact_echo_adapter():
+def test_exact_echo_adapter() -> None:
     raw = b'{"type":"FeatureCollection","features":[],"geocoding":{"query":{"size":3,"boundary":{"country":"DE"}}}}'
     expected = {"size": r.Number("3"), "boundary.country": "DE"}
     assert project(raw, expected_echo=expected).outcome == "SUCCESS_ZERO_CANDIDATES"
@@ -218,7 +219,7 @@ def test_exact_echo_adapter():
         project(raw, expected_echo={"size": r.Number("5")})
 
 
-def test_extractor_change_uses_same_raw_without_network(monkeypatch):
+def test_extractor_change_uses_same_raw_without_network(monkeypatch: pytest.MonkeyPatch) -> None:
     import socket
 
     monkeypatch.setattr(

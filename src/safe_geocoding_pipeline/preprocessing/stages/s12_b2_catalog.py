@@ -9,13 +9,22 @@ from pathlib import Path
 from collections.abc import Callable
 from contextlib import nullcontext
 
-from . import s11_semantic_contract as s11
-from . import s11_semantic_io as s11io
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Generator
+    from . import s12_public_operations as public
+    from . import s12a_profiling as profiling_module
+    from . import s12a_registered_original as registered
+
+from . import s11_semantic_contract as _export_s11
+from . import s11_semantic_io as _export_s11io
 from . import s11_semantic_publication as s11pub
 from . import s12_b2_contract as b
 from . import s12_b2_allocation_limits as limits
 from . import s12_storage as io
 from . import s12_retrieval_contract as c
+s11 = _export_s11
+s11io = _export_s11io
 
 ACCEPTED = {
     "manifest_sha256": "9dc8e3853cc474c331d08740981b11d0b8128a7b11fd36d9f978cb883414b6cc",
@@ -32,7 +41,7 @@ SOURCE_WITHOUT_CONTEXT_SQL = (
 )
 
 
-def connect(path: Path, *, read_only=False, new_page_size=None, uri=False, original=None):
+def connect(path: Path, *, read_only: bool=False, new_page_size: int | None=None, uri: bool=False, original: registered.RegisteredOriginal | None=None) -> Any:
     if new_page_size is not None:
         b.require(
             type(new_page_size) is int
@@ -95,17 +104,20 @@ def connect(path: Path, *, read_only=False, new_page_size=None, uri=False, origi
     db.execute("pragma synchronous=FULL")
     # The optional phase guard also runs during long SQLite joins/sorts. It is
     # absent outside a cooperative runtime phase; no query/result is changed.
-    db.set_progress_handler(lambda: (io._checkpoint(), 0)[1], 1000)
+    def progress() -> int:
+        io._checkpoint()
+        return 0
+    db.set_progress_handler(progress, 1000)
     return db
 
 
 class ChannelRows:
     """Reiterable disk join, never an unbounded alias list in context memory."""
 
-    def __init__(self, db, u):
+    def __init__(self, db: Any, u: Any) -> None:
         self.db, self.u = db, u
 
-    def __iter__(self):
+    def __iter__(self) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute(
             "select body from channel where u=? order by ordinal", (self.u,)
         ):
@@ -116,15 +128,15 @@ class Catalog:
     def __init__(
         self,
         path: Path,
-        binding: dict,
+        binding: dict[str, Any],
         *,
         expected_file_sha256: str | None = None,
-        read_only=False,
-        new_page_size=None,
-        check_identity=None,
-        original=None,
-        reauthorize=None,
-    ):
+        read_only: bool=False,
+        new_page_size: int | None=None,
+        check_identity: Callable[..., Any] | None=None,
+        original: registered.RegisteredOriginal | None=None,
+        reauthorize: Callable[..., Any] | None=None,
+    ) -> None:
         b.validate(binding, "stage12_stage11_input_binding_b2_v1")
         self._check_identity = check_identity
         self._original = original
@@ -148,16 +160,19 @@ class Catalog:
                 and self._hash(path) == expected_file_sha256,
                 "B2_CATALOG_HASH",
             )
+            assert expected_file_sha256 is not None
         if check_identity is not None:
             check_identity()
         self.path, self.binding, self.file_sha256 = path, binding, expected_file_sha256
         if original is not None:
             original.byte_verified = True
+        _optional_keywords_1: dict[str, Any] = {"original": original} if original is not None else {}
+        _optional_keywords_3: dict[str, Any] = ({"new_page_size": new_page_size} if new_page_size is not None else {})
         self.db = connect(
             path,
             read_only=read_only,
-            **({"original": original} if original is not None else {}),
-            **({"new_page_size": new_page_size} if new_page_size is not None else {}),
+            **(_optional_keywords_1),
+            **(_optional_keywords_3),
         )
 
     def _hash(self, path: Path) -> str:
@@ -177,7 +192,7 @@ class Catalog:
             return digest
         return s11.sha256_file(path)
 
-    def attach_input(self, db):
+    def attach_input(self, db: Any) -> None:
         self.recheck_admission()
         if self._original is not None:
             self._original.before_open(self.path, True)
@@ -187,11 +202,11 @@ class Catalog:
         if self._original is not None:
             self._original.verify_pages(db, "input")
 
-    def recheck_admission(self):
+    def recheck_admission(self) -> None:
         if self._reauthorize is not None:
             self._reauthorize()
 
-    def close(self):
+    def close(self) -> None:
         self.db.close()
         self.recheck_admission()
         if self._original is not None:
@@ -202,20 +217,20 @@ class Catalog:
     @classmethod
     def build(
         cls,
-        path,
-        binding,
+        path: Path,
+        binding: dict[str, Any],
         *,
-        semantics: Callable,
-        mapping: Callable,
-        hypotheses: Callable,
-        contexts: Callable,
-        families: Callable,
-        authority,
-        sources: Callable | None = None,
-        profiling=None,
-        new_page_size=None,
-        reuse_channel_body=False,
-    ):
+        semantics: Callable[..., Any],
+        mapping: Callable[..., Any],
+        hypotheses: Callable[..., Any],
+        contexts: Callable[..., Any],
+        families: Callable[..., Any],
+        authority: public.Authority,
+        sources: Callable[..., Any] | None = None,
+        profiling: profiling_module.Recorder | None=None,
+        new_page_size: int | None=None,
+        reuse_channel_body: bool=False,
+    ) -> Any:
         """Factories reopen hash-validated accepted relations, never a row sample.
 
         Contexts are the preflight projection of the exact accepted occurrence
@@ -227,6 +242,7 @@ class Catalog:
         authority.require("protected_input", b.digest(binding), binding)
         if binding["population_scope"] == b.DEVELOPMENT:
             b.require(sources is not None, "B2_SOURCE_POPULATION_REQUIRED")
+            assert sources is not None
             from ...execution_policy import require_goethe_nhr_slurm
 
             require_goethe_nhr_slurm("stage12 accepted Stage11 catalog")
@@ -235,16 +251,18 @@ class Catalog:
                 spill is not None and Path(spill).is_absolute(),
                 "B2_PRIVATE_SPILL_REQUIRED",
             )
+            assert spill is not None
             io.private_directory(Path(spill))
             b.require(
                 all(binding[k] == v for k, v in ACCEPTED.items()),
                 "B2_ACCEPTED_POPULATION_REQUIRED",
             )
         b.require(not path.exists(), "B2_CATALOG_EXISTS")
+        _optional_keywords_4: dict[str, Any] = ({"new_page_size": new_page_size} if new_page_size is not None else {})
         self = cls(
             path,
             binding,
-            **({"new_page_size": new_page_size} if new_page_size is not None else {}),
+            **(_optional_keywords_4),
         )
         if profiling is not None:
             self.db = profiling.sqlite(self.db)
@@ -298,7 +316,7 @@ class Catalog:
             profiling.boundary("SEMANTIC_INSERT_BEGIN")
         count = 0
 
-        def semantic_rows():
+        def semantic_rows() -> Generator[Any, None, None]:
             nonlocal count
             for row in semantics():
                 b.require(
@@ -440,6 +458,7 @@ class Catalog:
                 == row["stage08_representation"],
                 "B2_LINEAGE_MISMATCH",
             )
+            assert stored is not None
         for row in families():
             if row["hypothesis_id"] is not None:
                 expected = db.execute(
@@ -449,12 +468,13 @@ class Catalog:
                     expected is not None and expected[0] == row["query_context_id"],
                     "B2_LINEAGE_MISMATCH",
                 )
+                assert expected is not None
             db.execute(
                 "insert into family values(?,?,?)",
                 (row["query_context_id"], row["hypothesis_id"], row["family"]),
             )
 
-        def maps():
+        def maps() -> Generator[Any, None, None]:
             for row in mapping():
                 b.require(
                     set(row) == {"hypothesis_id", "query_semantic_id"}, "B2_MAP_SCHEMA"
@@ -466,6 +486,7 @@ class Catalog:
                     expected is not None and expected[0] == row["query_semantic_id"],
                     "B2_MAP_MISMATCH",
                 )
+                assert expected is not None
                 db.execute(
                     "insert into mapping values(?,?)",
                     (row["hypothesis_id"], row["query_semantic_id"]),
@@ -499,7 +520,7 @@ class Catalog:
         self.seal()
         return self
 
-    def seal(self):
+    def seal(self) -> None:
         self.db.commit()
         fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
         try:
@@ -509,7 +530,7 @@ class Catalog:
         io.fsync_directory(self.path.parent)
         self.file_sha256 = s11.sha256_file(self.path)
 
-    def verify(self):
+    def verify(self) -> None:
         if self._check_identity is not None:
             self._check_identity()
         s11io.private(self.path)
@@ -518,22 +539,24 @@ class Catalog:
             and self._hash(self.path) == self.file_sha256,
             "B2_CATALOG_CHANGED",
         )
+        assert self.file_sha256 is not None
         if self._check_identity is not None:
             self._check_identity()
 
-    def core(self, q):
+    def core(self, q: Any) -> Any:
         row = self.db.execute(
             "select core from semantic where q=?",
             (bytes.fromhex(q) if isinstance(q, str) else q,),
         ).fetchone()
         b.require(row is not None, "B2_UNKNOWN_SEMANTIC")
+        assert row is not None
         return s11.decode_core(row[0])
 
-    def semantics(self):
+    def semantics(self) -> Generator[Any, None, None]:
         for q, raw in self.db.execute("select q,core from semantic order by q"):
             yield {"query_semantic_id": q, "core": s11.decode_core(raw)}
 
-    def contexts(self, q):
+    def contexts(self, q: Any) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute(
             "select distinct c.metadata from context c join hypothesis h on h.u=c.u join mapping m on m.h=h.h where m.q=? order by c.u",
             (q,),
@@ -544,7 +567,7 @@ class Catalog:
             )
             yield row
 
-    def mapback(self):
+    def mapback(self) -> Generator[Any, None, None]:
         # Left join retains even source contexts that generated no eligible query.
         for u, source, h, q in self.db.execute(
             "select c.u,c.source,m.h,m.q from context c left join hypothesis h on h.u=c.u left join mapping m on m.h=h.h order by c.u,m.h"
@@ -556,14 +579,14 @@ class Catalog:
                 "query_semantic_id": q.hex() if q else None,
             }
 
-    def source_rows(self):
+    def source_rows(self) -> Generator[Any, None, None]:
         """Independent accepted source population, including rows with no query."""
         for (raw,) in self.db.execute(
             "select body from source_lineage order by source"
         ):
             yield json.loads(raw)
 
-    def population_mapback(self):
+    def population_mapback(self) -> Generator[Any, None, None]:
         """Source-first lineage retains contextless sources and zero-query roles."""
         for raw, u, metadata, h, q in self.db.execute(
             "select s.body,c.u,c.metadata,h.h,m.q from source_lineage s left join context c on c.source=s.source left join hypothesis h on h.u=c.u left join mapping m on m.h=h.h order by s.source,c.u,h.h"
@@ -578,7 +601,7 @@ class Catalog:
                 "query_semantic_id": q.hex() if q else None,
             }
 
-    def family_mapback(self):
+    def family_mapback(self) -> Generator[Any, None, None]:
         """Source-first catalog membership, in stable source/context/family order."""
         for raw, u, metadata, family, h, q in self.db.execute(
             "select s.body,c.u,c.metadata,f.name,f.h,m.q from source_lineage s "
@@ -594,7 +617,7 @@ class Catalog:
                 "query_semantic_id": q,
             }
 
-    def validate_relations(self, expected_counts=None):
+    def validate_relations(self, expected_counts: dict[str, Any] | None=None) -> Any:
         """Reopenable relational validation; returns protected-safe counts only.
 
         Every request retains every context and every hypothesis edge. Source
@@ -816,7 +839,7 @@ class Catalog:
         )
         return counts
 
-    def make_memberships(self):
+    def make_memberships(self) -> None:
         for q, mode, country in self.db.execute(
             "select q,mode,country from semantic order by q"
         ):
@@ -880,15 +903,15 @@ class Catalog:
         self.db.commit()
 
 
-class AcceptedStage11Relations(dict):
+class AcceptedStage11Relations(dict[str, "Any"]):
     """Reopenable factories plus the actually validated accepted manifest."""
 
-    def __init__(self, manifest):
+    def __init__(self, manifest: dict[str, Any]) -> None:
         super().__init__()
         self.manifest = manifest
 
 
-def load_stage11(root: Path, binding: dict, authority):
+def load_stage11(root: Path, binding: dict[str, Any], authority: public.Authority) -> Any:
     """Open the real accepted catalog only after exact permission/site gates."""
     b.validate(binding, "stage12_stage11_input_binding_b2_v1")
     b.require(
@@ -920,19 +943,19 @@ def load_stage11(root: Path, binding: dict, authority):
 
 
 def build_accepted(
-    path,
-    stage11_root,
-    binding,
+    path: Path,
+    stage11_root: Path,
+    binding: dict[str, Any],
     *,
-    repository,
-    lineage,
-    authority,
-    scratch,
-    memory_bytes,
-    profiling=None,
-    new_page_size=None,
-    reuse_channel_body=False,
-):
+    repository: Path,
+    lineage: Any,
+    authority: public.Authority,
+    scratch: Path,
+    memory_bytes: int,
+    profiling: profiling_module.Recorder | None=None,
+    new_page_size: int | None=None,
+    reuse_channel_body: bool=False,
+) -> Any:
     """Accepted Stage11 and Stage10 readers plus the reviewed lineage projection.
 
     lineage exposes rows(), validate(), and binding_sha256. Its projection is
@@ -971,6 +994,9 @@ def build_accepted(
     try:
         accepted.register(db)
         upstream.validate(accepted, db)
+        _optional_keywords_2: dict[str, Any] = {"reuse_channel_body": True} if reuse_channel_body else {}
+        _optional_keywords_5: dict[str, Any] = ({"new_page_size": new_page_size} if new_page_size is not None else {})
+        _optional_keywords_6: dict[str, Any] = ({"profiling": profiling} if profiling is not None else {})
         result = Catalog.build(
             path,
             binding,
@@ -985,9 +1011,9 @@ def build_accepted(
                 db, "select * from d order by query_context_id,family"
             ),
             authority=authority,
-            **({"reuse_channel_body": True} if reuse_channel_body else {}),
-            **({"new_page_size": new_page_size} if new_page_size is not None else {}),
-            **({"profiling": profiling} if profiling is not None else {}),
+            **(_optional_keywords_2),
+            **(_optional_keywords_5),
+            **(_optional_keywords_6),
         )
         result.validate_relations(
             {

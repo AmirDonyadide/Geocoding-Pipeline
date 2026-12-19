@@ -1,5 +1,7 @@
 """Exact native-root boundary; Linux kernel paths are private offline fixtures."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import ast
 import importlib.util
 import os
@@ -9,6 +11,7 @@ import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as base
@@ -18,11 +21,12 @@ REPO = Path(__file__).resolve().parents[1]
 DIAGNOSTIC = REPO / "scripts/stage12_ra_g1_diagnostic.py"
 PUBLIC = REPO / "src/safe_geocoding_pipeline/preprocessing/stages/s12_public_runtime.py"
 spec = importlib.util.spec_from_file_location("native_root_diagnostic", DIAGNOSTIC)
+assert spec is not None and spec.loader is not None
 diagnostic = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnostic)
 
 
-def source_root_arguments(path, output):
+def source_root_arguments(path: Path, output: Any) -> list[Any]:
     nodes = [node.value for node in ast.walk(ast.parse(path.read_text()))
              if isinstance(node, ast.keyword) and node.arg == "native_roots"]
     assert len(nodes) == 2
@@ -31,10 +35,12 @@ def source_root_arguments(path, output):
 
 
 class KernelSession:
-    def __init__(self, root, monkeypatch):
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.root = root
         self.monkeypatch = monkeypatch
-        self.sessions = []
+        self.sessions: list[Any] = []
+        self.charges: list[Any]
+        self.reads: list[tuple[int, Any]]
         self.charges, self.reads = [], []
         self.output = root / "output"
         self.output.mkdir(mode=0o700)
@@ -75,13 +81,13 @@ class KernelSession:
         self.mapping[str(self.domain)] = domain_actual
         real_open, real_stat, real_resolve = os.open, Path.stat, Path.resolve
 
-        def opened(path, *args, **kwargs):
+        def opened(path: Path, *args: Any, **kwargs: Any) -> Any:
             return real_open(self.mapping.get(os.fspath(path), path), *args, **kwargs)
 
-        def stated(path, *args, **kwargs):
+        def stated(path: Path, *args: Any, **kwargs: Any) -> Any:
             return real_stat(self.mapping.get(str(path), path), *args, **kwargs)
 
-        def resolved(path, *args, **kwargs):
+        def resolved(path: Path, *args: Any, **kwargs: Any) -> Any:
             return path if str(path) in self.mapping else real_resolve(path, *args, **kwargs)
 
         monkeypatch.setattr(os, "open", opened)
@@ -91,7 +97,7 @@ class KernelSession:
         monkeypatch.setenv("SAFE_EXECUTION_SITE", "goethe-nhr")
         monkeypatch.setenv("SLURM_JOB_ID", "42")
 
-    def arguments(self, scope, *, phase=1, native_roots=None):
+    def arguments(self, scope: str, *, phase: int=1, native_roots: Any=None) -> dict[str, Any]:
         selected = selection(scope)
         first = selected["limits"]["stages"][0]
         selected["limits"]["stages"] = [
@@ -120,7 +126,7 @@ class KernelSession:
         return dict(
             authority=authority, config=dict(output_directory=str(self.output), campaigns=campaigns,
                 resource_execution=dict(schema_version=e.EXECUTION_REQUEST,
-                    supervisor_context_path=str(context_path), supervisor_context_sha256=e.o.digest(context))),
+                    supervisor_context_path=str(context_path), supervisor_context_sha256=s12_public_operations.digest(context))),
             binding=bound, selection=selected, evidence_root=self.output / (label + "_resources"),
             deadline_ns=time.monotonic_ns() + 1_000_000_000, phase_id=phase,
             check=lambda: None, counters=lambda: {key: 0 for key in m.COUNTERS},
@@ -130,7 +136,7 @@ class KernelSession:
             scope_start_ns=time.monotonic_ns(),
         )
 
-    def start(self, scope, phase, native_roots):
+    def start(self, scope: str, phase: Any, native_roots: Any) -> Any:
         arguments = self.arguments(scope, phase=phase, native_roots=native_roots)
         if scope == "REPRESENTATIVE_NO_SERVICE":
             phase_id = arguments.pop("phase_id")
@@ -141,7 +147,7 @@ class KernelSession:
         self.sessions.append(value)
         return value
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         for session in self.sessions:
             session.abort()
             session.monitor.thread.join(1)
@@ -151,7 +157,7 @@ class KernelSession:
 
 
 @pytest.fixture
-def kernel_session(tmp_path, monkeypatch):
+def kernel_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[KernelSession]:
     value = KernelSession(tmp_path, monkeypatch)
     yield value
     value.cleanup()
@@ -163,7 +169,13 @@ def kernel_session(tmp_path, monkeypatch):
     ("PUBLIC_SYNTHETIC_ONLY", PUBLIC, 1, 0),
     ("PUBLIC_SYNTHETIC_ONLY", PUBLIC, 12, 1),
 ])
-def test_actual_source_roots_reach_real_observer_and_durable_start(kernel_session, scope, path, phase, index):
+def test_actual_source_roots_reach_real_observer_and_durable_start(
+    kernel_session: KernelSession,
+    scope: str,
+    path: Path,
+    phase: int,
+    index: int,
+) -> None:
     roots = source_root_arguments(path, kernel_session.output)[index]
     assert type(roots) is tuple
     value = kernel_session.start(scope, phase, roots)
@@ -183,7 +195,7 @@ def test_actual_source_roots_reach_real_observer_and_durable_start(kernel_sessio
     assert (kernel_session.output / "nested_existing").is_dir()
 
 
-def test_rejected_real_observer_has_no_orphan_writer(kernel_session):
+def test_rejected_real_observer_has_no_orphan_writer(kernel_session: KernelSession) -> None:
     before = set(threading.enumerate())
     with pytest.raises(base.Stage12Error, match="RA_G1_NATIVE_DISCOVERY"):
         kernel_session.start("REPRESENTATIVE_NO_SERVICE", 1, [kernel_session.output])
@@ -191,11 +203,15 @@ def test_rejected_real_observer_has_no_orphan_writer(kernel_session):
 
 
 @pytest.mark.parametrize("failure", ["close_error", "expired_clock"])
-def test_constructor_cleanup_preserves_primary_and_uncertainty(kernel_session, monkeypatch, failure):
+def test_constructor_cleanup_preserves_primary_and_uncertainty(
+    kernel_session: KernelSession,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
     actual_close = m.ObservationWriter.close
     captured, events = [], []
 
-    def close(writer, deadline):
+    def close(writer: Any, deadline: Any) -> None:
         captured.append((writer, deadline))
         if failure == "expired_clock":
             writer.clock = lambda: deadline
@@ -203,7 +219,7 @@ def test_constructor_cleanup_preserves_primary_and_uncertainty(kernel_session, m
         if failure == "close_error":
             raise OSError(28, "SYNTHETIC_CLEANUP_DETAIL")
 
-    def trace(event, *args, **kwargs):
+    def trace(event: Any, *args: Any, **kwargs: Any) -> None:
         events.append((event, kwargs.get("cleanup", False)))
 
     monkeypatch.setattr(m.ObservationWriter, "close", close)
@@ -223,7 +239,7 @@ def test_constructor_cleanup_preserves_primary_and_uncertainty(kernel_session, m
     assert events.index(("START_FAILED", False)) < events.index(("ABORT_FAILED", True))
 
 
-def test_selected_native_root_alias_and_unregistered_path_still_reject(kernel_session):
+def test_selected_native_root_alias_and_unregistered_path_still_reject(kernel_session: KernelSession) -> None:
     alias = kernel_session.root / "alias"
     alias.symlink_to(kernel_session.output, target_is_directory=True)
     with pytest.raises(base.Stage12Error):

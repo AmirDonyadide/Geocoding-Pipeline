@@ -25,6 +25,8 @@ from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import (
 )
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
+from typing import Any
+
 SCOPE = "REPRESENTATIVE_NO_SERVICE"
 PUBLIC_VALIDATOR = "849a0863876b75dcef322a46d74c2558708cb8611046c8235869090cce621ae2"
 PHASES = (
@@ -58,7 +60,7 @@ REP_ADMIN_ALLOCATION_VERSIONS = (REP_ADMIN_ALLOCATION_VERSION, *REP512_ALLOCATIO
 CONFIG_VERSION = "stage12_ra_g1_representative_configuration_v1"
 
 
-def contract_for_allocation(allocation):
+def contract_for_allocation(allocation: Any) -> Any:
     if allocation.get("version")==REP_COVERAGE_ALLOCATION_VERSION:
         from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract
         return s12_ra_g1_rep_coverage_contract
@@ -71,19 +73,19 @@ def contract_for_allocation(allocation):
     return a
 
 
-def phases_for(allocation):
+def phases_for(allocation: Any) -> Any:
     return (("first64",512000,1817,64), *PHASES[1:]) if allocation.get("version") in REP512_ALLOCATION_VERSIONS else PHASES
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return c.canonical(value)
 
 
-def digest(value):
+def digest(value: Any) -> Any:
     return c.sha(canonical(value)).hex()
 
 
-def selection_scope(value):
+def selection_scope(value: Any) -> Any:
     return digest(value)
 
 
@@ -95,7 +97,7 @@ class DiagnosticConstants:
 diagnostic = DiagnosticConstants()
 
 
-def build_campaigns(selection, facts, resource_selection, capacity):
+def build_campaigns(selection: dict[str, Any], facts: dict[str, Any], resource_selection: Any, capacity: Any) -> tuple[Any, Any, Any]:
     a = contract_for_allocation(selection)
     window_start, window_end = selection["valid_from"], selection["valid_until"]
     roles = {
@@ -108,7 +110,7 @@ def build_campaigns(selection, facts, resource_selection, capacity):
         for role in ("owner", "operator", "policy_freeze", "selection", "transport")
     }
     role_hashes = {role: digest(value) for role, value in roles.items()}
-    resources = {
+    resources: dict[str, Any] = {
         "application_admission_memory_bytes": 4 * 2**30,
         "resource_selection_sha256": digest(resource_selection),
         "initial_capacity_observation_sha256": digest(capacity),
@@ -122,7 +124,7 @@ def build_campaigns(selection, facts, resource_selection, capacity):
         "scheduler_guard_ms": 100,
         "writer_guard_ms": 5000,
     }
-    transport = {"scope": SCOPE, "authority": "TEST_ONLY_NO_NETWORK"}
+    transport: dict[str, Any] = {"scope": SCOPE, "authority": "TEST_ONLY_NO_NETWORK"}
     preserved = s12_assets.hashes()
     campaigns, phases = [], []
     # The temporary nonzero pointer is removed by the adopted acyclic scope;
@@ -143,7 +145,7 @@ def build_campaigns(selection, facts, resource_selection, capacity):
         observations = (duration + 49) // 50 + 2
         f = 4 * observations + 8
         sample_bytes = 4096 * f + 8 * (512 * f + 4096)
-        profile = {
+        profile: dict[str, Any] = {
             "schema_version": a.PROFILE,
             "scope": a.SCOPE,
             "rule_bundle_sha256": a.RULE_BUNDLE,
@@ -180,7 +182,7 @@ def build_campaigns(selection, facts, resource_selection, capacity):
             "sampling_runtime_bound_sha256": pending_pointer,
             **a.assurance_fields(),
         }
-        budget_row = {
+        budget_row: dict[str, Any] = {
             "data_observations": data,
             "required_control_observations": controls,
             "reserved_control_observations": 0,
@@ -192,7 +194,7 @@ def build_campaigns(selection, facts, resource_selection, capacity):
             "storage_bytes": (5 * count + 1) * 2**27 + sample_bytes,
             "event_count": 19 * 5 * count + 40 + 2 * observations + 4,
         }
-        plan = {
+        plan: dict[str, Any] = {
             "schema_version": a.PLAN,
             "scope": a.SCOPE,
             "operations_profile_sha256": digest(profile),
@@ -248,7 +250,7 @@ def build_campaigns(selection, facts, resource_selection, capacity):
                 "hold_regular_acks": hold,
             }
         )
-    config = {
+    config: dict[str, Any] = {
         "version": REP_COVERAGE_CONFIG_VERSION if selection.get("version")==REP_COVERAGE_ALLOCATION_VERSION else REP_FAIR_CONFIG_VERSION if selection.get("version")==REP_FAIR_ALLOCATION_VERSION else REP_ACK_CONFIG_VERSION if selection.get("version")==REP_ACK_ALLOCATION_VERSION else diagnostic.CONFIG_VERSION,
         "window_start": window_start,
         "window_end": window_end,
@@ -271,15 +273,15 @@ def build_campaigns(selection, facts, resource_selection, capacity):
 
 
 def _strict_resource_selection(
-    allocation,
+    allocation: Any,
     *,
-    policy_sha256,
-    adoption_sha256,
-    descriptor_inventory_sha256,
-    graph_sha256,
-    paths_sha256,
-    implementation_review_sha256,
-):
+    policy_sha256: str,
+    adoption_sha256: str,
+    descriptor_inventory_sha256: str,
+    graph_sha256: str,
+    paths_sha256: str,
+    implementation_review_sha256: str,
+) -> Any:
     """Compile finite declared role graph; none of these fields proves capacity."""
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_accounting as accounting_compiler,
@@ -384,7 +386,7 @@ def _strict_resource_selection(
         CONTROL_BEGIN=40,
         CONTROL_FINISH=40,
     )
-    record = dict(
+    record: dict[str, Any] = dict(
         schema_version=m.SELECTION,
         scope=SCOPE,
         policy_sha256=policy_sha256,
@@ -485,7 +487,7 @@ def _strict_resource_selection(
     return record
 
 
-def resource_selection(allocation, **kwargs):
+def resource_selection(allocation: Any, **kwargs: Any) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     if windows.is_window_adoption(allocation.get("rep_admin_budget_adoption", {})):
         window = allocation["rep_admin_budget_adoption"]["window"]
@@ -523,22 +525,23 @@ def resource_selection(allocation, **kwargs):
 
 
 def build(
-    allocation,
-    bootstrap,
+    allocation: Any,
+    bootstrap: dict[str, Any],
     *,
-    implementation_report,
-    source_files,
-    adoption,
-    project_approval,
-    resource_review,
-    independent_bootstrap_review,
-    issued=False,
-):
+    implementation_report: Any,
+    source_files: Any,
+    adoption: dict[str, Any],
+    project_approval: Any,
+    resource_review: Any,
+    independent_bootstrap_review: Any,
+    issued: bool=False,
+) -> tuple[Any, dict[str, Any]]:
     """Mechanically bind genuine facts; returns bytes for separate exact review.
 
     ``issued`` requires the retained independent bootstrap and software reviews.
     An exact independently checked input release is still required by supervisor.
     """
+    evidence: Any
     c.require(
         bootstrap["source_sha"] == allocation["source_sha"]
         and bootstrap["scope"] == SCOPE,
@@ -598,7 +601,7 @@ def build(
     )
     a = contract_for_allocation(allocation)
     policy = a.descriptors()[m.POLICY]
-    graph = {
+    graph: dict[str, Any] = {
         "schema_version": "stage12_ra_g1_representative_invocation_graph_v1",
         "source_git_sha": allocation["source_sha"],
         "phases": [
@@ -624,7 +627,7 @@ def build(
             foreground_successor=allocation.get("version") in (REP_FOREGROUND_ALLOCATION_VERSION,REP_ACK_ALLOCATION_VERSION,REP_FAIR_ALLOCATION_VERSION,REP_COVERAGE_ALLOCATION_VERSION),
             **({"coverage_successor":True,"fair_service_successor":True} if allocation.get("version")==REP_COVERAGE_ALLOCATION_VERSION else {"fair_service_successor":True} if allocation.get("version")==REP_FAIR_ALLOCATION_VERSION else {"ack_queue_successor":True} if allocation.get("version")==REP_ACK_ALLOCATION_VERSION else {})).items()
     }
-    paths = {
+    paths: dict[str, Any] = {
         "scope": SCOPE,
         "paths": allocation["paths"],
         "source_git_sha": allocation["source_sha"],
@@ -654,7 +657,7 @@ def build(
     runtime_inventory = bootstrap["runtime_inventory"]
     evidence = {key: {} for key in ROLES}
 
-    def retain(role, value):
+    def retain(role: Any, value: Any) -> Any:
         identity = digest(value)
         evidence[role][identity] = value
         return identity
@@ -675,7 +678,7 @@ def build(
         ("logical", resource_review),
     ]:
         retain(role, value)
-    risk = dict(
+    risk: dict[str, Any] = dict(
         schema_version=m.RISK,
         scope=SCOPE,
         method=m.METHOD,
@@ -707,7 +710,7 @@ def build(
 
         scratch_bytes = sum(RA_G1_CAPS.values())
     sizes = [65536, 8 * 2**20, 2**21, scratch_bytes, 32768, 16384, 5 * 2**20]
-    template = dict(
+    template: dict[str, Any] = dict(
         schema_version=m.BOUND,
         scope=SCOPE,
         method=m.METHOD,
@@ -737,14 +740,14 @@ def build(
         job_domain_guarantee="NOT_ESTABLISHED",
         physical_capacity_guarantee="NOT_RESERVED_OR_PROVEN",
     )
-    bound_review = dict(
+    bound_review: dict[str, Any] = dict(
         schema_version=BOUND_REVIEW,
         scope=SCOPE,
         disposition="PASS",
         bound_scope_sha256=digest(template),
         implementation_review_sha256=report_sha,
     )
-    record = {
+    record: dict[str, Any] = {
         **template,
         "technical_review_sha256": retain("technical_reviews", bound_review),
     }
@@ -754,7 +757,7 @@ def build(
         profile, plan = item["profile"], item["plan"]
         profile["sampling_runtime_bound_sha256"] = digest(record)
         plan["operations_profile_sha256"] = digest(profile)
-        start = dict(
+        start: dict[str, Any] = dict(
             schema_version=a.START,
             scope=a.SCOPE,
             campaign_id=digest([bootstrap["job_id"], item["label"], "campaign"]),
@@ -813,7 +816,7 @@ def build(
     )
     replay = json.loads(replay_path.read_bytes())
     c.require(digest(replay) == allocation["replay_sha256"], "RA_G1_REPLAY_CHANGED")
-    data = dict(
+    data: dict[str, Any] = dict(
         version=(REP_COVERAGE_VERSION if allocation.get("version")==REP_COVERAGE_ALLOCATION_VERSION else REP_FAIR_VERSION if allocation.get("version")==REP_FAIR_ALLOCATION_VERSION else REP_ACK_VERSION if allocation.get("version")==REP_ACK_ALLOCATION_VERSION else REP_FOREGROUND_VERSION if allocation.get("version") == REP_FOREGROUND_ALLOCATION_VERSION else REP512_VERSION if allocation.get("version") in REP512_ALLOCATION_VERSIONS
                   else REP_ADMIN_VERSION if allocation.get("version") == REP_ADMIN_ALLOCATION_VERSION
                  else SHARED_LEASE_VERSION if allocation.get("version") == SHARED_LEASE_ALLOCATION_VERSION
@@ -842,7 +845,7 @@ def build(
         runtime_inventory=runtime_inventory,
         responses=replay["responses"],
     )
-    resource_record = dict(
+    resource_record: dict[str, Any] = dict(
         version="stage12_ra_g1_diagnostic_resources_v1",
         scope=SCOPE,
         source_sha=allocation["source_sha"],
@@ -856,7 +859,7 @@ def build(
     data["selection"]["resource_review_sha256"] = digest(resource_record)
     projected = deepcopy(data)
     projected["selection"].pop("authority_sha256")
-    selection_record = dict(
+    selection_record: dict[str, Any] = dict(
         version="stage12_ra_g1_diagnostic_selection_v1",
         scope=SCOPE,
         status="ISSUED",

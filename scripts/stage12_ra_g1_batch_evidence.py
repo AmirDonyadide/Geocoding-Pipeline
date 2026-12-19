@@ -1,4 +1,6 @@
 """Read-only replay of OFFLINE B originals. Never a native phase certificate."""
+from __future__ import annotations
+from pathlib import Path
 
 import os
 import zlib
@@ -27,13 +29,14 @@ from stage12_ra_g1_batch import (
 )
 
 
-def payloads(data):
+from typing import Any
+def payloads(data: dict[str, Any]) -> tuple[Any, bytes]:
     return diagnostic.materialize_response_bodies(data), CAN(
         {"type": "FeatureCollection", "features": [], "geocoding": {"version": "TEST_ONLY"}}
     )
 
 
-def check_response(work, plan, raw, expected, negative):
+def check_response(work: Any, plan: dict[str, Any], raw: bytes, expected: Any, negative: Any) -> str:
     if negative:
         need(raw == b"{broken", "NEGATIVE")
         try:
@@ -56,7 +59,7 @@ def check_response(work, plan, raw, expected, negative):
     return sha(raw)
 
 
-def ap_original(path, item, phase, first, last):
+def ap_original(path: Path, item: Any, phase: dict[str, Any], first: Any, last: Any) -> tuple[Any, Any, Any, int, int, str]:
     packed = read(path)
     decoder = zlib.decompressobj()
     raw = decoder.decompress(packed, 32 * M)
@@ -100,7 +103,7 @@ def ap_original(path, item, phase, first, last):
     return summary, acks, events[-1]["mono_ns"], len(lines), len(raw), sha(packed)
 
 
-def monitor(rows, start, end, job):
+def monitor(rows: list[Any], start: Any, end: Any, job: int) -> None:
     need(2 <= len(rows) <= 16342, "ADMIN_LIMIT")
     previous = start
     for i, (tag, ts, identity) in enumerate(rows):
@@ -116,7 +119,7 @@ def monitor(rows, start, end, job):
     need(rows[0][1] == start and previous == end, "FINAL")
 
 
-def process_scope(original, context, pid):
+def process_scope(original: Any, context: dict[str, Any], pid: int) -> Any:
     """The owner of a proc file does not establish process identity."""
     need(
         original["origin"] == "SYNTHETIC_TEST_ONLY"
@@ -142,7 +145,7 @@ def process_scope(original, context, pid):
     return original["registered_process_start_ticks"]
 
 
-def resource_trace(path, selected, collector, phase_intervals):
+def resource_trace(path: Path, selected: Any, collector: Any, phase_intervals: Any) -> dict[str, Any]:
     """Replay typed, independently packed monitor and kernel originals through FINAL."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 
@@ -158,7 +161,7 @@ def resource_trace(path, selected, collector, phase_intervals):
     )
     stream = iter(lines)
     identity = digest(selected)
-    processes = {}
+    processes: dict[str, Any] = {}
     for phase, start, end in phase_intervals:
         seed = digest([identity, digest(collector), phase])
         coverage = m.Coverage(
@@ -196,8 +199,8 @@ def resource_trace(path, selected, collector, phase_intervals):
     return dict(packed=sha(packed), rows=len(lines), bytes=len(raw))
 
 
-def admission(timeline, hold_end):
-    pending = []
+def admission(timeline: Any, hold_end: Any) -> None:
+    pending: list[Any] = []
     prior = hold_end
     for row in timeline:
         admitted = row["admission"]
@@ -211,7 +214,7 @@ def admission(timeline, hold_end):
         prior = admitted
 
 
-def inspect(root, *, publishing=False):
+def inspect(root: Path, *, publishing: bool=False) -> Any:
     """Check all four original data, control and negative observations from bytes."""
     from stage12_ra_g1_terminal_verify import workload_contract
 
@@ -332,13 +335,13 @@ def inspect(root, *, publishing=False):
         "CLOSURE",
     )
     intervals.append((5, previous, t["final"]["ns"]))
-    resource = get(
+    resource_record = get(
         root
         / "prepared/binding/resource_evidence"
         / (selected["resource_selection_sha256"] + ".record")
     )
-    trace = resource_trace(folder / "resource.bin", resource, collector, intervals)
-    result = dict(
+    trace = resource_trace(folder / "resource.bin", resource_record, collector, intervals)
+    report = dict(
         trace=trace,
         selection=digest(selected),
         input=digest(data),
@@ -350,4 +353,4 @@ def inspect(root, *, publishing=False):
         events=events,
         ap="COMPLETE" if all(r["coverage"] for r in phases) else "INCOMPLETE",
     )
-    return result
+    return report

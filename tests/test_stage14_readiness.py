@@ -1,10 +1,15 @@
 """Private synthetic geographic experiments and downstream integrity."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from dataclasses import replace
 import json
 
 import pytest
 import stage14_geography as cli
+from safe_geocoding_pipeline.matching_v01 import geographic_validation
+from stage14_occurrences import controls
 from safe_geocoding_pipeline.matching_v01 import (
     boundary,
     fixtures,
@@ -16,11 +21,11 @@ from safe_geocoding_pipeline.matching_v01 import (
 from safe_geocoding_pipeline.matching_v01.final_input import DEVELOPMENT, FinalInput
 
 
-def test_read_only_inspection_and_partial_attempt(tmp_path, monkeypatch):
+def test_read_only_inspection_and_partial_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = tmp_path / "interrupted"
     seal = publication.seal
 
-    def interrupt(path):
+    def interrupt(path: Path) -> None:
         if path == folder:
             raise OSError("interrupted")
         seal(path)
@@ -56,12 +61,12 @@ def test_read_only_inspection_and_partial_attempt(tmp_path, monkeypatch):
         cli.run(completed, "controls", None, pin)
 
 
-def test_closed_registry_and_scope(tmp_path):
+def test_closed_registry_and_scope(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="GEOGRAPHIC_PROFILE"):
         geo.declaration(geo.DIRECT, "controlled")
     with pytest.raises(ValueError, match="GEOGRAPHIC_PROFILE"):
         geo.declaration("00" * 32, "postal")
-    p = next(iter(cli.controls()))
+    p = next(iter(controls()))
     with pytest.raises(ValueError, match="UNENRICHED"):
         geo.attach(p, geo.DIRECT, "postal")
     altered = tmp_path / "verified.rows"
@@ -70,7 +75,7 @@ def test_closed_registry_and_scope(tmp_path):
     with pytest.raises(ValueError, match="REPLAY_PIN"):
         cli.run(tmp_path / "denied", "direct", altered)
     assert not (tmp_path / "denied").exists()
-    base = stream.fixture_feed(cli.controls).expected
+    base = stream.fixture_feed(controls).expected
     for accepted in (DEVELOPMENT, (*DEVELOPMENT[:2], 35_000, 105_804)):
         with pytest.raises(
             ValueError, match="DEVELOPMENT_READER_DISABLED|ACCEPTED_12A_REQUIRED"
@@ -82,8 +87,8 @@ def test_closed_registry_and_scope(tmp_path):
         )
 
 
-def test_d094_metadata_only(tmp_path):
-    def outcome(provider, metadata, root):
+def test_d094_metadata_only(tmp_path: Path) -> None:
+    def outcome(provider: Any, metadata: Any, root: Any) -> tuple[Any, Any, dict[Any, Any], dict[Any, Any]]:
         p = fixtures.make(
             (fixtures.Request(1, (fixtures.Feature(exact="unit1", controlled=True),)),),
             provider=provider,
@@ -123,7 +128,7 @@ def test_d094_metadata_only(tmp_path):
     assert a[0] != b[0] and a[1:] == b[1:]
 
 
-def challenge(packets, tmp_path):
+def challenge(packets: Any, tmp_path: Path) -> None:
     """Run after the B2 producer has drained, with a genuine synthetic receipt."""
     base = stream.fixture_feed(lambda: packets)
     receipt = base.expected
@@ -182,7 +187,7 @@ def challenge(packets, tmp_path):
     assert outcome["request_labels"]["RELEVANT"] == 8
     # Overlapping fictional file/row names alone must never recover a label.
     with pytest.raises(ValueError, match="LABEL_PROJECTION"):
-        cli.geographic_validation.evaluate(
+        geographic_validation.evaluate(
             [
                 replace(
                     p,
@@ -198,7 +203,7 @@ def challenge(packets, tmp_path):
         )
 
 
-def test_pinned_survey(tmp_path):
+def test_pinned_survey(tmp_path: Path) -> None:
     packets = cli.load("survey", None)
     pin, results = cli.run(tmp_path / "study", "survey", None)
     assert results["controlled"]["simulated_points"] == 2

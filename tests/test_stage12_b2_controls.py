@@ -1,3 +1,6 @@
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import pytest
 from stage12_b2_synthetic import World, H, KEY, offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_audit as audit
@@ -12,10 +15,10 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 
 
 class Control:
-    def target(self, recipe):
+    def target(self, recipe: Any) -> bytes:
         return b"/SYNTHETIC_ONLY_control"
 
-    def validate(self, recipe, raw):
+    def validate(self, recipe: Any, raw: bytes) -> Any:
         b.require(raw == b'{"synthetic_health":"ok"}', "B2_TEST_CONTROL_INVALID")
         return b.canonical({"scope": b.SYNTHETIC, "observed_sha256": b.sha(raw).hex()})
 
@@ -28,7 +31,7 @@ class Control:
         (KEY, "CONTRACT_FAILURE"),
     ],
 )
-def test_control_capture_reopens_without_DATA_projection(tmp_path, raw, outcome):
+def test_control_capture_reopens_without_DATA_projection(tmp_path: Path, raw: bytes, outcome: str) -> None:
     world = World(tmp_path)
     root = tmp_path / "control"
     adapter = Control()

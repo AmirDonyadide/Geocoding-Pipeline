@@ -77,12 +77,14 @@ LIMITS = dict(
 )
 
 
-def need(value, code="RA_G1_PUBLIC_WORKFLOW_INVALID"):
+from typing import Any
+from collections.abc import Callable
+def need(value: object, code: str="RA_G1_PUBLIC_WORKFLOW_INVALID") -> None:
     if not value:
         raise RuntimeError(code)
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -95,16 +97,16 @@ def canonical(value):
     ).encode()
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def hashed(raw):
+def hashed(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def parse(raw):
-    def pairs(items):
+def parse(raw: bytes) -> Any:
+    def pairs(items: list[Any]) -> dict[str, Any]:
         need(len({key for key, _ in items}) == len(items), "RA_G1_FIELDS")
         return dict(items)
 
@@ -113,7 +115,7 @@ def parse(raw):
     return value
 
 
-def identity(info):
+def identity(info: os.stat_result) -> tuple[int, ...]:
     return (
         info.st_dev,
         info.st_ino,
@@ -127,7 +129,7 @@ def identity(info):
     )
 
 
-def private(path):
+def private(path: Any) -> Any:
     path = Path(path)
     need(path.is_absolute() and str(path) == os.path.abspath(path), "RA_G1_PATH")
     first = True
@@ -147,8 +149,8 @@ def private(path):
 
 
 def original(
-    path, *, limit=4 * 2**20, check=lambda: None, charge=lambda calls, size: None
-):
+    path: Path, *, limit: int=4 * 2**20, check: Callable[..., Any]=lambda: None, charge: Callable[..., Any]=lambda calls, size: None
+) -> bytes:
     path = Path(path)
     ancestors = private(path.parent)
     check()
@@ -185,7 +187,7 @@ def original(
         os.close(fd)
 
 
-def ishash(value, size=64):
+def ishash(value: Any, size: int=64) -> bool:
     return (
         type(value) is str
         and len(value) == size
@@ -194,7 +196,7 @@ def ishash(value, size=64):
     )
 
 
-def validate_selection(value):
+def validate_selection(value: Any) -> Any:
     need(
         type(value) is dict
         and set(value)
@@ -291,7 +293,7 @@ def validate_selection(value):
 
 
 
-def descriptor(version=VERSION):
+def descriptor(version: Any=VERSION) -> Any:
     """The new wire delta is canonical in the installed public package."""
     need(version in (VERSION, SHARED_LEASE_VERSION), "RA_G1_SELECTION_BINDING")
     if version == SHARED_LEASE_VERSION:
@@ -308,13 +310,13 @@ def descriptor(version=VERSION):
     )
 
 
-def require_current_selection(value):
+def require_current_selection(value: Any) -> Any:
     validate_selection(value)
     need(value["version"] == SHARED_LEASE_VERSION, "RA_G1_PUBLIC_CURRENT_MODEL_REQUIRED")
     return value
 
 
-def current_resource_cadence(value):
+def current_resource_cadence(value: Any) -> Any:
     """The already-validated current outer/compiler pair, never scope alone."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting
 
@@ -326,23 +328,24 @@ def current_resource_cadence(value):
     )
 
 
-def load_builder(source):
+def load_builder(source: Any) -> Any:
     name = "stage12_prepare_ra_g1_public"
     spec = importlib.util.spec_from_file_location(
         name, Path(source) / "scripts" / (name + ".py")
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def verify_launch_gate(selection, read):
+def verify_launch_gate(selection: dict[str, Any], read: Callable[..., Any]) -> tuple[Any, Any, Any]:
     """Fresh prerequisite originals; callable before submission and again live."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
 
     root = Path(selection["paths"]["records"])
 
-    def raw(role, suffix=".record"):
+    def raw(role: Any, suffix: str=".record") -> Any:
         value = read(root / (selection["records"][role] + suffix))
         need(hashed(value) == selection["records"][role], "RA_G1_AUTHORITY_CHANGED")
         return value
@@ -387,13 +390,13 @@ def verify_launch_gate(selection, read):
 class ProviderGuard:
     """Reversible process-local provider/network gate; no kernel sandbox claim."""
 
-    def __init__(self, source):
+    def __init__(self, source: Any) -> None:
         self.source = str(source)
         self.opened = False
         self.closed = False
         self.utilities = 0
 
-        def audit(event, args):
+        def audit(event: str, args: tuple[Any, ...]) -> None:
             if self.closed:
                 return
             if event.startswith("socket.") and not self.opened:
@@ -414,26 +417,28 @@ class ProviderGuard:
 
         sys.addaudithook(audit)
 
-    def provider(self, provider, *, released):
+    def provider(self, provider: Callable[..., Any], *, released: Callable[..., Any]) -> Any:
         need(released() is True and not self.opened, "RA_G1_PROVIDER_CLOSED")
         result = provider()
         self.opened = True
         return result
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
 
 
 class Run:
+    controls: Any
+    session: Any
     def __init__(
         self,
-        selection,
-        selected,
+        selection: dict[str, Any],
+        selected: Any,
         *,
-        epoch_ns,
-        role_entry_ns=ROLE_ENTRY_NS,
-        terminal=False,
-    ):
+        epoch_ns: int,
+        role_entry_ns: int=ROLE_ENTRY_NS,
+        terminal: bool=False,
+    ) -> None:
         from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_source_counters import (
             SourceCounterLedger,
         )
@@ -474,7 +479,7 @@ class Run:
         )
         self.guard = ProviderGuard(selection["paths"]["source"])
 
-    def check(self):
+    def check(self) -> None:
         self.ledger.checkpoint()
         need(
             not self.poisoned
@@ -489,22 +494,22 @@ class Run:
         )
         need(peak <= 768 * 2**20, "RA_G1_MONITOR_THRESHOLD")
 
-    def read(self, path, limit=4 * 2**20):
+    def read(self, path: Path, limit: int=4 * 2**20) -> bytes:
         return original(
             path, limit=limit, check=self.check, charge=self.ledger.read_charge
         )
 
-    def record_raw(self, role, suffix=".record"):
+    def record_raw(self, role: Any, suffix: str=".record") -> Any:
         raw = self.read(
             Path(self.s["paths"]["records"]) / (self.s["records"][role] + suffix)
         )
         need(hashed(raw) == self.s["records"][role], "RA_G1_AUTHORITY_CHANGED")
         return raw
 
-    def record(self, role):
+    def record(self, role: Any) -> Any:
         return parse(self.record_raw(role))
 
-    def capacity(self, size, creates):
+    def capacity(self, size: int, creates: Any) -> None:
         self.check()
         parent = Path(self.s["paths"]["allocation_root"])
         if not parent.exists():
@@ -518,7 +523,7 @@ class Run:
             "RA_G1_SHARED_MARGIN",
         )
 
-    def charge(self, size, creates=1):
+    def charge(self, size: int, creates: int=1) -> None:
         self.check()
         with self.lock:
             self.non_b_bytes += size
@@ -536,16 +541,16 @@ class Run:
             self.controls.reserve_components(size, creates)
         self.capacity(size, creates)
 
-    def write(self, path, value):
+    def write(self, path: Path, value: Any) -> Any:
         return self.write_raw(path, canonical(value))
 
-    def write_raw(self, path, raw):
+    def write_raw(self, path: Path, raw: bytes) -> Any:
         need(type(raw) is bytes and len(raw) <= 4 * 2**20, "RA_G1_WRITE_LIMIT")
         path = Path(path)
         private(path.parent)
         self.charge(len(raw))
 
-        def action():
+        def action() -> None:
             fd = os.open(
                 path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
             )
@@ -579,12 +584,12 @@ class Run:
         self.check()
         return hashed(raw)
 
-    def mkdir(self, path):
+    def mkdir(self, path: Path) -> None:
         self.charge(0)
         Path(path).mkdir(mode=0o700)
         private(path)
 
-    def sources(self):
+    def sources(self) -> None:
         root = Path(self.s["paths"]["source"])
         private(root)
         for row in self.s["source_files"]:
@@ -634,10 +639,11 @@ class Run:
             finally:
                 os.close(fd)
 
-    def counters(self):
+    def counters(self) -> Any:
         from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 
         need(self.controls is not None, "RA_G1_COUNTER_SOURCE_REQUIRED")
+        assert self.controls is not None
         usage = self.controls.snapshot()
         value = {role: usage["invocations"][role] for role in m.ROLES}
         value.update(
@@ -651,18 +657,18 @@ class Run:
         )
         return value
 
-    def monitor_charge(self, size, creates):
+    def monitor_charge(self, size: int, creates: Any) -> None:
         self.check()
         self.controls.monitor_charge(size, creates)
         self.capacity(size, creates)
 
-    def close(self):
+    def close(self) -> None:
         if self.session is not None and not self.session.completed:
             self.session.abort()
         self.guard.close()
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def reserve_logs(self):
+    def reserve_logs(self) -> None:
         self.check()
         self.log_bytes, self.log_creations = 16 * 2**20, 16
         self.non_b_bytes += self.log_bytes
@@ -671,10 +677,10 @@ class Run:
             self.controls.reserve_components(self.log_bytes, self.log_creations)
         self.capacity(self.log_bytes, self.log_creations)
 
-    def final_handoff(self, config, summary):
+    def final_handoff(self, config: dict[str, Any], summary: dict[str, Any]) -> Any:
         """Last worker source I/O; a successful suffix has exactly2reads/3checks."""
         self.charge(8192, 1)
-        value = dict(
+        value: dict[str, Any] = dict(
             schema_version=HANDOFF,
             scope=SCOPE,
             source_sha=self.s["source_sha"],
@@ -692,7 +698,7 @@ class Run:
         need(len(raw) <= 8192, "RA_G1_HANDOFF")
         path = Path(self.s["paths"]["allocation_root"]) / "worker_handoff.record"
 
-        def action():
+        def action() -> None:
             self.check()
             fd = os.open(
                 path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
@@ -734,7 +740,7 @@ class Run:
         return value
 
 
-def derive_worker_prefix(handoff, raw_length):
+def derive_worker_prefix(handoff: Any, raw_length: Any) -> dict[str, Any]:
     need(
         handoff["schema_version"] == HANDOFF
         and handoff["scope"] == SCOPE
@@ -755,7 +761,7 @@ def derive_worker_prefix(handoff, raw_length):
     )
 
 
-def wait_record(run, path, deadline):
+def wait_record(run: Any, path: Path, deadline: int) -> Any:
     while not Path(path).exists():
         run.check()
         need(time.monotonic_ns() < deadline, "RA_G1_REVIEW_TIMEOUT")
@@ -765,7 +771,7 @@ def wait_record(run, path, deadline):
     return parse(run.read(path))
 
 
-def begin_setup(run):
+def begin_setup(run: Any) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import (
@@ -793,7 +799,7 @@ def begin_setup(run):
         os.getpid(), check=run.check, read_charge=run.ledger.read_charge
     )
     need(parent == context["supervisor"]["pid"], "RA_G1_PROCESS_SCOPE")
-    risk = dict(
+    risk: dict[str, Any] = dict(
         schema_version=a.RISK,
         scope=SCOPE,
         method=a.METHOD,
@@ -818,7 +824,7 @@ def begin_setup(run):
         complete_descendant_coverage="NOT_ESTABLISHED",
     )
     a.validate_risk_inventory(risk)
-    binding = dict(
+    binding: dict[str, Any] = dict(
         schema_version=e.ADMIN_BINDING,
         scope=SCOPE,
         method=a.METHOD,
@@ -859,7 +865,7 @@ def begin_setup(run):
     return context
 
 
-def collect_bootstrap(run, context):
+def collect_bootstrap(run: Any, context: dict[str, Any]) -> tuple[Any, tuple[Any, Any, Any]]:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_runtime as runtime,
@@ -875,7 +881,7 @@ def collect_bootstrap(run, context):
     )
     a.validate_environment_originals(facts, kernel)
     method = dict(method="CURRENT_STATVFS_SHARED_SNAPSHOT_NOT_RESERVATION")
-    restrictions = dict(known="SITE_PROJECT_RULES_PRESERVED", unknown="NOT_ESTABLISHED")
+    restrictions: dict[str, Any] = dict(known="SITE_PROJECT_RULES_PRESERVED", unknown="NOT_ESTABLISHED")
     cap, raw = a.observe_capacity(
         run.s["paths"]["allocation_root"],
         scope=SCOPE,
@@ -894,7 +900,7 @@ def collect_bootstrap(run, context):
         backend_reader=a.bounded_backend_reader(run.ledger.read_charge),
         check=run.check,
     )
-    payload = dict(
+    payload: dict[str, Any] = dict(
         schema_version=BOOTSTRAP,
         source_sha=run.s["source_sha"],
         scope=SCOPE,
@@ -917,7 +923,7 @@ def collect_bootstrap(run, context):
     run.mkdir(run.s["paths"]["bootstrap"])
     root = Path(run.s["paths"]["bootstrap"])
     sha = run.write(root / "bootstrap.record", payload)
-    retained = dict(
+    retained: dict[str, Any] = dict(
         schema_version=MANIFEST,
         scope=SCOPE,
         source_sha=run.s["source_sha"],
@@ -930,7 +936,7 @@ def collect_bootstrap(run, context):
     return payload, (outcome, report, manifest)
 
 
-def worker(run):
+def worker(run: Any) -> Any:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("stage12 reviewed RA-G1 public persistent workflow")
@@ -1016,7 +1022,7 @@ def worker(run):
 
     runtime.validate_config(result["configuration"])
 
-    def setup_opener():
+    def setup_opener() -> Any:
         run.sources()
         retained_bootstrap = dict(bootstrap)
         retained_bootstrap.pop("manifest_sha256")
@@ -1059,7 +1065,7 @@ def worker(run):
 
     run.released = True
 
-    def key_provider():
+    def key_provider() -> Any:
         run.check()
         return run.guard.provider(
             transport.Secret.runtime,
@@ -1091,7 +1097,7 @@ def worker(run):
     return summary
 
 
-def validate_release(release, selection, result, bootstrap_review):
+def validate_release(release: Any, selection: dict[str, Any], result: dict[str, Any], bootstrap_review: Any) -> None:
     need(
         set(release)
         == set(
@@ -1112,7 +1118,7 @@ def validate_release(release, selection, result, bootstrap_review):
     )
 
 
-def validate_wait(value, selection, context, expected_worker_pid):
+def validate_wait(value: Any, selection: dict[str, Any], context: dict[str, Any], expected_worker_pid: Any) -> None:
     need(
         set(value)
         == set(
@@ -1133,7 +1139,7 @@ def validate_wait(value, selection, context, expected_worker_pid):
     )
 
 
-def verifier(run):
+def verifier(run: Any) -> Any:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("stage12 RA-G1 public guarded terminal verifier")
@@ -1154,7 +1160,7 @@ def verifier(run):
     )
     a.shape(setup_binding, e.ADMIN_BINDING_SCHEMA)
     validate_wait(waited, run.s, context, setup_binding["process_pid"])
-    child = dict(
+    child: dict[str, Any] = dict(
         pid=waited["pid"],
         wait_status=waited["wait_status"],
         acquired_mono_ns=time.monotonic_ns(),
@@ -1332,7 +1338,7 @@ def verifier(run):
             )
         )
 
-        def persist(value, check):
+        def persist(value: Any, check: Callable[..., Any]) -> Any:
             check()
             path = root / "supervisor_terminal.record"
             run.write(path, value)
@@ -1367,7 +1373,7 @@ def verifier(run):
             )
         )
     run.check()
-    outcome = dict(
+    outcome: dict[str, Any] = dict(
         schema_version=OUTCOME,
         scope=SCOPE,
         source_sha=run.s["source_sha"],
@@ -1396,7 +1402,7 @@ def verifier(run):
     return outcome
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("worker", "verify"))
     parser.add_argument("--selection", type=Path, required=True)
@@ -1407,7 +1413,7 @@ def main(argv=None):
     try:
         early = {"source_read_calls": 0, "source_read_bytes": 0, "identity_checks": 0}
 
-        def early_check():
+        def early_check() -> None:
             early["identity_checks"] += 1
             need(
                 time.monotonic_ns() - ROLE_ENTRY_NS
@@ -1415,7 +1421,7 @@ def main(argv=None):
                 "RA_G1_DEADLINE",
             )
 
-        def charge(calls, size):
+        def charge(calls: Any, size: int) -> None:
             early["source_read_calls"] += calls
             early["source_read_bytes"] += size
 
@@ -1460,6 +1466,7 @@ def main(argv=None):
         )
         epoch = os.environ.get("STAGE12_RA_EPOCH_NS")
         need(epoch is not None and epoch.isdecimal(), "RA_G1_EPOCH_REQUIRED")
+        assert epoch is not None
         run = Run(s, selected, epoch_ns=int(epoch), terminal=args.command == "verify")
         run.ledger.read_charge(early["source_read_calls"], early["source_read_bytes"])
         for _ in range(early["identity_checks"]):

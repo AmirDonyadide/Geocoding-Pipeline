@@ -1,6 +1,7 @@
 """B2-only bounded original metadata reads; no trusted cross-stage cache."""
 
 from __future__ import annotations
+from . import s12_b2_catalog as catalog
 
 import hashlib
 import json
@@ -12,9 +13,12 @@ import shutil
 import threading
 from contextlib import contextmanager
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable, Generator
+
 from . import s12_b2_contract as b
 from . import s12_b2_operations as o
-from . import s12_b2_catalog as catalog
 from . import s12_b2_allocation_limits as limits
 from . import s12_public_journal as journal
 from . import s12_storage as io
@@ -22,7 +26,7 @@ from . import s12_storage as io
 ROW_BYTES = 65536
 
 
-def binding(path):
+def binding(path: Path) -> tuple[tuple[str, int, int, int, int], ...]:
     """Bind configured ancestors as well as the opened file, not just an fd."""
     path = Path(path).absolute()
     io.private_directory(path.parent)
@@ -42,11 +46,11 @@ def binding(path):
     return tuple(result)
 
 
-def _file_state(info):
+def _file_state(info: os.stat_result) -> tuple[Any, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def read_array(path, *, max_bytes, max_rows, check=io._checkpoint):
+def read_array(path: Path, *, max_bytes: int, max_rows: int, check: Callable[[], None]=io._checkpoint) -> Generator[Any, None, None]:
     """Canonical arrays may exceed 64MiB only under explicit B2 bounds.
 
     The original bytes are parsed and checked anew on every invocation. One
@@ -71,7 +75,7 @@ def read_array(path, *, max_bytes, max_rows, check=io._checkpoint):
         buffer, eof = "", False
         count = 0
 
-        def fill():
+        def fill() -> None:
             nonlocal buffer, eof
             check()
             raw = os.read(fd, 4096)
@@ -124,7 +128,7 @@ def read_array(path, *, max_bytes, max_rows, check=io._checkpoint):
         os.close(fd)
 
 
-def array_bounds(plan, name):
+def array_bounds(plan: dict[str, Any], name: str) -> dict[str, Any]:
     amounts = plan["budgets"]
     works = amounts["data_observations"] + amounts["required_control_observations"]
     if name in ("work.json", "work_ledger.json", "remaining_work_ledger.json"):
@@ -143,18 +147,18 @@ def array_bounds(plan, name):
     }
 
 
-def read_role(root, name, plan, *, check=io._checkpoint):
+def read_role(root: Path, name: str, plan: dict[str, Any], *, check: Callable[[], None]=io._checkpoint) -> Any:
     return read_array(root / name, check=check, **array_bounds(plan, name))
 
 
-def stream_array(log, name, rows, plan):
+def stream_array(log: Any, name: str, rows: Iterable[Any], plan: dict[str, Any]) -> str:
     """Derive outside writer actions; one <=64KiB row plus delimiters per batch."""
     bound = array_bounds(plan, name)
     path = log.writer.root / name
-    state = {"fd": None, "size": 0}
+    state: dict[str, Any] = {"fd": None, "size": 0}
     fingerprint = hashlib.sha256()
 
-    def put(raw):
+    def put(raw: bytes) -> None:
         log.writer.assert_owner()
         b.require(state["size"] + len(raw) <= bound["max_bytes"], "B2_METADATA_BOUND")
         log.check_storage(len(raw))
@@ -173,7 +177,7 @@ def stream_array(log, name, rows, plan):
         fingerprint.update(raw)
         state["size"] += len(raw)
 
-    def close():
+    def close() -> None:
         if state["fd"] is not None:
             try:
                 os.fsync(state["fd"])
@@ -218,8 +222,8 @@ def stream_array(log, name, rows, plan):
         raise
 
 
-def lineage(root, max_segments):
-    result, seen = [], set()
+def lineage(root: Path | None, max_segments: int) -> Generator[Any, None, None]:
+    result, seen = [], set()  # type: tuple[list[Any], set[Any]]
     while root is not None:
         io._checkpoint()
         b.require(
@@ -235,7 +239,7 @@ _ordering_context = threading.local()
 
 
 @contextmanager
-def ordering_scope(root, observe):
+def ordering_scope(root: Path, observe: Callable[..., Any]) -> Generator[Any, None, None]:
     """Bind all current/predecessor spill to the runtime's accounted namespace."""
     io.private_directory(root)
     previous = getattr(_ordering_context, "scope", None)
@@ -246,7 +250,7 @@ def ordering_scope(root, observe):
         _ordering_context.scope = previous
 
 
-def ordered_files(root, *, max_files, max_scratch_bytes):
+def ordered_files(root: Path, *, max_files: int, max_scratch_bytes: int) -> Generator[Any, None, None]:
     """Exact lexical membership on a bounded, physically observed disk index.
 
     Only successful derived ordering scratch is removed. Failure/uncertainty
@@ -267,13 +271,13 @@ def ordered_files(root, *, max_files, max_scratch_bytes):
     db = None
     count = 0
 
-    def check():
+    def check() -> None:
         io._checkpoint()
         # The real observer applies the existing selected interval. This is a
         # cheap clock check per entry, not a recursive scan per event.
         observe(False)
 
-    def scan(directory, prefix=""):
+    def scan(directory: Path, prefix: str="") -> Generator[Any, None, None]:
         b.require(prefix.count("/") <= 2, "B2_INVENTORY_DEPTH")
         with os.scandir(directory) as entries:
             for entry in entries:

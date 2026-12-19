@@ -1,13 +1,20 @@
 """Fictional v2 originals. No live authority, scheduler or site identity."""
 
+from __future__ import annotations
+import stage12_ra_g1_nonwaiting_submit
+from types import SimpleNamespace
+from typing import Any
 from pathlib import Path
 import time
 import subprocess
 import pytest
 import stage12_ra_g1_bounded as b
-from stage12_ra_g1_bounded import n, a, S, digest, can
-from stage12_ra_g1_terminal_parent import Control
-from test_stage12_ra_g1_native import selected, delivery, JOB, VALID
+from stage12_ra_g1_bounded import S as S, digest as digest
+import stage12_ra_g1_native as n
+import stage12_ra_g1_allocation as a
+from stage12_ra_g1_native import can
+from stage12_ra_g1_terminal_parent import Control as Control
+from test_stage12_ra_g1_native import selected, delivery as delivery, JOB, VALID
 from test_stage12_ra_g1_production_binding import (
     production,  # noqa: F401
     private_source,  # noqa: F401
@@ -16,14 +23,14 @@ from test_stage12_ra_g1_production_binding import (
 from test_stage12_rep_coverage_producer import coverage_upgrade
 
 
-def successor(s):
+def successor(s: Any) -> dict[str, Any]:
     v = n.bounded_terms()
     return dict(
         s, rep_admin_budget_adoption=v, rep_admin_budget_adoption_sha256=digest(v)
     )
 
 
-def client(tmp_path):
+def client(tmp_path: Path) -> tuple[Any, Path, dict[str, Any], Any]:
     owner = Control(time.monotonic_ns(), time.time_ns() + 60 * S, 60)
     root = tmp_path.resolve() / "private"
     root.mkdir(mode=0o700)
@@ -48,7 +55,7 @@ def client(tmp_path):
         "clean",
     ],
 )
-def test_controller(tmp_path, damage):
+def test_controller(tmp_path: Path, damage: str) -> None:
     c, p, s, orig = client(tmp_path)
     if damage == "uncertain":
         orig["stream"]["joined"] = False
@@ -72,7 +79,7 @@ def test_controller(tmp_path, damage):
             b.controller_ack(c, p, s, ack["receipt"])
         return
 
-    def check():
+    def check() -> None:
         t = {"early": 4 * S, "late": 8402 * S}.get(damage, 5 * S)
         b.check_ack(
             s,
@@ -91,35 +98,38 @@ def test_controller(tmp_path, damage):
 
 
 class Originals:
+    context: dict[str, Any]
+    v2_ack: dict[str, Any]
+    v2_factual_start: Any
     """Exclusive fictional staging only. No Run or live gate override."""
 
-    def __init__(self, s):
+    def __init__(self, s: Any) -> None:
         self.s = s
 
     record = a.Run.record
 
     @staticmethod
-    def mkdir(path):
+    def mkdir(path: Path) -> None:
         Path(path).mkdir(mode=0o700)
 
     @staticmethod
-    def original(path, limit=4 * n.M):
+    def original(path: Path, limit: int=4 * n.M) -> Any:
         return a.read(path, limit=limit)
 
     @staticmethod
-    def write_raw(path, raw):
+    def write_raw(path: Path, raw: bytes) -> None:
         with Path(path).open("xb") as f:
             f.write(raw)
         Path(path).chmod(0o600)
 
-    def write(self, path, value):
+    def write(self, path: Path, value: Any) -> None:
         self.write_raw(path, can(value))
 
-    def check(self):
+    def check(self) -> None:
         assert self.s["rep_admin_budget_adoption"]["state"] == "UNISSUED"
 
 
-def prepare(case):
+def prepare(case: Any) -> tuple[Originals, Any, Any, Any, int, Any]:
     s = successor(coverage_upgrade(case.allocation))
     case.allocation = s
     bt = case.bootstrap
@@ -135,7 +145,7 @@ def prepare(case):
     )
     bt["manifest_sha256"] = digest(manifest)
 
-    def build():
+    def build() -> tuple[Any, ...]:
         ack = dict(job=JOB, selection=digest(s), fixture="FICTIONAL")
         review = b.factual(s, bt, ack)
         args = dict(case.kwargs, independent_bootstrap_review=review)
@@ -167,7 +177,7 @@ def prepare(case):
     return run, data, objects, review, end, bundle
 
 
-def test_exact_and_replay(production):  # noqa: F811
+def test_exact_and_replay(production: SimpleNamespace) -> None:  # noqa: F811
     run, data, objects, review, end, bundle = prepare(production)
     s = run.s
     order = b.exact(
@@ -216,7 +226,7 @@ def test_exact_and_replay(production):  # noqa: F811
         )
 
 
-def projected(case):
+def projected(case: Any) -> dict[str, Any]:
     from test_stage12_ra_g1_native import post_inputs, source_rows, ROOT
 
     s = successor(coverage_upgrade(case.allocation))
@@ -240,7 +250,7 @@ def projected(case):
     return s
 
 
-def test_fictional_launch_through_delivery(production):  # noqa: F811
+def test_fictional_launch_through_delivery(production: SimpleNamespace) -> None:  # noqa: F811
     import json
 
     s = projected(production)
@@ -248,7 +258,7 @@ def test_fictional_launch_through_delivery(production):  # noqa: F811
     root.mkdir(mode=0o700)
     owner = Control(time.monotonic_ns(), time.time_ns() + 60 * S, 60)
     start, end = b.terms(s)
-    clock = dict(
+    clock: dict[str, Any] = dict(
         valid=[start, end, 1000],
         uncertainty_ns=20,
         grant_nonce="a" * 64,
@@ -311,7 +321,7 @@ def test_fictional_launch_through_delivery(production):  # noqa: F811
     original = Originals(s)
     target = Path(s["paths"]["records"]) / b.ACK
     paths = {target: root / "received", pin: root / "separate-pin"}
-    original.original = lambda path, limit: a.read(paths[path], limit=limit)
+    setattr(original, "original", lambda path, limit: a.read(paths[path], limit=limit))
     original.write_raw(paths[target], expected)
     with pytest.raises((RuntimeError, FileNotFoundError)):
         b.pinned_ack(original, ack["gate"])
@@ -334,7 +344,7 @@ def test_fictional_launch_through_delivery(production):  # noqa: F811
         owner.record(root / b.ACK, record)
 
 
-def test_native_shell_worker_boundary(production):  # noqa: F811
+def test_native_shell_worker_boundary(production: SimpleNamespace) -> None:  # noqa: F811
     from test_stage12_ra_g1_native import ROOT
     from test_stage12_ra_g1_shell_records import function
 
@@ -364,7 +374,7 @@ printf '%s\n%s\n' "$STAGE12_RA_ORDER_SHA" "$STAGE12_RA_ORDER"
         SLURM_JOB_ID=str(JOB),
     )
 
-    def read(values):
+    def read(values: Any) -> Any:
         return subprocess.run(
             ["/bin/bash", "-c", body],
             env=values,
@@ -384,14 +394,14 @@ printf '%s\n%s\n' "$STAGE12_RA_ORDER_SHA" "$STAGE12_RA_ORDER"
 
 
 @pytest.mark.parametrize("cut", [-1, 0, 1])
-def test_cutoffs(monkeypatch, cut):
+def test_cutoffs(monkeypatch: pytest.MonkeyPatch, cut: int) -> None:
     monkeypatch.setenv("STAGE12_RA_HANDOFF_STOP_NS", str(8400 * S))
     if cut < 0:
         b.worker_time(8400 * S + cut)
     else:
         with pytest.raises(RuntimeError):
             b.worker_time(8400 * S + cut)
-    clock = dict(uncertainty_ns=10, valid=VALID)
+    clock: dict[str, Any] = dict(uncertainty_ns=10, valid=VALID)
     at = VALID[1] - VALID[2] - 2820 * S - 10 + cut
     if cut < 0:
         b.bracket(at, clock, 2820)
@@ -400,7 +410,7 @@ def test_cutoffs(monkeypatch, cut):
             b.bracket(at, clock, 2820)
 
 
-def test_spool_v2(tmp_path):
+def test_spool_v2(tmp_path: Path) -> None:
     import sys
     from test_stage12_native_spool import ROOT, package, PARSE
 
@@ -421,7 +431,7 @@ def test_spool_v2(tmp_path):
         )
 
 
-def test_post_join_and_no_activation(tmp_path):
+def test_post_join_and_no_activation(tmp_path: Path) -> None:
     from test_stage12_ra_g1_native import post_inputs
 
     plan, s, _ = post_inputs()
@@ -430,7 +440,7 @@ def test_post_join_and_no_activation(tmp_path):
         "selection_sha256"
     ] = digest(s)
     entry = (S, 10 * S)
-    clock = dict(uncertainty_ns=20, valid=VALID)
+    clock: dict[str, Any] = dict(uncertainty_ns=20, valid=VALID)
     cmd = b.export_command(s, plan, entry, clock)
     assert cmd["export_end"] == entry[1] + 1800 * S - 40
     assert "--mem=4G" in cmd["argv"][-1] and "--time=00:30:00" in cmd["argv"][-1]
@@ -443,15 +453,16 @@ def test_post_join_and_no_activation(tmp_path):
         b.export_command(s, plan, entry, clock)
 
 
-def test_early_export_clocks_remain_independent(tmp_path, monkeypatch):
-    from test_stage12_direct_recovery import case, exported, recover, direct
+def test_early_export_clocks_remain_independent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import stage12_ra_g1_direct_recovery as direct
+    from test_stage12_direct_recovery import case, exported, recover
 
     root, plan = case(tmp_path)
     assert exported(root, plan)[0] == 0
     # A shorter role stop cannot become the shared transaction expiry.
     original = direct.Role.__init__
 
-    def tighter(self, *args, **kw):
+    def tighter(self: Any, *args: Any, **kw: Any) -> None:
         original(self, *args, **kw)
         self.budget.epoch_end = min(self.epoch_end, time.time_ns() + 25 * S)
 
@@ -470,7 +481,7 @@ def test_early_export_clocks_remain_independent(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("detached", [False, True])
-def test_fictional_connected_observations(tmp_path, detached):
+def test_fictional_connected_observations(tmp_path: Path, detached: bool) -> None:
     import sys
     from datetime import datetime, timezone
     from test_stage12_ra_g1_nonwaiting_submit import JOB as child_id, UID, NONCE, wire
@@ -483,7 +494,7 @@ def test_fictional_connected_observations(tmp_path, detached):
     root.chmod(0o700)
     now = (time.monotonic_ns(), time.time_ns())
 
-    def stamp(offset, suffix=""):
+    def stamp(offset: int, suffix: str="") -> Any:
         return datetime.fromtimestamp(now[1] // S + offset, timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%S" + suffix
         )
@@ -495,7 +506,7 @@ def test_fictional_connected_observations(tmp_path, detached):
             valid_until=stamp(20000, ".000000Z"),
         )
     )
-    clock = dict(
+    clock: dict[str, Any] = dict(
         uncertainty_ns=20,
         valid=[*b.terms(s), 10],
         grant_nonce=NONCE * 2,
@@ -529,14 +540,14 @@ def test_fictional_connected_observations(tmp_path, detached):
     )
     charges = []
     with b.query_window(client, now, "B"):
-        facts = n.wire.run_query(
+        facts = stage12_ra_g1_nonwaiting_submit.run_query(
             [sys.executable, "-IB", "-c", child],
-            n.wire.QueryParser(child_id, NONCE, UID),
+            stage12_ra_g1_nonwaiting_submit.QueryParser(child_id, NONCE, UID),
             client,
             lambda key, value: client.record(root / key, value),
             "TERMINAL_QUERY_01",
             lambda key, units: charges.append((key, units)),
-            bank=n.wire.new_query_bank(normal_slots=16, cancellation_slots=0),
+            bank=stage12_ra_g1_nonwaiting_submit.new_query_bank(normal_slots=16, cancellation_slots=0),
         )
     op = b.view(client, root / "TERMINAL_QUERY_01.record")
     row = [op, facts["query_persistence_return_mono_ns"], time.time_ns()]
@@ -666,7 +677,7 @@ def test_fictional_connected_observations(tmp_path, detached):
 
 
 @pytest.mark.parametrize("phase", ["transfer", "inspection"])
-def test_failed_phase_spent_across_output_changes(tmp_path, phase):
+def test_failed_phase_spent_across_output_changes(tmp_path: Path, phase: str) -> None:
     from test_stage12_native_post_costs import role
     import stage12_ra_g1_direct_recovery as d
 
@@ -690,10 +701,10 @@ def test_failed_phase_spent_across_output_changes(tmp_path, phase):
 
 
 @pytest.mark.parametrize("damage", ["state", "admin", "late", "step", "clean"])
-def test_return_requires_this_native_closure(tmp_path, damage):
+def test_return_requires_this_native_closure(tmp_path: Path, damage: str) -> None:
     c, p, s, orig = client(tmp_path)
     ack = b.retain(c, p, s, **orig)
-    link = dict(
+    link: dict[str, Any] = dict(
         job=JOB,
         uid=1001,
         order="a" * 64,
@@ -752,14 +763,14 @@ def test_return_requires_this_native_closure(tmp_path, damage):
 
 
 @pytest.mark.parametrize("cut", [-1, 0, 1])
-def test_query_cannot_spend_closure_time(cut):
+def test_query_cannot_spend_closure_time(cut: int) -> None:
     # Fictional nanoseconds let both clocks reach the spending edge separately.
     class Timer:
         end = 20 * S
         epoch_end = 19 * S
         wall = monotonic = 15 * S + cut
 
-        def check(self):
+        def check(self) -> None:
             if self.monotonic >= self.end or self.wall >= self.epoch_end:
                 raise RuntimeError("DEADLINE")
 

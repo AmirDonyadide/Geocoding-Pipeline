@@ -1,11 +1,14 @@
 """Invented bounded population mechanisms; never a protected population run."""
 
+from __future__ import annotations
+from typing import Any, Iterator, cast
 from copy import deepcopy
 import hashlib
 import os
 from pathlib import Path
 
 import pytest
+import platform
 from stage12_b2_synthetic import World, H, KEY, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_inventory as m,
@@ -21,7 +24,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def test_streamed_105805_rows_cross_64mib_exact_hash(tmp_path):
+def test_streamed_105805_rows_cross_64mib_exact_hash(tmp_path: Path) -> None:
     # One 69MiB file, not 105805 attempts or files. Fixed <=1KiB row memory.
     path = tmp_path / "population.json"
     h = hashlib.sha256()
@@ -56,7 +59,7 @@ def test_streamed_105805_rows_cross_64mib_exact_hash(tmp_path):
 @pytest.mark.parametrize(
     "mutation", ["contents", "permissions", "directory", "ancestor", "symlink"]
 )
-def test_reader_detects_configured_path_and_original_change(tmp_path, mutation):
+def test_reader_detects_configured_path_and_original_change(tmp_path: Path, mutation: str) -> None:
     ancestor = tmp_path / "a"
     root = ancestor / "b"
     ancestor.mkdir(mode=0o700)
@@ -86,7 +89,7 @@ def test_reader_detects_configured_path_and_original_change(tmp_path, mutation):
 
 
 @pytest.mark.parametrize("mutation", ["added", "missing", "contents", "symlink"])
-def test_bounded_order_rechecks_exact_membership(tmp_path, mutation):
+def test_bounded_order_rechecks_exact_membership(tmp_path: Path, mutation: str) -> None:
     root = tmp_path / "segment" / "events"
     root.parent.mkdir(mode=0o700)
     root.mkdir(mode=0o700)
@@ -107,7 +110,7 @@ def test_bounded_order_rechecks_exact_membership(tmp_path, mutation):
         list(rows)
 
 
-def narrow_slots(w, maximum):
+def narrow_slots(w: Any, maximum: int) -> None:
     window = deepcopy(w.records.get(w.window_hash, "window_plan"))
     schedule = deepcopy(
         w.records.get(window["planned_segment_plan_sha256"], "window_segment_plan")
@@ -127,7 +130,7 @@ def narrow_slots(w, maximum):
     )
 
 
-def continue_inputs(w, values, first):
+def continue_inputs(w: Any, values: Any, first: Any) -> tuple[Any, Any, Any, Any, Any, Any]:
     profile, plan, start, science, admission, rows = values
     snap = b.parse(io.read(first / "snapshot.json"), o.SNAPSHOT)
     admission = deepcopy(admission)
@@ -168,7 +171,7 @@ def continue_inputs(w, values, first):
     return profile, plan, start, science, admission, rows
 
 
-def test_segment_cap_drains_one_then_resumes_same_intent_and_completes(tmp_path):
+def test_segment_cap_drains_one_then_resumes_same_intent_and_completes(tmp_path: Path) -> None:
     w = World(tmp_path)
     narrow_slots(w, 1)
     report, values = w.run("first")
@@ -183,7 +186,7 @@ def test_segment_cap_drains_one_then_resumes_same_intent_and_completes(tmp_path)
     assert (tmp_path / "second/_SEGMENT_SEALED").exists()
 
 
-def test_prefix_receipts_cannot_repair_earlier_unknown(tmp_path):
+def test_prefix_receipts_cannot_repair_earlier_unknown(tmp_path: Path) -> None:
     # An exact projected index must leave a prefix begin with no final unknown,
     # even though a later original receipt is valid in the same-stage index.
     w = World(tmp_path)
@@ -192,7 +195,7 @@ def test_prefix_receipts_cannot_repair_earlier_unknown(tmp_path):
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_recovery as recovery
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_audit as audit
 
-    def verify(work, final):
+    def verify(work: Any, final: Any) -> Any:
         unit = (
             tmp_path
             / "segment/attempts"
@@ -226,7 +229,7 @@ def test_prefix_receipts_cannot_repair_earlier_unknown(tmp_path):
 
 
 @pytest.mark.parametrize("n", [0, 1, 3, 101, 1025])
-def test_exact_spill_statistics_match_shared_uint64_nearest_ranks(tmp_path, n):
+def test_exact_spill_statistics_match_shared_uint64_nearest_ranks(tmp_path: Path, n: int) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_reporting as old_stats,
     )
@@ -245,7 +248,7 @@ def test_exact_spill_statistics_match_shared_uint64_nearest_ranks(tmp_path, n):
     )
     calls = []
 
-    def source():
+    def source() -> Iterator[Any]:
         calls.append(True)
         yield from values
 
@@ -261,13 +264,12 @@ def test_exact_spill_statistics_match_shared_uint64_nearest_ranks(tmp_path, n):
 
 
 @pytest.mark.parametrize("kind", ["memory", "storage"])
-def test_outer_runtime_allocation_rejects_campaign_before_work_access(tmp_path, kind):
-    from types import SimpleNamespace
+def test_outer_runtime_allocation_rejects_campaign_before_work_access(tmp_path: Path, kind: str) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
 
     w = World(tmp_path)
     profile, plan, start, science, admission, rows = w.inputs()
-    spec = {
+    spec: dict[str, Any] = {
         "profile_sha256": w.put(profile),
         "plan_sha256": w.put(plan),
         "start_sha256": w.put(start),
@@ -289,14 +291,20 @@ def test_outer_runtime_allocation_rejects_campaign_before_work_access(tmp_path, 
     settings[
         "phase_memory_bytes" if kind == "memory" else "phase_disk_capacity_bytes"
     ] -= 1
-    fake = SimpleNamespace(
-        settings=settings, records=w.records, check_deadline=lambda: None
-    )
+    class CapacityPort(runtime.RuntimePort):
+        def __init__(self) -> None:
+            self.settings = settings
+            self.records = cast(runtime.RuntimeRecords, w.records)
+            self.ra_enabled = False
+
+        def check_deadline(self) -> None:
+            pass
+
     with pytest.raises(c.Stage12Error, match="B2_RUNTIME_CAMPAIGN_CAPACITY"):
-        runtime.RuntimePort.campaign_inputs(fake)
+        CapacityPort().campaign_inputs()
 
 
-def test_retry_charge_uses_slot_without_resetting_ordinal_or_delay(tmp_path):
+def test_retry_charge_uses_slot_without_resetting_ordinal_or_delay(tmp_path: Path) -> None:
     w = World(tmp_path, count=1)
     narrow_slots(w, 1)
     report, values = w.run(
@@ -318,7 +326,7 @@ def test_retry_charge_uses_slot_without_resetting_ordinal_or_delay(tmp_path):
     assert report["counts"]["begins_charged"]["value"] == 2
 
 
-def test_index_exit_revalidates_original_and_derived_work(tmp_path):
+def test_index_exit_revalidates_original_and_derived_work(tmp_path: Path) -> None:
     rows = [{"work_id": 1}]
     index = reporting.Index(
         tmp_path / "changed.sqlite",
@@ -344,11 +352,11 @@ def test_index_exit_revalidates_original_and_derived_work(tmp_path):
         index.close()
 
 
-def test_array_deadline_and_row_bounds_reject_honestly(tmp_path):
+def test_array_deadline_and_row_bounds_reject_honestly(tmp_path: Path) -> None:
     path = tmp_path / "rows.json"
     io.write(path, b.canonical([{"i": 1}, {"i": 2}]))
 
-    def expired():
+    def expired() -> None:
         raise c.Stage12Error("SYNTHETIC_DEADLINE")
 
     with pytest.raises(c.Stage12Error, match="SYNTHETIC_DEADLINE"):
@@ -358,7 +366,7 @@ def test_array_deadline_and_row_bounds_reject_honestly(tmp_path):
         list(m.read_array(tmp_path / "large.json", max_bytes=70000, max_rows=1))
 
 
-def test_missing_state_observation_keeps_report_incomplete(tmp_path):
+def test_missing_state_observation_keeps_report_incomplete(tmp_path: Path) -> None:
     # Component-only invented event transcript: required STATE_CHANGE evidence
     # cannot be replaced by an unrelated resource observation.
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_recovery as recovery
@@ -401,7 +409,7 @@ def test_missing_state_observation_keeps_report_incomplete(tmp_path):
         index.close()
 
 
-def test_real_selection_verifier_accepts_finite_slot_below_whole_plan(tmp_path):
+def test_real_selection_verifier_accepts_finite_slot_below_whole_plan(tmp_path: Path) -> None:
     w = World(tmp_path)
     narrow_slots(w, 1)
     profile, plan, start, science, admission, rows = w.inputs()
@@ -420,12 +428,12 @@ def test_real_selection_verifier_accepts_finite_slot_below_whole_plan(tmp_path):
         plan,
         lambda: iter(rows),
         admission,
-        authority=w.gate,
+        authority=cast(Any, w.gate),
     )
     assert slot["max_attempts"] == 1 < plan["budgets"]["data_attempts"]
 
 
-def test_slot_utc_boundary_is_exclusive_before_every_dispatch(tmp_path):
+def test_slot_utc_boundary_is_exclusive_before_every_dispatch(tmp_path: Path) -> None:
     from test_stage12_b2_evidence import gate_fixture
 
     w = World(tmp_path)
@@ -436,7 +444,7 @@ def test_slot_utc_boundary_is_exclusive_before_every_dispatch(tmp_path):
         gate.before_dispatch()
 
 
-def test_changed_segment_admission_cannot_choose_another_slot(tmp_path):
+def test_changed_segment_admission_cannot_choose_another_slot(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_recovery as recovery
 
     w = World(tmp_path)
@@ -457,7 +465,7 @@ def test_changed_segment_admission_cannot_choose_another_slot(tmp_path):
         )
 
 
-def test_runtime_deadline_callback_reaches_sole_writer(tmp_path):
+def test_runtime_deadline_callback_reaches_sole_writer(tmp_path: Path) -> None:
     import threading
 
     w = World(tmp_path)
@@ -474,39 +482,39 @@ def test_runtime_deadline_callback_reaches_sole_writer(tmp_path):
 
 @pytest.mark.parametrize("stage", ["statistics", "snapshot", "opener"])
 def test_cumulative_expiry_during_closure_never_returns_success(
-    tmp_path, monkeypatch, stage
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_recovery as recovery
 
     w = World(tmp_path)
     values = w.inputs()
 
-    def expire():
+    def expire() -> None:
         w.clock.advance(values[1]["budgets"]["active_duration_ms"] * 1000000)
 
     if stage == "statistics":
         original = reporting.Index.exact_statistics
 
-        def statistics(self, *args):
+        def statistics(self: Any, *args: Any) -> Any:
             expire()
             return original(self, *args)
 
         monkeypatch.setattr(reporting.Index, "exact_statistics", statistics)
     elif stage == "snapshot":
-        original = io.write
+        original_write = io.write
 
-        def write(path, raw):
+        def write(path: Path, raw: bytes) -> Any:
             if path.name == "snapshot.json":
                 expire()
-            return original(path, raw)
+            return original_write(path, raw)
 
         monkeypatch.setattr(io, "write", write)
     else:
-        original = recovery.reopen
+        original_reopen = recovery.reopen
 
-        def opener(*args, **kwargs):
+        def opener(*args: Any, **kwargs: Any) -> Any:
             expire()
-            return original(*args, **kwargs)
+            return original_reopen(*args, **kwargs)
 
         monkeypatch.setattr(recovery, "reopen", opener)
     with pytest.raises((c.Stage12Error, OSError)):
@@ -520,8 +528,8 @@ def test_cumulative_expiry_during_closure_never_returns_success(
 
 @pytest.mark.parametrize("preparation", ["storage", "original_events"])
 def test_delayed_predecessor_preparation_expires_and_aborts_writer(
-    tmp_path, monkeypatch, preparation
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preparation: str
+) -> None:
     import time
 
     w = World(tmp_path)
@@ -530,14 +538,14 @@ def test_delayed_predecessor_preparation_expires_and_aborts_writer(
     created = []
     original_init = old.Writer.__init__
 
-    def initialize(self, *args, **kwargs):
+    def initialize(self: Any, *args: Any, **kwargs: Any) -> None:
         original_init(self, *args, **kwargs)
         created.append(self)
 
     monkeypatch.setattr(old.Writer, "__init__", initialize)
-    injected = []
+    injected: list[Any] = []
 
-    def expire_once():
+    def expire_once() -> None:
         if created and not injected:
             injected.append(True)
             w.clock.advance(values[1]["budgets"]["active_duration_ms"] * 1000000)
@@ -545,19 +553,19 @@ def test_delayed_predecessor_preparation_expires_and_aborts_writer(
     if preparation == "storage":
         original = old.tree_bytes
 
-        def storage(path, *args, **kwargs):
+        def storage(path: Path, *args: Any, **kwargs: Any) -> Any:
             if path == tmp_path / "first":
                 expire_once()
             return original(path, *args, **kwargs)
 
         monkeypatch.setattr(old, "tree_bytes", storage)
     else:
-        original = m.ordered_files
+        original_ordered = m.ordered_files
 
-        def ordered(path, *args, **kwargs):
+        def ordered(path: Path, *args: Any, **kwargs: Any) -> Iterator[Any]:
             if path == tmp_path / "first/events":
                 expire_once()
-            yield from original(path, *args, **kwargs)
+            yield from original_ordered(path, *args, **kwargs)
 
         monkeypatch.setattr(m, "ordered_files", ordered)
     with pytest.raises(c.Stage12Error, match="B2_PHASE_DEADLINE"):
@@ -574,17 +582,21 @@ def test_delayed_predecessor_preparation_expires_and_aborts_writer(
 
 
 @pytest.mark.parametrize("secondary", ["close", "deadline"])
-def test_initiating_report_failure_survives_cleanup(tmp_path, monkeypatch, secondary):
+def test_initiating_report_failure_survives_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    secondary: str,
+) -> None:
     w = World(tmp_path)
     values = w.inputs()
 
-    def fail_report(*args, **kwargs):
+    def fail_report(*args: Any, **kwargs: Any) -> None:
         raise c.Stage12Error("SYNTHETIC_REPORT_PRIMARY")
 
     monkeypatch.setattr(reporting, "measurement", fail_report)
     original = reporting.Index.close
 
-    def close(index):
+    def close(index: reporting.Index) -> None:
         if secondary == "deadline":
             w.clock.advance(values[1]["budgets"]["active_duration_ms"] * 1000000)
         try:
@@ -600,10 +612,9 @@ def test_initiating_report_failure_survives_cleanup(tmp_path, monkeypatch, secon
     assert not (tmp_path / "segment/_WRITER_RELEASED.json").exists()
 
 
-def ordering_runtime(w, monkeypatch):
+def ordering_runtime(w: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any, dict[str, Any]]:
     """Real non-preparation RuntimePort, with only invented existing adapters."""
     from test_stage12_b2_runtime import configuration, campaign_port
-    from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
 
     config, _, _ = configuration(
         w, phase="run-campaign", mode="EXACT_AUTHORIZED_DISPATCH"
@@ -611,8 +622,8 @@ def ordering_runtime(w, monkeypatch):
     w.runtime = {
         "version": "stage12_development_runtime_inventory_v1",
         "population_scope": b.SYNTHETIC,
-        "python_version": runtime.platform.python_version(),
-        "platform": runtime.platform.system(),
+        "python_version": platform.python_version(),
+        "platform": platform.system(),
         "source_inventory_sha256": b.digest(config["runtime"]["source_files"]),
         "continuous_service_state": "NOT_VERIFIED",
         "resource_sampling_is_service_monitoring": False,
@@ -631,7 +642,7 @@ def ordering_runtime(w, monkeypatch):
     seen = {"calls": 0, "journal": False, "peak_bytes": 0}
     original = port.reconcile_generation
 
-    def observe():
+    def observe() -> Any:
         seen["calls"] += 1
         temporary = Path(config["runtime"]["temporary_root"])
         seen["journal"] |= any(temporary.glob(".b2-order-*/members.sqlite-journal"))
@@ -644,8 +655,8 @@ def ordering_runtime(w, monkeypatch):
 
 
 def test_linked_ordering_database_and_journal_use_observed_runtime_namespace(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     w = World(tmp_path)
     earlier = tmp_path / "earlier_segment"
     io.reserve(earlier)
@@ -676,8 +687,8 @@ def test_linked_ordering_database_and_journal_use_observed_runtime_namespace(
 
 
 def test_nonpreparation_linked_spill_pressure_is_checked_before_cleanup(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     w = World(tmp_path)
     earlier = tmp_path / "earlier_segment"
     io.reserve(earlier)
@@ -702,7 +713,10 @@ def test_nonpreparation_linked_spill_pressure_is_checked_before_cleanup(
     assert port._closed
 
 
-def test_ordering_source_failure_preserves_scratch_and_primary(tmp_path, monkeypatch):
+def test_ordering_source_failure_preserves_scratch_and_primary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     w = World(tmp_path)
     earlier = tmp_path / "earlier_segment"
     io.reserve(earlier)
@@ -724,8 +738,8 @@ def test_ordering_source_failure_preserves_scratch_and_primary(tmp_path, monkeyp
 
 
 def test_runtime_scoped_umask_keeps_active_library_files_private_and_restores(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import stat
     import duckdb
     import pyarrow as pa
@@ -762,7 +776,7 @@ def test_runtime_scoped_umask_keeps_active_library_files_private_and_restores(
         os.umask(prior)
 
 
-def test_runtime_bind_failure_restores_umask_and_releases_phase_lock(tmp_path):
+def test_runtime_bind_failure_restores_umask_and_releases_phase_lock(tmp_path: Path) -> None:
     from test_stage12_b2_runtime import configuration, pin, port as make_port
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
 

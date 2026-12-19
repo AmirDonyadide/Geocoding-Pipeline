@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import json
 import os
 import sqlite3
@@ -22,11 +23,13 @@ from safe_geocoding_pipeline.preprocessing.stages.s01_constants import STAGING_C
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _snapshot(path):
+def _snapshot(path: Path) -> tuple[Any, list[Any]]:
     manifest = json.loads((path / "manifest.json").read_bytes())
     files = []
     for relative in manifest["source_manifests"]:
         source = json.loads((path / relative).read_bytes())
+        rows: list[dict[str, Any]]
+        links: list[Any]
         rows, links = [], []
         for receipt in source["chunks"]:
             run._verify_receipt(path, receipt)
@@ -40,11 +43,11 @@ def _snapshot(path):
     return manifest, files
 
 
-def _logical(files):
+def _logical(files: Any) -> list[tuple[Any, Any]]:
     return [(rows, links) for _, rows, links in files]
 
 
-def _production_shape(monkeypatch, fixture_dir, size):
+def _production_shape(monkeypatch: pytest.MonkeyPatch, fixture_dir: Path, size: int) -> Any:
     fixture_dir.mkdir()
     plan = fixture_plan(record_bytes=size)
     sources = []
@@ -70,7 +73,10 @@ def _production_shape(monkeypatch, fixture_dir, size):
     return replace(plan, scope=inputs.STAGE1_SCOPE, sources=tuple(sources))
 
 
-def test_stage1_reproduced_boundary_and_verified_singleton(tmp_path, monkeypatch):
+def test_stage1_reproduced_boundary_and_verified_singleton(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plan = _production_shape(monkeypatch, tmp_path / "fixtures", DEMO_RECORD_BYTES)
     failed = tmp_path / "old-bound"
     with pytest.raises(
@@ -155,7 +161,11 @@ def test_stage1_reproduced_boundary_and_verified_singleton(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("delta", [0, 1])
-def test_stage1_finite_singleton_ceiling(tmp_path, monkeypatch, delta):
+def test_stage1_finite_singleton_ceiling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delta: int,
+) -> None:
     ceiling = model.SINGLETON_MAX_BYTES
     plan = _production_shape(monkeypatch, tmp_path / "fixtures", ceiling + delta)
     output = tmp_path / "output"
@@ -180,7 +190,7 @@ def test_stage1_finite_singleton_ceiling(tmp_path, monkeypatch, delta):
     assert not (output / "manifest.json").exists()
 
 
-def _example(path, *args):
+def _example(path: Path, *args: Any) -> Any:
     return subprocess.run(
         [
             sys.executable,
@@ -208,8 +218,8 @@ def _example(path, *args):
     "boundary,checkpointed", [("before-commit", 1), ("after-commit", 2)]
 )
 def test_real_process_exit_around_singleton_resume_matches_reference(
-    tmp_path, boundary, checkpointed
-):
+    tmp_path: Path, boundary: str, checkpointed: int
+) -> None:
     root, reference = tmp_path / "interrupted", tmp_path / "reference"
     interrupted = _example(root, "--interrupt", boundary)
     assert interrupted.returncode == 75, interrupted.stderr
@@ -243,7 +253,7 @@ def test_real_process_exit_around_singleton_resume_matches_reference(
     assert sorted((root / "files").glob("*/chunk-*")) == attempts
 
 
-def test_synthetic_parquet_scope_cannot_open_an_input_path(tmp_path):
+def test_synthetic_parquet_scope_cannot_open_an_input_path(tmp_path: Path) -> None:
     source = inputs.Source(
         "example.csv", "0" * 64, 1, tmp_path / "input.parquet", "1" * 64
     )

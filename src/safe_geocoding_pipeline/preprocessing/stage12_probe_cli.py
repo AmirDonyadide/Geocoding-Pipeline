@@ -6,6 +6,8 @@ execution command, automatic resubmission or protected-policy selection exists.
 
 from __future__ import annotations
 
+from typing import Any, Callable, Iterator, cast
+from types import ModuleType
 import argparse
 import hashlib
 import importlib.metadata
@@ -18,7 +20,6 @@ import time
 from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
-from typing import Any, Iterator
 
 from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
@@ -555,20 +556,28 @@ def _run_operations_block(
     requiring reviewed evidence and fresh explicit authority.
     """
     from concurrent.futures import ThreadPoolExecutor
-    from .stages import s12_public_operations as po
+    from functools import partial
+    from .stages import s12_public_operations as public_operations
+    po: ModuleType = public_operations
 
     if profile.get("schema_version") == "stage12_transport_operations_v3":
-        from .stages import s12_public_sampling_contract as po
+        from .stages import s12_public_sampling_contract as public_sampling_contract
+        po = public_sampling_contract
     elif profile.get("schema_version") == "stage12_transport_operations_v4":
-        from .stages import s12_wf_ap2_contract as po
+        from .stages import s12_wf_ap2_contract as wf_ap2_contract
+        po = wf_ap2_contract
     elif profile.get("schema_version") == "stage12_transport_operations_ra_g1_v1":
-        from .stages import s12_ra_g1_contract as po
+        from .stages import s12_ra_g1_contract as ra_g1_contract
+        po = ra_g1_contract
     elif profile.get("schema_version")=="stage12_transport_operations_rep_ack_queue_ra_g1_v1":
-        from .stages import s12_ra_g1_rep_ack_contract as po
+        from .stages import s12_ra_g1_rep_ack_contract as ra_g1_rep_ack_contract
+        po = ra_g1_rep_ack_contract
     elif profile.get("schema_version")=="stage12_transport_operations_rep_coverage_ra_g1_v1":
-        from .stages import s12_ra_g1_rep_coverage_contract as po
+        from .stages import s12_ra_g1_rep_coverage_contract as ra_g1_rep_coverage_contract
+        po = ra_g1_rep_coverage_contract
     elif profile.get("schema_version")=="stage12_transport_operations_rep_fair_service_ra_g1_v1":
-        from .stages import s12_ra_g1_rep_fair_contract as po
+        from .stages import s12_ra_g1_rep_fair_contract as ra_g1_rep_fair_contract
+        po = ra_g1_rep_fair_contract
     from .stages import s12_public_operational_audit as oa
     from .stages import s12_public_journal as pj
     from .stages import s12_public_scheduler as ps
@@ -581,7 +590,8 @@ def _run_operations_block(
     operation = "PREFLIGHT"
     po.verify_authorities(profile, plan, start, authority)
     # Explicitly captured by writer callbacks; thread-local selections do not cross.
-    reader_options = (
+    reader_factory: Callable[..., Any]
+    reader_options: dict[str, Any] = (
         {"descriptor_relative": True}
         if po.PROFILE in ("stage12_transport_operations_ra_g1_v1","stage12_transport_operations_rep_ack_queue_ra_g1_v1","stage12_transport_operations_rep_fair_service_ra_g1_v1","stage12_transport_operations_rep_coverage_ra_g1_v1") else {}
     )
@@ -593,7 +603,7 @@ def _run_operations_block(
     block = plan["blocks"][block_id - 1]
     monitored = profile["monitoring"]["mode"] == "FROZEN_V1"
 
-    def queue_role(row):
+    def queue_role(row: dict[str, Any]) -> str:
         if row["work_id"] in block["reserved_control_ids"]:
             return (
                 "REFRESH"
@@ -610,7 +620,7 @@ def _run_operations_block(
             return "CLOSURE"
         return "ORDINARY"
 
-    def target_for(row):
+    def target_for(row: dict[str, Any]) -> bytes:
         if row["kind"] == "DATA":
             fixture = fixtures[row["fixture_id"]]
             return c.materialize(
@@ -620,7 +630,8 @@ def _run_operations_block(
                 target_limit=2**32,
             )[0]
         # The typed reviewed adapter owns exact bytes, never configuration URLs.
-        return control_adapters[row["recipe_id"]].target(recipes[row["recipe_id"]])
+        control_target: bytes = control_adapters[row["recipe_id"]].target(recipes[row["recipe_id"]])
+        return control_target
 
     # Derive finite-work bounds with ONE target resident, before there is a
     # queue or any slot. No speculative lookahead request is kept outside the
@@ -648,7 +659,7 @@ def _run_operations_block(
         "S12_PUBLIC_MONITOR_QUEUE_HEADROOM_REQUIRED",
     )
 
-    def locate_attempt(base, work_id, attempt):
+    def locate_attempt(base: Path | None, work_id: int, attempt: int) -> Path:
         seen = set()
         while base is not None:
             po.require(str(base) not in seen)
@@ -659,7 +670,7 @@ def _run_operations_block(
             base = pj.predecessor_root(base)
         raise c.Stage12Error("S12_CAPTURE_INCOMPLETE")
 
-    def verify_at(base, row, event_body):
+    def verify_at(base: Path, row: dict[str, Any], event_body: dict[str, Any]) -> dict[str, Any]:
         root = locate_attempt(base, row["work_id"], event_body["attempt"])
         if row["kind"] == "DATA":
             po.require(io.metadata(io.read(root / "work.json")) == row)
@@ -702,6 +713,7 @@ def _run_operations_block(
             and not predecessor.is_relative_to(output)
         )
         po.validate_type(continuation_authority, "D")
+        assert continuation_authority is not None
         authority.require(
             "predecessor_input",
             continuation_authority,
@@ -758,7 +770,7 @@ def _run_operations_block(
     # The current resource-assurance caller supplies its original phase bound.
     # Bind it before the AP sampler snapshots the writer's remaining time.
     initial_deadline = None
-    deadline_options = {}
+    deadline_options: dict[str, Any] = {}
     if getattr(po, "RA_ENABLED", False) and task_deadline_ns is not None:
         from datetime import datetime as selected_datetime
 
@@ -846,7 +858,7 @@ def _run_operations_block(
     writer.check_deadline = finalization_deadline.check
     writer.remaining_seconds = finalization_deadline.remaining_seconds
 
-    def closure_mark(stage, *, completed=False):
+    def closure_mark(stage: str, *, completed: bool=False) -> None:
         try:
             diagnostics.closure_boundary(
                 stage, completed=completed, writer=writer, deadline=finalization_deadline, guard="CAPTURE_CUMULATIVE"
@@ -858,15 +870,17 @@ def _run_operations_block(
             except BaseException:
                 pass
 
-    def incomplete():
+    def incomplete() -> dict[str, Any]:
         coordinator.stop_sampling()
 
         # An uncertain writer is never reused. If it is still healthy, it may
         # persist the read-only reconciliation report without a clean seal.
-        def verify_known(root, begin):
+        def verify_known(root: Path, begin: dict[str, Any]) -> bool:
             work_id = begin.get("work_id", begin.get("call"))
             row = next((r for r in work_factory() if r["work_id"] == work_id), None)
             po.require(row is not None)
+            assert row is not None
+            assert work_id is not None
             name = audit.name_for(work_id, begin["attempt"])
             seal = root / (
                 name + "_SEALED" if row["kind"] == "DATA" else "_CONTROL_SEALED"
@@ -913,11 +927,11 @@ def _run_operations_block(
         try:
             if ap_known:
 
-                def event_rows():
-                    return known_files.rows("events/")
+                def event_rows() -> Iterator[dict[str, Any]]:
+                    return iter(known_files.rows("events/"))
 
-                def attempt_rows():
-                    return known_files.rows("attempts/")
+                def attempt_rows() -> Iterator[dict[str, Any]]:
+                    return iter(known_files.rows("attempts/"))
             else:
                 available_events = [
                     r for r in known_files if r["path"].startswith("events/")
@@ -926,10 +940,10 @@ def _run_operations_block(
                     r for r in known_files if r["path"].startswith("attempts/")
                 ]
 
-                def event_rows():
+                def event_rows() -> Iterator[dict[str, Any]]:
                     return iter(available_events)
 
-                def attempt_rows():
+                def attempt_rows() -> Iterator[dict[str, Any]]:
                     return iter(available_attempts)
 
             report = pr.incomplete_report(
@@ -998,13 +1012,13 @@ def _run_operations_block(
 
         writer.cooperative(store_work)
 
-        def works():
+        def works() -> Iterator[dict[str, Any]]:
             for i in range(1, total_rows + 1):
                 yield io.metadata(io.read(output / "work" / f"{i:020d}.json"))
 
         po.verify_work_manifest(works, plan)
 
-        def size_ready(pending):
+        def size_ready(pending: ps.Pending) -> bool:
             if (
                 plan["experiment_kind"] != "CAPABILITY" and not ascending_sizes
             ) or pending.work["kind"] != "DATA":
@@ -1051,10 +1065,10 @@ def _run_operations_block(
 
         coordinator.size_ready = size_ready
 
-        def attempt_root(work_id, attempt):
+        def attempt_root(work_id: int, attempt: int) -> Path:
             return output / "attempts" / audit.name_for(work_id, attempt)
 
-        def begin(pending):
+        def begin(pending: ps.Pending) -> str:
             row, attempt = pending.work, pending.attempt
             from .stages.s12_public_fresh_reads import (
                 WORK_ROWS_BOUND,
@@ -1094,16 +1108,17 @@ def _run_operations_block(
             }
             return oa.begin_control(root, value)
 
-        def worker(slot):
-            def record_hash(capture):
+        def worker(slot: ps.Slot) -> None:
+            def record_hash(capture: transport.Capture) -> str:
                 record = oa.transport_record(
                     slot.pending.work, slot.key[1], capture, clock.utc()
                 )
                 oa.validate_transport(record)
                 records[slot.key] = record
-                return po.digest(record)
+                digest: str = po.digest(record)
+                return digest
 
-            def persist():
+            def persist() -> None:
                 root = attempt_root(*slot.key)
                 name = (
                     audit.name_for(*slot.key) + "_finish.json"
@@ -1153,13 +1168,14 @@ def _run_operations_block(
                     coordinator.audit_failed()
                 raise
 
-        def finish(slot):
+        def finish(slot: ps.Slot) -> tuple[dict[str, Any], str]:
             row, root = slot.pending.work, attempt_root(*slot.key)
             record = records[slot.key]
+            assert slot.capture is not None
             if row["kind"] == "DATA":
                 from .stages.s12_public_reader import PublicReader
 
-                with PublicReader(root, **reader_options) as reader, io.public_originals(reader):
+                with PublicReader(root, descriptor_relative=reader_options.get("descriptor_relative", False)) as reader, io.public_originals(reader):
                     return oa.finish_data(
                         root,
                         row,
@@ -1181,7 +1197,7 @@ def _run_operations_block(
                 key=runtime_key,
             )
 
-        def old_ledger(row):
+        def old_ledger(row: dict[str, Any]) -> dict[str, Any] | None:
             return (
                 next(
                     (x for x in rebased["ledger"]() if x["work_id"] == row["work_id"]),
@@ -1191,11 +1207,11 @@ def _run_operations_block(
                 else None
             )
 
-        def unfinished(row):
+        def unfinished(row: dict[str, Any]) -> bool:
             previous = old_ledger(row)
             return previous is None or previous["state"] in ("UNBEGUN", "RETRY_DUE")
 
-        def pending_for(row, *, monitoring=False):
+        def pending_for(row: dict[str, Any], *, monitoring: bool = False) -> ps.Pending:
             previous = old_ledger(row)
             target = target_for(row)
             po.require(
@@ -1299,7 +1315,7 @@ def _run_operations_block(
                     try:
                         futures.pop(next_slot.key).result()
                         retry = coordinator.finalize(
-                            next_slot, lambda slot=next_slot: finish(slot)
+                            next_slot, partial(finish, next_slot)
                         )
                         records.pop(next_slot.key, None)
                         if retry is not None:
@@ -1388,20 +1404,20 @@ def _run_operations_block(
                     )
                 else:
                     worker(slot)
-                    coordinator.finalize(slot, lambda: finish(slot))
+                    coordinator.finalize(slot, partial(finish, slot))
                     records.pop(slot.key, None)
                     slot = None
 
         measurement_prefix = None
 
-        def events():
+        def events() -> Iterator[dict[str, Any]]:
             return (
                 measurement_prefix.events()
                 if measurement_prefix is not None
                 else pj.read_events(output, po.digest(start), contract=po)
             )
 
-        def verify_receipt(row, event_body):
+        def verify_receipt(row: dict[str, Any], event_body: dict[str, Any]) -> dict[str, Any]:
             return verify_at(output, row, event_body)
 
         if coordinator.writer.failed.is_set() or any(
@@ -1412,7 +1428,7 @@ def _run_operations_block(
 
         operation = "COMPARISON"
 
-        def comparison_checkpoint():
+        def comparison_checkpoint() -> None:
             coordinator.yield_to_sample(finalization_deadline.check)
 
         with io.cooperative_io(comparison_checkpoint):
@@ -1440,10 +1456,10 @@ def _run_operations_block(
                 plan,
             )
 
-            def comparison_pairs():
+            def comparison_pairs() -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
                 yield from work_index.pairs(block_id)
 
-            def comparisons():
+            def comparisons() -> Iterator[dict[str, Any]]:
                 pairs = iter(comparison_pairs())
                 while batch := list(islice(pairs, 128)):
                     # Fixed metadata only: <=128 pairs / <=256 work IDs. Raw payloads
@@ -1460,7 +1476,7 @@ def _run_operations_block(
                             po.require(b["work_id"] not in finals)
                             finals[b["work_id"]] = b
                     for predecessor, row in batch:
-                        shapes = []
+                        shapes: list[Any] = []
                         for current in (predecessor, row):
                             final = finals.get(current["work_id"])
                             if final is None:
@@ -1498,14 +1514,16 @@ def _run_operations_block(
 
             from .stages.s12_public_fresh_reads import FreshReads
 
+            reader_factory = FreshReads
+
             if coordinator.ap_enabled:
-                from .stages.s12_public_history import Fresh as FreshReads
+                from .stages.s12_public_history import Fresh as HistoryReads
+                reader_factory = HistoryReads
 
                 if getattr(po, "PAGED_HISTORY", False):
-                    from functools import partial
                     from .stages.s12_paged_history import Fresh
 
-                    FreshReads = partial(Fresh, limits=plan["history_limits"])
+                    reader_factory = partial(Fresh, limits=plan["history_limits"])
 
             # Attempts are drained; the independent sampler writes only events.
             # Reuse checked original attempt bytes within this comparison stage,
@@ -1513,7 +1531,7 @@ def _run_operations_block(
             # accepting its output identity. No stage survives into closure.
             with coordinator.safety:
                 po.require(not coordinator.slots)
-            with FreshReads(
+            with reader_factory(
                 output / "attempts", check=comparison_checkpoint, reader_root=output,
                 **reader_options,
             ):
@@ -1530,7 +1548,7 @@ def _run_operations_block(
 
             # The final actual observation retains its existing ordering/window.
             # Freeze producer admission only after operations and sampler drain.
-            def closure_state():
+            def closure_state() -> tuple[Any, ...]:
                 with coordinator.safety:
                     po.require(
                         not coordinator.slots
@@ -1553,17 +1571,20 @@ def _run_operations_block(
             writer.freeze_closure()
             from .stages.s12_public_fresh_reads import FreshReads
 
+            reader_factory = FreshReads
+
             if coordinator.ap_enabled:
-                from .stages.s12_public_history import Fresh as FreshReads
+                from .stages.s12_public_history import Fresh as HistoryReads
+                reader_factory = HistoryReads
 
                 if getattr(po, "PAGED_HISTORY", False):
-                    from functools import partial
                     from .stages.s12_paged_history import Fresh
 
-                    FreshReads = partial(Fresh, limits=plan["history_limits"])
+                    reader_factory = partial(Fresh, limits=plan["history_limits"])
 
             operation = "REPORT"
-            with FreshReads(
+            assert writer.closure_fence is not None
+            with reader_factory(
                 output,
                 check=writer.closure_fence.check_live,
                 boundary=writer.closure_fence.check,
@@ -1624,7 +1645,7 @@ def _run_operations_block(
                 )
                 operation = "RECONCILIATION"
 
-                def ledger():
+                def ledger() -> Iterator[dict[str, Any]]:
                     for row in recovery.work_ledger(
                         works, events, verify_receipt, batch_size=128, contract=po
                     ):
@@ -1638,7 +1659,7 @@ def _run_operations_block(
 
                 ledger_hash = log.stream_array("work_ledger.json", ledger())
 
-                def verified_ledger():
+                def verified_ledger() -> Iterator[dict[str, Any]]:
                     # This is a freshly derived, fsynced and reopened stream, never
                     # an authority token or an unbounded in-memory ledger cache.
                     # Each reuse checks every actual canonical byte before yielding
@@ -1788,7 +1809,7 @@ def _run_operations_block(
                         ),
                     )
 
-                def original_closure_evidence():
+                def original_closure_evidence() -> tuple[Any, Any]:
                     # Fresh original event and receipt validation in each stage;
                     # no projection/cache is authority for snapshot publication.
                     closure_mark("ORIGINAL_WORK_VERIFY")
@@ -1796,7 +1817,7 @@ def _run_operations_block(
                     closure_mark("ORIGINAL_WORK_VERIFY", completed=True)
                     report_head = None
 
-                    def original_events():
+                    def original_events() -> Iterator[dict[str, Any]]:
                         nonlocal report_head
                         for event in pj.read_events(
                             output, po.digest(start), contract=po
@@ -1851,7 +1872,7 @@ def _run_operations_block(
                     blocks=[reports[k] for k in sorted(reports)],
                     sampling_segments=(
                         __import__(
-                            po.__package__ + ".s12_public_sampling",
+                            cast(str, po.__package__) + ".s12_public_sampling",
                             fromlist=["inspect"],
                         ).inspect(
                             lambda: pj.read_events(
@@ -1941,7 +1962,7 @@ def _run_operations_block(
             safe_call(timing_observer, "sampling", coordinator.sampling_snapshot())
 
 
-def run_operations_block(profile, plan, start, **kwargs):
+def run_operations_block(profile: dict[str, Any], plan: dict[str, Any], start: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     if profile.get("schema_version") in ("stage12_transport_operations_v4", "stage12_transport_operations_ra_g1_v1", "stage12_transport_operations_rep_ack_queue_ra_g1_v1","stage12_transport_operations_rep_fair_service_ra_g1_v1","stage12_transport_operations_rep_coverage_ra_g1_v1"):
         from .stages import s12_paged_history as history
 

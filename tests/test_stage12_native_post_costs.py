@@ -1,17 +1,24 @@
 """Direct codec costs on private invented files and a local pipe child."""
 
+from __future__ import annotations
+import stage12_ra_g1_direct_recovery
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 from types import SimpleNamespace
 import time
 
 import pytest
 
-from test_stage12_ra_g1_native import post, S
+import stage12_ra_g1_terminal_collect
+import stage12_ra_g1_terminal_parent
+from test_stage12_ra_g1_native import S
+import stage12_ra_g1_native_post as post
 
 
-def role(**deltas):
-    limits = dict(post.direct.parent.PRACTICAL, **deltas)
-    return post.direct.Role(
+def role(**deltas: Any) -> Any:
+    limits = dict(stage12_ra_g1_terminal_parent.PRACTICAL, **deltas)
+    return stage12_ra_g1_direct_recovery.Role(
         SimpleNamespace(limits=limits, end_epoch=time.time_ns() + 60 * S),
         time.monotonic_ns(),
         time.time_ns() + 60 * S,
@@ -19,7 +26,7 @@ def role(**deltas):
     )
 
 
-def test_real_post_budget_and_failed_create(tmp_path):
+def test_real_post_budget_and_failed_create(tmp_path: Path) -> None:
     r = role()
     budget = r.budget
     # The direct code never consumes the paired status_write reserve.
@@ -27,40 +34,40 @@ def test_real_post_budget_and_failed_create(tmp_path):
     with pytest.raises(Exception, match="WRITE_BYTES"):
         r.claim(1)
     assert budget.counts["write_bytes"] == 8 * 2**30 - 32768
-    assert 3 * (budget.counts["write_bytes"] + 32768) == post.direct.POOL_BYTES
+    assert 3 * (budget.counts["write_bytes"] + 32768) == stage12_ra_g1_direct_recovery.POOL_BYTES
     budget.claim("creations", 140000 - 2)
     with pytest.raises(Exception, match="CREATIONS"):
         budget.claim("creations", 1)
-    assert 3 * (budget.counts["creations"] + 2) == 420000 < post.direct.POOL_CREATIONS
+    assert 3 * (budget.counts["creations"] + 2) == 420000 < stage12_ra_g1_direct_recovery.POOL_CREATIONS
     path = tmp_path.resolve() / "result"
     r = role()
-    post.direct._write(path, b"x", r.budget)
+    stage12_ra_g1_direct_recovery._write(path, b"x", r.budget)
     with pytest.raises(FileExistsError):
-        post.direct._write(path, b"y", r.budget)
+        stage12_ra_g1_direct_recovery._write(path, b"y", r.budget)
     assert r.budget.counts["creations"] == 2
     assert r.budget.counts["write_bytes"] == 1 and path.read_bytes() == b"x"
 
 
-def test_reopen_minimum_and_exact_eof(tmp_path):
+def test_reopen_minimum_and_exact_eof(tmp_path: Path) -> None:
     p = tmp_path.resolve() / "tiny"
     p.write_bytes(b"x")
     p.chmod(0o600)
     r = role()
     r.budget.read_calls = 131070
-    assert post.direct.parent.read_original(p, r, 1) == b"x" and r.read_calls == 131072
+    assert stage12_ra_g1_terminal_parent.read_original(p, r, 1) == b"x" and r.read_calls == 131072
     r = role()
     r.budget.read_calls = 131071
     with pytest.raises(RuntimeError, match="DIRECT_PROOF"):
-        post.direct.parent.read_original(p, r, 1)
+        stage12_ra_g1_terminal_parent.read_original(p, r, 1)
     assert r.read_calls == 131072 and r.read_bytes == 1
     r = role()
     r.budget.counts["read_bytes"] = 4 * 2**30 - 1
     with pytest.raises(Exception, match="READ_BYTES"):
-        post.direct.parent.read_original(p, r, 1)  # EOF needs one byte of request room
+        stage12_ra_g1_terminal_parent.read_original(p, r, 1)  # EOF needs one byte of request room
     assert r.read_bytes == 4 * 2**30
 
 
-def test_direct_counter_snapshots(tmp_path, monkeypatch):
+def test_direct_counter_snapshots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Existing TEST_ONLY real child, two local pipe transfers and verified copy.
     # This is deliberately incomplete scientific evidence.
     from test_stage12_direct_recovery import complete_fixture
@@ -127,20 +134,20 @@ def test_direct_counter_snapshots(tmp_path, monkeypatch):
             post.publication_costs(bad, review)
 
 
-def test_only_readers_are_in_scope(tmp_path):
+def test_only_readers_are_in_scope(tmp_path: Path) -> None:
     # Identical private bytes in two files require two opens including both EOFs.
     r = role()
     for i in range(2):
         p = tmp_path.resolve() / str(i)
         p.write_bytes(b"x")
         p.chmod(0o600)
-        assert post.direct.parent.read_original(p, r, 1) == b"x"
+        assert stage12_ra_g1_terminal_parent.read_original(p, r, 1) == b"x"
     assert (r.read_calls, r.read_bytes) == (4, 2)
 
 
-def test_manifest_and_copy_charges():
+def test_manifest_and_copy_charges() -> None:
     """Fixed B cohort only. No credit for these calculated spare ceilings."""
-    cap = post.direct.parent.PRACTICAL
+    cap = stage12_ra_g1_terminal_parent.PRACTICAL
     n, m, p = cap["members"], cap["manifest_bytes"], cap["payload_bytes"]
     runs = (n + cap["sort_records"] - 1) // cap["sort_records"]
     files = [runs]
@@ -155,9 +162,9 @@ def test_manifest_and_copy_charges():
     assert max(creations) <= cap["creations"] - 2
     # Unchanged successful inputs. Three framed member streams, five controls.
     for kind in ("MEMBER", "ENTRY"):
-        codec = post.direct.tc.canonical
+        codec = stage12_ra_g1_terminal_collect.canonical
         assert len(codec(dict(kind=kind, entry={}))) - len(codec({})) + 4 <= 128
-    archive = p + 3 * (m + 128 * n) + 5 * (cap["record_bytes"] + 4) + len(post.direct.tc.FIFO_MAGIC)
+    archive = p + 3 * (m + 128 * n) + 5 * (cap["record_bytes"] + 4) + len(stage12_ra_g1_terminal_collect.FIFO_MAGIC)
     assert archive < cap["wire_bytes"]
     # One FIFO. Byte upper bounds on successful role paths, including final writes.
     small = 65536

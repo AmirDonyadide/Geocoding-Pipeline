@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 from dataclasses import replace
 
 import pytest
@@ -28,12 +30,12 @@ from stage12_synthetic import HASH, NOW, cores
         (204, "CONTRACT_FAILURE", "RESPONSE_CONTRACT_INVALID"),
     ],
 )
-def test_status_taxonomy(status, state, reason):
+def test_status_taxonomy(status: int, state: str, reason: str) -> None:
     assert o.classify(status) == (state, reason)
 
 
 @pytest.mark.parametrize("ordinal,base", [(2, 2000), (3, 4000), (4, 8000), (5, 16000)])
-def test_retry_bounded_deterministic(ordinal, base):
+def test_retry_bounded_deterministic(ordinal: int, base: int) -> None:
     delay = o.retry_delay(HASH, ordinal, None, o.Operations())
     assert base <= delay <= base + 999
     assert delay == o.retry_delay(HASH, ordinal, None, o.Operations())
@@ -46,11 +48,11 @@ def test_retry_bounded_deterministic(ordinal, base):
     "value,expected",
     [(None, None), ("malformed", None), ("-1", None), ("0", 0), ("30", 30)],
 )
-def test_retry_after(value, expected):
+def test_retry_after(value: str | None, expected: int | None) -> None:
     assert o.retry_after(value, None, NOW) == expected
 
 
-def test_retry_http_date_uses_server_date():
+def test_retry_http_date_uses_server_date() -> None:
     assert (
         o.retry_after(
             "Thu, 01 Jan 2026 00:01:00 GMT", "Thu, 01 Jan 2026 00:00:00 GMT", NOW
@@ -60,7 +62,7 @@ def test_retry_http_date_uses_server_date():
     assert o.retry_after("Thu, 01 Jan 2026 00:00:00 GMT", None, NOW) == 0
 
 
-def test_global_no_burst_connection_and_retry_budget():
+def test_global_no_burst_connection_and_retry_budget() -> None:
     a = o.Admission(o.Operations())
     a.admit(0)
     with pytest.raises(c.Stage12Error):
@@ -77,7 +79,7 @@ def test_global_no_burst_connection_and_retry_budget():
             o.remaining_attempts(bad, o.Operations())
 
 
-def test_breaker_stops_without_half_open():
+def test_breaker_stops_without_half_open() -> None:
     a = o.Admission(o.Operations())
     for t in (0, 1000, 2000):
         a.admit(t)
@@ -87,7 +89,7 @@ def test_breaker_stops_without_half_open():
         a.admit(1000000)
 
 
-def test_overload_cooldown_and_breaker():
+def test_overload_cooldown_and_breaker() -> None:
     a = o.Admission(o.Operations())
     for t in (0, 30000):
         a.admit(t)
@@ -104,12 +106,13 @@ def test_overload_cooldown_and_breaker():
         ("connections", True),
     ],
 )
-def test_hard_limits(field, value):
+def test_hard_limits(field: str, value: int | bool) -> None:
     with pytest.raises(c.Stage12Error):
-        replace(o.Operations(), **{field: value}).validate()
+        changes: dict[str, Any] = {field: value}
+        replace(o.Operations(), **changes).validate()
 
 
-def evidence(deploy, **changes):
+def evidence(deploy: Any, **changes: Any) -> Any:
     values = dict(
         deployment_fingerprint=deploy.pelias_deployment_fingerprint,
         receipt_sha256=HASH,
@@ -142,7 +145,7 @@ def evidence(deploy, **changes):
         "continuity_verified",
     ],
 )
-def test_missing_required_evidence_blocks(field):
+def test_missing_required_evidence_blocks(field: str) -> None:
     deploy = d.content_identity(*cores())
     guard = d.DriftGuard(deploy, "CONTROLLED_CAMPAIGN")
     with pytest.raises(c.Stage12Error):
@@ -150,7 +153,7 @@ def test_missing_required_evidence_blocks(field):
     assert guard.quarantined
 
 
-def test_stale_verification_and_drift_no_salvage():
+def test_stale_verification_and_drift_no_salvage() -> None:
     deploy = d.content_identity(*cores())
     guard = d.DriftGuard(deploy, "CONTROLLED_CAMPAIGN")
     guard.accept(evidence(deploy), 0)
@@ -163,7 +166,7 @@ def test_stale_verification_and_drift_no_salvage():
         guard.accept(evidence(deploy), 0)
 
 
-def test_per_response_generation_and_periodic_count():
+def test_per_response_generation_and_periodic_count() -> None:
     deploy = d.content_identity(*cores())
     guard = d.DriftGuard(deploy, "PER_RESPONSE_GENERATION")
     guard.accept(evidence(deploy), 0)
@@ -191,7 +194,12 @@ def test_per_response_generation_and_periodic_count():
         ("Thu, 01 Jan 2026 00:00:00", "UNUSABLE", "CLIENT_RECEIPT_UTC", 50),
     ],
 )
-def test_owner_http_date_clock_clarification(date, date_state, clock, seconds):
+def test_owner_http_date_clock_clarification(
+    date: str | None,
+    date_state: str,
+    clock: str,
+    seconds: int,
+) -> None:
     from datetime import datetime, timezone
 
     receipt = datetime(2026, 1, 1, 0, 0, 10, tzinfo=timezone.utc)
@@ -215,7 +223,7 @@ def test_owner_http_date_clock_clarification(date, date_state, clock, seconds):
         (str(2**64), None, "MALFORMED"),
     ],
 )
-def test_retry_delay_and_audit_edges(header, seconds, kind):
+def test_retry_delay_and_audit_edges(header: str, seconds: int | None, kind: str) -> None:
     decision = o.retry_after_decision(header, "unusable", NOW)
     assert (decision.seconds, decision.kind) == (seconds, kind)
     delay = o.retry_delay(HASH, 2, decision.seconds, o.Operations())
@@ -223,7 +231,7 @@ def test_retry_delay_and_audit_edges(header, seconds, kind):
     assert delay == max(base, (seconds or 0) * 1000)
 
 
-def test_retry_timestamps_are_outside_scientific_identity(tmp_path):
+def test_retry_timestamps_are_outside_scientific_identity(tmp_path: Path) -> None:
     from datetime import timedelta
     from stage12_synthetic import setup
 

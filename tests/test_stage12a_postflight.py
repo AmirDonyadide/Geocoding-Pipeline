@@ -1,17 +1,24 @@
 """Synthetic receipt records for a fictitious job, with no scheduler or catalog I/O."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import subprocess
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12a_local_preparation
+from safe_geocoding_pipeline.preprocessing.stages import s12a_public_object_validation
+from safe_geocoding_pipeline.preprocessing.stages import s12a_reconciliation
+from safe_geocoding_pipeline.preprocessing.stages import s12a_retained_cost
+from safe_geocoding_pipeline.preprocessing.stages import s12a_retained_state
 from safe_geocoding_pipeline.preprocessing.stages import s12a_postflight as post
 
 JOB = 42
 
 
 @pytest.fixture
-def case():
+def case() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     config = {
         "source_git_sha": "a" * 40,
         "authorization_record_sha256": "b" * 64,
@@ -39,7 +46,7 @@ def case():
         uid=60099,
         gid=58194,
         nlink=1,
-        bytes=post.retained.EXPECTED["bytes"],
+        bytes=s12a_retained_state.EXPECTED["bytes"],
         mtime_ns=20,
         ctime_ns=30,
     )
@@ -79,14 +86,15 @@ def case():
         "stage11_manifest": {"relations": [], "metadata_inventory": []},
     }
     common = dict(
-        schema_version=post.rr.VERSION,
+        schema_version=s12a_reconciliation.VERSION,
         job_id=JOB,
         source_git_sha=config["source_git_sha"],
-        configuration_sha256=post.rr.b.digest(config),
+        configuration_sha256=s12a_reconciliation.b.digest(config),
     )
-    sha = post.rr.EVIDENCE["catalog_sha256"]
-    seal = post.local.artifact_seal(config, sha, post.rr.b.digest(provenance))
-    seal_sha = post.rr.b.digest(seal)
+    sha = s12a_reconciliation.EVIDENCE["catalog_sha256"]
+    assert isinstance(sha, str)
+    seal = s12a_local_preparation.artifact_seal(config, sha, s12a_reconciliation.b.digest(provenance))
+    seal_sha = s12a_reconciliation.b.digest(seal)
     records = {}
     for index, name in enumerate(post.PHASES, start=1):
         start = {**common, "phase": name.upper(), "started_after_ms": index * 100}
@@ -105,16 +113,16 @@ def case():
             )
         }
         | {"channels": 6},
-        selected_input_graph_sha256=post.rr.b.digest(
-            post.local.input_graph(provenance)
+        selected_input_graph_sha256=s12a_reconciliation.b.digest(
+            s12a_local_preparation.input_graph(provenance)
         ),
-        input_provenance_sha256=post.rr.b.digest(provenance),
+        input_provenance_sha256=s12a_reconciliation.b.digest(provenance),
         catalog_sha256=sha,
         retained_identity_preserved=True,
         initial_free_bytes={"artifact": 1000, "temporary": 1000},
-        relation_evidence=deepcopy(post.rr.EVIDENCE),
+        relation_evidence=deepcopy(s12a_reconciliation.EVIDENCE),
         public_object_validation=dict(
-            schema_version=post.public.VERSION,
+            schema_version=s12a_public_object_validation.VERSION,
             scope="PINNED_PUBLIC_REFERENCE_OBJECT_ONLY",
             no_persistent_cache=True,
             successful_consumer_passes=5,
@@ -127,7 +135,7 @@ def case():
     records["publication.json"].update(
         seal=seal,
         seal_sha256=seal_sha,
-        catalog_bytes=post.retained.EXPECTED["bytes"],
+        catalog_bytes=s12a_retained_state.EXPECTED["bytes"],
         retained_identity_preserved=True,
     )
     records["reopening.json"].update(
@@ -135,7 +143,7 @@ def case():
         additional_counts=dict(channel=6, occurrence_tuple=2, stratum=2),
         catalog_sha256=sha,
         seal_sha256=seal_sha,
-        named_temp_bytes=post.cost.MAX_NAMED_TEMP,
+        named_temp_bytes=s12a_retained_cost.MAX_NAMED_TEMP,
         initial_free_bytes={"artifact": 1000, "temporary": 1000},
     )
     records["seal"] = seal
@@ -154,7 +162,7 @@ def case():
         "RECEIPT": records,
         "MEMBER_COUNT": "4",
         "MEMBER": {
-            "catalog.sqlite": str(post.retained.EXPECTED["bytes"]),
+            "catalog.sqlite": str(s12a_retained_state.EXPECTED["bytes"]),
             "binding.json": "123",
             "accepted_inputs.json": "123",
             "_COMMITTED": "123",
@@ -164,22 +172,22 @@ def case():
             "accepted_inputs.json": seal["input_provenance_sha256"],
             "_COMMITTED": seal_sha,
         },
-        "RETAINED": f"11|600|60099|58194|1|{post.retained.EXPECTED['bytes']}|20|30",
+        "RETAINED": f"11|600|60099|58194|1|{s12a_retained_state.EXPECTED['bytes']}|20|30",
     }
     return native, config, proof, provenance
 
 
-def encode(native):
-    rows = []
+def encode(native: Any) -> bytes:
+    rows: list[str] = []
     for kind, entries in native.items():
         if kind == "PROGRESS":
             rows.extend(
-                f"PROGRESS|{post.rr.b.canonical(entry).decode().rstrip()}"
+                f"PROGRESS|{s12a_reconciliation.b.canonical(entry).decode().rstrip()}"
                 for entry in entries
             )
         elif kind == "RECEIPT":
             rows.extend(
-                f"RECEIPT|{name}|{post.rr.b.canonical(entry).decode().rstrip()}"
+                f"RECEIPT|{name}|{s12a_reconciliation.b.canonical(entry).decode().rstrip()}"
                 for name, entry in entries.items()
             )
         elif isinstance(entries, dict):
@@ -189,16 +197,18 @@ def encode(native):
     return ("\n".join(rows) + "\n").encode()
 
 
-def verify(case):
+def verify(case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]) -> Any:
     native, config, proof, provenance = case
     return post.verify(encode(native), JOB, config, proof, provenance)
 
 
-def test_native_collector_is_valid_shell():
+def test_native_collector_is_valid_shell() -> None:
     subprocess.run(["bash", "-n"], input=post.COLLECT.encode(), check=True)
 
 
-def test_completed_bound_receipts(case):
+def test_completed_bound_receipts(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+) -> None:
     result = verify(case)
     assert result["verification"] == "COMPLETION_EVIDENCE_VERIFIED"
     assert result["verified_pass_boundaries"] == 10
@@ -206,13 +216,18 @@ def test_completed_bound_receipts(case):
 
 
 @pytest.mark.parametrize("state", ["PENDING", "RUNNING"])
-def test_active_status_needs_no_artifact_metadata(case, state):
-    native, *inputs = case
+def test_active_status_needs_no_artifact_metadata(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+    state: str,
+) -> None:
+    _, configuration, binding, evidence = case
     native = {"ACCOUNTING": {str(JOB): f"{state}|0:0|0|2-00:00:00"}}
-    assert verify((native, *inputs))["verification"] == "ACTIVE"
+    assert verify((native, configuration, binding, evidence))["verification"] == "ACTIVE"
 
 
-def test_interrupted_job_preserves_partial_pass_progress(case):
+def test_interrupted_job_preserves_partial_pass_progress(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+) -> None:
     native, *_ = case
     native["ACCOUNTING"] = {
         str(JOB): "TIMEOUT|0:0|172800|2-00:00:00",
@@ -232,7 +247,10 @@ def test_interrupted_job_preserves_partial_pass_progress(case):
 
 
 @pytest.mark.parametrize("missing", ["batch", "pass", "reopen"])
-def test_missing_terminal_evidence_does_not_pass(case, missing):
+def test_missing_terminal_evidence_does_not_pass(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+    missing: str,
+) -> None:
     native, *_ = case
     if missing == "batch":
         del native["ACCOUNTING"][f"{JOB}.batch"]
@@ -269,7 +287,10 @@ def test_missing_terminal_evidence_does_not_pass(case, missing):
         "extra_phase_field",
     ],
 )
-def test_corrupt_or_mismatched_metadata_fails_closed(case, change):
+def test_corrupt_or_mismatched_metadata_fails_closed(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+    change: str,
+) -> None:
     native, *_ = case
     receipts = native["RECEIPT"]
     if change == "config":
@@ -323,7 +344,9 @@ def test_corrupt_or_mismatched_metadata_fails_closed(case, change):
         verify(case)
 
 
-def test_duplicate_receipt_rejected(case):
+def test_duplicate_receipt_rejected(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+) -> None:
     native, config, proof, provenance = case
     raw = encode(native)
     duplicate = next(row for row in raw.splitlines() if row.startswith(b"RECEIPT|"))
@@ -331,7 +354,7 @@ def test_duplicate_receipt_rejected(case):
         post.verify(raw + duplicate + b"\n", JOB, config, proof, provenance)
 
 
-def test_native_active_branch_reads_only_accounting():
+def test_native_active_branch_reads_only_accounting() -> None:
     # Substitute the synthetic shell user's identity for the native account
     # precondition. None of the four read paths exists.
     import os
@@ -347,7 +370,9 @@ def test_native_active_branch_reads_only_accounting():
     assert run.stdout == b"ACCOUNTING|42|RUNNING|0:0|1|2-00:00:00\n"
 
 
-def test_capture_rejects_terminal_metadata_for_active_job(case):
+def test_capture_rejects_terminal_metadata_for_active_job(
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]],
+) -> None:
     native, *_ = case
     native["ACCOUNTING"] = {str(JOB): "RUNNING|0:0|12|2-00:00:00"}
     with pytest.raises(ValueError, match="terminal evidence present for active job"):
@@ -358,8 +383,8 @@ def test_capture_rejects_terminal_metadata_for_active_job(case):
     ("observed", "expected"), [(None, "MISSING"), ("bad", "MISMATCH")]
 )
 def test_failed_job_reports_retained_identity_even_without_publication(
-    case, observed, expected
-):
+    case: tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]], observed: str | None, expected: str
+) -> None:
     native, *_ = case
     native["ACCOUNTING"] = {str(JOB): "FAILED|1:0|12|2-00:00:00"}
     started = native["RECEIPT"]["reconciliation.start"]

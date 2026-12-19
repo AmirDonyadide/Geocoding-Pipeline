@@ -1,6 +1,11 @@
 """Corrected R09 acceptance tests; original defect reproduction is preserved externally."""
 
+from __future__ import annotations
+from typing import Any, Callable, cast
+from pathlib import Path
 import pytest
+import threading
+import time
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_retrieval_contract as c,
     s12_storage as io,
@@ -21,8 +26,8 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     "delay_ms,reported_ms,accepted", [(5, 5, False), (5, 1, False), (1, 1, True)]
 )
 def test_R09_control_deadline_enforced_and_reopened(
-    tmp_path, delay_ms, reported_ms, accepted
-):
+    tmp_path: Path, delay_ms: int, reported_ms: int, accepted: bool
+) -> None:
     w = World(tmp_path, count=1)
     profile, plan, start, science, admission, rows = w.inputs()
     recipe = {
@@ -74,7 +79,7 @@ def test_R09_control_deadline_enforced_and_reopened(
         secret_guard=lambda raw: response.secret_guard(raw, KEY),
     )
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         if work["kind"] == "DATA":
             return w.dispatch(work, target, hooks)
         hooks.started(w.clock.now_ns())
@@ -95,7 +100,7 @@ def test_R09_control_deadline_enforced_and_reopened(
         hooks.completed(cap)
         return cap
 
-    def run():
+    def run() -> Any:
         return pipe.run_segment(
             tmp_path / "segment",
             profile,
@@ -163,26 +168,26 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 @pytest.mark.parametrize("expire_before_emit", [False, True])
 def test_R09_fake_socket_narrows_timeout_and_blocks_late_emit(
-    monkeypatch, expire_before_emit
-):
+    monkeypatch: pytest.MonkeyPatch, expire_before_emit: bool
+) -> None:
     status = 200
     from email.message import Message
 
     clock = FakeClock()
-    calls = []
+    calls: list[tuple[Any, ...]] = []
     raw = body([])
 
     class Socket:
-        def settimeout(self, timeout):
+        def settimeout(self, timeout: Any) -> None:
             calls.append(("timeout", timeout))
 
-        def shutdown(self, *_):
+        def shutdown(self, *_: Any) -> None:
             calls.append(("shutdown",))
 
     class Reply:
         length = 0
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.status = status
             self.headers = Message()
             self.headers["Content-Type"] = "application/json"
@@ -190,10 +195,10 @@ def test_R09_fake_socket_narrows_timeout_and_blocks_late_emit(
             self.headers["Retry-After"] = "31"
             self.done = False
 
-        def getheader(self, key):
+        def getheader(self, key: str) -> Any:
             return self.headers.get(key)
 
-        def read1(self, maximum):
+        def read1(self, maximum: int) -> Any:
             assert status == 200
             if self.done:
                 return b""
@@ -203,62 +208,62 @@ def test_R09_fake_socket_narrows_timeout_and_blocks_late_emit(
     class Connection:
         sock = Socket()
 
-        def __init__(self, *_a):
+        def __init__(self, *_a: Any) -> None:
             pass
 
-        def connect(self):
+        def connect(self) -> None:
             calls.append(("connect",))
 
-        def putrequest(self, method, target, **kwargs):
+        def putrequest(self, method: Any, target: Any, **kwargs: Any) -> None:
             calls.append((method, target, kwargs))
 
-        def putheader(self, name, value):
+        def putheader(self, name: str, value: Any) -> None:
             calls.append((name, value))
 
-        def endheaders(self):
+        def endheaders(self) -> None:
             calls.append(("write",))
 
-        def getresponse(self):
+        def getresponse(self) -> Any:
             return Reply()
 
-        def close(self):
+        def close(self) -> None:
             calls.append(("close",))
 
     class Timer:
-        def __init__(self, timeout, callback):
+        def __init__(self, timeout: Any, callback: Any) -> None:
             assert timeout == 0.001
 
-        def start(self):
+        def start(self) -> None:
             pass
 
-        def cancel(self):
+        def cancel(self) -> None:
             pass
 
     class Hooks:
-        def attempt_deadline_ns(self, started, maximum):
+        def attempt_deadline_ns(self, started: Any, maximum: int) -> Any:
             assert maximum == 60_000_000_000
             return started + 1_000_000
 
-        def started(self, ns):
+        def started(self, ns: int) -> None:
             calls.append(("started", ns))
 
-        def emit(self, write, check):
+        def emit(self, write: Callable[..., Any], check: Callable[..., Any]) -> None:
             calls.append(("commit",))
             if expire_before_emit:
                 clock.advance(2_000_000)
             check()
             write()
 
-        def signal(self, status, outcome, reason, retry):
-            calls.append(("signal", status, retry))
+        def signal(self, status: int, outcome: str, reason: str, retry_after: int | None) -> None:
+            calls.append(("signal", status, retry_after))
 
-        def completed(self, result):
+        def completed(self, result: Any) -> None:
             calls.append(("completed", result.status))
 
     monkeypatch.setattr(t, "require_goethe_nhr_slurm", lambda _: None)
     monkeypatch.setattr(t, "_Connection", Connection)
-    monkeypatch.setattr(t.threading, "Timer", Timer)
-    monkeypatch.setattr(t.time, "monotonic_ns", clock.now_ns)
+    monkeypatch.setattr(threading, "Timer", Timer)
+    monkeypatch.setattr(time, "monotonic_ns", clock.now_ns)
     profile = t.TransportProfile(
         "https://synthetic.invalid", "127.0.0.1", bytes.fromhex(H), 8192, 16384
     )
@@ -279,10 +284,10 @@ def test_R09_fake_socket_narrows_timeout_and_blocks_late_emit(
 
 
 @pytest.mark.parametrize("bad", [True, 0, 60_000_000_001])
-def test_R09_deadline_cannot_widen_or_use_invalid_type(bad):
+def test_R09_deadline_cannot_widen_or_use_invalid_type(bad: bool | int) -> None:
     class Hooks:
-        def attempt_deadline_ns(self, *_):
+        def attempt_deadline_ns(self, *_: Any) -> Any:
             return bad
 
     with pytest.raises(c.Stage12Error):
-        t.attempt_deadline_ns(0, v1.Operations(), Hooks())
+        t.attempt_deadline_ns(0, v1.Operations(), cast(t.TimingHooks, Hooks()))

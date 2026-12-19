@@ -23,6 +23,8 @@ import time
 from types import SimpleNamespace
 from datetime import datetime, timezone
 
+from typing import Any
+
 SCHEMA = "stage12_task_factual_checker_input_v1"
 MAX_FILES = 512
 MAX_ORIGINAL_BYTES = 16 * 2**20
@@ -50,21 +52,21 @@ class CheckFailure(Exception):
     pass
 
 
-def require(value, code):
+def require(value: object, code: str) -> None:
     if not value:
         raise CheckFailure(code)
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def parse(raw):
-    def pairs(items):
+def parse(raw: bytes) -> Any:
+    def pairs(items: list[Any]) -> dict[str, Any]:
         require(len({key for key, _ in items}) == len(items), "DUPLICATE_JSON_KEY")
         return dict(items)
     value = json.loads(raw, object_pairs_hook=pairs, parse_constant=lambda _: (_ for _ in ()).throw(CheckFailure("NONFINITE_JSON")))
@@ -72,22 +74,22 @@ def parse(raw):
     return value
 
 
-def uint(value):
+def uint(value: Any) -> bool:
     return type(value) is int and 0 <= value < 2**64
 
 
-def sha(value):
+def sha(value: Any) -> bool:
     return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def relative_name(value):
+def relative_name(value: Any) -> Any:
     require(type(value) is str and value and "\\" not in value and "\x00" not in value, "UNSAFE_MEMBER")
     p = PurePosixPath(value)
     require(bool(p.parts) and not p.is_absolute() and str(p) == value and all(x not in (".", "..") for x in p.parts), "UNSAFE_MEMBER")
     return value
 
 
-def no_links(path):
+def no_links(path: Path) -> Any:
     p = Path(path)
     require(p.is_absolute() and str(p) == os.path.abspath(p), "UNSAFE_LOCAL_PATH")
     for current in (p, *p.parents):
@@ -95,7 +97,7 @@ def no_links(path):
     return p
 
 
-def directory_chain(path):
+def directory_chain(path: Any) -> Any:
     path = Path(path)
     require(path.is_absolute() and str(path) == os.path.abspath(path) and len(path.parts) <= 64, "UNSAFE_LOCAL_PATH")
     chain = []
@@ -108,23 +110,23 @@ def directory_chain(path):
 
 
 class Budget:
-    def __init__(self):
+    def __init__(self) -> None:
         self.start = time.monotonic_ns()
         self.checks = self.read_calls = self.read_bytes = 0
 
-    def check(self):
+    def check(self) -> None:
         self.checks += 1
         require(time.monotonic_ns() - self.start < MAX_SECONDS * 10**9, "CHECKER_DEADLINE")
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         require(rss * (1 if sys.platform == "darwin" else 1024) <= MAX_RSS, "CHECKER_RSS_LIMIT")
 
-    def charge(self, calls, size):
+    def charge(self, calls: Any, size: int) -> None:
         self.read_calls += calls
         self.read_bytes += size
         self.check()
 
 
-def read_file(path, limit, budget, *, private=True, expected=None):
+def read_file(path: Path, limit: int, budget: Any, *, private: bool=True, expected: Any=None) -> bytes:
     path = no_links(path)
     ancestors = directory_chain(path.parent)
     before_path = path.lstat()
@@ -155,12 +157,12 @@ def read_file(path, limit, budget, *, private=True, expected=None):
         os.close(fd)
 
 
-def read_reference(spec, limit, budget):
+def read_reference(spec: Any, limit: int, budget: Any) -> Any:
     require(type(spec) is dict and set(spec) == {"path", "sha256"} and sha(spec["sha256"]), "REFERENCE_SHAPE")
     return read_file(spec["path"], limit, budget, expected=spec["sha256"])
 
 
-def source_metadata(selection, budget):
+def source_metadata(selection: dict[str, Any], budget: Any) -> Any:
     """Validate the entire finite metadata set before opening source content."""
     rows = selection["source_files"]
     require(type(rows) is list and 1 <= len(rows) <= 2048, "SOURCE_INVENTORY")
@@ -178,7 +180,7 @@ def source_metadata(selection, budget):
     return rows
 
 
-def load_modules(source, selection, budget):
+def load_modules(source: Any, selection: dict[str, Any], budget: Any) -> tuple[Any, Any, Any, Any]:
     rows = source_metadata(selection, budget)
     source = no_links(source)
     require(source.is_dir(), "SOURCE_DIRECTORY")
@@ -189,17 +191,19 @@ def load_modules(source, selection, budget):
         require(len(raw) == row["bytes"], "SOURCE_BYTES")
     sys.path.insert(0, str(source / "src"))
     spec = importlib.util.spec_from_file_location("stage12_task_original_allocation", source / "scripts/stage12_ra_g1_allocation.py")
+    assert spec is not None and spec.loader is not None
     ctl = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ctl)
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
     for module in (a, m, e):
+        assert module.__file__ is not None
         require(Path(module.__file__).resolve().is_relative_to(source / "src"), "MODULE_SOURCE_MISMATCH")
     return ctl, a, m, e
 
 
-def inventory_originals(config, budget):
+def inventory_originals(config: dict[str, Any], budget: Any) -> tuple[Any, Any]:
     inventory_raw = read_reference(config["originals_inventory"], 1024 * 1024, budget)
     rows = parse(inventory_raw)
     require(type(rows) is list and 1 <= len(rows) <= MAX_FILES, "INVENTORY_LIMIT")
@@ -259,11 +263,12 @@ def inventory_originals(config, budget):
             require(member.isfile() and name in indexed and name not in found, "ARCHIVE_MEMBERSHIP")
             row = indexed[name]
             require(member.mode == row["original_mode"] and member.uid == row["original_uid"] and member.gid == row["original_gid"] and member.size == row["bytes"], "ARCHIVE_METADATA")
-            stream = archive.extractfile(member)
+            archive_stream = archive.extractfile(member)
+            assert archive_stream is not None
             h = hashlib.sha256()
             count = 0
             while True:
-                raw = stream.read(65536)
+                raw = archive_stream.read(65536)
                 budget.charge(1, len(raw))
                 if not raw:
                     break
@@ -280,7 +285,7 @@ def inventory_originals(config, budget):
     return root, indexed
 
 
-def validate_facts(config, budget):
+def validate_facts(config: dict[str, Any], budget: Any) -> Any:
     require(type(config) is dict and set(config) == CONFIG_KEYS and config["schema_version"] == SCHEMA, "CONFIG_SHAPE")
     require(type(config["source_sha"]) is str and re.fullmatch(r"[0-9a-f]{40}", config["source_sha"]) and type(config["job_id"]) is int and config["job_id"] > 0, "CONFIG_IDENTITY")
     require(config["evidence_use"] in {"HISTORICAL_REHEARSAL", "FRESH_SAME_ALLOCATION_FINDINGS_ONLY"}, "CONFIG_SCOPE")
@@ -298,7 +303,7 @@ def validate_facts(config, budget):
         require(selected[key] == review[key], "RESOURCE_REVIEW_BINDING")
     require(review["accounting_inventory_sha256"] == digest(selection["accounting_inventory"]), "RESOURCE_ACCOUNTING_BINDING")
     root, inventory = inventory_originals(config, budget)
-    def original(name, limit=65536):
+    def original(name: str, limit: int=65536) -> Any:
         require(name in inventory, "MISSING_ORIGINAL")
         return ctl.parse(read_file(root / name, limit, budget, expected=inventory[name]["sha256"]))
     boot, manifest = original("bootstrap/bootstrap.record", limit=4 * 2**20), original("bootstrap/manifest.record")
@@ -387,6 +392,7 @@ def validate_facts(config, budget):
             require(coverage.inventory_sha256() == pre["original_observation_prefix_sha256"] == terminal["prefix_H0_sha256"] and digest(row["counters"]) == pre["counter_totals_sha256"] and coverage.max_gap == pre["max_observed_gap_ns"], "PREFIX_INVENTORY")
             prefix_found = True
     require(first is not None and prefix_found, "MISSING_MONITOR_PREFIX")
+    assert first is not None
     require(raw_names == {n for n in inventory if n.startswith("collector_resources/originals/")}, "RAW_ORIGINAL_MEMBERSHIP")
     coverage.require_complete(opener_return_ns=opener["actual_opener_return_ns"], last_ack_ns=terminal["last_ack_ns"])
     require(coverage.seq == terminal["last_seq"] == worker["verified_original_rows"] == handoff["counter_prefix"]["monitor_usage"]["rows"] and coverage.max_gap == terminal["max_gap_ns"] == worker["max_gap_ns"] and coverage.inventory_sha256() == terminal["full_monitor_inventory_sha256"] == worker["full_monitor_inventory_sha256"] and coverage.head == terminal["final_observation_sha256"] and coverage.last_exit == terminal["final_observation_ns"], "FULL_MONITOR_INVENTORY")
@@ -430,13 +436,13 @@ def validate_facts(config, budget):
     # replace source-owned native identity checks; it detects local mutation.
     for name, row in inventory.items():
         read_file(root / name, MAX_ORIGINAL_BYTES, budget, expected=row["sha256"])
-    findings = {"required_checks": "ALL_COMPLETED", "authority": "NONE_FINDINGS_ONLY", "evidence_use": config["evidence_use"], "source_sha": config["source_sha"], "job_id": config["job_id"], "selection_sha256": digest(selection), "resource_selection_sha256": digest(selected), "bootstrap_sha256": digest(boot), "bootstrap_manifest_sha256": digest(manifest), "original_files": len(inventory), "original_bytes": sum(r["bytes"] for r in inventory.values()), "source_files_freshly_hashed": len(selection["source_files"]), "monitor_rows": coverage.seq, "maximum_admin_gap_ns": coverage.max_gap, "first_start_ack_from_source_entry_ns": ack - entry, "capacity_age_at_collector_end_ns": boot["ended_mono_ns"] - cap_time, "capacity_scope": "ORIGINAL_SHARED_MARGIN_AT_ORIGINAL_ACQUISITION_ONLY_NO_ENTITLEMENT_OR_RESERVATION", "protocol_clock_scope": "RETAINED_NATIVE_SUPERVISOR_TAIL_TIME_NOT_CURRENT_COMPUTE_TIME", "native_identity_scope": "BOUND_SOURCE_OWNED_ORIGINAL_PROOFS_CURRENT_REMOTE_ROOT_AND_MONITOR_INODE_RESTAT_NOT_PERFORMED", "worker_source_identity_sha256": worker["monitor_source_identity_sha256"], "bootstrap_root_identity_sha256": bootstrap["root_identity_inventory_sha256"], "review_timing": review_timing, "b_input_derived": False, "release_or_factual_authority_issued": False, "scientific_or_workflow_pass": "NOT_ASSERTED"}
+    findings: dict[str, Any] = {"required_checks": "ALL_COMPLETED", "authority": "NONE_FINDINGS_ONLY", "evidence_use": config["evidence_use"], "source_sha": config["source_sha"], "job_id": config["job_id"], "selection_sha256": digest(selection), "resource_selection_sha256": digest(selected), "bootstrap_sha256": digest(boot), "bootstrap_manifest_sha256": digest(manifest), "original_files": len(inventory), "original_bytes": sum(r["bytes"] for r in inventory.values()), "source_files_freshly_hashed": len(selection["source_files"]), "monitor_rows": coverage.seq, "maximum_admin_gap_ns": coverage.max_gap, "first_start_ack_from_source_entry_ns": ack - entry, "capacity_age_at_collector_end_ns": boot["ended_mono_ns"] - cap_time, "capacity_scope": "ORIGINAL_SHARED_MARGIN_AT_ORIGINAL_ACQUISITION_ONLY_NO_ENTITLEMENT_OR_RESERVATION", "protocol_clock_scope": "RETAINED_NATIVE_SUPERVISOR_TAIL_TIME_NOT_CURRENT_COMPUTE_TIME", "native_identity_scope": "BOUND_SOURCE_OWNED_ORIGINAL_PROOFS_CURRENT_REMOTE_ROOT_AND_MONITOR_INODE_RESTAT_NOT_PERFORMED", "worker_source_identity_sha256": worker["monitor_source_identity_sha256"], "bootstrap_root_identity_sha256": bootstrap["root_identity_inventory_sha256"], "review_timing": review_timing, "b_input_derived": False, "release_or_factual_authority_issued": False, "scientific_or_workflow_pass": "NOT_ASSERTED"}
     findings.update(originals_tar_sha256=config["originals_tar"]["sha256"], originals_inventory_sha256=config["originals_inventory"]["sha256"], collector_wait_sha256=inventory["collector.wait.record"]["sha256"], collector_handoff_sha256=inventory["collector.handoff.record"]["sha256"], supervisor_context_sha256=digest(context))
     return findings
 
 
-def install_offline_denials():
-    def audit(event, args):
+def install_offline_denials() -> None:
+    def audit(event: str, args: tuple[Any, ...]) -> None:
         if event.startswith(("socket.", "subprocess.")) or event in {"os.system", "os.posix_spawn", "os.exec", "os.fork", "pty.spawn"}:
             raise CheckFailure("OFFLINE_PROCESS_NETWORK_DENIED")
         if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
@@ -446,7 +452,7 @@ def install_offline_denials():
     sys.addaudithook(audit)
 
 
-def run(config, budget=None):
+def run(config: dict[str, Any], budget: Any=None) -> tuple[Any, Any]:
     budget = Budget() if budget is None else budget
     try:
         finding = validate_facts(config, budget)
@@ -464,7 +470,7 @@ def run(config, budget=None):
     return finding, exit_code
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> Any:
     os.umask(0o077)
     sys.dont_write_bytecode = True
     install_offline_denials()

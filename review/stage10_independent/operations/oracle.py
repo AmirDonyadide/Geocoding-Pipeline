@@ -252,7 +252,7 @@ def run(
             (f["bytes"], f["sha256"]) for f in relation["files"]
         )
     db.execute("CREATE TEMP TABLE review_operations_keys(query_context_id BLOB)")
-    unit_paths = {name: [] for name in RELATIONS}
+    unit_paths: dict[str, Any] = {name: [] for name in RELATIONS}
     diagnostic_paths: list[Path] = []
     prefix_inventory: dict[str, Counter[Any]] = {name: Counter() for name in RELATIONS}
     units = total_contexts = seals = 0
@@ -547,7 +547,7 @@ def run(
     }
 
 
-def numeric_timers(report, workspace_progress):
+def numeric_timers(report: Any, workspace_progress: Any) -> bool:
     """Two distinct Progress instances exist: input preparation and workspace."""
     for field in ("timings_inclusive", "sql_categories"):
         values = report.get(field, {})
@@ -569,8 +569,8 @@ def numeric_timers(report, workspace_progress):
 
 
 def audit_logs(
-    stdout, stderr, manifest, completed, publication_key, check, *, terminal_marker=None
-):
+    stdout: Any, stderr: Any, manifest: dict[str, Any], completed: Any, publication_key: Any, check: Callable[..., Any], *, terminal_marker: str | None=None
+) -> int:
     """Fixed aggregate diagnostics only; no log value is returned or printed."""
     stdout_records = 0
     markers = 0

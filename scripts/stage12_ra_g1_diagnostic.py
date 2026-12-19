@@ -67,7 +67,9 @@ PHASES = (
 REP512_PHASES = (("first64", 512000, 1817, 64), *PHASES[1:])
 
 
-def phases_for(version):
+from typing import Any
+from collections.abc import Callable, Iterator
+def phases_for(version: Any) -> Any:
     return REP512_PHASES if version in REP512_VERSIONS else PHASES
 
 
@@ -127,12 +129,12 @@ _CONFIG = frozenset(
 )
 
 
-def require(condition, code="RA_G1_DIAGNOSTIC_INPUT_INVALID"):
+def require(condition: object, code: str="RA_G1_DIAGNOSTIC_INPUT_INVALID") -> None:
     if not condition:
         raise RuntimeError(code)
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -145,7 +147,7 @@ def canonical(value):
     ).encode("ascii")
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
@@ -154,6 +156,7 @@ class PhaseDeadlineExpired(TimeoutError):
 
 
 class PhaseBoundary:
+    rows: list[Any]
     TAGS = frozenset(
         (
             "PHASE_OPEN",
@@ -167,7 +170,7 @@ class PhaseBoundary:
         )
     )
 
-    def __init__(self, clock, end_ns, phase_id, global_check, persist=None):
+    def __init__(self, clock: Any, end_ns: int, phase_id: str | int, global_check: Any, persist: Any=None) -> None:
         self.clock, self.end_ns, self.phase_id = clock, end_ns, phase_id
         self.global_check = global_check
         self.started_ns = clock.now_ns()
@@ -176,7 +179,7 @@ class PhaseBoundary:
         self.checkpoint_ordinal = 0
         self.persistence_uncertain = False
 
-    def checkpoint(self):
+    def checkpoint(self) -> None:
         if self.persist is not None:
             self.checkpoint_ordinal += 1
             require(self.checkpoint_ordinal <= 16, "RA_G1_DIAGNOSTIC_TRACE_BOUND")
@@ -186,19 +189,19 @@ class PhaseBoundary:
                 self.persistence_uncertain = True
                 raise
 
-    def check(self):
+    def check(self) -> None:
         self.global_check()
         if self.clock.now_ns() >= self.end_ns:
             raise PhaseDeadlineExpired("RA_G1_DIAGNOSTIC_PHASE_DEADLINE")
 
-    def remaining(self):
+    def remaining(self) -> Any:
         self.check()
         return min(5, (self.end_ns - self.clock.now_ns()) / 1e9)
 
-    def operation(self, tag, action, *args, **kwargs):
+    def operation(self, tag: str, action: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         require(tag in self.TAGS and len(self.rows) < 8, "RA_G1_DIAGNOSTIC_TRACE_BOUND")
         self.check()
-        row = dict(
+        row: dict[str, Any] = dict(
             operation=tag,
             entered_ns=self.clock.now_ns(),
             completed_ns=None,
@@ -224,7 +227,7 @@ class PhaseBoundary:
         row["returned"] = True
         return result
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return dict(
             phase_id=self.phase_id,
             started_ns=self.started_ns,
@@ -235,7 +238,7 @@ class PhaseBoundary:
         )
 
 
-def safe_failure(error):
+def safe_failure(error: BaseException) -> dict[str, Any]:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import (
         classify,
     )
@@ -247,7 +250,7 @@ def safe_failure(error):
     return {"family": family, "code": code, "errno": number}
 
 
-def expected_stopped_rejection(action, check):
+def expected_stopped_rejection(action: Callable[..., Any], check: Callable[..., Any]) -> None:
     """Only the completed-opener's exact disposition rejection is expected.
 
     Caller first freshly validates STOPPED original snapshot/ledger/raw evidence.
@@ -269,7 +272,7 @@ def expected_stopped_rejection(action, check):
     require(False, "RA_G1_DIAGNOSTIC_NEGATIVE_ADOPTED")
 
 
-def hash_value(value, size=64):
+def hash_value(value: Any, size: int=64) -> bool:
     return (
         type(value) is str
         and len(value) == size
@@ -278,7 +281,7 @@ def hash_value(value, size=64):
     )
 
 
-def contract_for_input(data):
+def contract_for_input(data: dict[str, Any]) -> Any:
     if data.get("version")==REP_COVERAGE_VERSION:
         from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract
         return s12_ra_g1_rep_coverage_contract
@@ -292,7 +295,7 @@ def contract_for_input(data):
     return s12_ra_g1_contract
 
 
-def input_scope(data):
+def input_scope(data: dict[str, Any]) -> str:
     value = dict(data)
     value["selection"] = {
         key: cell
@@ -302,7 +305,7 @@ def input_scope(data):
     return digest(value)
 
 
-def validate_envelope(data, source_sha, *, for_execution, defer_response_payloads=False):
+def validate_envelope(data: dict[str, Any], source_sha: str, *, for_execution: Any, defer_response_payloads: bool=False) -> Any:
     """Pure bounded metadata shape; this never creates a usable assurance record."""
     require(type(data) is dict and set(data) == _TOP)
     require(data["version"] in (VERSION, BOOTSTRAP_VERSION, SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS) and data["scope"] == SCOPE)
@@ -442,7 +445,7 @@ def validate_envelope(data, source_sha, *, for_execution, defer_response_payload
     return data
 
 
-def materialize_response_bodies(data, *, check=lambda: None):
+def materialize_response_bodies(data: dict[str, Any], *, check: Callable[..., Any]=lambda: None) -> Any:
     """Decode TEST_ONLY transport bodies only after acknowledged live monitoring.
 
     Offline envelope validation also uses these unchanged payload checks. The
@@ -460,7 +463,7 @@ def materialize_response_bodies(data, *, check=lambda: None):
     return bodies
 
 
-def validate_resource_family(input_version, selected):
+def validate_resource_family(input_version: Any, selected: Any) -> None:
     require(
         input_version in (VERSION, BOOTSTRAP_VERSION, SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS)
         and selected.get("scope") == SCOPE
@@ -480,8 +483,8 @@ def validate_resource_family(input_version, selected):
 
 
 def start_phase_resource(
-    execution, *, source_entry_ns, phase_id, clock_ns, input_version=VERSION, **arguments
-):
+    execution: Any, *, source_entry_ns: int, phase_id: str | int, clock_ns: Callable[..., Any], input_version: Any=VERSION, **arguments: Any
+) -> Any:
     """Preserve phase origins while opting only REP's first START into the prefix."""
     validate_resource_family(input_version, arguments["selection"])
     bootstrap = {}
@@ -496,7 +499,7 @@ def start_phase_resource(
     )
 
 
-def prepare_first_phase(session, data, *, initialize_runtime, validation, check):
+def prepare_first_phase(session: Any, data: dict[str, Any], *, initialize_runtime: Callable[..., Any], validation: Any, check: Callable[[], None]) -> tuple[Any, Any, Any, Any]:
     """The real START and retained ACK original precede all runtime/work setup."""
     session.require_start_acknowledged()
     actual_runtime = initialize_runtime()
@@ -512,14 +515,14 @@ def prepare_first_phase(session, data, *, initialize_runtime, validation, check)
     return actual_runtime, bodies, control_raw, adapter
 
 
-def validate_workloads(data):
+def validate_workloads(data: dict[str, Any]) -> None:
     """Exact public corpus, successor contracts and cumulative T3 reservation."""
     a = contract_for_input(data)
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_matrix as matrix
 
     campaign = data["configuration"]["campaigns"]
     indices = (0, 9, 10, 0)
-    wanted = set()
+    wanted: set[Any] = set()
     rows_bound = ordinals = events = selected_bytes = 0
     cuts = 9
     for index, (item, phase) in enumerate(zip(campaign, data["phases"], strict=True)):
@@ -602,7 +605,7 @@ def validate_workloads(data):
     )
 
 
-def _proc_identity(path):
+def _proc_identity(path: Path) -> tuple[Any, Any, Any, Any, Any]:
     info = path.stat()
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
@@ -615,7 +618,7 @@ class SelfProcIdentity(
 ):
     __slots__ = ()
 
-    def current(self):
+    def current(self) -> bool:
         if self.root_identity is None or os.getpid() != self.pid:
             return False
         try:
@@ -629,7 +632,7 @@ class SelfProcIdentity(
         except OSError:
             return False
 
-    def permits(self, original, resolved):
+    def permits(self, original: Any, resolved: Any) -> bool:
         if not self.current():
             return False
         return any(
@@ -639,7 +642,7 @@ class SelfProcIdentity(
         )
 
 
-def capture_self_proc_identity():
+def capture_self_proc_identity() -> Any:
     """Current process/mount binding, never a general /proc permission."""
     pid = os.getpid()
     if sys.platform != "linux":
@@ -655,7 +658,7 @@ def capture_self_proc_identity():
     return result
 
 
-def capture_output_parent(output):
+def capture_output_parent(output: Path) -> tuple[Any, Any, Any, Any, Any]:
     parent = Path(output).parent
     require(parent.resolve(strict=True) == parent, "RA_G1_DIAGNOSTIC_PARENT_CHANGED")
     info = parent.stat(follow_symlinks=False)
@@ -668,7 +671,7 @@ def capture_output_parent(output):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
 
-def parent_handle_allowed(path, flags, output, binding):
+def parent_handle_allowed(path: Path, flags: int, output: Path, binding: tuple[int, ...]) -> bool:
     allowed_flags = (
         os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     )
@@ -683,7 +686,7 @@ def parent_handle_allowed(path, flags, output, binding):
         return False
 
 
-def public_input_layout(input_path, bundle, controlled):
+def public_input_layout(input_path: Path, bundle: Any, controlled: Any) -> bool:
     """One exact successor allocation layout; no historical binding alias."""
     allocation = input_path.parent
     if not (
@@ -708,7 +711,7 @@ def public_input_layout(input_path, bundle, controlled):
         return False
 
 
-def _source_read_digest(entries, metadata=None):
+def _source_read_digest(entries: Any, metadata: Any=None) -> str:
     """Stream the existing canonical grammar with one bounded hash workspace."""
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_bounded import Canonical
     from safe_geocoding_pipeline.preprocessing.stages.s12_wf_ap2_scratch import lease
@@ -717,7 +720,7 @@ def _source_read_digest(entries, metadata=None):
     encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True,
                                separators=(",", ":"), allow_nan=False)
 
-    def emit(value, maximum):
+    def emit(value: Any, maximum: int) -> None:
         count = Canonical(maximum, count_only=True)
         count.value(value)
         iterator = encoder.iterencode(value)
@@ -732,9 +735,9 @@ def _source_read_digest(entries, metadata=None):
                 raw = chunk = None
         finally:
             raw = chunk = None
-            iterator.close()
+            getattr(iterator, "close")()
 
-    def source_array():
+    def source_array() -> None:
         result.update(b"[")
         for ordinal, (name, size, identity) in enumerate(entries):
             if ordinal:
@@ -761,12 +764,12 @@ def _source_read_digest(entries, metadata=None):
     return result.hexdigest()
 
 
-class _ReviewedSourceReads(tuple):
+class _ReviewedSourceReads(tuple[Any, ...]):
     """Immutable selected names only; every lookup retains fresh path checks."""
 
     __slots__ = ()
 
-    def __new__(cls, source, rows, expected_inventory_sha256, *, metadata=None, review_sha256=None):
+    def __new__(cls, source: Any, rows: list[Any], expected_inventory_sha256: str, *, metadata: Any=None, review_sha256: str | None=None) -> Any:
         prefix = str(source)
         require(source.is_absolute() and len(prefix) <= 512
                 and type(rows) is list and 1 <= len(rows) <= 2048,
@@ -799,7 +802,7 @@ class _ReviewedSourceReads(tuple):
             require(review_sha256 == _source_read_digest(entries, metadata), "RA_G1_SOURCE_INVENTORY")
         return tuple.__new__(cls, (prefix + "/", tuple(row[0] for row in entries), threading.Lock()))
 
-    def permits(self, original, resolved):
+    def permits(self, original: Any, resolved: Any) -> Any:
         if original != resolved:
             return False
         text = str(original)
@@ -822,7 +825,7 @@ class _ReviewedSourceReads(tuple):
             return False
 
 
-def open_allowed(path, *, write, source, output, input_path, evidence, self_proc=None, source_reads=None):
+def open_allowed(path: Any, *, write: Any, source: Any, output: Path, input_path: Path, evidence: Any, self_proc: Any=None, source_reads: Any=None) -> Any:
     """Pure audit policy. Kernel/library allowances contain no protected inputs."""
     original = Path(os.fsdecode(path))
     if not original.is_absolute() or ".." in original.parts:
@@ -899,7 +902,7 @@ def open_allowed(path, *, write, source, output, input_path, evidence, self_proc
     return str(path) in kernel_files or path.is_relative_to("/sys/fs/cgroup")
 
 
-def build_live_authority(data, bundle, review, review_hash, source, source_sha, clock):
+def build_live_authority(data: dict[str, Any], bundle: Any, review: dict[str, Any], review_hash: Any, source: Any, source_sha: str, clock: Any) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import Authority
 
     return Authority(
@@ -919,7 +922,7 @@ def build_live_authority(data, bundle, review, review_hash, source, source_sha, 
     )
 
 
-def install_denials(source, output, input_path, evidence):
+def install_denials(source: Any, output: Path, input_path: Path, evidence: Any) -> tuple[Any, Any, Any, Any, Any, Any]:
     """Reuse the existing process network guard and Python audit/provider denial.
 
     The returned native guard label is earned only by the actual guard call.
@@ -928,6 +931,7 @@ def install_denials(source, output, input_path, evidence):
     spec = importlib.util.spec_from_file_location(
         "ap2_existing_guard", source / "scripts/stage12_scale120_diagnostic.py"
     )
+    assert spec is not None and spec.loader is not None
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     network = guard.deny_linux_network()
@@ -940,7 +944,7 @@ def install_denials(source, output, input_path, evidence):
     )
     original_permits = SelfProcIdentity.permits
 
-    def permits_roster(self, original, resolved):
+    def permits_roster(self: Any, original: Any, resolved: Any) -> bool:
         if original_permits(self, original, resolved):
             return True
         return bool(
@@ -956,12 +960,12 @@ def install_denials(source, output, input_path, evidence):
             }
         )
 
-    SelfProcIdentity.permits = permits_roster
+    setattr(SelfProcIdentity, 'permits', permits_roster)
     parent_binding = capture_output_parent(output)
     original_open = os.open
     access_context = threading.local()
 
-    def fd_path(fd):
+    def fd_path(fd: int) -> Any:
         if sys.platform == "linux":
             require(self_proc.current(), "RA_G1_DIAGNOSTIC_PROCESS_CHANGED")
             return os.readlink(f"/proc/{self_proc.pid}/fd/{fd}")
@@ -971,7 +975,7 @@ def install_denials(source, output, input_path, evidence):
             fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
         )
 
-    def access_path(path, directory_fd=None):
+    def access_path(path: str | bytes | int | Path, directory_fd: Any=None) -> Any:
         if isinstance(path, int):
             return fd_path(path)
         value = os.fsdecode(path)
@@ -982,7 +986,7 @@ def install_denials(source, output, input_path, evidence):
             value = os.path.join(base, value)
         return value
 
-    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+    def tracked_open(path: Path, flags: int, mode: int=0o777, *, dir_fd: Any=None) -> Any:
         previous = getattr(access_context, "path", None)
         access_context.path = access_path(path, dir_fd)
         try:
@@ -990,17 +994,17 @@ def install_denials(source, output, input_path, evidence):
         finally:
             access_context.path = previous
 
-    os.open = tracked_open
+    setattr(os, 'open', tracked_open)
 
-    def denied(*args, **kwargs):
+    def denied(*args: Any, **kwargs: Any) -> None:
         raise PermissionError("RA_G1_DIAGNOSTIC_ACCESS_DENIED")
 
     creations = [0]
     selected_limit = [None]
-    source_reads = [None]
+    source_reads: list[_ReviewedSourceReads | None] = [None]
     lock = threading.Lock()
 
-    def bind_reviewed_source_reads(authority, bound):
+    def bind_reviewed_source_reads(authority: Any, bound: dict[str, Any]) -> None:
         from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import Authority, ROLES
 
         require(type(authority) is Authority and authority.repository == source
@@ -1033,7 +1037,7 @@ def install_denials(source, output, input_path, evidence):
             require(source_reads[0] is None, "RA_G1_SOURCE_INVENTORY")
             source_reads[0] = selected
 
-    def audit(event, values):
+    def audit(event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(
             ("socket.", "subprocess.", "os.exec", "os.spawn")
         ) or event in ("os.system", "os.fork", "os.posix_spawn"):
@@ -1108,7 +1112,7 @@ def install_denials(source, output, input_path, evidence):
             if event == "os.link":
                 charge(1)
 
-    def charge(amount):
+    def charge(amount: int) -> None:
         with lock:
             creations[0] += amount
             require(
@@ -1123,17 +1127,17 @@ def install_denials(source, output, input_path, evidence):
     for name in ("Popen", "run", "call", "check_output", "check_call"):
         setattr(subprocess, name, denied)
     sys.addaudithook(audit)
-    guard.bind_reviewed_source_reads = bind_reviewed_source_reads
+    setattr(guard, "bind_reviewed_source_reads", bind_reviewed_source_reads)
     return guard, network, creations, selected_limit, charge, denied
 
 
-def validate_grants(data, bundle):
+def validate_grants(data: dict[str, Any], bundle: Any) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
     _check_grant_bytes(data, bundle, io.read)
 
 
-def _check_grant_bytes(data, bundle, read_original):
+def _check_grant_bytes(data: dict[str, Any], bundle: Any, read_original: Callable[..., Any]) -> None:
     """Same no-service grant predicates on the binder's charged original reads."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
@@ -1185,7 +1189,7 @@ def _check_grant_bytes(data, bundle, read_original):
 
 
 @contextmanager
-def instrumentation(check):
+def instrumentation(check: Callable[..., Any]) -> Iterator[Any]:
     """Existing sole-writer hold hook; it never blocks the sampler/writer thread."""
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_journal as journal,
@@ -1194,18 +1198,18 @@ def instrumentation(check):
         s12_public_scheduler as scheduler,
     )
 
-    state = dict(current=None, regular=0, role=None, held=False, target=0)
+    state: dict[str, Any] = dict(current=None, regular=0, role=None, held=False, target=0)
     original_init, original_event, original_call = (
         scheduler.Coordinator.__init__,
         journal.Journal.event,
         journal.Writer.call,
     )
 
-    def initialize(self, *args, **kwargs):
+    def initialize(self: Any, *args: Any, **kwargs: Any) -> None:
         original_init(self, *args, **kwargs)
         state["current"] = self
 
-    def event(self, kind, body, **kwargs):
+    def event(self: Any, kind: str, body: Any, **kwargs: Any) -> Any:
         result = original_event(self, kind, body, **kwargs)
         if kind == "RESOURCE_SAMPLE":
             state["role"] = body["observation"]["role"]
@@ -1213,7 +1217,7 @@ def instrumentation(check):
             state["regular"] += 1
         return result
 
-    def call(self, action, *args, **kwargs):
+    def call(self: Any, action: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         current = state["current"]
         if (
             current is not None
@@ -1223,10 +1227,11 @@ def instrumentation(check):
             and getattr(action, "__self__", None) is current.journal
             and getattr(action, "__name__", None) == "verify_storage"
         ):
-            def held_check():
+            def held_check() -> None:
                 check()
                 resource = getattr(current.authority, "resource_monitor", None)
                 if getattr(resource, "start_to_start", False) is True:
+                    assert resource is not None
                     failure = resource.failure
                     require(failure is None, failure or "RA_G1_MONITOR_INCOMPLETE")
 
@@ -1251,22 +1256,18 @@ def instrumentation(check):
             state["held"] = True
         return original_call(self, action, *args, **kwargs)
 
-    scheduler.Coordinator.__init__, journal.Journal.event, journal.Writer.call = (
-        initialize,
-        event,
-        call,
-    )
+    setattr(scheduler.Coordinator, '__init__', initialize)
+    setattr(journal.Journal, 'event', event)
+    setattr(journal.Writer, 'call', call)
     try:
         yield state
     finally:
-        scheduler.Coordinator.__init__, journal.Journal.event, journal.Writer.call = (
-            original_init,
-            original_event,
-            original_call,
-        )
+        setattr(scheduler.Coordinator, '__init__', original_init)
+        setattr(journal.Journal, 'event', original_event)
+        setattr(journal.Writer, 'call', original_call)
 
 
-def execute(args, *, started_ns, cpu_started_ns):
+def execute(args: Any, *, started_ns: int, cpu_started_ns: int) -> Any:
     """Exact denied RA-G1 representative data path, not a service adapter."""
     source = args.source.resolve(strict=True)
     sys.path.insert(0, str(source / "src"))
@@ -1278,6 +1279,7 @@ def execute(args, *, started_ns, cpu_started_ns):
         args.evidence_bundle is not None and hash_value(args.evidence_review_sha256),
         "RA_G1_DIAGNOSTIC_LIVE_PROOF_REQUIRED",
     )
+    assert args.evidence_bundle is not None
     bundle = args.evidence_bundle.resolve(strict=True)
     output, input_path = args.output.absolute(), args.input.resolve(strict=True)
     project = Path("/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline")
@@ -1306,7 +1308,8 @@ def execute(args, *, started_ns, cpu_started_ns):
     )
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transport
 
-    transport.Secret.runtime = transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     # Provider/path/network denial is active BEFORE opening any input payload.
     with input_path.open("rb") as stream:
         raw = stream.read(4 * 2**20 + 1)
@@ -1368,7 +1371,8 @@ def execute(args, *, started_ns, cpu_started_ns):
         Failures, FOREGROUND_MODULES, REP_ACK_FOREGROUND_MODULES, REP_FAIR_FOREGROUND_MODULES, REP_COVERAGE_FOREGROUND_MODULES, prepare_first_failure_descriptor,
     )
 
-    transport.Secret.runtime = transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     config, clock = data["configuration"], runtime.Clock()
     require(
         config["resource_execution"]["supervisor_context_path"]
@@ -1405,6 +1409,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     allocation = importlib.util.spec_from_file_location(
         "ra_g1_denied_allocation", source / "scripts/stage12_ra_g1_allocation.py"
     )
+    assert allocation is not None and allocation.loader is not None
     allocation_module = importlib.util.module_from_spec(allocation)
     allocation.loader.exec_module(allocation_module)
     context = execution.read_supervisor_context(
@@ -1442,7 +1447,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     storage.reserve(output)
     deadline = started_ns + limits["seconds"] * 10**9
 
-    def check():
+    def check() -> None:
         if bounded:
             v2.worker_time(time.time_ns())
         require(clock.now_ns() < deadline, "RA_G1_DIAGNOSTIC_DEADLINE")
@@ -1489,7 +1494,7 @@ def execute(args, *, started_ns, cpu_started_ns):
         clock_ns=clock.now_ns,
         budget_charge=budget.charge,
     )
-    resource_observation = {
+    resource_observation: dict[str, Any] = {
         "method": assurance.METHOD,
         "native_maximum": "NOT_PROVEN",
         "physical_capacity": "NOT_RESERVED_OR_PROVEN",
@@ -1522,7 +1527,9 @@ def execute(args, *, started_ns, cpu_started_ns):
         first_failure_descriptor=foreground_descriptor, sampling=True,
     )
 
-    def closure_mark(stage, *, completed=False, deadline=None, deadline_ns=None, guard=None):
+    observer_options: dict[str, Any] = {"observer_stages": capture_failures} if observer_stage_enabled else {}
+
+    def closure_mark(stage: Any, *, completed: bool=False, deadline: PhaseBoundary | None=None, deadline_ns: int | None=None, guard: Any=None) -> None:
         try:
             capture_failures.closure_boundary(
                 stage, completed=completed, deadline=deadline, deadline_ns=deadline_ns,
@@ -1538,10 +1545,11 @@ def execute(args, *, started_ns, cpu_started_ns):
     negative_ready = threading.Event()
     attempts_lock = threading.Lock()
     negative_starts = 0
+    current_label: str = ""
     resource_sessions = []
     active_resource = None
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
         nonlocal attempts, negative_starts
         if bounded:
             v2.n.require_native_release(v2.BOUNDED, worker=worker)
@@ -1560,6 +1568,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                 check()
             payload = b"{broken"
         else:
+            assert control_raw is not None and bodies is not None
             time.sleep(0.005)
             payload = (
                 control_raw
@@ -1580,7 +1589,7 @@ def execute(args, *, started_ns, cpu_started_ns):
         hooks.completed(result)
         return result
 
-    def initialize_current_runtime():
+    def initialize_current_runtime() -> Any:
         runtime.verify_successor_assets(source, contract=ap,
             rep_admin_successor=data["version"] in REP_ADMIN_VERSIONS,
             first64_512_successor=data["version"] in REP512_VERSIONS,
@@ -1643,7 +1652,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                     phase_start_ns + plan["budgets"]["active_duration_ms"] * 10**6,
                 )
 
-                def persist_phase(ordinal, value):
+                def persist_phase(ordinal: int, value: Any) -> None:
                     raw = canonical(value)
                     require(len(raw) <= 16384, "RA_G1_DIAGNOSTIC_TRACE_BOUND")
                     path = output / f"phase{phase_id:02d}_timing_{ordinal:02d}.json"
@@ -1691,12 +1700,12 @@ def execute(args, *, started_ns, cpu_started_ns):
                     native_roots=(output,),
                     scope_start_ns=phase_start_ns,
                     startup_trace=runtime_trace,
-                    **({"observer_stages": capture_failures} if observer_stage_enabled else {}),
+                    **observer_options,
                 )
                 runtime_trace.bind_monitor(active_resource.monitor)
                 if phase_id == 1:
 
-                    def initialize_first_runtime():
+                    def initialize_first_runtime() -> Any:
                         handoff["verify_before_data"]()
                         guard.bind_reviewed_source_reads(original, bound)
                         original.source_fence()
@@ -1799,7 +1808,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                         )
                     )
 
-                    def open_phase_originals():
+                    def open_phase_originals() -> Any:
                         if negative:
                             stopped = ap.parse(
                                 storage.read(root / "snapshot.json"), ap.SNAPSHOT
@@ -1827,6 +1836,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                                         work["work_id"], event["body"]["attempt"]
                                     )
                                     attempt_root = root / "attempts" / name
+                                    assert adapter is not None
                                     terminal = audit.reopen(
                                         attempt_root,
                                         name,
@@ -2006,7 +2016,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                     clock_ns=clock.now_ns,
                     native_roots=(output,),
                     startup_trace=runtime_trace,
-                    **({"observer_stages": capture_failures} if observer_stage_enabled else {}),
+                    **observer_options,
                 )
                 runtime_trace.bind_monitor(final_resource.monitor)
             closure_mark("T3_CLOSE", deadline_ns=deadline, guard="GLOBAL_TASK")
@@ -2016,7 +2026,7 @@ def execute(args, *, started_ns, cpu_started_ns):
             closure_mark("T3_CLOSE", completed=True, deadline_ns=deadline, guard="GLOBAL_TASK")
             require(summary["final_timing_coverage_complete"])
 
-            def associate(ordinal, row):
+            def associate(ordinal: int, row: dict[str, Any]) -> None:
                 check()
                 phase_id = (
                     row["phase_id"]
@@ -2050,7 +2060,8 @@ def execute(args, *, started_ns, cpu_started_ns):
                     row, event, phase_id=phase_id, ack_event=ack, contract=ap
                 )
 
-            def actual_whole_open():
+            def actual_whole_open() -> Any:
+                assert final_resource is not None
                 with storage.cooperative_io(final_resource.check):
                     for item, phase in zip(
                         config["campaigns"], data["phases"], strict=True
@@ -2102,6 +2113,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                     with storage.cooperative_io(final_resource.check):
                         final_resource.check()
                         closure_mark("T3_REREAD", deadline_ns=final_resource.deadline, guard="WHOLE_TASK_RESOURCE")
+                        assert observer.checkpoints is not None
                         reopened = cp.read_prefix(
                             observer.checkpoints.root,
                             timing_schema=cp.RA_SCHEMA,
@@ -2146,6 +2158,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                 # On a failed task retain supplementary evidence; it grants no completion.
                 with storage.cooperative_io(check):
                     closure_mark("T3_REREAD", deadline_ns=deadline, guard="GLOBAL_TASK")
+                    assert observer.checkpoints is not None
                     cp.read_prefix(
                         observer.checkpoints.root,
                         timing_schema=cp.RA_SCHEMA,
@@ -2173,6 +2186,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     # summary write is intentionally outside allocation_controls to avoid a
     # second charge; uncertainty retains this full reservation.
     original.allocation_controls.claim("ADMIN_FILE", limits["summary_reserve_bytes"])
+    result: dict[str, Any]
     result = dict(
         version=data["version"],
         scope=SCOPE,
@@ -2220,8 +2234,8 @@ def execute(args, *, started_ns, cpu_started_ns):
     storage.write(output / "summary.json", summary_raw)
     check()
     if result["complete"]:
-        def final_diagnostic_check(final_deadline_ns=final_phase_deadline_ns,
-                                   valid_from=final_bound_window[0], valid_until=final_bound_window[1]):
+        def final_diagnostic_check(final_deadline_ns: int | None=final_phase_deadline_ns,
+                                   valid_from: Any=final_bound_window[0], valid_until: Any=final_bound_window[1]) -> None:
             check()
             require(type(final_deadline_ns) is int and clock.now_ns() < final_deadline_ns,
                     "RA_G1_DIAGNOSTIC_PHASE_DEADLINE")
@@ -2230,9 +2244,9 @@ def execute(args, *, started_ns, cpu_started_ns):
     return 0 if result["complete"] else 1
 
 
-def descriptor(version=VERSION):
+def descriptor(version: Any=VERSION) -> Any:
     require(version in (VERSION, BOOTSTRAP_VERSION, SHARED_LEASE_VERSION, *REP_ADMIN_VERSIONS))
-    value = dict(
+    value: dict[str, Any] = dict(
         descriptor_version=version,
         configuration_version=CONFIG_VERSION,
         review_binding_version=REVIEW_VERSION,
@@ -2295,7 +2309,7 @@ def descriptor(version=VERSION):
     return value
 
 
-def main():
+def main() -> Any:
     import argparse
 
     started_ns, cpu_started_ns = _ENTRY_MONO_NS, _ENTRY_CPU_NS
@@ -2315,7 +2329,7 @@ def main():
     return execute(args, started_ns=started_ns, cpu_started_ns=cpu_started_ns)
 
 
-def cli_entry():
+def cli_entry() -> Any:
     try:
         exit_code = main()
     except BaseException as error:
@@ -2341,7 +2355,7 @@ def cli_entry():
     return exit_code
 
 
-def enter_batch_worker(batch):
+def enter_batch_worker(batch: Any) -> Any:
     """In-process simulator. Only the controller handles the receipt and ledger."""
     from stage12_ra_g1_batch_rules import dispatch_input
     order, raw = dispatch_input(batch)
@@ -2349,7 +2363,7 @@ def enter_batch_worker(batch):
     return offline_worker_input(order, raw, job=order["job"], order_sha256=digest(order))
 
 
-def offline_worker_input(order, raw, *, job, order_sha256):
+def offline_worker_input(order: Any, raw: bytes, *, job: int, order_sha256: str) -> Any:
     """Read only the bytes passed by the controller. No filesystem or dispatch authority."""
     import stage12_ra_g1_allocation as allocation
     allocation.need(

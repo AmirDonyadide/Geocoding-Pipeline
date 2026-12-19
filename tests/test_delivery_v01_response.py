@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any, TypedDict
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -8,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import pyarrow.parquet as pq
 import pytest
 
+import os
 from safe_geocoding_pipeline.delivery_v01 import model, responses, run
 from safe_geocoding_pipeline.delivery_v01 import response_capture as adapter
 from safe_geocoding_pipeline.delivery_v01.__main__ import example_plan
@@ -26,20 +28,20 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 @pytest.fixture(autouse=True)
-def no_transport(monkeypatch):
-    def forbidden(*args, **kwargs):
+def no_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("response tests attempted live transport")
 
     monkeypatch.setattr(transport, "send", forbidden)
 
 
-def _offline(root):
+def _offline(root: Path) -> Any:
     plan = replace(example_plan(FIXTURES), response_mode=model.ResponseMode.NONE)
     run.execute(plan, root)
     return run._sha(root / "manifest.json")
 
 
-def _profile(**kwargs):
+def _profile(**kwargs: Any) -> Any:
     return adapter.Profile(
         deployment.content_identity(*cores()),
         transport.TransportProfile(
@@ -53,17 +55,22 @@ def _profile(**kwargs):
     )
 
 
-def _driver(dispatch, counts):
+class DispatchCounts(TypedDict):
+    calls: list[tuple[int, bytes]]
+    authorizations: int
+
+
+def _driver(dispatch: Any, counts: DispatchCounts) -> Any:
     clock = [0]
 
-    def wait(milliseconds):
+    def wait(milliseconds: Any) -> None:
         clock[0] += milliseconds
 
-    def authorize(_workload):
+    def authorize(_workload: Any) -> Any:
         counts["authorizations"] += 1
         return HASH
 
-    def timed(target):
+    def timed(target: Any) -> Any:
         counts["calls"].append((clock[0], target))
         return dispatch(target)
 
@@ -75,7 +82,7 @@ def _driver(dispatch, counts):
     )
 
 
-def _reply(raw):
+def _reply(raw: bytes) -> Any:
     return transport.Capture(
         "VALIDATION_REQUIRED",
         "OK",
@@ -89,7 +96,7 @@ def _reply(raw):
     )
 
 
-def _outcomes(root):
+def _outcomes(root: Path) -> tuple[Any, Any, Any]:
     manifest = json.loads((root / "manifest.json").read_bytes())
     rows, links = [], []
     for path in manifest["source_manifests"]:
@@ -102,17 +109,17 @@ def _outcomes(root):
     return rows, links, candidates
 
 
-def _success_or_empty(target):
+def _success_or_empty(target: Any) -> Any:
     raw = body([]) if b"fixture%20no%20result" in target else body()
     return _reply(raw)
 
 
-def test_fixture_capture_full_map_origin_raw_and_replay(tmp_path):
+def test_fixture_capture_full_map_origin_raw_and_replay(tmp_path: Path) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     output = tmp_path / "capture"
     profile = _profile()
-    counts = {"calls": [], "authorizations": 0}
+    counts: DispatchCounts = {"calls": [], "authorizations": 0}
     driver = _driver(_success_or_empty, counts)
     summary = responses.execute_fixture(
         offline, digest, output, profile, 4, driver=driver
@@ -197,12 +204,12 @@ def test_fixture_capture_full_map_origin_raw_and_replay(tmp_path):
     assert len(counts["calls"]) == 4
 
 
-def test_echo_exact_typed_tokens_and_raw_contract_failure(tmp_path):
+def test_echo_exact_typed_tokens_and_raw_contract_failure(tmp_path: Path) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     profile = _profile(echo_countries=(("DE", ("DEU",)), ("JP", ("JPN",))))
 
-    def dispatch(target):
+    def dispatch(target: Any) -> Any:
         params = parse_qs(urlsplit(target.decode()).query)
         country = {"DE": "DEU", "JP": "JPN"}[params["boundary.country"][0]]
         object_ = {
@@ -218,7 +225,7 @@ def test_echo_exact_typed_tokens_and_raw_contract_failure(tmp_path):
         }
         return _reply(json.dumps(object_).encode())
 
-    counts = {"calls": [], "authorizations": 0}
+    counts: DispatchCounts = {"calls": [], "authorizations": 0}
     result = responses.execute_fixture(
         offline,
         digest,
@@ -249,13 +256,13 @@ def test_echo_exact_typed_tokens_and_raw_contract_failure(tmp_path):
     assert len(counts["calls"]) == 5  # Contract failure opened the campaign breaker.
 
 
-def test_bounded_known_retry_and_unknown_delivery_are_distinct(tmp_path):
+def test_bounded_known_retry_and_unknown_delivery_are_distinct(tmp_path: Path) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     profile = _profile()
-    counts = {"calls": [], "authorizations": 0}
+    counts: DispatchCounts = {"calls": [], "authorizations": 0}
 
-    def retry(_):
+    def retry(_: Any) -> Any:
         return transport.Capture(
             "TECHNICAL_FAILURE_RETRYABLE",
             "RATE_LIMITED",
@@ -312,17 +319,17 @@ def test_bounded_known_retry_and_unknown_delivery_are_distinct(tmp_path):
 
 
 def test_resume_adopts_closed_capture_without_dispatch_and_reconciles_begin(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     profile = _profile()
-    counts = {"calls": [], "authorizations": 0}
+    counts: DispatchCounts = {"calls": [], "authorizations": 0}
     completed = tmp_path / "interrupted-publication"
     publish = responses._publish
     with monkeypatch.context() as patch:
 
-        def stop(*args, **kwargs):
+        def stop(*args: Any, **kwargs: Any) -> None:
             raise OSError("invented interruption during projection")
 
         patch.setattr(responses, "_publish", stop)
@@ -362,7 +369,7 @@ def test_resume_adopts_closed_capture_without_dispatch_and_reconciles_begin(
 
     aborted = tmp_path / "interrupted-capture"
 
-    def interrupt(_):
+    def interrupt(_: Any) -> None:
         raise SystemExit(75)
 
     with pytest.raises(SystemExit) as exc:
@@ -382,10 +389,10 @@ def test_resume_adopts_closed_capture_without_dispatch_and_reconciles_begin(
     )
     assert recovered["candidate_rows"] == 0
     assert recovered["request_link_statuses"]["UNKNOWN_DELIVERY"] > 0
-    assert len(counts["calls"]) == 5 and counts["authorizations"] == 2
+    assert len(counts["calls"]) == 5 and counts.get("authorizations") == 2
 
 
-def test_wrong_profile_target_or_mutated_raw_cannot_publish(tmp_path):
+def test_wrong_profile_target_or_mutated_raw_cannot_publish(tmp_path: Path) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     profile = _profile()
@@ -431,7 +438,7 @@ def test_wrong_profile_target_or_mutated_raw_cannot_publish(tmp_path):
     assert not (tmp_path / "no-publication" / "manifest.json").exists()
 
 
-def test_live_entry_guards_before_inputs_and_key(tmp_path, monkeypatch):
+def test_live_entry_guards_before_inputs_and_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     profile = _profile()
@@ -452,22 +459,25 @@ def test_live_entry_guards_before_inputs_and_key(tmp_path, monkeypatch):
         )
 
 
-def test_closure_interruption_quarantines_all_sealed_captures(tmp_path, monkeypatch):
+def test_closure_interruption_quarantines_all_sealed_captures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     output = tmp_path / "interrupted-closure"
     profile = _profile()
-    counts = {"calls": [], "authorizations": 0}
+    counts: DispatchCounts = {"calls": [], "authorizations": 0}
     driver = _driver(_success_or_empty, counts)
-    link = run.os.link
+    link = os.link
     with monkeypatch.context() as patch:
 
-        def fail_before_link(pending, final):
+        def fail_before_link(pending: Any, final: Any) -> Any:
             if final.name == "closure.json":
                 raise OSError("invented interruption during closure")
             return link(pending, final)
 
-        patch.setattr(run.os, "link", fail_before_link)
+        patch.setattr(os, "link", fail_before_link)
         with pytest.raises(OSError, match="invented interruption"):
             responses.execute_fixture(
                 offline, digest, output, profile, 4, driver=driver
@@ -485,12 +495,12 @@ def test_closure_interruption_quarantines_all_sealed_captures(tmp_path, monkeypa
     assert len(counts["calls"]) == 4 and counts["authorizations"] == 1
 
 
-def test_replay_rejects_modified_campaign_closure(tmp_path):
+def test_replay_rejects_modified_campaign_closure(tmp_path: Path) -> None:
     offline = tmp_path / "offline"
     digest = _offline(offline)
     output = tmp_path / "capture"
     profile = _profile()
-    counts = {"calls": [], "authorizations": 0}
+    counts: DispatchCounts = {"calls": [], "authorizations": 0}
     driver = _driver(_success_or_empty, counts)
     responses.execute_fixture(offline, digest, output, profile, 4, driver=driver)
     replay = adapter.Replay(output, run._sha(output / "replay-index.json"))
@@ -505,7 +515,10 @@ def test_replay_rejects_modified_campaign_closure(tmp_path):
     assert len(counts["calls"]) == 4
 
 
-def test_fresh_entry_is_disabled_even_at_execution_site(tmp_path, monkeypatch):
+def test_fresh_entry_is_disabled_even_at_execution_site(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Exercise the route gate without accessing input, runtime credentials,
     # transport or the real protected infrastructure.
     monkeypatch.setattr(responses, "_require_protected_runtime", lambda: None)

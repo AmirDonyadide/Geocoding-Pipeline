@@ -1,5 +1,7 @@
 """T3 bounded synthetic wire/lifecycle/failure tests; no live authority."""
 
+from __future__ import annotations
+from typing import Any
 import errno
 import json
 from pathlib import Path
@@ -8,6 +10,7 @@ import time
 
 import pytest
 
+import os
 from test_stage12_public_operations_v2 import FakeClock, H, offline  # noqa: F401
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_bounded as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_checkpoints as cp
@@ -21,7 +24,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_timing as t
 BINDING = dict(policy_sha256=H, source_sha256=H, task_sha256=H)
 
 
-def row(number=1, *, nullable=False, hard=False):
+def row(number: int=1, *, nullable: bool=False, hard: bool=False) -> dict[str, Any]:
     if hard:
         values = [1, "START_RESERVE", "UNCERTAIN" if nullable else "COMPLETE"] + [
             number
@@ -30,7 +33,7 @@ def row(number=1, *, nullable=False, hard=False):
         if nullable:
             values[3:] = [None] * 24
         return dict(row_kind="HARD_SYNC", legacy_row=values)
-    value = {}
+    value: dict[str, Any] = {}
     for key, kind in ap.ASYNC_FIELDS.items():
         if nullable and kind.endswith("?"):
             value[key] = None
@@ -48,7 +51,7 @@ def row(number=1, *, nullable=False, hard=False):
     return value
 
 
-def writer(tmp_path, *, clock=None, **kwargs):
+def writer(tmp_path: Path, *, clock: Any=None, **kwargs: Any) -> tuple[Any, Any]:
     clock = clock or FakeClock()
     return t.Checkpoints(
         tmp_path / "timing",
@@ -60,18 +63,18 @@ def writer(tmp_path, *, clock=None, **kwargs):
     ), clock
 
 
-def opened(tmp_path, **kwargs):
+def opened(tmp_path: Path, **kwargs: Any) -> tuple[Any, Any]:
     value, clock = writer(tmp_path, **kwargs)
     value.phase_open(1, timeout_seconds=2)
     return value, clock
 
 
-def finish(value):
+def finish(value: Any) -> Any:
     value.phase_close(1, timeout_seconds=2)
     return value.close(timeout_seconds=2)
 
 
-def prefix(value, **kwargs):
+def prefix(value: Any, **kwargs: Any) -> Any:
     return cp.read_prefix(
         value.root,
         expected_binding=BINDING,
@@ -80,7 +83,7 @@ def prefix(value, **kwargs):
     )
 
 
-def wait_until(predicate):
+def wait_until(predicate: Any) -> None:
     end = time.monotonic() + 2
     while not predicate():
         assert time.monotonic() < end
@@ -89,7 +92,7 @@ def wait_until(predicate):
 
 @pytest.mark.parametrize("hard", [False, True])
 @pytest.mark.parametrize("nullable", [False, True])
-def test_exact_512_roundtrip_maximum_numbers_nulls_and_tags(hard, nullable):
+def test_exact_512_roundtrip_maximum_numbers_nulls_and_tags(hard: bool, nullable: bool) -> None:
     original = row(b.UINT64, hard=hard, nullable=nullable)
     raw = t.encode_row(original)
     assert len(raw) == 512 and raw == b.pack_timing(original)
@@ -100,14 +103,14 @@ def test_exact_512_roundtrip_maximum_numbers_nulls_and_tags(hard, nullable):
 @pytest.mark.parametrize(
     "index,value", [(0, 2), (1, 4), (2, 2), (3, 2), (4, 1), (511, 1), (15, 128)]
 )
-def test_unknown_tags_flags_masks_and_reserved_bytes_reject(index, value):
+def test_unknown_tags_flags_masks_and_reserved_bytes_reject(index: int, value: int) -> None:
     raw = bytearray(t.encode_row(row()))
     raw[index] = value
     with pytest.raises(cp.CheckpointError, match="CHECKPOINT_ROW_INVALID"):
         t.decode_row(raw)
 
 
-def test_noncanonical_null_payload_invalid_lengths_and_unicode_reject():
+def test_noncanonical_null_payload_invalid_lengths_and_unicode_reject() -> None:
     raw = bytearray(t.encode_row(row(nullable=True)))
     raw[16 + 8 * b.NUMBERS.index("observed_ns")] = 1
     for candidate in (raw, raw[:-1], raw + b"\0"):
@@ -119,7 +122,7 @@ def test_noncanonical_null_payload_invalid_lengths_and_unicode_reject():
         t.encode_row(invalid)
 
 
-def test_full_rows_canonical_header_byte_bound_and_original_reader(tmp_path):
+def test_full_rows_canonical_header_byte_bound_and_original_reader(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     expected = [row(n) for n in range(1, 114)]
     for item in expected:
@@ -145,15 +148,15 @@ def test_full_rows_canonical_header_byte_bound_and_original_reader(tmp_path):
 
 
 def test_concurrent_arrivals_do_not_extend_cut_or_trigger_next_cut(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     value, clock = opened(tmp_path)
     for _ in range(112):
         value.record(row())
     entered, release = threading.Event(), threading.Event()
     original = value._persist
 
-    def persist(raw, index):
+    def persist(raw: bytes, index: int) -> Any:
         if index == 2:
             entered.set()
             assert release.wait(2)
@@ -176,7 +179,7 @@ def test_concurrent_arrivals_do_not_extend_cut_or_trigger_next_cut(
     assert prefix(value)["verified_rows"] == 122 and not prefix(value)["incomplete"]
 
 
-def test_phase_gated_timer_setup_gaps_expiry_and_no_empty_idle(tmp_path):
+def test_phase_gated_timer_setup_gaps_expiry_and_no_empty_idle(tmp_path: Path) -> None:
     value, clock = writer(tmp_path)
     time.sleep(0.01)
     assert value.snapshot()["persisted_files"] == 0
@@ -196,7 +199,7 @@ def test_phase_gated_timer_setup_gaps_expiry_and_no_empty_idle(tmp_path):
     assert not prefix(value)["incomplete"]
 
 
-def test_timer_stops_at_selected_end_without_catchup(tmp_path):
+def test_timer_stops_at_selected_end_without_catchup(tmp_path: Path) -> None:
     value, clock = opened(tmp_path)
     clock.advance(20_000_000_000)
     with value._condition:
@@ -208,7 +211,7 @@ def test_timer_stops_at_selected_end_without_catchup(tmp_path):
 
 
 @pytest.mark.parametrize("failure", ["overflow", "unquiescent", "late", "unclosed"])
-def test_eviction_unresolved_and_late_rows_cannot_create_compliance(tmp_path, failure):
+def test_eviction_unresolved_and_late_rows_cannot_create_compliance(tmp_path: Path, failure: str) -> None:
     value, clock = opened(tmp_path, ring_size=2)
     if failure == "overflow":
         for _ in range(5):
@@ -232,14 +235,14 @@ def test_eviction_unresolved_and_late_rows_cannot_create_compliance(tmp_path, fa
     "fault", ["partial", "fsync", "readback", "creation", "precharge"]
 )
 def test_persistence_failure_is_precharged_preserved_and_never_retried(
-    tmp_path, monkeypatch, fault
-):
-    charges = []
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    charges: list[Any] = []
     value, _ = opened(tmp_path, budget_charge=charges.append)
     value.record(row())
-    original_write, count = t.os.write, 0
+    original_write, count = os.write, 0
 
-    def broken_write(fd, raw):
+    def broken_write(fd: int, raw: bytes) -> Any:
         nonlocal count
         count += 1
         if count == 1:
@@ -247,10 +250,10 @@ def test_persistence_failure_is_precharged_preserved_and_never_retried(
         raise OSError(errno.ENOSPC, "SYNTHETIC_PRIVATE_CANARY")
 
     if fault == "partial":
-        monkeypatch.setattr(t.os, "write", broken_write)
+        monkeypatch.setattr(os, "write", broken_write)
     elif fault == "fsync":
         monkeypatch.setattr(
-            t.os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("CANARY"))
+            os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("CANARY"))
         )
     elif fault == "readback":
         monkeypatch.setattr(
@@ -263,9 +266,11 @@ def test_persistence_failure_is_precharged_preserved_and_never_retried(
     elif fault == "creation":
         (value.root / "chunk000002.bin").write_bytes(b"existing")
     else:
-        value._charge = lambda n: (
-            charges.append(n) or (_ for _ in ()).throw(OSError("CANARY"))
-        )
+        def record_call(n: Any) -> Any:
+            charges.append(n)
+            return (_ for _ in ()).throw(OSError('CANARY'))
+
+        value._charge = record_call
     with pytest.raises(cp.CheckpointError):
         value.phase_close(1, timeout_seconds=2)
     state = value.snapshot()
@@ -295,8 +300,8 @@ def test_persistence_failure_is_precharged_preserved_and_never_retried(
     ],
 )
 def test_reopening_rejects_changed_exact_source_membership_order_and_bytes(
-    tmp_path, mutation
-):
+    tmp_path: Path, mutation: str
+) -> None:
     value, _ = opened(tmp_path)
     for n in range(1, 58):
         value.record(row(n))
@@ -336,13 +341,13 @@ def test_reopening_rejects_changed_exact_source_membership_order_and_bytes(
     assert prefix(value)["incomplete"]
 
 
-def test_reader_reopens_originals_after_consumer_and_does_not_keep_history(tmp_path):
+def test_reader_reopens_originals_after_consumer_and_does_not_keep_history(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     finish(value)
     changed = False
 
-    def consume(n, item):
+    def consume(n: int, item: Any) -> None:
         nonlocal changed
         if not changed:
             changed = True
@@ -353,7 +358,7 @@ def test_reader_reopens_originals_after_consumer_and_does_not_keep_history(tmp_p
     assert report["incomplete"] and report["reason"] == "CHECKPOINT_FILE_CHANGED"
 
 
-def test_observer_successor_is_explicit_and_legacy_ap_parser_remains(tmp_path):
+def test_observer_successor_is_explicit_and_legacy_ap_parser_remains(tmp_path: Path) -> None:
     clock = FakeClock()
     observer = timing.SamplingTiming(
         tmp_path / "new",
@@ -370,6 +375,7 @@ def test_observer_successor_is_explicit_and_legacy_ap_parser_remains(tmp_path):
     result = observer.close(timeout_seconds=2)
     assert result["schema"] == "stage12_public_path_timing_summary_v3"
     assert result["persistence_complete"]
+    assert observer.checkpoints is not None
     assert not cp.read_prefix(
         observer.checkpoints.root,
         expected_binding=BINDING,
@@ -378,6 +384,7 @@ def test_observer_successor_is_explicit_and_legacy_ap_parser_remains(tmp_path):
     old = timing.SamplingTiming(tmp_path / "old", phase_count=1, interval_seconds=60)
     old.periodic(row())
     assert old.close()["persistence_complete"]
+    assert old.checkpoints is not None
     assert not cp.read_prefix(old.checkpoints.root)["incomplete"]
     assert all(path.suffix == ".json" for path in old.checkpoints.root.iterdir())
     with pytest.raises(cp.CheckpointError):
@@ -397,7 +404,7 @@ def test_observer_successor_is_explicit_and_legacy_ap_parser_remains(tmp_path):
         )
 
 
-def test_descriptor_is_exact_and_no_native_bound_is_claimed():
+def test_descriptor_is_exact_and_no_native_bound_is_claimed() -> None:
     root = Path(__file__).resolve().parents[1]
     descriptor = json.loads(
         (
@@ -410,7 +417,7 @@ def test_descriptor_is_exact_and_no_native_bound_is_claimed():
     assert descriptor["accounting"]["native_component_bound_claim"] is False
 
 
-def test_unselected_flush_cannot_create_an_extra_cut(tmp_path):
+def test_unselected_flush_cannot_create_an_extra_cut(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     count = value.snapshot()["reserved_cuts"]
     with pytest.raises(cp.CheckpointError, match="CHECKPOINT_CUT_INVALID"):
@@ -420,13 +427,13 @@ def test_unselected_flush_cannot_create_an_extra_cut(tmp_path):
 
 
 def test_byte_valid_final_after_fsync_failure_requires_failed_original_disposition(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     value.phase_close(1, timeout_seconds=2)
     monkeypatch.setattr(
-        t.os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("PRIVATE"))
+        os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("PRIVATE"))
     )
     with pytest.raises(cp.CheckpointError):
         value.close(timeout_seconds=2)
@@ -438,13 +445,16 @@ def test_byte_valid_final_after_fsync_failure_requires_failed_original_dispositi
     )
 
 
-def test_wait_timeout_poison_cannot_ack_late_writer_completion(tmp_path, monkeypatch):
+def test_wait_timeout_poison_cannot_ack_late_writer_completion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     entered, release = threading.Event(), threading.Event()
     original = value._persist
 
-    def persist(raw, index):
+    def persist(raw: bytes, index: int) -> Any:
         entered.set()
         assert release.wait(2)
         return original(raw, index)
@@ -470,7 +480,7 @@ def test_wait_timeout_poison_cannot_ack_late_writer_completion(tmp_path, monkeyp
         value._thread.join(2)
 
 
-def test_existing_cumulative_deadline_is_not_renewed_for_boundary_drain(tmp_path):
+def test_existing_cumulative_deadline_is_not_renewed_for_boundary_drain(tmp_path: Path) -> None:
     value, clock = opened(tmp_path)
     clock.advance(100_000_000_000)
     with pytest.raises(cp.CheckpointError, match="CHECKPOINT_WAIT_EXPIRED"):
@@ -479,7 +489,7 @@ def test_existing_cumulative_deadline_is_not_renewed_for_boundary_drain(tmp_path
     assert value.snapshot()["failure_code"] == "CHECKPOINT_WAIT_EXPIRED"
 
 
-def test_noncanonical_header_keys_padding_and_row_ordinals_reject(tmp_path):
+def test_noncanonical_header_keys_padding_and_row_ordinals_reject(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     finish(value)
@@ -499,13 +509,13 @@ def test_noncanonical_header_keys_padding_and_row_ordinals_reject(tmp_path):
             t.decode_header(t.encode_header(changed))
 
 
-def test_supplementary_reader_and_writer_share_one_timing_arena_lease(tmp_path):
+def test_supplementary_reader_and_writer_share_one_timing_arena_lease(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     finish(value)
     nested = []
 
-    def consumer(*_):
+    def consumer(*_: Any) -> None:
         try:
             prefix(value)
         except Exception as error:
@@ -515,15 +525,16 @@ def test_supplementary_reader_and_writer_share_one_timing_arena_lease(tmp_path):
     assert nested == ["WF_AP2_SCRATCH_REENTRANT"]
 
 
-def test_explicit_successor_binding_cannot_adopt_legacy_json_final(tmp_path):
+def test_explicit_successor_binding_cannot_adopt_legacy_json_final(tmp_path: Path) -> None:
     old = timing.SamplingTiming(tmp_path / "old", phase_count=1, interval_seconds=60)
     old.periodic(row())
     old.close()
+    assert old.checkpoints is not None
     assert not cp.read_prefix(old.checkpoints.root)["incomplete"]
     assert cp.read_prefix(old.checkpoints.root, expected_binding=BINDING)["incomplete"]
 
 
-def test_fresh_reader_rejects_symlink_parent_path(tmp_path):
+def test_fresh_reader_rejects_symlink_parent_path(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     finish(value)
@@ -534,7 +545,7 @@ def test_fresh_reader_rejects_symlink_parent_path(tmp_path):
     )["incomplete"]
 
 
-def test_closed_ack_snapshot_requires_original_field_types(tmp_path):
+def test_closed_ack_snapshot_requires_original_field_types(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     finish(value)
     for key in ("closed", "persisted_files", "failure_code"):
@@ -550,7 +561,7 @@ def test_closed_ack_snapshot_requires_original_field_types(tmp_path):
         )["incomplete"]
 
 
-def test_actual_phase_deadline_clamps_window_before_any_timer(tmp_path):
+def test_actual_phase_deadline_clamps_window_before_any_timer(tmp_path: Path) -> None:
     value, clock = writer(tmp_path)
     value.phase_open(1, phase_deadline_ns=5_000_000_000, timeout_seconds=2)
     header = t.decode_header((value.root / "chunk000001.bin").read_bytes())
@@ -564,7 +575,7 @@ def test_actual_phase_deadline_clamps_window_before_any_timer(tmp_path):
     assert not prefix(value)["incomplete"]
 
 
-def test_protected_policy_wire_identity_is_explicit_and_preserved(tmp_path):
+def test_protected_policy_wire_identity_is_explicit_and_preserved(tmp_path: Path) -> None:
     clock = FakeClock()
     protected = "stage12_development_sampling_policy_b2_ap_v1"
     observer = timing.SamplingTiming(
@@ -581,6 +592,7 @@ def test_protected_policy_wire_identity_is_explicit_and_preserved(tmp_path):
     observer.periodic(row())
     observer.phase_close(1, timeout_seconds=2)
     snapshot = observer.close(timeout_seconds=2)
+    assert observer.checkpoints is not None
     report = cp.read_prefix(
         observer.checkpoints.root,
         expected_binding=BINDING,
@@ -594,7 +606,7 @@ def test_protected_policy_wire_identity_is_explicit_and_preserved(tmp_path):
         )
 
 
-def test_multiple_selected_roots_keep_one_global_chain_and_finite_boundaries(tmp_path):
+def test_multiple_selected_roots_keep_one_global_chain_and_finite_boundaries(tmp_path: Path) -> None:
     clock = FakeClock()
     value = t.Checkpoints(
         tmp_path / "timing",
@@ -617,7 +629,7 @@ def test_multiple_selected_roots_keep_one_global_chain_and_finite_boundaries(tmp
     assert not prefix(value)["incomplete"]
 
 
-def test_nonmonotonic_observation_clock_cannot_complete(tmp_path):
+def test_nonmonotonic_observation_clock_cannot_complete(tmp_path: Path) -> None:
     value, clock = opened(tmp_path)
     clock.advance(1)
     value.record(row())
@@ -629,12 +641,12 @@ def test_nonmonotonic_observation_clock_cannot_complete(tmp_path):
         value.close(timeout_seconds=2)
 
 
-def test_untrusted_callback_exception_never_becomes_failure_text(tmp_path):
+def test_untrusted_callback_exception_never_becomes_failure_text(tmp_path: Path) -> None:
     value, _ = opened(tmp_path)
     value.record(row())
     finish(value)
 
-    def consumer(*_):
+    def consumer(*_: Any) -> None:
         raise cp.CheckpointError(["SYNTHETIC_PRIVATE_CANARY"])
 
     result = prefix(value, record_consumer=consumer)

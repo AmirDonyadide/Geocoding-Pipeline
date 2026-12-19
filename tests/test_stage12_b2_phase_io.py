@@ -1,6 +1,8 @@
+from __future__ import annotations
 from types import SimpleNamespace
 from pathlib import Path
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal
 from stage12_b2_synthetic import World, H, KEY, offline
 from test_stage12_b2_publication import publish_world
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
@@ -14,7 +16,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def test_cli_calibration_result_is_durable_and_reopens_with_concrete_readers(tmp_path):
+def test_cli_calibration_result_is_durable_and_reopens_with_concrete_readers(tmp_path: Path) -> None:
     w = World(tmp_path, count=1)
     specs = []
     for i, intent in enumerate(w.selection["intents"]):
@@ -80,7 +82,7 @@ def test_cli_calibration_result_is_durable_and_reopens_with_concrete_readers(tmp
     assert (
         result["eligible_limits"] == [1, 3, 5] and not result["scientific_N_selected"]
     )
-    assert sum(1 for _ in phases.journal.read_array(root / "comparisons.json")) > 20
+    assert sum(1 for _ in s12_public_journal.read_array(root / "comparisons.json")) > 20
     with pytest.raises(FileExistsError):
         cli.execute(
             "evaluate-calibration",
@@ -92,7 +94,7 @@ def test_cli_calibration_result_is_durable_and_reopens_with_concrete_readers(tmp
         phases.reopen_phase(root, mh)
 
 
-def test_phase_output_budget_fails_without_committed_marker(tmp_path):
+def test_phase_output_budget_fails_without_committed_marker(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     writer = phases.PhaseOutput(
         tmp_path / "limited",

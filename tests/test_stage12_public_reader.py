@@ -1,9 +1,14 @@
 """Exact original reads, pathname bindings and bounded descriptor cleanup."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import os
 import threading
 
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_publication
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_reader as r
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_fresh_reads as f
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
@@ -12,7 +17,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery as 
 from test_stage12_public_operations_v2 import offline  # noqa:F401
 
 
-def source(tmp_path):
+def source(tmp_path: Path) -> Path:
     root = tmp_path / "root"
     io.reserve(root)
     for n, raw in enumerate((b"", b"abc", bytes(range(256)) * 300)):
@@ -20,12 +25,15 @@ def source(tmp_path):
     return root
 
 
-def test_exact_bytes_two_passes_and_reduced_physical_opens(tmp_path, monkeypatch):
+def test_exact_bytes_two_passes_and_reduced_physical_opens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = source(tmp_path)
     original_open = os.open
     opens = []
 
-    def opened(path, *a, **kw):
+    def opened(path: Path, *a: Any, **kw: Any) -> Any:
         opens.append(os.fspath(path))
         return original_open(path, *a, **kw)
 
@@ -33,7 +41,7 @@ def test_exact_bytes_two_passes_and_reduced_physical_opens(tmp_path, monkeypatch
     with r.PublicReader(root) as reader:
         for _ in range(2):
             for name in ("0", "1", "2"):
-                assert reader.read(root / name) == io.accepted.read_private(root / name)
+                assert reader.read(root / name) == s09_reference_publication.read_private(root / name)
         assert len(reader.files) == 3
     assert len(opens) == 10  # root +3 retained opens +6 independent baseline reads
     assert reader.closed and not reader.files and not reader.dirs
@@ -43,7 +51,7 @@ def test_exact_bytes_two_passes_and_reduced_physical_opens(tmp_path, monkeypatch
     "kind",
     ["contents", "missing", "symlink", "directory", "replace", "mode", "hardlink"],
 )
-def test_changed_file_never_reuses_old_bytes(tmp_path, kind):
+def test_changed_file_never_reuses_old_bytes(tmp_path: Path, kind: str) -> None:
     root = source(tmp_path)
     path = root / "1"
     with r.PublicReader(root) as reader:
@@ -77,7 +85,7 @@ def test_changed_file_never_reuses_old_bytes(tmp_path, kind):
 @pytest.mark.parametrize(
     "kind", ["root", "ancestor", "same_inode_symlink", "root_mode", "parent_mode"]
 )
-def test_configured_path_binding_not_only_held_descriptor(tmp_path, kind):
+def test_configured_path_binding_not_only_held_descriptor(tmp_path: Path, kind: str) -> None:
     parent = tmp_path / "parent"
     parent.mkdir(mode=0o700)
     root = source(parent)
@@ -107,8 +115,8 @@ def test_configured_path_binding_not_only_held_descriptor(tmp_path, kind):
 
 
 def test_directory_cache_evicts_and_deep_paths_use_exact_fallback(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = source(tmp_path)
     monkeypatch.setattr(r, "MAX_DESCRIPTORS", 4)
     with r.PublicReader(root) as reader:
@@ -131,12 +139,12 @@ def test_directory_cache_evicts_and_deep_paths_use_exact_fallback(
             reader.read(path)
 
 
-def test_reader_deadline_unhooks_and_work_error_is_not_reclassified(tmp_path):
+def test_reader_deadline_unhooks_and_work_error_is_not_reclassified(tmp_path: Path) -> None:
     root = source(tmp_path)
     with r.PublicReader(root) as reader, io.public_originals(reader):
         error = recovery.FinalizationExpired()
 
-        def fail():
+        def fail() -> None:
             raise error
 
         reader.check = fail
@@ -148,14 +156,15 @@ def test_reader_deadline_unhooks_and_work_error_is_not_reclassified(tmp_path):
 
 @pytest.mark.parametrize("primary", [False, True])
 def test_view_cleanup_fault_clears_metadata_and_preserves_primary(
-    tmp_path, monkeypatch, primary
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, primary: bool
+) -> None:
     root = source(tmp_path)
     view = f.FreshReads(root)
     view.__enter__()
+    assert view.reader is not None
     actual = view.reader.close
 
-    def close():
+    def close() -> None:
         actual()
         raise OSError(5, "INVENTED_CLEANUP")
 
@@ -172,12 +181,12 @@ def test_view_cleanup_fault_clears_metadata_and_preserves_primary(
     assert not io.has_read_view() and io.public_original_reader() is None
 
 
-def test_foreign_thread_rejection_does_not_close_owner_reader(tmp_path):
+def test_foreign_thread_rejection_does_not_close_owner_reader(tmp_path: Path) -> None:
     root = source(tmp_path)
     errors = []
     with r.PublicReader(root) as reader:
 
-        def foreign():
+        def foreign() -> None:
             try:
                 reader.read(root / "1")
             except c.Stage12Error:
@@ -189,7 +198,7 @@ def test_foreign_thread_rejection_does_not_close_owner_reader(tmp_path):
         assert errors == [1] and reader.read(root / "1") == b"abc"
 
 
-def test_work_reader_is_direct_only_and_rechecks_membership_ancestors(tmp_path):
+def test_work_reader_is_direct_only_and_rechecks_membership_ancestors(tmp_path: Path) -> None:
     parent = tmp_path / "parent"
     parent.mkdir(mode=0o700)
     root = source(parent)
@@ -211,12 +220,15 @@ def test_work_reader_is_direct_only_and_rechecks_membership_ancestors(tmp_path):
             reader.read(child / "payload")
 
 
-def test_root_replacement_during_physical_read_fails(tmp_path, monkeypatch):
+def test_root_replacement_during_physical_read_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = source(tmp_path)
     old = os.pread
     changed = False
 
-    def changed_read(*args):
+    def changed_read(*args: Any) -> Any:
         nonlocal changed
         raw = old(*args)
         if not changed:
@@ -235,8 +247,8 @@ def test_root_replacement_during_physical_read_fails(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("case", ["valid", "malformed", "secret"])
 def test_public_finish_original_reader_matches_default_exact_files(
-    tmp_path, monkeypatch, case
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
     from contextlib import nullcontext
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -250,10 +262,10 @@ def test_public_finish_original_reader_matches_default_exact_files(
 
     class FixedUTC:
         @staticmethod
-        def now(_tz):
+        def now(_tz: Any) -> Any:
             return datetime(2026, 1, 1, tzinfo=timezone.utc)
 
-    monkeypatch.setattr(audit.audit, "datetime", FixedUTC)
+    monkeypatch.setattr(s12_public_audit, "datetime", FixedUTC)
     profile, plan, start, rows, runtime = inputs()
     raw = (
         body([])
@@ -269,7 +281,7 @@ def test_public_finish_original_reader_matches_default_exact_files(
         root = tmp_path / ("bounded" if enabled else "default")
         audit.begin_data(root, profile, plan, start, rows[0], 1, runtime)
         with r.PublicReader(root) if enabled else nullcontext() as reader:
-            with io.public_originals(reader) if enabled else nullcontext():
+            with io.public_originals(reader) if reader is not None else nullcontext():
                 results.append(
                     audit.finish_data(
                         root, rows[0], record, raw, key=KEY, validator=cli.public_shapes
@@ -279,7 +291,7 @@ def test_public_finish_original_reader_matches_default_exact_files(
     assert results[0] == results[1] and files[0] == files[1]
 
 
-def test_comparison_parent_reader_never_caches_event_bytes(tmp_path):
+def test_comparison_parent_reader_never_caches_event_bytes(tmp_path: Path) -> None:
     root = tmp_path / "campaign"
     root.mkdir(mode=0o700)
     attempts = root / "attempts"

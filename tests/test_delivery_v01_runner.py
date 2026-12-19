@@ -1,5 +1,7 @@
 """Exercise the normal CLI with invented grants, operator records, and transport."""
 
+from __future__ import annotations
+from typing import Any
 import csv
 import hashlib
 import json
@@ -11,6 +13,7 @@ import sys
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from safe_geocoding_pipeline import execution_policy
 from safe_geocoding_pipeline.delivery_v01 import (
     inputs,
@@ -42,13 +45,15 @@ from test_stage12_b2_runtime import Grants
 PORT = Path(cli.__file__).with_name("stage12_development_runtime_port.py")
 
 
-def _snapshot(root, profile):
+def _snapshot(root: Path, profile: Any) -> tuple[Any, Any, dict[Any, Any]]:
     plan = replace(example_plan(FIXTURES), response_mode=model.ResponseMode.NONE)
     # Keep the existing shared address, add a distinct native representation
     # whose semantic ID falls after the original four, and exercise missing country.
     source = plan.sources[0]
     with source.path.open(newline="") as handle:
-        fields = list(csv.DictReader(handle).fieldnames)
+        header = csv.DictReader(handle).fieldnames
+        assert header is not None
+        fields = list(header)
         handle.seek(0)
         rows = list(csv.DictReader(handle))
     rows[1]["country_iso_code"] = ""
@@ -80,14 +85,22 @@ def _snapshot(root, profile):
 
 
 class Fixture:
-    def __init__(self, path, monkeypatch, capsys, *, count=4, failure=None):
+    def __init__(
+        self,
+        path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        *,
+        count: int=4,
+        failure: str | None=None,
+    ) -> None:
         path = path.resolve()
         self.world = w = World(path)
         self.clock = w.clock
         self.capsys = capsys
         self.root = path
-        self.calls = []
-        self.keys = []
+        self.calls: list[Any] = []
+        self.keys: list[Any] = []
         self.uncertain = False
         self.interrupt = False
         self.revoke_at_emit = False
@@ -268,7 +281,7 @@ class Fixture:
         }
         self.expired = failure == "expired"
 
-    def _campaign(self, failure):
+    def _campaign(self, failure: str | None) -> dict[str, Any]:
         w = self.world
         original, pre, nonce, _ = gate_fixture(w)
         permission = w.records.get(original.permission_hash, "privacy_permission")
@@ -373,8 +386,8 @@ class Fixture:
             "identity_sha256": identity_hash,
         }
 
-    def _configuration(self, phase):
-        config = {
+    def _configuration(self, phase: Any) -> Any:
+        config: dict[str, Any] = {
             "runtime_port_sha256": run._sha(PORT),
             "runtime": self.settings
             | {
@@ -409,7 +422,7 @@ class Fixture:
         storage.write(location, b.canonical(config))
         return location
 
-    def invoke(self, phase=v01.RUN):
+    def invoke(self, phase: Any=v01.RUN) -> tuple[Any, Any]:
         configuration = self.root / (phase + ".json")
         if not configuration.exists():
             configuration = self._configuration(phase)
@@ -435,16 +448,16 @@ class Fixture:
         message = self.capsys.readouterr().out
         return result, json.loads(message) if not result else message
 
-    def key_provider(self):
+    def key_provider(self) -> Any:
         self.keys.append("fixture")
         return transport.Secret.checked(b"fixture-marker-not-a-credential")
 
-    def revoke(self):
+    def revoke(self) -> None:
         self.permission_path.write_bytes(
             b.canonical(self.current | {"state": "REVOKED"})
         )
 
-    def send(self, target, profile, key, operations, *, hooks):
+    def send(self, target: Any, profile: Any, key: transport.Secret, operations: Any, *, hooks: Any) -> Any:
         assert profile == self.profile.routing and operations == self.profile.operations
         assert key.value == b"fixture-marker-not-a-credential"
         if self.revoke_at_emit:
@@ -462,12 +475,19 @@ class Fixture:
             )
         return _reply(body([]) if b"fixture%20no%20result" in target else body())
 
-    def close(self, *, mismatch=False, future=False, stop_name="dispatch-stopped.json"):
+    def close(
+        self,
+        *,
+        mismatch: bool=False,
+        future: bool=False,
+        stop_name: str="dispatch-stopped.json",
+    ) -> Any:
         w = self.world
         gate = self.fixture_gate
         stopped = json.loads((self.output / "campaign" / stop_name).read_bytes())
         self.clock.advance(1_000_000_000)
         now = self.clock.utc()
+        assert gate.preflight_hash is not None
         pre = w.records.get(gate.preflight_hash, "window_observation")
         inventory = w.records.get(pre["inventory_sha256"], "evidence_inventory")
         inventory["facts"] = [
@@ -544,12 +564,17 @@ class Fixture:
 
 
 @pytest.mark.parametrize("count", [1, 4])
-def test_normal_entrypoint_and_complete_map_back(tmp_path, monkeypatch, capsys, count):
+def test_normal_entrypoint_and_complete_map_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    count: int,
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys, count=count)
     if count == 4:
         open_snapshot = response_snapshot.open_snapshot
 
-        def reversed_requests(*args):
+        def reversed_requests(*args: Any) -> Any:
             snapshot = open_snapshot(*args)
             return replace(
                 snapshot, requests=dict(reversed(tuple(snapshot.requests.items())))
@@ -640,9 +665,9 @@ def test_normal_entrypoint_and_complete_map_back(tmp_path, monkeypatch, capsys, 
         ] == [1, 2]
         assert rows[0]["processing_status"] == "CANDIDATES_RETURNED"
         assert links[1]["processing_status"] == "NOT_YET_PROCESSED"
-    before = run._sha(fixture.output / "manifest.json")
+    before_sha = run._sha(fixture.output / "manifest.json")
     assert fixture.invoke()[0] == 0
-    assert run._sha(fixture.output / "manifest.json") == before
+    assert run._sha(fixture.output / "manifest.json") == before_sha
     assert len(fixture.calls) == len(fixture.keys) == count
     start = json.loads((fixture.output / "campaign/start.json").read_bytes())
     assert (
@@ -674,8 +699,8 @@ def test_normal_entrypoint_and_complete_map_back(tmp_path, monkeypatch, capsys, 
     ],
 )
 def test_unauthorized_or_mismatched_selection_cannot_dispatch(
-    tmp_path, monkeypatch, capsys, failure
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: str
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys, failure=failure)
     assert fixture.invoke()[0] == 2
     assert not fixture.keys and not fixture.calls
@@ -683,14 +708,23 @@ def test_unauthorized_or_mismatched_selection_cannot_dispatch(
 
 
 @pytest.mark.parametrize("count", [0, 5])
-def test_selection_ceiling(tmp_path, monkeypatch, capsys, count):
+def test_selection_ceiling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    count: int,
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys, count=count)
     assert fixture.invoke(v01.PREFLIGHT)[0] == 2
     assert fixture.invoke()[0] == 2
     assert not fixture.keys and not fixture.calls
 
 
-def test_revocation_at_emission_stops_socket_write(tmp_path, monkeypatch, capsys):
+def test_revocation_at_emission_stops_socket_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys)
     fixture.revoke_at_emit = True
     assert fixture.invoke()[0] == 2
@@ -701,8 +735,8 @@ def test_revocation_at_emission_stops_socket_write(tmp_path, monkeypatch, capsys
 
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_unknown_delivery_and_restart_consume_attempt(
-    tmp_path, monkeypatch, capsys, interrupt
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], interrupt: bool
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys)
     fixture.interrupt = interrupt
     fixture.uncertain = not interrupt
@@ -720,8 +754,8 @@ def test_unknown_delivery_and_restart_consume_attempt(
 
 @pytest.mark.parametrize("failure", ["mismatch", "future"])
 def test_invalid_postflight_withholds_all_candidates(
-    tmp_path, monkeypatch, capsys, failure
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: str
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys, count=1)
     assert fixture.invoke()[0] == 0
     fixture.close(mismatch=failure == "mismatch", future=failure == "future")
@@ -731,15 +765,15 @@ def test_invalid_postflight_withholds_all_candidates(
 
 
 def test_identity_failure_before_next_attempt_quarantines_previous_capture(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fixture = Fixture(tmp_path, monkeypatch, capsys)
     original = v01.Runner._identity
     fail = True
 
-    def identity(runner):
+    def identity(runner: Any) -> Any:
         if fail and fixture.calls and fixture.clock.now_ns() > 0:
-            raise b.v1.Stage12Error("SYNTHETIC_ATTESTATION_WITHDRAWN")
+            raise s12_retrieval_contract.Stage12Error("SYNTHETIC_ATTESTATION_WITHDRAWN")
         return original(runner)
 
     monkeypatch.setattr(v01.Runner, "_identity", identity)

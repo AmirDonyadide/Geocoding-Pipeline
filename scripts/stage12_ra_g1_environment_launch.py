@@ -14,6 +14,9 @@ import stat
 from pathlib import Path
 import time
 
+from typing import Any
+from collections.abc import Callable
+
 VERSION = "stage12_environment_specific_diagnostic_launch_gate_v1"
 BINDING = "stage12_environment_specific_diagnostic_binding_v1"
 SCOPE = "REPRESENTATIVE_NO_SERVICE"
@@ -85,12 +88,12 @@ GATE_HASHES = (
 )
 
 
-def need(value, code="RA_G1_SELECTION_BINDING"):
+def need(value: object, code: str="RA_G1_SELECTION_BINDING") -> None:
     if not value:
         raise RuntimeError(code)
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -103,11 +106,11 @@ def canonical(value):
     ).encode()
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def is_hash(value, length=64):
+def is_hash(value: Any, length: int=64) -> bool:
     return (
         type(value) is str
         and len(value) == length
@@ -116,7 +119,7 @@ def is_hash(value, length=64):
     )
 
 
-def epoch_ns(text):
+def epoch_ns(text: Any) -> Any:
     need(type(text) is str, "RA_G1_WINDOW")
     try:
         parsed = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%fZ").replace(
@@ -128,7 +131,7 @@ def epoch_ns(text):
     return ((delta.days * 86400 + delta.seconds) * 1000000 + delta.microseconds) * 1000
 
 
-def descriptor():
+def descriptor() -> dict[str, Any]:
     return dict(
         version=VERSION,
         policy=POLICY,
@@ -151,7 +154,7 @@ def descriptor():
     )
 
 
-def _validate_legacy_binding(binding, selected):
+def _validate_legacy_binding(binding: dict[str, Any], selected: Any) -> Any:
     need(
         type(binding) is dict
         and set(binding) == {"version", "source_tree", *BINDING_HASHES},
@@ -182,7 +185,7 @@ def _validate_legacy_binding(binding, selected):
     return binding
 
 
-def gate_path(selected, identity):
+def gate_path(selected: Any, identity: Any) -> Any:
     need(is_hash(identity), "RA_G1_SELECTION_BINDING")
     root = Path(selected["paths"]["records"])
     need(root.is_absolute() and ".." not in root.parts, "RA_G1_PATH")
@@ -197,11 +200,11 @@ def gate_path(selected, identity):
     return root / (identity + ".environment-gate.record")
 
 
-def selection_digest(selected):
+def selection_digest(selected: Any) -> str:
     """Fresh canonical SHA without a selection-sized Unicode/bytes copy."""
     nodes = 0
 
-    def bounded(value, depth=0):
+    def bounded(value: Any, depth: int=0) -> None:
         nonlocal nodes
         nodes += 1
         need(nodes <= 50000 and depth <= 16, "RA_G1_READ_LIMIT")
@@ -241,7 +244,7 @@ def selection_digest(selected):
     return result.hexdigest()
 
 
-def _validate_legacy_gate(gate, selected, binding, *, now_epoch_ns):
+def _validate_legacy_gate(gate: dict[str, Any], selected: Any, binding: dict[str, Any], *, now_epoch_ns: int) -> dict[str, Any]:
     validate_binding(binding, selected)
     keys = {
         "version",
@@ -345,12 +348,12 @@ COLLECTION_HISTORY = dict(HISTORY, historical_representative_job="1812987",
     historical_grant_consumed=True, new_representative_grant_conditional_on_collection_qualification=True)
 
 
-def window_module():
+def window_module() -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows
     return s12_ra_g1_windows
 
 
-def collection_descriptor():
+def collection_descriptor() -> Any:
     windows = window_module()
     value = descriptor()
     value.update(version=COLLECTION_VERSION, policy=COLLECTION_POLICY,
@@ -363,7 +366,7 @@ def collection_descriptor():
     return value
 
 
-def remote_collection_descriptor():
+def remote_collection_descriptor() -> Any:
     value = collection_descriptor()
     value.update(version=REMOTE_COLLECTION_VERSION, policy=REMOTE_COLLECTION_POLICY,
         remote_directory_scope=REMOTE_DIRECTORY_SCOPE, transport_evidence_version=REMOTE_TRANSPORT_VERSION,
@@ -398,7 +401,7 @@ Q2_UNCHANGED_CONSUMERS = (
     ("scripts/stage12_ra_g1_collection_driver.py", "f908258bc18ef6e673ff24d14600f4a83629d1183a76ad45213959a0b9aa1c9d"),
 )
 
-def handoff_collection_descriptor():
+def handoff_collection_descriptor() -> Any:
     windows = window_module()
     value = remote_collection_descriptor()
     value.update(version=HANDOFF_COLLECTION_VERSION, policy=HANDOFF_COLLECTION_POLICY,
@@ -413,7 +416,7 @@ def handoff_collection_descriptor():
     return value
 
 
-def discriminator_collection_descriptor():
+def discriminator_collection_descriptor() -> Any:
     windows = window_module()
     value = handoff_collection_descriptor()
     value.pop("no_new_representative_or_public_slot", None)
@@ -429,7 +432,7 @@ def discriminator_collection_descriptor():
     return value
 
 
-def simple_collection_descriptor():
+def simple_collection_descriptor() -> Any:
     windows = window_module()
     value = discriminator_collection_descriptor()
     value.update(version=SIMPLE_COLLECTION_VERSION, policy=SIMPLE_COLLECTION_POLICY,
@@ -441,12 +444,12 @@ def simple_collection_descriptor():
         task_administration_policy="stage12_task_administration_simplification_r1")
     return value
 
-def collection_binding(binding):
+def _legacy_collection_binding(binding: dict[str, Any]) -> bool:
     return type(binding) is dict and binding.get("version") in (
         COLLECTION_BINDING, REMOTE_COLLECTION_BINDING, HANDOFF_COLLECTION_BINDING, DISCRIMINATOR_COLLECTION_BINDING, SIMPLE_COLLECTION_BINDING)
 
 
-def validate_binding(binding, selected):
+def _legacy_validate_binding(binding: dict[str, Any], selected: Any) -> Any:
     if not collection_binding(binding):
         return _validate_legacy_binding(binding, selected)
     simple = binding["version"] == SIMPLE_COLLECTION_BINDING
@@ -493,19 +496,19 @@ def validate_binding(binding, selected):
     return binding
 
 
-def qualification_path(selected, binding):
+def qualification_path(selected: Any, binding: dict[str, Any]) -> Any:
     need(collection_binding(binding), "RA_G1_AUTHORITY_REQUIRED")
     return gate_path(selected, binding["qualification_bundle_sha256"]).parent / (binding["qualification_bundle_sha256"] + ".collection-qualification.record")
 
 
-def allowed_original_paths(selected, binding, identity):
+def _legacy_allowed_original_paths(selected: Any, binding: dict[str, Any], identity: Any) -> Any:
     paths = [gate_path(selected, identity)]
     if collection_binding(binding):
         paths.append(qualification_path(selected, binding))
     return tuple(paths)
 
 
-def validate_gate(gate, selected, binding, *, now_epoch_ns, qualification=None, qualification_validator=None):
+def _legacy_validate_gate(gate: dict[str, Any], selected: Any, binding: dict[str, Any], *, now_epoch_ns: int, qualification: Any=None, qualification_validator: Callable[..., Any] | None=None) -> Any:
     if not collection_binding(binding):
         need(qualification is None and qualification_validator is None, "RA_G1_AUTHORITY_REQUIRED")
         return _validate_legacy_gate(gate, selected, binding, now_epoch_ns=now_epoch_ns)
@@ -548,6 +551,7 @@ def validate_gate(gate, selected, binding, *, now_epoch_ns, qualification=None, 
     if reuse:
         need(qualification_window.get("version") == windows.WINDOW_VERSION
              and digest(qualification) == windows.Q2_BUNDLE, "RA_G1_COLLECTION_QUALIFICATION_REQUIRED")
+    assert qualification_validator is not None
     qualification_validator(qualification, expected_window=qualification_window,
         expected_original_source_git_sha=windows.ORIGINAL_SOURCE, expected_original_job_id=int(windows.ORIGINAL_JOB),
         expected_original_selection_sha256=windows.ORIGINAL_SELECTION,
@@ -561,7 +565,7 @@ def validate_gate(gate, selected, binding, *, now_epoch_ns, qualification=None, 
         required_remaining_ns=remaining*10**9, native_timing_PASS=False, service_or_protected_authority=False)
 
 
-def verified_qualification_validator(run, *, source_name="scripts/stage12_ra_g1_terminal_verify.py", function_name="validate_qualification"):
+def verified_qualification_validator(run: Any, *, source_name: str="scripts/stage12_ra_g1_terminal_verify.py", function_name: str="validate_qualification") -> Any:
     """Bounded source read, permitting immutable Git 0644 files/0755 directories."""
     need((source_name,function_name) in (("scripts/stage12_ra_g1_terminal_verify.py","validate_qualification"),("scripts/stage12_ra_g1_direct_recovery.py","validate_recovery_proof")),"RA_G1_SOURCE_INVENTORY")
     name = source_name
@@ -570,7 +574,7 @@ def verified_qualification_validator(run, *, source_name="scripts/stage12_ra_g1_
     path = Path(run.s["paths"]["source"]) / name
     run.check()
     before = path.lstat()
-    identity = lambda value: (value.st_dev,value.st_ino,value.st_mode,value.st_uid,value.st_gid,value.st_nlink,value.st_size,value.st_mtime_ns,value.st_ctime_ns)
+    identity: Callable[[os.stat_result], tuple[int, ...]] = lambda value: (value.st_dev,value.st_ino,value.st_mode,value.st_uid,value.st_gid,value.st_nlink,value.st_size,value.st_mtime_ns,value.st_ctime_ns)
     need(path.resolve(strict=True) == path and stat.S_ISREG(before.st_mode)
         and before.st_nlink == 1 and before.st_uid == os.geteuid()
         and not stat.S_IMODE(before.st_mode) & 0o022 and before.st_size == row["bytes"], "RA_G1_SOURCE_CHANGED")
@@ -590,12 +594,12 @@ def verified_qualification_validator(run, *, source_name="scripts/stage12_ra_g1_
     finally:
         os.close(fd)
     need(hashlib.sha256(raw).hexdigest() == row["sha256"], "RA_G1_SOURCE_CHANGED")
-    namespace = {"__file__": str(path), "__name__": "actual_collection_qualification"}
+    namespace: dict[str, Any] = {"__file__": str(path), "__name__": "actual_collection_qualification"}
     exec(compile(raw,str(path),"exec"),namespace)
     run.check()
     return namespace[function_name]
 
-def validate_original_gate(run):
+def validate_original_gate(run: Any) -> Any:
     """Fresh counted control reads; exact opt-in path was admitted by the hook."""
     run.check()
     identity = run.environment_gate_sha256
@@ -638,13 +642,13 @@ def validate_original_gate(run):
     return proof
 
 
-def precheck(run):
+def precheck(run: Any) -> Any:
     proof = validate_original_gate(run)
     run.environment_gate_initial = dict(proof)
     return proof
 
 
-def after_ready(run):
+def after_ready(run: Any) -> Any:
     """Only called after original ready() has validated source and authority."""
     previous = getattr(run, "environment_gate_initial", None)
     need(type(previous) is dict, "RA_G1_REVIEW_REQUIRED")
@@ -656,6 +660,7 @@ def after_ready(run):
         "policy_sha256",
         "grant_nonce",
     )
+    assert previous is not None
     need(all(proof[key] == previous[key] for key in stable), "RA_G1_ORIGINAL_CHANGED")
     run.check()
     return proof
@@ -689,10 +694,10 @@ COVERAGE_DIRECT_BUDGET=dict(DIRECT_BUDGET,AP_positive_gap_fail_stop=False,AP_cov
 DIRECT_HISTORY=dict(COLLECTION_HISTORY,historical_Q2_scope="ORIGINAL_PAIRED_QUALIFICATION_ONLY_NOT_CURRENT_DIRECT_COLLECTION",    old_B_job="1814976",old_F_job="1814977",old_results="FAILED_INCOMPLETE_UNCHANGED",    old_failure_initiation="UNKNOWN",current_direct_proof="ARTIFACT_INTEGRITY_NOT_SCIENTIFIC_B_PASS")
 DIRECT_CONSUMER_PATHS=("scripts/stage12_ra_g1_terminal_verify.py","scripts/stage12_ra_g1_direct_recovery.py","scripts/stage12_ra_g1_terminal_collect.py",    "scripts/stage12_ra_g1_terminal_transport.py","scripts/stage12_ra_g1_terminal_parent.py",    "src/safe_geocoding_pipeline/preprocessing/stages/s12_public_diagnostics.py",    "cluster/goethe_nhr/stage12_ra_g1_direct_export.sbatch")
 
-def direct_collection_descriptor(*, fair_service_successor=False, coverage_successor=False):
+def direct_collection_descriptor(*, fair_service_successor: bool=False, coverage_successor: bool=False) -> Any:
     need(type(coverage_successor)is bool and type(fair_service_successor)is bool
          and (not coverage_successor or fair_service_successor), "RA_G1_SELECTION_BINDING")
-    value = dict(version=DIRECT_COLLECTION_VERSION,policy=DIRECT_COLLECTION_POLICY,scope=SCOPE,
+    value: dict[str, Any] = dict(version=DIRECT_COLLECTION_VERSION,policy=DIRECT_COLLECTION_POLICY,scope=SCOPE,
         allocation_version=DIRECT_ALLOCATION,budget=dict(DIRECT_BUDGET),history=dict(DIRECT_HISTORY),
         historical_amendment_document=COLLECTION_DOCUMENT,
         representative_sampling_policy="stage12_representative_sampling_policy_ack_queue_ra_g1_v1",
@@ -731,19 +736,19 @@ def direct_collection_descriptor(*, fair_service_successor=False, coverage_succe
     return value
 
 
-def coverage_direct_binding(value):
+def coverage_direct_binding(value: Any) -> bool:
     return type(value) is dict and value.get("version") == COVERAGE_DIRECT_COLLECTION_BINDING
 
 
-def fair_direct_binding(value):
+def fair_direct_binding(value: Any) -> bool:
     return type(value) is dict and value.get("version") == FAIR_DIRECT_COLLECTION_BINDING
 
 
-def direct_binding(value):
+def direct_binding(value: Any) -> bool:
     return type(value)is dict and value.get("version")in(DIRECT_COLLECTION_BINDING, FAIR_DIRECT_COLLECTION_BINDING, COVERAGE_DIRECT_COLLECTION_BINDING)
 
 
-def validate_fair_consumer_compatibility(value, selected, binding, old_consumers=None):
+def validate_fair_consumer_compatibility(value: Any, selected: Any, binding: dict[str, Any], old_consumers: Any=None) -> Any:
     keys={"version", "current_source_sha", "current_source_inventory_sha256", "old_result_sha256", "old_review_sha256",
           "old_source_sha", "old_consumer_inventory_sha256", "current_consumer_inventory", "changed_paths",
           "focused_compatibility_review_sha256"}
@@ -775,15 +780,15 @@ def validate_fair_consumer_compatibility(value, selected, binding, old_consumers
         need(sorted(actual)==changes, "RA_G1_SOURCE_CHANGED")
     return value
 
-_prior_direct_collection_binding=collection_binding
-_prior_direct_validate_binding=validate_binding
-_prior_direct_validate_gate=validate_gate
-_prior_direct_allowed_paths=allowed_original_paths
+_prior_direct_collection_binding=_legacy_collection_binding
+_prior_direct_validate_binding=_legacy_validate_binding
+_prior_direct_validate_gate=_legacy_validate_gate
+_prior_direct_allowed_paths=_legacy_allowed_original_paths
 
-def collection_binding(value):
+def collection_binding(value: Any) -> bool:
     return direct_binding(value)or _prior_direct_collection_binding(value)
 
-def validate_binding(binding,selected):
+def validate_binding(binding: dict[str, Any],selected: Any) -> Any:
     if not direct_binding(binding):return _prior_direct_validate_binding(binding,selected)
     coverage=coverage_direct_binding(binding)
     fair=fair_direct_binding(binding) or coverage
@@ -821,15 +826,15 @@ def validate_binding(binding,selected):
         validate_fair_consumer_compatibility(compatibility,selected,binding)
     return binding
 
-def direct_recovery_paths(selected,binding):
+def direct_recovery_paths(selected: Any,binding: dict[str, Any]) -> tuple[Any, Any]:
     root=Path(selected["paths"]["records"])
     return(root/(binding["direct_recovery_result_sha256"]+".direct-recovery.record"),        root/(binding["direct_recovery_review_sha256"]+".direct-recovery-review.record"))
 
-def allowed_original_paths(selected,binding,identity):
+def allowed_original_paths(selected: Any,binding: dict[str, Any],identity: Any) -> Any:
     if not direct_binding(binding):return _prior_direct_allowed_paths(selected,binding,identity)
     return(gate_path(selected,identity),qualification_path(selected,binding),*direct_recovery_paths(selected,binding))
 
-def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualification_validator=None,        direct_recovery=None,direct_review=None,direct_validator=None):
+def validate_gate(gate: dict[str, Any],selected: Any,binding: dict[str, Any],*,now_epoch_ns: int,qualification: Any=None,qualification_validator: Callable[..., Any] | None=None,        direct_recovery: Any=None,direct_review: Any=None,direct_validator: Callable[..., Any] | None=None) -> Any:
     terms = selected.get("rep_admin_budget_adoption", {})
     if isinstance(terms, dict) and terms.get("schema_version") in (
         "stage12_b_disconnected_native_v1", "stage12_b_disconnected_native_v2"
@@ -866,8 +871,10 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
         windows.validate_window(window,scope=SCOPE,now_epoch_ns=now_epoch_ns,required_remaining_seconds=remaining)
         need(now_epoch_ns+DIRECT_REMAINING*10**9<=epoch_ns(gate["valid_until"]),"RA_G1_DEADLINE")
     need(type(qualification)is dict and digest(qualification)==windows.Q2_BUNDLE        and callable(qualification_validator),"RA_G1_COLLECTION_QUALIFICATION_REQUIRED")
+    assert qualification_validator is not None
     qualification_validator(qualification,expected_window=qualification["window"],        expected_original_source_git_sha=windows.ORIGINAL_SOURCE,expected_original_job_id=int(windows.ORIGINAL_JOB),        expected_original_selection_sha256=windows.ORIGINAL_SELECTION,expected_collector_source_git_sha=windows.Q2_SOURCE,        expected_qualification_review_sha256=binding["qualification_review_sha256"],expected_remote_directory_scope=REMOTE_DIRECTORY_SCOPE)
     need(type(direct_recovery)is dict and digest(direct_recovery)==binding["direct_recovery_result_sha256"]        and type(direct_review)is dict and digest(direct_review)==binding["direct_recovery_review_sha256"]        and callable(direct_validator),"RA_G1_COLLECTION_QUALIFICATION_REQUIRED")
+    assert direct_validator is not None
     direct_validator(direct_recovery,review=direct_review,expected_plan_sha256=binding["direct_recovery_plan_sha256"],        expected_software_source_sha=binding[DIRECT_SOFTWARE_FIELD],        expected_software_inventory_sha256=binding["direct_recovery_software_inventory_sha256"],        expected_review_sha256=binding["direct_recovery_review_sha256"],        expected_consumer_inventory_sha256=binding["direct_recovery_consumer_inventory_sha256"])
     consumers=direct_recovery["recovery_consumer_inventory"]
     need(type(consumers)is list and sorted(r["path"]for r in consumers)==sorted(DIRECT_CONSUMER_PATHS)        and digest(consumers)==binding["direct_recovery_consumer_inventory_sha256"],"RA_G1_SOURCE_CHANGED")
@@ -879,7 +886,7 @@ def validate_gate(gate,selected,binding,*,now_epoch_ns,qualification=None,qualif
     return dict(status=("DIRECT_RECOVERY_REVIEWED_REP_COVERAGE_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED" if coverage else "DIRECT_RECOVERY_REVIEWED_REP_FAIR_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED" if fair else "DIRECT_RECOVERY_REVIEWED_REP_ACK_DIAGNOSTIC_ELIGIBLE_NOT_NATIVE_QUALIFIED"),        gate_sha256=digest(gate),selection_sha256=actual,resource_selection_sha256=selected["resource_selection_sha256"],        policy_sha256=binding["policy_sha256"],grant_nonce=binding["grant_nonce"],        qualification_bundle_sha256=binding["qualification_bundle_sha256"],        direct_recovery_result_sha256=binding["direct_recovery_result_sha256"],        checked_epoch_ns=now_epoch_ns,remaining_ns=epoch_ns(gate["valid_until"])-now_epoch_ns,        required_remaining_ns=DIRECT_REMAINING*10**9,native_timing_PASS=False,service_or_protected_authority=False)
 
 
-def validate_batch_package(package, selected, review):
+def validate_batch_package(package: dict[str, Any], selected: Any, review: Any) -> Any:
     """Separate, unissued B selector. No registration in validate_gate or the CLI."""
     from stage12_ra_g1_batch import MEMO, VERSION, same, uint
     import stage12_ra_g1_allocation as allocation

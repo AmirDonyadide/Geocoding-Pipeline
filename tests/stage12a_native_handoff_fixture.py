@@ -1,5 +1,7 @@
 """Fictional 12A control originals and native capture; never use real job IDs."""
 
+from __future__ import annotations
+from typing import Any
 from pathlib import Path
 
 from test_stage12a_postflight import case as native_case, encode
@@ -13,8 +15,8 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def fictional_manifests():
-    _, _, _, provenance = native_case.__wrapped__()
+def fictional_manifests() -> tuple[Any, Any]:
+    _, _, _, provenance = getattr(native_case, "__wrapped__")()
     return (
         b.canonical({"input_binding": provenance["lineage_binding"]}),
         b.canonical({
@@ -24,8 +26,13 @@ def fictional_manifests():
     )
 
 
-def native_originals(world, output, size, catalog_hash):
-    native, producer, proof, _ = native_case.__wrapped__()
+def native_originals(
+    world: Any,
+    output: Any,
+    size: int,
+    catalog_hash: Any,
+) -> tuple[Any, dict[str, Any], Any, Any, Any]:
+    native, producer, proof, _ = getattr(native_case, "__wrapped__")()
     authority = b.canonical({"origin": "SYNTHETIC_ONLY", "job_id": post.FIXTURE_JOB})
     producer.update(
         population_scope=b.SYNTHETIC, input_binding=world.catalog.binding,
@@ -107,7 +114,7 @@ def native_originals(world, output, size, catalog_hash):
     return native, originals, producer, provenance, seal
 
 
-def capture_record(world, native):
+def capture_record(world: Any, native: Any) -> Any:
     raw = encode(native)
     digest = b.sha(raw).hex()
     path = world.records.root / (digest + ".json")
@@ -116,7 +123,14 @@ def capture_record(world, native):
     return digest
 
 
-def fixture_chain(world, path, native, originals, case, resources=None):
+def fixture_chain(
+    world: Any,
+    path: Path,
+    native: Any,
+    originals: Any,
+    case: str,
+    resources: Any=None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     originals["capture"] = capture_record(world, native)
     _, _, completion = admission.completion_from_originals(world.records, originals, fixture=True)
     completion_hash = b.digest(completion)

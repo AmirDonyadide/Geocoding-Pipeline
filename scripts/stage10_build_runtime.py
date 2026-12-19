@@ -26,7 +26,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 from safe_geocoding_pipeline.preprocessing.stages import s10_runtime_validation
 
 
-def exclusive_json(path: Path, value: dict[str, Any]) -> None:
+def exclusive_json(path: Path, value: Any) -> None:
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "wb") as out:
         out.write(c.canonical(value))

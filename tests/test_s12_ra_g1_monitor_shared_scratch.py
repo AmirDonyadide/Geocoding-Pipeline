@@ -1,5 +1,7 @@
 """Bounded actual shared-lease and independent monitor-failure regressions."""
 
+from __future__ import annotations
+from typing import Any, cast
 from copy import deepcopy
 import hashlib
 import importlib
@@ -9,6 +11,7 @@ import time
 
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as monitor
@@ -18,7 +21,7 @@ from test_s12_ra_g1_accounting import inputs
 from test_s12_ra_g1_core import H, observation, original_observation, selection
 
 
-def cleanup(writer, resource=None):
+def cleanup(writer: Any, resource: Any=None) -> None:
     if resource is not None:
         resource.stop_event.set()
         if resource.thread.is_alive():
@@ -31,7 +34,7 @@ def cleanup(writer, resource=None):
     assert resource is None or not resource.thread.is_alive()
 
 
-def make_writer(root, reads=None):
+def make_writer(root: Path, reads: Any=None) -> Any:
     root.mkdir(mode=0o700)
     originals = root / "originals"
     originals.mkdir(mode=0o700)
@@ -43,7 +46,7 @@ def make_writer(root, reads=None):
     )
 
 
-def test_independent_partition_and_nonreentrant_lifetime():
+def test_independent_partition_and_nonreentrant_lifetime() -> None:
     assert sum(scratch.CAPS.values()) == 63616
     assert sum(scratch.RA_G1_CAPS.values()) == 65152
     assert scratch._locks["HASH"] is not scratch._locks["MONITOR_READBACK"]
@@ -60,29 +63,33 @@ def test_independent_partition_and_nonreentrant_lifetime():
             pass
 
 
-def test_real_backend_hash_hold_allows_actual_writer_ack(tmp_path, monkeypatch):
+def test_real_backend_hash_hold_allows_actual_writer_ack(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     held, release = threading.Event(), threading.Event()
+    reads: list[tuple[int, int]]
     result, reads = {}, []
-    real_readv = monitor.os.readv
-    backend = Path(importlib.import_module("_hashlib").__file__).resolve(strict=True)
+    real_readv = os.readv
+    backend = Path(cast(str, importlib.import_module("_hashlib").__file__)).resolve(strict=True)
 
-    def readv(fd, buffers):
+    def readv(fd: int, buffers: Any) -> Any:
         size = real_readv(fd, buffers)
         if threading.current_thread().name == "shared-lease-backend" and not held.is_set():
-            result["owned"] = scratch._locks["HASH"]._is_owned()
+            result["owned"] = getattr(scratch._locks['HASH'], "_is_owned")()
             held.set()
             if not release.wait(3):
                 raise RuntimeError("SYNTHETIC_HOLD_EXPIRED")
         return size
 
-    def backend_reader():
+    def backend_reader() -> None:
         try:
             result["digest"] = assurance.bounded_backend_reader(lambda calls, size: None)(
                 "_hashlib", backend, lambda: None)
         except BaseException as error:
             result["error_type"] = type(error).__name__
 
-    monkeypatch.setattr(monitor.os, "readv", readv)
+    monkeypatch.setattr(os, "readv", readv)
     thread = threading.Thread(target=backend_reader, name="shared-lease-backend")
     writer = make_writer(tmp_path / "actual", reads)
     try:
@@ -114,17 +121,22 @@ def test_real_backend_hash_hold_allows_actual_writer_ack(tmp_path, monkeypatch):
     ("short", "RA_G1_WRITE_UNCERTAIN"),
     ("changed", "RA_G1_ORIGINAL_CHANGED"),
 ])
-def test_actual_readback_failure_never_acknowledges(tmp_path, monkeypatch, mode, code):
+def test_actual_readback_failure_never_acknowledges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    code: str,
+) -> None:
     writer = make_writer(tmp_path / mode)
-    real_pread = monitor.os.pread
+    real_pread = os.pread
 
-    def pread(fd, size, offset):
+    def pread(fd: int, size: int, offset: int) -> Any:
         raw = real_pread(fd, size, offset)
         if fd != writer.fd and offset == 0:
             return raw[:-1] if mode == "short" else b"!" + raw[1:]
         return raw
 
-    monkeypatch.setattr(monitor.os, "pread", pread)
+    monkeypatch.setattr(os, "pread", pread)
     try:
         writer.stage_original(b"x" * monitor.MAX_ORIGINAL_BYTES)
         writer.append(monitor.pack_observation(observation(selection())), 1,
@@ -142,14 +154,14 @@ def test_actual_readback_failure_never_acknowledges(tmp_path, monkeypatch, mode,
 
 
 class Trace:
-    def __init__(self):
-        self.snapshots = []
+    def __init__(self) -> None:
+        self.snapshots: list[Any] = []
         self.failed = threading.Event()
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, *args: Any, **kwargs: Any) -> None:
         pass
 
-    def monitor_failure(self, snapshot):
+    def monitor_failure(self, snapshot: Any) -> None:
         self.snapshots.append(snapshot)
         self.failed.set()
 
@@ -158,19 +170,26 @@ class Trace:
     ("observer", "RA_G1_MONITOR_INCOMPLETE", 5, "MONITOR"),
     ("writer", "RA_G1_WRITE_UNCERTAIN", 28, "WRITER"),
 ])
-def test_periodic_actual_primary_survives_barrier(tmp_path, monkeypatch, mode, code, number, source):
+def test_periodic_actual_primary_survives_barrier(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    code: str,
+    number: int,
+    source: str,
+) -> None:
     selected = selection()
     writer = make_writer(tmp_path / mode)
     trace = Trace()
     fail = threading.Event()
-    real_fsync = monitor.os.fsync
+    real_fsync = os.fsync
 
-    def fsync(fd):
+    def fsync(fd: int) -> Any:
         if mode == "writer" and fail.is_set() and fd == writer.fd:
             raise OSError(28, "UNSAFE_SYNTHETIC_DETAIL")
         return real_fsync(fd)
 
-    def observer(kind):
+    def observer(kind: str) -> dict[Any, Any]:
         if mode == "observer" and kind == "PERIODIC":
             raise OSError(5, "UNSAFE_SYNTHETIC_DETAIL")
         row = observation(selected, enter=time.monotonic_ns(), kind=kind)
@@ -179,7 +198,7 @@ def test_periodic_actual_primary_survives_barrier(tmp_path, monkeypatch, mode, c
         return {key: row[key] for key in (
             "readings", "counters", "native_visibility", "visible_identity_inventory_sha256")}
 
-    monkeypatch.setattr(monitor.os, "fsync", fsync)
+    monkeypatch.setattr(os, "fsync", fsync)
     resource = monitor.ResourceMonitor(
         observer=observer, writer=writer, selected=selected,
         binding_sha256=H, phase_id=1, seed_sha256=H,
@@ -211,7 +230,7 @@ def test_periodic_actual_primary_survives_barrier(tmp_path, monkeypatch, mode, c
     ("REPRESENTATIVE_NO_SERVICE", True),
     ("PUBLIC_SYNTHETIC_ONLY", False),
 ])
-def test_new_compiler_primitive_exact_deltas_and_old_grammar(scope, bootstrap):
+def test_new_compiler_primitive_exact_deltas_and_old_grammar(scope: str, bootstrap: bool) -> None:
     sources, backends = inputs()
     previous, old_caps = accounting.compile_inventory(
         sources, backends, scope, bootstrap_successor=bootstrap)
@@ -237,23 +256,26 @@ def test_new_compiler_primitive_exact_deltas_and_old_grammar(scope, bootstrap):
 
 
 @pytest.mark.parametrize("fail_read", [False, True])
-def test_backend_backing_and_traceback_views_end_inside_hash_lease(monkeypatch, fail_read):
+def test_backend_backing_and_traceback_views_end_inside_hash_lease(
+    monkeypatch: pytest.MonkeyPatch,
+    fail_read: bool,
+) -> None:
     destroyed, retained_views = [], []
-    real_readv = monitor.os.readv
+    real_readv = os.readv
 
     class Tracked(bytearray):
-        def __del__(self):
-            destroyed.append(scratch._locks["HASH"]._is_owned())
+        def __del__(self) -> None:
+            destroyed.append(getattr(scratch._locks['HASH'], "_is_owned")())
 
-    def readv(fd, buffers):
+    def readv(fd: int, buffers: Any) -> Any:
         if fail_read:
             retained_views.extend(buffers)
             raise OSError(5, "UNSAFE_SYNTHETIC_DETAIL")
         return real_readv(fd, buffers)
 
     monkeypatch.setattr(assurance, "bytearray", Tracked, raising=False)
-    monkeypatch.setattr(monitor.os, "readv", readv)
-    backend = Path(importlib.import_module("_hashlib").__file__).resolve(strict=True)
+    monkeypatch.setattr(os, "readv", readv)
+    backend = Path(cast(str, importlib.import_module("_hashlib").__file__)).resolve(strict=True)
     reader = assurance.bounded_backend_reader(lambda calls, size: None)
     if fail_read:
         with pytest.raises(OSError) as captured:
@@ -270,18 +292,18 @@ def test_backend_backing_and_traceback_views_end_inside_hash_lease(monkeypatch, 
 
 
 @pytest.mark.parametrize("offset", [None, 0])
-def test_failed_byte_charge_traceback_releases_readback_bytes(tmp_path, offset):
+def test_failed_byte_charge_traceback_releases_readback_bytes(tmp_path: Path, offset: int) -> None:
     path = tmp_path / "bounded-original"
     path.write_bytes(b"x" * 512)
     path.chmod(0o600)
     calls = []
 
-    def charge(calls_delta, bytes_delta):
+    def charge(calls_delta: Any, bytes_delta: Any) -> None:
         calls.append((calls_delta, bytes_delta))
         if bytes_delta:
             raise contract.Stage12Error("RA_G1_COUNTER_LIMIT")
 
-    fd = monitor.os.open(path, monitor.os.O_RDONLY | monitor.os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         with pytest.raises(contract.Stage12Error, match="COUNTER_LIMIT") as captured:
             with scratch.ra_g1_lease("MONITOR_READBACK"):
@@ -301,18 +323,21 @@ def test_failed_byte_charge_traceback_releases_readback_bytes(tmp_path, offset):
             for frame in frames)
         assert calls == [(1, 0), (0, 512)]
     finally:
-        monitor.os.close(fd)
+        os.close(fd)
 
 
-def test_writer_classifier_failure_cannot_suppress_poison(tmp_path, monkeypatch):
+def test_writer_classifier_failure_cannot_suppress_poison(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     writer = make_writer(tmp_path / "classifier")
     classified_after_poison, thread_errors = [], []
 
-    def check():
+    def check() -> None:
         if threading.current_thread() is writer.thread:
             raise OSError(5, "UNSAFE_SYNTHETIC_DETAIL")
 
-    def classify(*args, **kwargs):
+    def classify(*args: Any, **kwargs: Any) -> None:
         classified_after_poison.append(writer.poisoned)
         raise MemoryError
 
@@ -336,17 +361,20 @@ def test_writer_classifier_failure_cannot_suppress_poison(tmp_path, monkeypatch)
         cleanup(writer)
 
 
-def test_timeout_classifier_failure_cannot_suppress_poison(tmp_path, monkeypatch):
+def test_timeout_classifier_failure_cannot_suppress_poison(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     writer = make_writer(tmp_path / "timeout")
     entered, release = threading.Event(), threading.Event()
     classified_after_poison = []
 
-    def check():
+    def check() -> None:
         if threading.current_thread() is writer.thread:
             entered.set()
             assert release.wait(2)
 
-    def classify(*args, **kwargs):
+    def classify(*args: Any, **kwargs: Any) -> None:
         classified_after_poison.append(writer.poisoned)
         raise MemoryError
 
@@ -368,13 +396,13 @@ def test_timeout_classifier_failure_cannot_suppress_poison(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("broken", ["classifier", "snapshot", "callback"])
 def test_monitor_diagnostic_fault_cannot_suppress_failure_or_stop(
-    tmp_path, monkeypatch, broken
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
     writer = make_writer(tmp_path / broken)
     selected, trace = selection(), Trace()
     mandatory_observed, thread_errors = [], []
 
-    def observer(kind):
+    def observer(kind: str) -> dict[Any, Any]:
         if kind == "PERIODIC":
             raise OSError(5, "UNSAFE_SYNTHETIC_DETAIL")
         row = observation(selected, enter=time.monotonic_ns(), kind=kind)
@@ -389,7 +417,7 @@ def test_monitor_diagnostic_fault_cannot_suppress_failure_or_stop(
         deadline_ns=time.monotonic_ns() + 5_000_000_000,
         check=lambda: None, startup_trace=trace)
 
-    def diagnostic_failure(*args, **kwargs):
+    def diagnostic_failure(*args: Any, **kwargs: Any) -> None:
         mandatory_observed.append(
             resource.failure is not None and resource.stop_event.is_set())
         raise MemoryError
@@ -413,37 +441,37 @@ def test_monitor_diagnostic_fault_cannot_suppress_failure_or_stop(
         assert mandatory_observed and all(mandatory_observed)
         assert thread_errors == [] and not writer.poisoned
         if broken == "callback":
-            assert resource.first_primary["errno"] == 5
+            assert resource.first_primary is not None and resource.first_primary["errno"] == 5
     finally:
         cleanup(writer, resource)
 
 
 @pytest.mark.parametrize("writer_first", [False, True])
 def test_actual_composed_primary_uses_observed_chronology(
-    tmp_path, monkeypatch, writer_first
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer_first: bool
+) -> None:
     writer = make_writer(tmp_path / ("writer-first" if writer_first else "observer-first"))
     selected, events = selection(), []
     fired = False
     original_snapshot = writer.diagnostic_snapshot
 
-    def check():
+    def check() -> None:
         if threading.current_thread() is writer.thread:
             events.append(("writer", time.monotonic_ns()))
             raise OSError(28, "UNSAFE_LATER_DETAIL")
 
-    def trigger_writer():
+    def trigger_writer() -> None:
         writer.stage_original(b"synthetic-composed")
         writer.append(monitor.pack_observation(observation(selected)), 1,
                       time.monotonic_ns() + 2_000_000_000)
         writer.thread.join(1)
         assert not writer.thread.is_alive() and writer.poisoned
 
-    def observer(kind):
+    def observer(kind: str) -> None:
         events.append(("observer", time.monotonic_ns()))
         raise OSError(5, "UNSAFE_FIRST_DETAIL")
 
-    def snapshot():
+    def snapshot() -> Any:
         nonlocal fired
         if not fired:
             fired = True
@@ -479,13 +507,13 @@ def test_actual_composed_primary_uses_observed_chronology(
 
 @pytest.mark.parametrize("classifier_broken", [False, True])
 def test_actual_barrier_cannot_steal_first_latch_primary(
-    tmp_path, monkeypatch, classifier_broken
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classifier_broken: bool
+) -> None:
     writer = make_writer(tmp_path / ("unknown-owner" if classifier_broken else "known-owner"))
     selected, trace = selection(), Trace()
     paused, release = threading.Event(), threading.Event()
 
-    def observer(kind):
+    def observer(kind: str) -> dict[Any, Any]:
         if kind == "PERIODIC":
             raise OSError(5, "UNSAFE_INITIATING_DETAIL")
         row = observation(selected, enter=time.monotonic_ns(), kind=kind)
@@ -502,18 +530,18 @@ def test_actual_barrier_cannot_steal_first_latch_primary(
     real_stop = resource.stop_event.set
     real_classify = monitor._diagnostic_fault
 
-    def stop():
+    def stop() -> None:
         real_stop()
         if threading.current_thread() is resource.thread and not paused.is_set():
             paused.set()
             assert release.wait(2)
 
-    def classify(error, **kwargs):
+    def classify(error: Any, **kwargs: Any) -> Any:
         if kwargs["source"] == "MONITOR":
             raise MemoryError
         return real_classify(error, **kwargs)
 
-    def later_writer_check():
+    def later_writer_check() -> None:
         if threading.current_thread() is writer.thread:
             raise OSError(28, "UNSAFE_LATER_DETAIL")
 
@@ -562,14 +590,17 @@ def test_actual_barrier_cannot_steal_first_latch_primary(
         cleanup(writer, resource)
 
 
-def test_unlatched_monitor_snapshot_preserves_writer_only_fault(tmp_path, monkeypatch):
+def test_unlatched_monitor_snapshot_preserves_writer_only_fault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     writer = make_writer(tmp_path / "writer-only")
     resource = monitor.ResourceMonitor(
         observer=lambda kind: None, writer=writer, selected=selection(),
         binding_sha256=H, phase_id=1, seed_sha256=H,
         deadline_ns=time.monotonic_ns() + 5_000_000_000, check=lambda: None)
 
-    def check():
+    def check() -> None:
         if threading.current_thread() is writer.thread:
             raise OSError(28, "UNSAFE_SYNTHETIC_DETAIL")
 
@@ -589,26 +620,26 @@ def test_unlatched_monitor_snapshot_preserves_writer_only_fault(tmp_path, monkey
 
 
 def test_lost_local_classification_cannot_become_writer_snapshot_cause(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     writer = make_writer(tmp_path / "unknown-local-snapshot")
     selected = selection()
     real_classify, real_snapshot = monitor._diagnostic_fault, writer.diagnostic_snapshot
     triggered = False
 
-    def check():
+    def check() -> None:
         if threading.current_thread() is writer.thread:
             raise OSError(28, "UNSAFE_LATER_DETAIL")
 
-    def observer(kind):
+    def observer(kind: str) -> None:
         raise OSError(5, "UNSAFE_INITIATING_DETAIL")
 
-    def classify(error, **kwargs):
+    def classify(error: Any, **kwargs: Any) -> Any:
         if kwargs["source"] == "MONITOR":
             raise MemoryError
         return real_classify(error, **kwargs)
 
-    def snapshot():
+    def snapshot() -> Any:
         nonlocal triggered
         if not triggered:
             triggered = True
@@ -643,18 +674,18 @@ def test_lost_local_classification_cannot_become_writer_snapshot_cause(
 
 @pytest.mark.parametrize("claim_clock_broken", [False, True])
 def test_claim_time_precedes_stop_interleaved_writer_and_clock_fault_still_stops(
-    tmp_path, monkeypatch, claim_clock_broken
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claim_clock_broken: bool
+) -> None:
     writer = make_writer(tmp_path / ("broken-claim-clock" if claim_clock_broken else "claim-clock"))
     selected, events = selection(), []
     triggered = False
 
-    def check():
+    def check() -> None:
         if threading.current_thread() is writer.thread:
             events.append(("writer", time.monotonic_ns()))
             raise OSError(28, "UNSAFE_LATER_DETAIL")
 
-    def observer(kind):
+    def observer(kind: str) -> None:
         events.append(("observer", time.monotonic_ns()))
         raise OSError(5, "UNSAFE_INITIATING_DETAIL")
 
@@ -664,12 +695,12 @@ def test_claim_time_precedes_stop_interleaved_writer_and_clock_fault_still_stops
         deadline_ns=time.monotonic_ns() + 5_000_000_000, check=lambda: None)
     real_stop = resource.stop_event.set
 
-    def clock():
+    def clock() -> int:
         if claim_clock_broken and resource.failure is not None:
             raise MemoryError
         return time.monotonic_ns()
 
-    def stop():
+    def stop() -> None:
         nonlocal triggered
         real_stop()
         if not triggered:

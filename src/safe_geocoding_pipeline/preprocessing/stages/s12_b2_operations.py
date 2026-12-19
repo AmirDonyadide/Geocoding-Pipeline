@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Callable
+from typing import Any, Iterable, Iterator, Callable
+from types import ModuleType
 from . import s12_b2_contract as b
 from . import s12_public_operations as public
 from . import s12_retrieval_contract as c
@@ -39,7 +40,7 @@ interval, rate_le, manifest_digest = (
 )
 
 
-def _rs1():
+def _rs1() -> ModuleType:
     # Imported lazily: the O1/public import graph and descriptor bytes stay
     # unchanged unless an explicit RS1 record is supplied.
     from . import s12_b2_resources
@@ -50,7 +51,8 @@ def _rs1():
 def validate_profile(profile: dict[str, Any]) -> None:
     selected = for_profile(profile)
     if selected is not __import__(__name__, fromlist=["*"]):
-        return selected.validate_profile(profile)
+        result: None = selected.validate_profile(profile)
+        return result
     if profile.get("schema_version") == "stage12_development_operations_b2_rs1_v1":
         rs1 = _rs1()
         rs1.validate_record(profile)
@@ -142,7 +144,8 @@ def budget(value: dict[str, Any]) -> None:
 def validate_plan(plan: dict[str, Any], profile: dict[str, Any]) -> None:
     selected = for_profile(profile)
     if selected is not __import__(__name__, fromlist=["*"]):
-        return selected.validate_plan(plan, profile)
+        result: None = selected.validate_plan(plan, profile)
+        return result
     rs1_version = (
         plan.get("schema_version") == "stage12_development_workload_plan_b2_rs1_v1"
     )
@@ -263,7 +266,7 @@ def _validate_plan_common(
         )
 
 
-def work_rows(rows: Iterable[dict[str, Any]], plan: dict[str, Any]):
+def work_rows(rows: Iterable[dict[str, Any]], plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
     recipes = {r["recipe_id"]: r for r in plan["control_recipes"]}
     count = data = controls = 0
     for count, row in enumerate(rows, 1):
@@ -300,17 +303,18 @@ def work_rows(rows: Iterable[dict[str, Any]], plan: dict[str, Any]):
     )
 
 
-def verify_work_manifest(factory: Callable, plan: dict[str, Any]) -> None:
+def verify_work_manifest(factory: Callable[[], Iterable[dict[str, Any]]], plan: dict[str, Any]) -> None:
     require(
         manifest_digest(work_rows(factory(), plan)) == plan["work_manifest_sha256"],
         "B2_WORK_MANIFEST",
     )
 
 
-def verify_authorities(profile, plan, start, authority):
+def verify_authorities(profile: dict[str, Any], plan: dict[str, Any], start: dict[str, Any], authority: Authority) -> Any:
     selected = for_profile(profile)
     if selected is not __import__(__name__, fromlist=["*"]):
-        return selected.verify_authorities(profile, plan, start, authority)
+        result: None = selected.verify_authorities(profile, plan, start, authority)
+        return result
     validate_plan(plan, profile)
     validate(start, START)
     b.verify_executable_science(start)
@@ -341,6 +345,7 @@ def verify_authorities(profile, plan, start, authority):
     ):
         require(start[key] == profile["monitoring"][key], "B2_START_BINDING")
     require(authority is not None, "B2_AUTHORITY_REQUIRED")
+    assert authority is not None
     for key in (
         "policy_freeze_record_sha256",
         "implementation_authorization_sha256",
@@ -379,7 +384,7 @@ def verify_authorities(profile, plan, start, authority):
         )
 
 
-def for_profile(profile):
+def for_profile(profile: dict[str, Any]) -> ModuleType:
     """Exact opt-in; a missing field never activates AP on historical B2."""
     from . import s12_b2_sampling_contract as ap
     import sys
@@ -390,7 +395,7 @@ def for_profile(profile):
     return ap if profile.get("schema_version") == ap.PROFILE else sys.modules[__name__]
 
 
-def for_start(start):
+def for_start(start: dict[str, Any]) -> ModuleType:
     from . import s12_b2_sampling_contract as ap
     import sys
 
@@ -400,7 +405,7 @@ def for_start(start):
     return ap if start.get("schema_version") == ap.START else sys.modules[__name__]
 
 
-def parse_selected(raw):
+def parse_selected(raw: bytes) -> dict[str, Any]:
     from . import s12_b2_sampling_contract as ap
     from . import s12_storage as io
 
@@ -415,5 +420,6 @@ def parse_selected(raw):
         "stage12_development_operations_b2_rs1_v1",
         "stage12_development_workload_plan_b2_rs1_v1",
     }:
-        return _rs1().parse(raw, version)
+        result: dict[str, Any] = _rs1().parse(raw, version)
+        return result
     return b.parse(raw, version)

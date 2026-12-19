@@ -116,7 +116,7 @@ def existing(root: Path) -> Row:
 class Progress:
     """Small advisory cursor. Only independent replay can establish success."""
 
-    def __init__(self, root: Path, count: int, hit: adapter.Hit):
+    def __init__(self, root: Path, count: int, hit: adapter.Hit) -> None:
         self.root = root
         self.count = count
         self.inject = hit

@@ -1,5 +1,7 @@
 """Closed native RA-G1 public matrix validation; no strict-family projection."""
 
+from typing import Any
+
 from . import s12_ra_g1_contract as a
 from . import s12_public_matrix as matrix
 from . import s12_public_response as validation
@@ -12,7 +14,7 @@ FIELDS = set(
 )
 
 
-def validate(config):
+def validate(config: dict[str, Any]) -> dict[str, int]:
     a.require(
         type(config) is dict
         and set(config) == FIELDS

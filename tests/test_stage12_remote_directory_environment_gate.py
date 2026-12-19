@@ -1,4 +1,6 @@
 """TEST_ONLY selected binding propagation; no live authority or native qualification."""
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 from pathlib import Path
 import sys
@@ -9,7 +11,11 @@ from test_stage12_public_operations_v2 import offline  # noqa: F401
 from test_stage12_ra_g1_environment_launch import setup_collection_gate, original, attach
 
 
-def selected_case(world, *, legacy_qualification=False):
+def selected_case(
+    world: Any,
+    *,
+    legacy_qualification: bool=False,
+) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any, Any]:
     gate, selected, binding, value, _, bundle = setup_collection_gate(world)
     if not legacy_qualification:
         from test_stage12_ra_g1_remote_directory_identity import remote_qualification
@@ -39,7 +45,7 @@ def selected_case(world, *, legacy_qualification=False):
     return gate, selected, binding, value, gate_hash, bundle
 
 
-def test_selected_binding_is_exact_and_legacy_descriptor_unchanged(world):
+def test_selected_binding_is_exact_and_legacy_descriptor_unchanged(world: Any) -> None:
     gate, selected, binding, value, _, _ = selected_case(world)
     assert gate.validate_binding(binding, selected) is binding
     assert gate.remote_collection_descriptor()["remote_directory_scope"] == gate.REMOTE_DIRECTORY_SCOPE
@@ -57,7 +63,7 @@ def test_selected_binding_is_exact_and_legacy_descriptor_unchanged(world):
     ("remote_directory_adoption_sha256", "0" * 64),
     ("policy_sha256", "a" * 64),
 ])
-def test_binding_rejects_mixed_or_silent_downgrade(world, key, value):
+def test_binding_rejects_mixed_or_silent_downgrade(world: Any, key: str, value: str) -> None:
     gate, selected, binding, _, _, _ = selected_case(world)
     binding = dict(binding); binding[key] = value
     with pytest.raises(RuntimeError): gate.validate_binding(binding, selected)
@@ -69,17 +75,20 @@ def test_binding_rejects_mixed_or_silent_downgrade(world, key, value):
     ("transport_evidence_version", "stage12_same_session_transfer_v2"),
     ("remote_directory_adoption_sha256", "e" * 64),
 ])
-def test_gate_rejects_mixed_policy_before_qualification(world, key, value):
+def test_gate_rejects_mixed_policy_before_qualification(world: Any, key: str, value: str) -> None:
     gate, selected, binding, value_record, _, bundle = selected_case(world)
     chosen = deepcopy(value_record); chosen[key] = value
-    def never(*args, **kwargs): raise AssertionError("mixed gate reached qualification")
+    def never(*args: Any, **kwargs: Any) -> None: raise AssertionError("mixed gate reached qualification")
     with pytest.raises(RuntimeError):
         gate.validate_gate(chosen, selected, binding,
             now_epoch_ns=gate.window_module().epoch_ns(gate.window_module().WINDOW_START),
             qualification=bundle, qualification_validator=never)
 
 
-def test_actual_source_loaded_validator_rejects_legacy_bundle_under_new_policy(world, monkeypatch):
+def test_actual_source_loaded_validator_rejects_legacy_bundle_under_new_policy(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     gate, selected, _, _, identity, _ = selected_case(world, legacy_qualification=True)
     windows = gate.window_module()
     monkeypatch.setattr(world.m, "now", lambda: windows.WINDOW_START)
@@ -92,7 +101,10 @@ def test_actual_source_loaded_validator_rejects_legacy_bundle_under_new_policy(w
     finally: run.close()
 
 
-def test_actual_native_selected_gate_ready_and_fresh_verifier_identity(world, monkeypatch):
+def test_actual_native_selected_gate_ready_and_fresh_verifier_identity(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     gate, selected, _, _, identity, _ = selected_case(world)
     windows = gate.window_module()
     monkeypatch.setattr(world.m, "now", lambda: windows.WINDOW_START)

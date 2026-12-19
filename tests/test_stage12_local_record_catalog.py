@@ -3,6 +3,8 @@
 All roles, source hashes and permissions here are TEST_ONLY fixtures. The
 separate connected task replay exercises the genuine native-path configuration.
 """
+from __future__ import annotations
+from typing import Any
 from pathlib import Path
 import hashlib
 import types
@@ -15,7 +17,7 @@ TEMPLATE=ROOT/'scripts/stage12_ra_g1_task_assets/prearmed_handoff.py'
 BASE_SOURCE='9952818fdbdc7df55e73dd11536165af2dc46eb6'
 
 
-def operations(world):
+def operations(world: Any) -> Any:
     raw=TEMPLATE.read_bytes()
     old=('SOURCE = "'+BASE_SOURCE+'"').encode()
     assert raw.count(old)==1
@@ -27,7 +29,7 @@ def operations(world):
     return module
 
 
-def make_catalog(world):
+def make_catalog(world: Any) -> tuple[Any, Any, Any]:
     h=operations(world)
     world.root.mkdir(mode=0o700)
     raw=world.m.canonical(world.s)
@@ -36,7 +38,7 @@ def make_catalog(world):
     return h,value,reference
 
 
-def test_catalog_complete_originals_and_native_path_remain_distinct(world):
+def test_catalog_complete_originals_and_native_path_remain_distinct(world: Any) -> None:
     h,value,reference=make_catalog(world)
     for name,expected in world.objects.items():
         assert value.role(name)==expected
@@ -49,7 +51,7 @@ def test_catalog_complete_originals_and_native_path_remain_distinct(world):
 
 
 @pytest.mark.parametrize('role',['adoption','project_approval','resource_review','software_review'])
-def test_fresh_role_mutation_is_rejected_without_cached_acceptance(world,role):
+def test_fresh_role_mutation_is_rejected_without_cached_acceptance(world: Any,role: str) -> None:
     h,value,_=make_catalog(world)
     target=value.root/value.rows[role]['filename']
     target.write_bytes(b'TEST_ONLY_SECRET')
@@ -59,7 +61,7 @@ def test_fresh_role_mutation_is_rejected_without_cached_acceptance(world,role):
     assert 'TEST_ONLY_SECRET' not in repr(diagnostic)
 
 
-def test_catalog_reference_source_and_membership_cannot_be_reinterpreted(world):
+def test_catalog_reference_source_and_membership_cannot_be_reinterpreted(world: Any) -> None:
     h,value,reference=make_catalog(world)
     manifest=h.parse(h.ref(reference,65536))
     manifest['source_sha']='f'*40
@@ -71,11 +73,14 @@ def test_catalog_reference_source_and_membership_cannot_be_reinterpreted(world):
     with pytest.raises(RuntimeError):value.role('adoption')
 
 
-def test_partial_catalog_write_preserves_originals_prefix_and_first_error(world,monkeypatch):
+def test_partial_catalog_write_preserves_originals_prefix_and_first_error(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     h=operations(world);world.root.mkdir(mode=0o700)
     originals={path.name:hashlib.sha256(path.read_bytes()).hexdigest() for path in world.records.iterdir()}
     actual=h.os.write;calls=0;primary=OSError(28,'TEST_ONLY_SECRET')
-    def partial(fd,raw):
+    def partial(fd: int,raw: bytes) -> Any:
         nonlocal calls
         calls+=1
         if calls==1:return actual(fd,raw[:4])
@@ -92,11 +97,11 @@ def test_partial_catalog_write_preserves_originals_prefix_and_first_error(world,
     assert diagnostic['operation']=='CREATE' and diagnostic['errno']==28 and 'TEST_ONLY_SECRET' not in repr(diagnostic)
 
 
-def test_catalog_diagnostics_keep_first_safe_fields_and_drop_forged_attributes(world):
+def test_catalog_diagnostics_keep_first_safe_fields_and_drop_forged_attributes(world: Any) -> None:
     h=operations(world);error=RuntimeError('PREARMED_LOCAL_CATALOG_CONTENT')
     h.catalog_error(error,'ROLE_READ','adoption');first=h.catalog_diagnostic(error)
     h.catalog_error(error,'BIND');assert h.catalog_diagnostic(error)==first
-    forged=RuntimeError('TEST_ONLY_SECRET');forged.local_catalog_failure={'payload':'TEST_ONLY_SECRET'}
+    forged=RuntimeError('TEST_ONLY_SECRET');setattr(forged, 'local_catalog_failure', {'payload':'TEST_ONLY_SECRET'})
     assert h.catalog_diagnostic(forged) is None
     h.catalog_error(forged,'BIND')
     assert h.catalog_diagnostic(forged)['code']=='UNCLASSIFIED'

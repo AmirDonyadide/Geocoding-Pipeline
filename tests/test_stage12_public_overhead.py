@@ -1,11 +1,14 @@
 """Bounded overhead, exact evidence and secret-safe failure regressions."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import json
 import threading
 import importlib.util
 from pathlib import Path
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as d
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery as recovery
@@ -16,7 +19,7 @@ from test_stage12_public_operations_v2 import H, FakeClock, offline  # noqa: F40
 from test_stage12_public_runtime import failed_public_pair
 
 
-def diagnostic_asset():
+def diagnostic_asset() -> Any:
     path = (
         Path(__file__).resolve().parents[1]
         / "scripts/stage12_client_overhead_diagnostic.py"
@@ -24,18 +27,19 @@ def diagnostic_asset():
     spec = importlib.util.spec_from_file_location(
         "stage12_bounded_diagnostic_test", path
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 @pytest.mark.parametrize("limit", [-1, True, 1.5])
-def test_diagnostic_artifact_budget_rejects_invalid_limit(limit):
+def test_diagnostic_artifact_budget_rejects_invalid_limit(limit: int) -> None:
     with pytest.raises(ValueError):
         diagnostic_asset().ArtifactBudget(limit)
 
 
-def test_diagnostic_artifact_budget_is_bounded_concurrent_and_sticky():
+def test_diagnostic_artifact_budget_is_bounded_concurrent_and_sticky() -> None:
     budget = diagnostic_asset().ArtifactBudget(200)
     threads = [
         threading.Thread(target=lambda: [budget.charge(1) for _ in range(50)])
@@ -64,7 +68,7 @@ def test_diagnostic_artifact_budget_is_bounded_concurrent_and_sticky():
 
 
 @pytest.mark.parametrize("kind", ["write", "array", "stream", "empty_array"])
-def test_diagnostic_accounting_covers_artifact_write_paths(tmp_path, kind):
+def test_diagnostic_accounting_covers_artifact_write_paths(tmp_path: Path, kind: str) -> None:
     module = diagnostic_asset()
     writer, log, _ = setup(tmp_path)
     budget = module.ArtifactBudget(4096)
@@ -87,18 +91,19 @@ def test_diagnostic_accounting_covers_artifact_write_paths(tmp_path, kind):
         assert delta <= budget.snapshot()["charged_upper_bytes"] <= delta + 1
         assert not budget.snapshot()["exceeded"]
     finally:
-        io.write, module.os.write, j.Journal.write_array = originals
+        io.write, module.os.write, original_array = originals
+        setattr(j.Journal, "write_array", original_array)
         writer.abort()
 
 
 def test_diagnostic_reserves_before_failure_and_rejects_before_write(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     module = diagnostic_asset()
     budget = module.ArtifactBudget(5)
     calls = []
 
-    def partial(path, raw):
+    def partial(path: Path, raw: bytes) -> None:
         calls.append(len(raw))
         path.write_bytes(raw[:1])
         raise OSError(5, "invented failure")
@@ -114,12 +119,13 @@ def test_diagnostic_reserves_before_failure_and_rejects_before_write(
         assert calls == [3] and not (tmp_path / "denied").exists()
         assert budget.snapshot()["exceeded"]
     finally:
-        io.write, module.os.write, j.Journal.write_array = originals
+        io.write, module.os.write, original_array = originals
+        setattr(j.Journal, "write_array", original_array)
 
 
 def test_diagnostic_partial_os_writes_keep_conservative_reservations(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     module = diagnostic_asset()
     writer, log, _ = setup(tmp_path)
     budget = module.ArtifactBudget(4096)
@@ -135,11 +141,12 @@ def test_diagnostic_partial_os_writes_keep_conservative_reservations(
         )
         assert list(j.read_array(writer.root / "rows.json")) == [{"ordinal": 1}]
     finally:
-        io.write, module.os.write, j.Journal.write_array = originals
+        io.write, module.os.write, original_array = originals
+        setattr(j.Journal, "write_array", original_array)
         writer.abort()
 
 
-def test_diagnostic_watchdog_has_no_history_traversal():
+def test_diagnostic_watchdog_has_no_history_traversal() -> None:
     import ast
     import inspect
 
@@ -176,7 +183,7 @@ def test_diagnostic_watchdog_has_no_history_traversal():
     )
 
 
-def periodic(log, n):
+def periodic(log: Any, n: int) -> None:
     log.event(
         "RESOURCE",
         {
@@ -194,13 +201,17 @@ def periodic(log, n):
 
 
 @pytest.mark.parametrize("count", [1, 20, 60])
-def test_samples_do_not_recursively_scan_history(monkeypatch, tmp_path, count):
+def test_samples_do_not_recursively_scan_history(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    count: int,
+) -> None:
     writer, log, _ = setup(tmp_path)
     log.enable_accounting()
     original = j.tree_bytes
     scans = 0
 
-    def scan(*a, **kw):
+    def scan(*a: Any, **kw: Any) -> Any:
         nonlocal scans
         scans += 1
         return original(*a, **kw)
@@ -215,7 +226,7 @@ def test_samples_do_not_recursively_scan_history(monkeypatch, tmp_path, count):
 
 
 @pytest.mark.parametrize("change", ["new", "extend", "remove", "symlink"])
-def test_accounting_tamper_detected_at_boundary(tmp_path, change):
+def test_accounting_tamper_detected_at_boundary(tmp_path: Path, change: str) -> None:
     writer, log, _ = setup(tmp_path)
     log.enable_accounting()
     p = writer.root / "events/00000000000000000001.json"
@@ -233,14 +244,17 @@ def test_accounting_tamper_detected_at_boundary(tmp_path, change):
     writer.abort()
 
 
-def test_uncertain_write_keeps_full_charge_and_first_error(monkeypatch, tmp_path):
+def test_uncertain_write_keeps_full_charge_and_first_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     writer, log, _ = setup(tmp_path)
     log.enable_accounting()
     failures = d.Failures(FakeClock())
     writer.failures = failures
     before = log.accounted_bytes
 
-    def fail(*a):
+    def fail(*a: Any) -> None:
         raise OSError(5, "DO_NOT_RETAIN_secret_or_query")
 
     monkeypatch.setattr(io, "fsync_directory", fail)
@@ -256,7 +270,7 @@ def test_uncertain_write_keeps_full_charge_and_first_error(monkeypatch, tmp_path
 
 
 @pytest.mark.parametrize("target", ["projection", "original", "extra", "tail"])
-def test_prefix_exact_binding_and_invalidations(tmp_path, target):
+def test_prefix_exact_binding_and_invalidations(tmp_path: Path, target: str) -> None:
     writer, log, _ = setup(tmp_path)
     log.enable_accounting()
     periodic(log, 0)
@@ -292,7 +306,7 @@ def test_prefix_exact_binding_and_invalidations(tmp_path, target):
     writer.abort()
 
 
-def test_prefix_bound_fallback_and_deadline(monkeypatch, tmp_path):
+def test_prefix_bound_fallback_and_deadline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     writer, log, _ = setup(tmp_path)
     prefix = j.MeasurementPrefix(log)
     monkeypatch.setattr(prefix, "LIMIT", 1)
@@ -308,7 +322,10 @@ def test_prefix_bound_fallback_and_deadline(monkeypatch, tmp_path):
     writer.abort()
 
 
-def test_readonly_projection_rebinds_original_and_preserves_tail(tmp_path, monkeypatch):
+def test_readonly_projection_rebinds_original_and_preserves_tail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     writer, log, _ = setup(tmp_path)
     log.enable_accounting()
     for i in range(20):
@@ -328,7 +345,7 @@ def test_readonly_projection_rebinds_original_and_preserves_tail(tmp_path, monke
     reads = 0
     read = io.read
 
-    def counted(path, **kw):
+    def counted(path: Path, **kw: Any) -> Any:
         nonlocal reads
         reads += path.parent.name == "events"
         return read(path, **kw)
@@ -347,7 +364,7 @@ def test_readonly_projection_rebinds_original_and_preserves_tail(tmp_path, monke
     writer.abort()
 
 
-def test_prefix_keeps_full_metadata_reserve(tmp_path):
+def test_prefix_keeps_full_metadata_reserve(tmp_path: Path) -> None:
     writer, log, _ = setup(tmp_path)
     log.enable_accounting()
     prefix = j.MeasurementPrefix(log)
@@ -367,7 +384,7 @@ def test_prefix_keeps_full_metadata_reserve(tmp_path):
         (recovery.FinalizationExpired(), "CUMULATIVE_DEADLINE"),
     ],
 )
-def test_safe_first_failure_secondary_and_rejection_separate(error, expected):
+def test_safe_first_failure_secondary_and_rejection_separate(error: Any, expected: str) -> None:
     clock = FakeClock()
     failures = d.Failures(clock)
     failures.rejected("RESPONSE_CONTRACT_INVALID")
@@ -385,7 +402,7 @@ def test_safe_first_failure_secondary_and_rejection_separate(error, expected):
     assert "SECRET_PAYLOAD_CANARY" not in json.dumps(record)
 
 
-def test_failure_records_bound_under_concurrency():
+def test_failure_records_bound_under_concurrency() -> None:
     failures = d.Failures(FakeClock())
     threads = [
         threading.Thread(target=lambda: failures.record("SAMPLER", RuntimeError()))
@@ -398,7 +415,7 @@ def test_failure_records_bound_under_concurrency():
     assert failures.snapshot()["secondary_observations"] == 3
 
 
-def test_one_validated_prefix_per_size_gate(monkeypatch, tmp_path):
+def test_one_validated_prefix_per_size_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_scheduler as scheduler,
     )
@@ -410,17 +427,17 @@ def test_one_validated_prefix_per_size_gate(monkeypatch, tmp_path):
     counts = []
     count = 0
 
-    def events(*a, **kw):
+    def events(*a: Any, **kw: Any) -> Iterator[Any]:
         nonlocal count
         count += 1
         yield from original_events(*a, **kw)
 
     monkeypatch.setattr(j, "read_events", events)
 
-    def admit(self, *a, **kw):
+    def admit(self: Any, *a: Any, **kw: Any) -> Any:
         ready = self.size_ready
 
-        def gate(pending):
+        def gate(pending: Any) -> Any:
             before = count
             value = ready(pending)
             counts.append(count - before)
@@ -439,18 +456,21 @@ def test_one_validated_prefix_per_size_gate(monkeypatch, tmp_path):
     assert len(counts) == 12 and max(counts) == 1
 
 
-def test_stream_derivation_records_failure_before_cleanup(monkeypatch, tmp_path):
+def test_stream_derivation_records_failure_before_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     writer, log, _ = setup(tmp_path)
     failures = d.Failures(FakeClock())
     writer.failures = failures
 
-    def rows():
+    def rows() -> Iterator[dict[str, Any]]:
         yield {"synthetic": 1}
 
-        def fsync(*_):
+        def fsync(*_: Any) -> None:
             raise OSError(5, "unsafe_cleanup")
 
-        monkeypatch.setattr(j.os, "fsync", fsync)
+        monkeypatch.setattr(os, "fsync", fsync)
         raise ValueError("unsafe_original")
 
     with pytest.raises(ValueError):
@@ -462,7 +482,10 @@ def test_stream_derivation_records_failure_before_cleanup(monkeypatch, tmp_path)
     writer.abort()
 
 
-def test_report_error_then_reconciliation_error_keeps_first(monkeypatch, tmp_path):
+def test_report_error_then_reconciliation_error_keeps_first(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_reporting as reporting,
     )
@@ -471,15 +494,15 @@ def test_report_error_then_reconciliation_error_keeps_first(monkeypatch, tmp_pat
     failures = d.Failures(FakeClock())
     original = cli.run_operations_block
 
-    def run(*a, **kw):
+    def run(*a: Any, **kw: Any) -> Any:
         return original(*a, **kw, diagnostics=failures)
 
     monkeypatch.setattr(cli, "run_operations_block", run)
 
-    def bad_report(*a, **kw):
+    def bad_report(*a: Any, **kw: Any) -> None:
         raise c.Stage12Error("S12_PUBLIC_WINDOW_CLOSED")
 
-    def bad_reconcile(*a, **kw):
+    def bad_reconcile(*a: Any, **kw: Any) -> None:
         raise OSError(5, "unsafe_canary")
 
     monkeypatch.setattr(reporting, "block_report", bad_report)
@@ -498,8 +521,8 @@ def test_report_error_then_reconciliation_error_keeps_first(monkeypatch, tmp_pat
     ["diagnostic_stop.json", "failure_diagnostics.json", "diagnostic_summary.json"],
 )
 def test_runtime_original_survives_supplementary_persistence_failure(
-    monkeypatch, tmp_path, file
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, file: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_runtime as runtime,
     )
@@ -509,13 +532,13 @@ def test_runtime_original_survives_supplementary_persistence_failure(
 
     error = OSError(5, "do_not_record_primary_canary")
 
-    def reopen(*a, **kw):
+    def reopen(*a: Any, **kw: Any) -> None:
         raise error
 
     monkeypatch.setattr(runtime, "reopen_completed", reopen)
     original = io.write
 
-    def write(path, raw):
+    def write(path: Path, raw: bytes) -> Any:
         if path.name == file:
             raise OSError(28, "do_not_record_cleanup_canary")
         return original(path, raw)

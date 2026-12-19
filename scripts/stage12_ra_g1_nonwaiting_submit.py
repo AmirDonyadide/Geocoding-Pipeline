@@ -3,6 +3,8 @@
 This operating-only successor issues no workload authority and never interprets
 submission-client exit as job success. Historical --wait readers stay separate.
 """
+from __future__ import annotations
+import io as _stdio
 import base64
 import datetime as dt
 import hashlib
@@ -13,6 +15,9 @@ import selectors
 import shlex
 import subprocess
 import time
+
+from typing import Any
+from collections.abc import Callable, Iterator, Sequence
 
 VERSION = "stage12_nonwaiting_submission_terminal_v1"
 SUBMIT_VERSION = "stage12_ordinary_submission_client_v1"
@@ -44,19 +49,19 @@ SAFE = frozenset(("SUBMIT_FLAGS", "SUBMIT_FRAME", "SUBMIT_EXIT", "SUBMIT_INCOMPL
 class Stop(RuntimeError):
     pass
 
-def need(value, code):
+def need(value: object, code: str) -> None:
     if not value:
         raise Stop(code)
 
-def safe_code(error):
+def safe_code(error: BaseException) -> Any:
     if type(error) is Stop and len(error.args) == 1 and error.args[0] in SAFE:
         return error.args[0]
     return "QUERY_IO" if isinstance(error, OSError) else "UNCLASSIFIED"
 
-def _nonce(value):
+def _nonce(value: Any) -> None:
     need(type(value) is str and re.fullmatch(r"[0-9a-f]{32}", value), "QUERY_CONFIG")
 
-def ordinary_sbatch_argv(argv):
+def ordinary_sbatch_argv(argv: list[str]) -> Any:
     need(type(argv) is list and len(argv) >= 3 and argv[0] in ("sbatch", "/usr/bin/sbatch")
          and all(type(s) is str and 0 < len(s.encode()) <= 8192
                  and not any(c in s for c in ("\0", "\n", "\r")) for s in argv), "SUBMIT_FLAGS")
@@ -73,7 +78,7 @@ def ordinary_sbatch_argv(argv):
         for token in argv[1:-1]), "SUBMIT_FLAGS")
     return ["env", "-u", "SBATCH_WAIT"] + list(argv)
 
-def submit_builder(prefix, sbatch_argv, nonce, deadline_epoch_ns, remaining_seconds):
+def submit_builder(prefix: Any, sbatch_argv: Any, nonce: str, deadline_epoch_ns: int, remaining_seconds: int) -> Any:
     _nonce(nonce)
     need(type(prefix) is str and "\0" not in prefix and len(prefix.encode()) <= 65536,
          "SUBMIT_FRAME")
@@ -91,13 +96,15 @@ def submit_builder(prefix, sbatch_argv, nonce, deadline_epoch_ns, remaining_seco
         + " " + str(deadline_epoch_ns) + " " + str(remaining_seconds) + ' "$BASH_VERSION"\n'
         + "exec " + shlex.join(argv) + "\n")
 
-def submission_argv(prefix, sbatch_argv, nonce, deadline_epoch_ns, remaining_seconds):
+def submission_argv(prefix: Any, sbatch_argv: Any, nonce: str, deadline_epoch_ns: int, remaining_seconds: int) -> list[Any]:
     body = submit_builder(prefix, sbatch_argv, nonce, deadline_epoch_ns, remaining_seconds)
     return ["/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "goethe",
             "exec bash -c " + shlex.quote(body)]
 
 class SubmitParser:
-    def __init__(self, nonce, deadline_epoch_ns, remaining_seconds, *, expected_prelude=b"", maximum=65536):
+    submitted: Any
+    bash_version: Any
+    def __init__(self, nonce: str, deadline_epoch_ns: int, remaining_seconds: int, *, expected_prelude: bytes=b"", maximum: int=65536) -> None:
         _nonce(nonce)
         need(type(expected_prelude) is bytes and len(expected_prelude) <= 32768
              and type(maximum) is int and 32768 < maximum <= 65536, "SUBMIT_FRAME")
@@ -105,7 +112,7 @@ class SubmitParser:
         self.expected_prelude = expected_prelude; self.maximum = maximum
         self.raw = bytearray(); self.buffer = bytearray(); self.prelude = bytearray()
         self.begun = False; self.submitted = None; self.bash_version = None
-    def feed(self, raw):
+    def feed(self, raw: bytes) -> None:
         need(type(raw) is bytes and len(self.raw) + len(raw) <= self.maximum, "SUBMIT_FRAME")
         self.raw.extend(raw); self.buffer.extend(raw)
         while b"\n" in self.buffer:
@@ -123,6 +130,7 @@ class SubmitParser:
                      and bytes(self.prelude) == self.expected_prelude, "SUBMIT_FRAME")
                 match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.[0-9]+(?:\([0-9]+\))?[-A-Za-z0-9_.]*", fields[5])
                 need(match is not None and (int(match[1]), int(match[2])) >= (4,1), "SUBMIT_FRAME")
+                assert match is not None
                 self.bash_version = fields[5]; self.begun = True
             else:
                 need(self.submitted is None and len(line) <= 64, "SUBMIT_FRAME")
@@ -130,9 +138,10 @@ class SubmitParser:
                 except UnicodeError: raise Stop("SUBMIT_FRAME") from None
                 need(re.fullmatch(r"[1-9][0-9]{0,19}(;[A-Za-z0-9_.-]{1,32})?", value), "SUBMIT_FRAME")
                 self.submitted = dict(job_id=int(value.split(";")[0]), parsable_id=value, cluster=value.split(";",1)[1] if ";" in value else None)
-    def finish(self, submit_client_exit):
+    def finish(self, submit_client_exit: Any) -> dict[str, Any]:
         need(type(submit_client_exit) is int and submit_client_exit == 0, "SUBMIT_EXIT")
         need(not self.buffer and self.begun and self.submitted is not None, "SUBMIT_INCOMPLETE")
+        assert self.submitted is not None
         need(self.submitted["cluster"] is None, "SUBMIT_CLUSTER")
         return dict(version=SUBMIT_VERSION, status="GENUINE_SUBMIT_CLIENT_FACTS_NOT_JOB_SUCCESS",
             nonce=self.nonce, deadline_epoch_ns=self.deadline, remaining_seconds=self.seconds,
@@ -140,7 +149,7 @@ class SubmitParser:
             submit_client_exit=submit_client_exit, raw_sha256=hashlib.sha256(self.raw).hexdigest(),
             job_success=False, workload_or_scientific_acceptance=False)
 
-def query_argv(job_id, nonce, *, host="goethe"):
+def query_argv(job_id: int, nonce: str, *, host: str="goethe") -> list[Any]:
     _nonce(nonce)
     need(host == "goethe" and type(job_id) is int and 0 < job_id < 10**20, "QUERY_CONFIG")
     body = ("set -euo pipefail\nexport LC_ALL=C TZ=UTC\n"
@@ -151,7 +160,7 @@ def query_argv(job_id, nonce, *, host="goethe"):
     return ["/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
             "exec bash -c " + shlex.quote(body)]
 
-def _timestamp(value, *, optional):
+def _timestamp(value: Any, *, optional: Any) -> None | int:
     if optional and value in ("Unknown", "N/A", "None", ""):
         return None
     need(type(value) is str and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", value), "QUERY_TIME")
@@ -160,16 +169,16 @@ def _timestamp(value, *, optional):
     return int(parsed.timestamp()) * 1000000000
 
 class QueryParser:
-    def __init__(self, job_id, nonce, uid, account="footprint", partition="general1"):
+    def __init__(self, job_id: int, nonce: str, uid: int, account: str="footprint", partition: str="general1") -> None:
         _nonce(nonce)
         need(type(job_id) is int and 0 < job_id < 10**20 and type(uid) is int and uid > 0
              and account == "footprint" and partition == "general1", "QUERY_CONFIG")
         self.job_id = job_id; self.nonce = nonce; self.uid = uid
         self.account = account; self.partition = partition; self.raw = bytearray()
-    def feed(self, raw):
+    def feed(self, raw: bytes) -> None:
         need(type(raw) is bytes and len(self.raw)+len(raw) <= QUERY_STREAM_BYTES, "QUERY_OUTPUT_LIMIT")
         self.raw.extend(raw)
-    def finish(self, query_client_exit):
+    def finish(self, query_client_exit: Any) -> dict[str, Any]:
         need(type(query_client_exit) is int and query_client_exit == 0, "QUERY_EXIT")
         raw = bytes(self.raw)
         need(raw.endswith(b"\n") and b"\0" not in raw and b"\r" not in raw, "QUERY_FRAME")
@@ -180,7 +189,7 @@ class QueryParser:
         need(len(frame) == 5 and frame[:4] == ["S12TERM1", "BEGIN", self.nonce, str(self.job_id)]
              and re.fullmatch(r"[0-9]{10,20}\.[0-9]{6}", frame[4]), "QUERY_FRAME")
         seconds, micros = frame[4].split("."); observed = int(seconds)*1000000000+int(micros)*1000
-        job = str(self.job_id); expected = {job, job+".batch", job+".extern"}; rows=[]
+        job = str(self.job_id); expected = {job, job+".batch", job+".extern"}; rows: list[Any]=[]
         for line in lines[1:]:
             p=line.split("|")
             need(len(p) == 8 and p[0] in expected and all(r["job_id_raw"] != p[0] for r in rows), "QUERY_MEMBERSHIP")
@@ -215,8 +224,8 @@ class QueryParser:
             raw_sha256=hashlib.sha256(raw).hexdigest(), workload_or_scientific_acceptance=False)
 
 
-def validate_first_terminal_original(op, bound, *, job_id, nonce, source_sha,
-                                     selection_sha256, uid):
+def validate_first_terminal_original(op: Any, bound: dict[str, Any], *, job_id: int, nonce: str, source_sha: str,
+                                     selection_sha256: str, uid: int) -> Any:
     """Replay one complete selected query original, independently of its number.
 
     Callers retain/read the immutable operation bytes and bind their full hash.
@@ -227,8 +236,8 @@ def validate_first_terminal_original(op, bound, *, job_id, nonce, source_sha,
         source_sha=source_sha, selection_sha256=selection_sha256, uid=uid)
 
 
-def _validate_query_original(op, bound, *, job_id, nonce, source_sha, selection_sha256,
-                             uid, prefix=False, deferred_limits=None):
+def _validate_query_original(op: Any, bound: dict[str, Any], *, job_id: int, nonce: str, source_sha: str, selection_sha256: str,
+                             uid: int, prefix: bool=False, deferred_limits: Any=None) -> Any:
     # Only the versioned B return verifier supplies alternative query limits.
     # Preserve the original watch and bank in the actual observer binding.
     owner_keys = frozenset(('invocation_scope', 'job_id', 'logical_buffer_quote',
@@ -297,7 +306,7 @@ _OPERATION_KEYS = frozenset(('actual_client_exit', 'cleanup_deadline_mono_ns',
         'workload_or_scientific_acceptance'))
 
 
-def _check_query_record(op, schedule, *, job_id, nonce, uid, prefix, deferred_limits=None):
+def _check_query_record(op: Any, schedule: Any, *, job_id: int, nonce: str, uid: int, prefix: Any, deferred_limits: Any=None) -> None:
     """Shared byte and child checks only. Each caller owns its policy and watch."""
     need(type(op) is dict and set(op) == _OPERATION_KEYS, "QUERY_CONFIG")
     need(op['version'] == QUERY_VERSION
@@ -363,14 +372,14 @@ BANK_VERSION = "stage12_selected_terminal_query_bank_v1"
 BANK_KEYS = frozenset(("version", "maximum", "normal_slots", "cancellation_slots",
     "used", "normal_used", "cancellation_used", "last_started_mono_ns"))
 
-def new_query_bank(*, normal_slots=13, cancellation_slots=3):
+def new_query_bank(*, normal_slots: int=13, cancellation_slots: int=3) -> dict[str, Any]:
     need(type(normal_slots) is int and type(cancellation_slots) is int
          and (normal_slots, cancellation_slots) in ((13,3),(16,0)), "QUERY_CONFIG")
     return dict(version=BANK_VERSION, maximum=16, normal_slots=normal_slots,
         cancellation_slots=cancellation_slots, used=0, normal_used=0,
         cancellation_used=0, last_started_mono_ns=None)
 
-def reserve_query_start(owner, bank, *, kind="NORMAL"):
+def reserve_query_start(owner: Any, bank: Any, *, kind: str="NORMAL") -> dict[str, Any]:
     need(type(bank) is dict and set(bank)==BANK_KEYS and type(bank["version"]) is str
          and bank["version"]==BANK_VERSION and type(bank["maximum"]) is int
          and bank["maximum"]==16 and kind in ("NORMAL","CANCEL"), "QUERY_CONFIG")
@@ -395,7 +404,7 @@ def reserve_query_start(owner, bank, *, kind="NORMAL"):
     return dict(entered_mono_ns=entered,entered_epoch_ns=epoch,kind=kind,
                 ordinal=bank["used"],version=BANK_VERSION)
 
-def run_query(argv, parser, owner, record, label, charge, *, bank=None, kind="NORMAL"):
+def run_query(argv: list[str], parser: Any, owner: Any, record: Callable[..., Any], label: str, charge: Callable[..., Any], *, bank: Any=None, kind: str="NORMAL") -> dict[str, Any]:
     """One bounded real child; record embeds private bounded raw framing/stderr."""
     need(type(label) is str and re.fullmatch(r"TERMINAL_QUERY_[0-9]{2}",label), "QUERY_CONFIG")
     reservation=reserve_query_start(owner,bank,kind=kind) if bank is not None else None
@@ -407,7 +416,7 @@ def run_query(argv, parser, owner, record, label, charge, *, bank=None, kind="NO
     need(end-entered>QUERY_CLEANUP_NS,"QUERY_DEADLINE")
     charge(label,QUERY_PROCESS_UNITS)
     child=None;selector=None;outs={"stdout":bytearray(),"stderr":bytearray()}
-    eof=set();reads=0;primary=None;cleanup=False;joined=False;exit_code=None;signals=[];facts=None
+    eof: set[Any]=set();reads=0;primary=None;cleanup=False;joined=False;exit_code=None;signals=[];facts=None
     spawn_entered=spawn_returned=joined_mono=None
     try:
         owner.check()
@@ -415,6 +424,7 @@ def run_query(argv, parser, owner, record, label, charge, *, bank=None, kind="NO
              and time.time_ns()<owner.epoch_end,"QUERY_DEADLINE")
         spawn_entered=time.monotonic_ns()
         child=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+        assert child.stdout is not None and child.stderr is not None
         spawn_returned=time.monotonic_ns()
         selector=selectors.DefaultSelector()
         for name,stream in (("stdout",child.stdout),("stderr",child.stderr)):
@@ -422,6 +432,7 @@ def run_query(argv, parser, owner, record, label, charge, *, bank=None, kind="NO
         while len(eof)<2 or child.poll() is None:
             owner.check();need(time.monotonic_ns()<end-QUERY_CLEANUP_NS,"QUERY_DEADLINE")
             for key,_ in selector.select(.05):
+                assert isinstance(key.fileobj, _stdio.IOBase)
                 need(time.monotonic_ns()<end-QUERY_CLEANUP_NS,"QUERY_DEADLINE")
                 need(reads<QUERY_READ_ATTEMPTS,"QUERY_READ_LIMIT");reads+=1
                 remaining=QUERY_STREAM_BYTES+1-len(outs[key.data]);need(remaining>0,"QUERY_OUTPUT_LIMIT")
@@ -454,13 +465,13 @@ def run_query(argv, parser, owner, record, label, charge, *, bank=None, kind="NO
             try:selector.close()
             except BaseException:cleanup=True
         if child is not None:
-            for stream in (child.stdout,child.stderr):
-                if stream is not None:
-                    try:stream.close()
+            for cleanup_stream in (child.stdout,child.stderr):
+                if cleanup_stream is not None:
+                    try:cleanup_stream.close()
                     except BaseException:cleanup=True
         completed=time.monotonic_ns()
         if completed>cleanup_end or completed>=owner.end or time.time_ns()>=owner.epoch_end:cleanup=True
-    value=dict(version=QUERY_VERSION,operation=label,entered_mono_ns=entered,entered_epoch_ns=entered_epoch,
+    value: dict[str, Any]=dict(version=QUERY_VERSION,operation=label,entered_mono_ns=entered,entered_epoch_ns=entered_epoch,
         completed_mono_ns=completed,completed_epoch_ns=time.time_ns(),deadline_mono_ns=end,
         local_pid=None if child is None else child.pid,actual_client_exit=exit_code,joined=joined,
         reservation=reservation,spawn_entered_mono_ns=spawn_entered,spawn_returned_mono_ns=spawn_returned,
@@ -480,22 +491,23 @@ def run_query(argv, parser, owner, record, label, charge, *, bank=None, kind="NO
     if primary is None and (not joined or len(eof)!=2 or cleanup):
         primary = Stop("QUERY_CLEANUP_UNCERTAIN")
     if primary is not None:
-        try: primary.terminal_query_diagnostic = value
+        try: setattr(primary, 'terminal_query_diagnostic', value)
         except BaseException: pass
     try: record(label+".record",value)
     except BaseException as persistence_error:
         if primary is None:
             try:
-                persistence_error.terminal_query_diagnostic = value
-                persistence_error.query_persistence_uncertain = True
+                setattr(persistence_error, 'terminal_query_diagnostic', value)
+                setattr(persistence_error, 'query_persistence_uncertain', True)
             except BaseException: pass
             raise
-        try: primary.query_persistence_uncertain = True
+        try: setattr(primary, 'query_persistence_uncertain', True)
         except BaseException: pass
     post_record=time.monotonic_ns()
     if primary is None and (post_record>=end or time.time_ns()>=owner.epoch_end):
         primary=Stop("QUERY_DEADLINE")
-        value=dict(value,post_record_return_mono_ns=post_record,post_record_late=True)
-        primary.terminal_query_diagnostic=value
+        value = dict(value,post_record_return_mono_ns=post_record,post_record_late=True)
+        setattr(primary, 'terminal_query_diagnostic', value)
     if primary is not None:raise primary
+    assert facts is not None
     return dict(facts,query_persistence_return_mono_ns=post_record)

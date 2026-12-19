@@ -23,6 +23,8 @@ import time
 from datetime import datetime, timedelta, timezone
 
 
+from typing import Any
+from collections.abc import Iterator
 class ArtifactBudget:
     """Conservative logical bytes, no path cache or recurring directory scan.
 
@@ -32,7 +34,7 @@ class ArtifactBudget:
     never campaign evidence or a replacement for the client's storage checks.
     """
 
-    def __init__(self, limit=127 * 2**20):
+    def __init__(self, limit: int=127 * 2**20) -> None:
         if type(limit) is not int or limit < 0:
             raise ValueError("SYNTHETIC_ARTIFACT_ACCOUNTING_INVALID")
         self.limit = limit
@@ -40,7 +42,7 @@ class ArtifactBudget:
         self.exceeded = False
         self.lock = threading.Lock()
 
-    def charge(self, size):
+    def charge(self, size: int) -> None:
         if type(size) is not int or size < 0:
             raise ValueError("SYNTHETIC_ARTIFACT_ACCOUNTING_INVALID")
         with self.lock:
@@ -49,7 +51,7 @@ class ArtifactBudget:
                 raise RuntimeError("SYNTHETIC_ARTIFACT_LIMIT")
             self.charged += size
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "charged_upper_bytes": self.charged,
@@ -58,7 +60,7 @@ class ArtifactBudget:
             }
 
 
-def install_artifact_accounting(io, journal, budget):
+def install_artifact_accounting(io: Any, journal: Any, budget: Any) -> Any:
     """Cover actual source write paths in BOTH pinned client versions.
 
     io.write uses buffered file writes; stream_array uses os.write. The legacy
@@ -68,18 +70,18 @@ def install_artifact_accounting(io, journal, budget):
     """
     old_write, old_append, old_array = io.write, os.write, journal.Journal.write_array
 
-    def write(path, raw):
+    def write(path: Path, raw: bytes) -> Any:
         budget.charge(len(raw))
         return old_write(path, raw)
 
-    def append(fd, raw):
+    def append(fd: int, raw: bytes) -> Any:
         budget.charge(len(raw))
         return old_append(fd, raw)
 
-    def array(self, name, rows):
+    def array(self: Any, name: str, rows: list[Any]) -> Any:
         budget.charge(3)
 
-        def charged_rows():
+        def charged_rows() -> Iterator[Any]:
             for row in rows:
                 # Includes one conservative separator byte for the first row.
                 budget.charge(len(journal.c.canonical(row)))
@@ -87,11 +89,13 @@ def install_artifact_accounting(io, journal, budget):
 
         return old_array(self, name, charged_rows())
 
-    io.write, os.write, journal.Journal.write_array = write, append, array
+    setattr(io, 'write', write)
+    setattr(os, 'write', append)
+    setattr(journal.Journal, 'write_array', array)
     return old_write, old_append, old_array
 
 
-def deny_linux_network():
+def deny_linux_network() -> str:
     """Kernel guard for Goethe, in addition to Python audit/provider denial.
 
     No package/tool installation. Fail closed on an unsupported Linux ABI or
@@ -154,7 +158,7 @@ def deny_linux_network():
     return "LINUX_X86_64_SECCOMP_NETWORK_ERRNO_PLUS_PYTHON_AUDIT"
 
 
-def main():
+def main() -> Any:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
@@ -183,10 +187,10 @@ def main():
     guard_metrics = {"open_checks": 0, "realpath_ns": 0}
     guard_lock = threading.Lock()
 
-    def denied(*_a, **_k):
+    def denied(*_a: Any, **_k: Any) -> None:
         raise PermissionError("SYNTHETIC_DIAGNOSTIC_ACCESS_DENIED")
 
-    def audit(event, values):
+    def audit(event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(("socket.", "subprocess.")) or event in (
             "os.system",
             "os.fork",
@@ -232,8 +236,8 @@ def main():
         s12_retrieval_contract as c,
     )
 
-    transport.Secret.runtime = denied
-    transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     sys.addaudithook(audit)
     artifact_budget = ArtifactBudget()
     install_artifact_accounting(io, j, artifact_budget)
@@ -241,7 +245,7 @@ def main():
     watchdog_start = time.monotonic()
     watchdog_metrics = {"checks": 0, "storage_scans": 0}
 
-    def watchdog():
+    def watchdog() -> None:
         while not watchdog_stop.wait(0.25):
             rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             rss_bytes = rss if sys.platform == "darwin" else rss * 1024
@@ -270,11 +274,11 @@ def main():
     cpu0 = time.process_time_ns()
     attempts = 0
     lock = threading.Lock()
-    metrics = {}
+    metrics: dict[str, Any] = {}
     metric_overhead_ns = 0
     first_instrumented_error = None
 
-    def note_error(tag, error):
+    def note_error(tag: str, error: BaseException) -> None:
         nonlocal first_instrumented_error
         code = (
             error.args[0]
@@ -313,7 +317,7 @@ def main():
     finalizing = False
     reopening = False
 
-    def add(tag, elapsed, items=0):
+    def add(tag: str, elapsed: Any, items: int=0) -> None:
         nonlocal metric_overhead_ns
         begin = time.monotonic_ns()
         bucket = 8 if reopening else 7 if finalizing else min(6, (attempts + 3) // 4)
@@ -325,11 +329,11 @@ def main():
             cell[3] += items
             metric_overhead_ns += time.monotonic_ns() - begin
 
-    def wrap(owner, name, tag, generator=False):
+    def wrap(owner: Any, name: str, tag: str, generator: bool=False) -> Any:
         original = getattr(owner, name)
         if generator:
 
-            def call(*a, **kw):
+            def call(*a: Any, **kw: Any) -> Any:
                 iterator = iter(original(*a, **kw))
                 while True:
                     t = time.monotonic_ns()
@@ -342,7 +346,7 @@ def main():
                     yield row
         else:
 
-            def call(*a, **kw):
+            def call(*a: Any, **kw: Any) -> Any:
                 t = time.monotonic_ns()
                 try:
                     return original(*a, **kw)
@@ -373,7 +377,7 @@ def main():
     wrap(os, "fsync", "file_fsync")
     oldread = io.read
 
-    def read(path, **kw):
+    def read(path: Path, **kw: Any) -> Any:
         tag = (
             "read_event"
             if path.parent.name == "events"
@@ -388,10 +392,10 @@ def main():
     io.read = read
     oldadmit = sched.Coordinator.admit
 
-    def admit(self, *a, **kw):
+    def admit(self: Any, *a: Any, **kw: Any) -> Any:
         oldready = self.size_ready
 
-        def ready(pending):
+        def ready(pending: Any) -> Any:
             t = time.monotonic_ns()
             try:
                 return oldready(pending)
@@ -407,10 +411,10 @@ def main():
         finally:
             self.size_ready = oldready
 
-    sched.Coordinator.admit = admit
+    setattr(sched.Coordinator, 'admit', admit)
     oldstream = j.Journal.stream_array
 
-    def stream(self, name, rows):
+    def stream(self: Any, name: str, rows: Iterator[dict[str, Any]]) -> Any:
         nonlocal finalizing
         if name == "repeat_comparison.json":
             finalizing = True
@@ -420,20 +424,20 @@ def main():
         finally:
             add("finalization_stream", time.monotonic_ns() - t)
 
-    j.Journal.stream_array = stream
+    setattr(j.Journal, 'stream_array', stream)
 
     class Clock:
-        def now_ns(self):
+        def now_ns(self) -> int:
             return time.monotonic_ns()
 
-        def utc(self):
+        def utc(self) -> str:
             # Synthetic calendar; elapsed time and observation timestamps are real.
             return (
                 datetime(2026, 1, 1, tzinfo=timezone.utc)
                 + timedelta(microseconds=(self.now_ns() - epoch) // 1000)
             ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-        def wait_until(self, ns):
+        def wait_until(self, ns: Any) -> None:
             time.sleep(max(0, (ns - self.now_ns()) / 1e9))
 
     authority_root = args.output / "synthetic_authority"
@@ -448,7 +452,7 @@ def main():
         authority_records.append((path, c.sha(body)))
 
     class Authority:
-        def require(self, purpose, identity, context):
+        def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> None:
             t = time.monotonic_ns()
             try:
                 assert identity == data["synthetic_authority_sha256"]
@@ -460,7 +464,7 @@ def main():
             finally:
                 add("synthetic_fixed_authority_check", time.monotonic_ns() - t)
 
-    def free():
+    def free() -> Any:
         t = time.monotonic_ns()
         try:
             st = os.statvfs(args.output)
@@ -468,7 +472,7 @@ def main():
         finally:
             add("resource_acquisition", time.monotonic_ns() - t)
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
         nonlocal attempts
         assert attempts < 40
         attempts += 1
@@ -567,7 +571,7 @@ def main():
     last = None
     gaps = samples = finals = event_count = 0
     maxgap = 0
-    starts = []  # Fixed <=40 synthetic attempts, never an event-history trace.
+    starts: list[Any] = []  # Fixed <=40 synthetic attempts, never an event-history trace.
     last_ack = None
     peak_pending = peak_operations = 0
     for event in events:
@@ -601,7 +605,7 @@ def main():
     with guard_lock:
         guard_state = dict(guard_metrics)
     accounting_consistent = artifact_bytes <= artifact_state["charged_upper_bytes"]
-    payload = {
+    payload: dict[str, Any] = {
         "scope": data["scope"],
         "network_guard": network_guard,
         "input_sha256": args.input_sha256,

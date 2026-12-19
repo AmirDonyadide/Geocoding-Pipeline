@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Self
+from contextlib import AbstractContextManager
+from types import TracebackType
+from collections.abc import Callable, Iterable
 import hashlib
 import os
 import stat
@@ -10,9 +14,17 @@ import threading
 from pathlib import Path
 
 from . import s12_public_operations as o
+from . import s09_reference_publication as accepted
 from . import s12_storage as io
 
 MAX_BYTES = 32 * 1024 * 1024
+if TYPE_CHECKING:
+    from typing import TypedDict
+    from .s12_public_reader import PublicReader
+
+    class _DescriptorOptions(TypedDict, total=False):
+        descriptor_relative: bool
+
 MAX_ENTRIES = 32768
 MAX_PATH_BYTES = 8 * 1024 * 1024
 
@@ -28,15 +40,15 @@ class FreshReads:
 
     def __init__(
         self,
-        root,
+        root: Path,
         *,
-        check=io._checkpoint,
-        boundary=None,
-        outputs=frozenset(),
-        events=(),
-        reader_root=None,
-        descriptor_relative=False,
-    ):
+        check: Callable[[], None] = io._checkpoint,
+        boundary: Callable[[], None] | None = None,
+        outputs: Iterable[str] = frozenset(),
+        events: Iterable[str] = (),
+        reader_root: Path | None = None,
+        descriptor_relative: bool = False,
+    ) -> None:
         o.require(type(descriptor_relative) is bool)
         self.descriptor_relative = descriptor_relative
         self.root = Path(root).absolute()
@@ -54,32 +66,33 @@ class FreshReads:
         self.boundary = boundary or check
         self.outputs = frozenset(outputs) | frozenset(events)
         self.owner = threading.get_ident()
-        self.cache = {}
-        self.hashes = {}
-        self.directories = {}
-        self.inputs = set()
+        self.cache: dict[str, bytes] = {}
+        self.hashes: dict[str, bytes] = {}
+        self.directories: dict[str, tuple[int, int]] = {}
+        self.inputs: set[str] = set()
         self.cached_bytes = 0
         self.state = "NEW"
-        self.hook = None
-        self.reader = None
-        self.original_scope = None
+        self.hook: AbstractContextManager[None] | None = None
+        self.reader: PublicReader | None = None
+        self.original_scope: AbstractContextManager[None] | None = None
 
-    def _owner(self):
+    def _owner(self) -> None:
         o.require(threading.get_ident() == self.owner)
         o.require(threading.current_thread().name != "stage12-public-writer")
         self.check()
 
-    def _key(self, path):
+    def _key(self, path: str | Path) -> str:
         path = Path(path).absolute()
         o.require(".." not in path.parts and path.is_relative_to(self.root))
         return path.relative_to(self.root).as_posix()
 
-    def _tree(self):
+    def _tree(self) -> tuple[dict[str, tuple[int, int]], set[str]]:
         self._owner()
-        dirs, files = {}, set()
+        dirs: dict[str, tuple[int, int]] = {}
+        files: set[str] = set()
         count = names = 0
 
-        def visit(path):
+        def visit(path: Path) -> None:
             nonlocal count, names
             self.check()
             info = path.stat(follow_symlinks=False)
@@ -110,7 +123,7 @@ class FreshReads:
         visit(self.root)
         return dirs, files
 
-    def _remember(self, key, raw):
+    def _remember(self, key: str, raw: bytes) -> None:
         digest = hashlib.sha256(raw).digest()
         prior = self.hashes.get(key)
         o.require(prior is None or prior == digest, "S12_PUBLIC_SOURCE_CHANGED")
@@ -119,7 +132,7 @@ class FreshReads:
             self.cache[key] = raw
             self.cached_bytes += len(raw)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         self._owner()
         o.require(self.state == "NEW")
         o.require(not io.has_read_view())
@@ -128,9 +141,12 @@ class FreshReads:
             self.boundary()
             from .s12_public_reader import PublicReader
 
+            reader_options: _DescriptorOptions = (
+                {"descriptor_relative": True} if self.descriptor_relative else {}
+            )
             self.reader = PublicReader(
                 self.reader_root, check=self.check,
-                **({"descriptor_relative": True} if self.descriptor_relative else {}),
+                **reader_options,
             )
             self.original_scope = io.public_originals(self.reader)
             self.original_scope.__enter__()
@@ -147,12 +163,12 @@ class FreshReads:
             self.abort(suppress_cleanup=True)
             raise
 
-    def _same_set(self):
+    def _same_set(self) -> None:
         dirs, files = self._tree()
         o.require(dirs == self.directories, "S12_PUBLIC_SOURCE_CHANGED")
         o.require(files == set(self.hashes), "S12_PUBLIC_SOURCE_CHANGED")
 
-    def read(self, path, *, limit, original):
+    def read(self, path: Path, *, limit: int, original: io.OriginalRead) -> bytes:
         self._owner()
         o.require(self.state == "ACTIVE")
         if not Path(path).absolute().is_relative_to(self.root):
@@ -171,7 +187,7 @@ class FreshReads:
         self._remember(key, raw)
         return raw
 
-    def output(self, path, digest):
+    def output(self, path: Path, digest: str) -> None:
         self._owner()
         o.require(self.state == "ACTIVE")
         if not Path(path).absolute().is_relative_to(self.root):
@@ -185,11 +201,12 @@ class FreshReads:
         o.require(hashlib.sha256(raw).hexdigest() == digest)
         self._remember(key, raw)
 
-    def finish(self):
+    def finish(self) -> None:
         # Unhook before the first deadline/health check can fail.
         o.require(threading.get_ident() == self.owner)
         o.require(self.state == "ACTIVE")
         self.state = "VERIFYING"
+        assert self.hook is not None
         self.hook.__exit__(None, None, None)
         self.hook = None
         try:
@@ -224,7 +241,7 @@ class FreshReads:
                 self.inputs.clear()
                 self.cached_bytes = 0
 
-    def _close_originals(self):
+    def _close_originals(self) -> None:
         if self.original_scope is not None:
             self.original_scope.__exit__(None, None, None)
             self.original_scope = None
@@ -232,7 +249,7 @@ class FreshReads:
         if reader is not None:
             reader.close()
 
-    def abort(self, *, suppress_cleanup=False):
+    def abort(self, *, suppress_cleanup: bool=False) -> None:
         if self.hook is not None:
             self.hook.__exit__(None, None, None)
             self.hook = None
@@ -249,7 +266,7 @@ class FreshReads:
             self.inputs.clear()
             self.cached_bytes = 0
 
-    def __exit__(self, kind, error, traceback):
+    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None) -> None:
         if kind is not None:
             self.abort(suppress_cleanup=True)
         elif self.state == "ACTIVE":
@@ -261,7 +278,7 @@ class FreshReads:
 WORK_ROWS_BOUND = 4096
 
 
-def _work_read(path):
+def _work_read(path: Path) -> bytes:
     """Fresh original bytes; cooperative errors keep their initiating family."""
     from . import s12_retrieval_contract as c
 
@@ -270,25 +287,28 @@ def _work_read(path):
         raw = reader.read(path)
     else:
         try:
-            raw = io.accepted.read_private(path)
+            raw = accepted.read_private(path)
         except Exception:
             raise c.Stage12Error("S12_PRIVATE_FILE_INVALID") from None
     io._checkpoint()
     return raw
 
 
-def work_manifest_digest(root, count, *, descriptor_relative=False):
+def work_manifest_digest(root: Path, count: int, *, descriptor_relative: bool = False) -> str:
     o.require(type(descriptor_relative) is bool)
     from .s12_public_reader import PublicReader
 
+    reader_options: _DescriptorOptions = (
+        {"descriptor_relative": True} if descriptor_relative else {}
+    )
     with PublicReader(
         root, direct_work=True,
-        **({"descriptor_relative": True} if descriptor_relative else {}),
+        **reader_options,
     ) as reader, io.public_originals(reader):
         return _work_manifest_digest(root, count)
 
 
-def _work_manifest_digest(root, count):
+def _work_manifest_digest(root: Path, count: int) -> str:
     """Fresh, bounded two-pass work validation; no state survives an attempt.
 
     Fuse repeated ancestor checks only. Both passes use the existing exact
@@ -306,7 +326,7 @@ def _work_manifest_digest(root, count):
         identity = os.fstat(anchor)
         expected = {f"{key:020d}.json" for key in range(1, count + 1)}
 
-        def bound():
+        def bound() -> None:
             io._checkpoint()
             info = root.stat(follow_symlinks=False)
             o.require(
@@ -317,7 +337,7 @@ def _work_manifest_digest(root, count):
                 "S12_PUBLIC_SOURCE_CHANGED",
             )
 
-        def membership():
+        def membership() -> None:
             reader = io.public_original_reader()
             if reader is not None:
                 reader.check_path()

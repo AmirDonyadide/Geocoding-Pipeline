@@ -6,13 +6,21 @@ suppressed as whole tables when any nonempty cell has fewer than20 sources.
 """
 
 from __future__ import annotations
+import os
 from collections import Counter
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Iterable, Generator
+    from pathlib import Path
+    from . import s12_b2_catalog as catalog_module
+    from . import s12_b2_pipeline as pipeline
+
 from . import s12_b2_contract as b
 from . import s12_retrieval_contract as c
 from . import s12_response as response
 
 
-def channel_state(candidate, channel, country):
+def channel_state(candidate: Any, channel: dict[str, Any], country: str) -> str:
     from . import s09_reference_contract as s9
 
     value, source = candidate[channel["candidate_field"]], channel["source_value"]
@@ -40,7 +48,7 @@ def channel_state(candidate, channel, country):
     )
 
 
-def features_delta(left, right):
+def features_delta(left: Any, right: Any) -> dict[str, Any]:
     """Exact structural additions/losses/multiplicity and independent ordering."""
     a, bv = Counter(left.feature_structures), Counter(right.feature_structures)
     return {
@@ -51,11 +59,11 @@ def features_delta(left, right):
     }
 
 
-def rank_rows(projection, raw, context, grid):
+def rank_rows(projection: response.Projection, raw: bytes, context: dict[str, Any], grid: Iterable[Any]) -> Generator[Any, None, None]:
     from . import s12_b2_calibration as cal
 
     parsed = response.Parser(raw).parse().value["features"]
-    seen = set()
+    seen: set[Any] = set()
     keys = set()
     features = set()
     gids = set()
@@ -63,7 +71,7 @@ def rank_rows(projection, raw, context, grid):
     sources = set()
     layers = set()
     first = None
-    prior_grid = set()
+    prior_grid: set[Any] = set()
     grid_from = 0
     for rank, (candidate, feature) in enumerate(
         zip(projection.candidates, parsed, strict=True), 1
@@ -163,7 +171,7 @@ def rank_rows(projection, raw, context, grid):
         grid_from = limit
 
 
-def attempt_summary(segment, start_hash):
+def attempt_summary(segment: Any, start_hash: str) -> dict[str, Any]:
     """Finite categories over the sealed attempt prefix, DATA/control separate.
 
     Full semantic receipt validation is the surrounding campaign reader's duty.
@@ -191,7 +199,7 @@ def attempt_summary(segment, start_hash):
         "OTHER_HTTP",
     )
     reasons = tuple(o.TYPES["Reason"]["enum"])
-    result = {
+    result: dict[str, Any] = {
         kind: {
             "charged_attempts": 0,
             "unverified_attempts": 0,
@@ -205,7 +213,7 @@ def attempt_summary(segment, start_hash):
         for kind in ("DATA", "SERVICE_CONTROL")
     }
 
-    def bucket(status):
+    def bucket(status: int) -> Any:
         return (
             "NO_HTTP_RESPONSE"
             if status is None
@@ -226,7 +234,7 @@ def attempt_summary(segment, start_hash):
             else "OTHER_HTTP"
         )
 
-    def locate(work, attempt):
+    def locate(work: int, attempt: int) -> Any:
         node = segment
         while node is not None:
             unit = node / "attempts" / f"{work:020d}_{attempt:02d}"
@@ -369,23 +377,23 @@ def attempt_summary(segment, start_hash):
 
 
 def publication_summary(
-    root,
+    root: Path,
     *,
-    catalog,
-    rules,
-    scratch,
-    plan,
-    segment,
-    n_decision,
-    adequacy,
-    output_root=None,
-):
+    catalog: catalog_module.Catalog,
+    rules: pipeline.ResponseRules,
+    scratch: Path,
+    plan: dict[str, Any],
+    segment: Any,
+    n_decision: dict[str, Any] | None,
+    adequacy: dict[str, Any] | None,
+    output_root: Path | None=None,
+) -> dict[str, Any]:
     """Stream complete controlled rank/stratum/convergence tables; safe marginals.
 
     SQLite cache is2MiB, spill is disk. Full structural bytes, not hashes alone,
     key convergence. This diagnostic never deduplicates published candidate rows.
     """
-    import os, json
+    import json
     from . import s12_b2_catalog as catalogs
     from . import s12_b2_publication as pub
     from . import s12_raw_packs as packs
@@ -398,7 +406,7 @@ def publication_summary(
     create table sources(source text primary key);""")
     paths = []
 
-    def stream(name, rows):
+    def stream(name: str, rows: Iterable[Any]) -> None:
         path = output_root / name
         from . import s12_b2_allocation_limits as limits
 
@@ -419,13 +427,13 @@ def publication_summary(
         io.fsync_directory(output_root)
         paths.append(name)
 
-    def cell(tab, label, source, q):
+    def cell(tab: str, label: str, source: Any, q: Any) -> None:
         db.execute(
             "insert into cell values(?,?,?,?,1) on conflict(tab,label,source,q) do update set n=n+1",
             (tab, label, source, q),
         )
 
-    def ranks():
+    def ranks() -> Generator[Any, None, None]:
         for e in pub.relation_rows(root, "request_execution"):
             physical = io.read(
                 root / "raw_packs" / e["raw_pack_key"], limit=packs.MAX_COMPRESSED

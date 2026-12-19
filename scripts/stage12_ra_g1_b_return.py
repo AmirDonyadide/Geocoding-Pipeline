@@ -1,6 +1,7 @@
 """Inactive B06. The selected root and independent evidence come from outside
 the observation directory. No scheduler, trigger source or issuer lives here.
 """
+from __future__ import annotations
 
 from pathlib import Path
 import json
@@ -9,6 +10,9 @@ import stat
 from types import SimpleNamespace
 
 import stage12_ra_g1_b_window_draft as window
+
+from typing import Any
+from collections.abc import Callable
 
 NS = window.NS
 VERSION = "B06_MANUAL_FINAL_ORIGINAL_v1"
@@ -20,11 +24,11 @@ digest = window.windows.digest
 need = window.need
 
 
-def same(a, b):
+def same(a: Any, b: Any) -> None:
     need(canonical(a) == canonical(b), "B06_BINDING")
 
 
-def tick(origin, point):
+def tick(origin: Any, point: Any) -> Any:
     # Require independent continuity across processes. No estimation from a
     # calendar reading, process age, or a rebooted/suspended monotonic clock.
     fields = {"domain", "mono", "continuous", "utc"}
@@ -46,7 +50,7 @@ def tick(origin, point):
     return point["mono"]
 
 
-def room(utc, overhead, *, phase):
+def room(utc: Any, overhead: int, *, phase: str) -> None:
     need(type(overhead) is int and overhead >= 0, "B06_OVERHEAD")
     if phase == "RETURN":
         need(type(utc) is int and window.START_NS <= utc < STOP - overhead, "B06_RETURN_DEADLINE")
@@ -54,7 +58,7 @@ def room(utc, overhead, *, phase):
         window.check_clock(window.descriptor(), utc, phase=phase, overhead_ns=overhead)
 
 
-def epoch(s):
+def epoch(s: str) -> Any:
     return window.windows.epoch_ns(s)
 
 
@@ -66,7 +70,7 @@ WAIT_BINDER EXACT_PLAN+ EXACT_FETCH EXACT_EXTRACT EXACT_REQUEST+ WAIT_EXACT_DECI
 EXACT_SEAL EXACT_PUBLICATION_PLAN+ EXACT_PUBLISH WATCH_STOP+ DRIVER_EXIT=""".split()
 
 
-def driver_events(session, bound, timeline, run):
+def driver_events(session: Any, bound: Any, timeline: Any, run: Any) -> Any:
     job = session.job
     a = session.anchor
     h = session.helper
@@ -199,8 +203,8 @@ def driver_events(session, bound, timeline, run):
     return times
 
 
-def release_bytes(bound, ready, decision, report, exact):
-    fields = dict(
+def release_bytes(bound: Any, ready: dict[str, Any], decision: Any, report: Any, exact: bool) -> Any:
+    fields: dict[str, Any] = dict(
         disposition="PASS",
         selection_sha256=bound.sha,
         source_sha=bound.cfg["source_sha"],
@@ -237,7 +241,7 @@ def release_bytes(bound, ready, decision, report, exact):
     )
 
 
-def query_time(op, facts, origin, *, previous=None, review=None, published=None):
+def query_time(op: Any, facts: dict[str, Any], origin: Any, *, previous: Any=None, review: int | None=None, published: Any=None) -> None:
     observed = facts["native_query_start_epoch_ns"]
     need(
         op["entered_epoch_ns"] // 1000 <= observed // 1000 <= op["completed_epoch_ns"] // 1000,
@@ -252,6 +256,7 @@ def query_time(op, facts, origin, *, previous=None, review=None, published=None)
                 start is not None and end is not None and start <= review and end // NS >= published // NS,
                 "B06_JOB_CLOCK",
             )
+            assert start is not None and end is not None
             old = next((x for x in previous["rows"] if x["job_id_raw"] == row["job_id_raw"]), None)
             if old:
                 need(
@@ -262,7 +267,7 @@ def query_time(op, facts, origin, *, previous=None, review=None, published=None)
                     need(end // NS >= previous["native_query_start_epoch_ns"] // NS, "B06_STALE_JOB")
 
 
-def validate_handoffs(session, cleanup):
+def validate_handoffs(session: Any, cleanup: Any) -> None:
     """Reopen same-job checker inputs, decisions, seals, streams and publications."""
     a = session.anchor
     job = session.job
@@ -561,12 +566,16 @@ def validate_handoffs(session, cleanup):
 
 
 class Session:
+    inputs: dict[str, Any]
+    cleanup_mono: int
+    review_start: int
+    published: int
     """Selected private B modules and an independently retained root identity.
 
     No ambient paths, default clocks, role assignments or dispatch transport.
     """
 
-    def __init__(self, anchor, *, controller, commands, transaction, shared, helper, publication, clock):
+    def __init__(self, anchor: Any, *, controller: Any, commands: Any, transaction: Any, shared: Any, helper: Any, publication: Any, clock: Callable[[], dict[str, Any]]) -> None:
         self.anchor = anchor
         self.controller = controller
         self.b = commands
@@ -592,7 +601,7 @@ class Session:
         self.inputs = {}
         self.check_root()
 
-    def check_root(self):
+    def check_root(self) -> None:
         a = self.anchor
         need(
             a["version"] == VERSION
@@ -621,36 +630,36 @@ class Session:
                 "B06_ROOT_CHANGED",
             )
 
-    def utc(self, mono):
+    def utc(self, mono: Any) -> Any:
         return self.origin["utc"] + mono - self.origin["mono"]
 
-    def now(self):
+    def now(self) -> Any:
         t = self.clock()
         mono = tick(self.origin, t)
         need(mono >= self.last, "B06_REVERSED")
         self.last = mono
         return t
 
-    def raw(self, path, maximum=65536):
+    def raw(self, path: Any, maximum: int=65536) -> Any:
         data = self.controller.original_bytes(path, maximum)
         key = str(path.relative_to(self.root))
         pin = self.b.sha(data)
         need(self.inputs.setdefault(key, pin) == pin, "B06_CHANGED")
         return data
 
-    def value(self, path, maximum=65536):
+    def value(self, path: Path, maximum: int=65536) -> Any:
         raw = self.raw(path, maximum)
         value = json.loads(raw)
         need(canonical(value) == raw, "B06_CANONICAL")
         return value
 
-    def ref(self, p, maximum=65536):
+    def ref(self, p: Any, maximum: int=65536) -> dict[str, Any]:
         return dict(path=str(p), sha256=self.b.sha(self.controller.original_bytes(p, maximum)))
 
-    def binding(self):
+    def binding(self) -> Any:
         return self.value(self.directory / "OBSERVER_BINDING.record")
 
-    def execution(self):
+    def execution(self) -> Any:
         a = self.anchor
         self.check_root()
         same(
@@ -680,7 +689,7 @@ class Session:
             and request["B_commands_helper_ref"]["sha256"] == self.b.sha(Path(self.b.__file__).read_bytes()),
             "B06_HELPER",
         )
-        original = dict(
+        original: dict[str, Any] = dict(
             job_id=a["job_id"], source_git_sha=a["source_sha"], identity_sha256=a["selection_sha256"]
         )
         binding = self.tx.validate_B_execution_binding(
@@ -725,7 +734,7 @@ class Session:
         )
         return log["observed_mono_ns"]
 
-    def prefix(self, returns, snapshot):
+    def prefix(self, returns: Any, snapshot: dict[str, Any]) -> Any:
         """Reparse every original and derive the bank instead of trusting counters."""
         earliest = self.execution()
         need(len(returns) == 15, "B06_PREFIX")
@@ -786,7 +795,7 @@ class Session:
             need(not os.path.lexists(self.root / name), "B06_FAILURE")
         return digest(self.inputs)
 
-    def untouched(self):
+    def untouched(self) -> Any:
         allowed = {"OBSERVER_BINDING.record", *(f"TERMINAL_QUERY_{i:02d}.record" for i in range(1, 16))}
         need(
             set(os.listdir(self.directory)) == allowed
@@ -796,7 +805,7 @@ class Session:
         )
         return self.directory.stat().st_ctime_ns
 
-    def pause(self, owner, returns):
+    def pause(self, owner: Any, returns: Any) -> dict[str, Any]:
         snapshot = owner.snapshot()
         evidence = self.prefix(returns, snapshot)
         owner.check()
@@ -808,7 +817,7 @@ class Session:
             and self.io.failed is False,
             "B06_LATE",
         )
-        row = dict(
+        row: dict[str, Any] = dict(
             version=VERSION,
             status=PAUSE,
             anchor=digest(self.anchor),
@@ -828,14 +837,14 @@ class Session:
         need(finish["mono"] < self.schedule["deadline_mono_ns"], "B06_LATE")
         return dict(pause=pin, closed=finish)
 
-    def reopen(self, custody, *, charged=False):
+    def reopen(self, custody: Any, *, charged: bool=False) -> Any:
         self.check_root()
         path = self.root / "B06_PAUSE.record"
         same(custody["pause"], self.ref(path))
         row = self.controller.value_ref(custody["pause"], 65536)
         self.inputs.clear()
         evidence = self.prefix(row["returns"], row["observer"])
-        expected = dict(
+        expected: dict[str, Any] = dict(
             version=VERSION,
             status=PAUSE,
             anchor=digest(self.anchor),
@@ -879,10 +888,10 @@ class Session:
             need(row["bank_ctime"] == self.untouched(), "B06_REPLAY")
         return row
 
-    def readback(self, custody, trigger, examiner):
+    def readback(self, custody: Any, trigger: Any, examiner: Any) -> Any:
         """Independent operator-side verification. Does not spend an observation."""
         row = self.reopen(custody)
-        proof = dict(
+        proof: dict[str, Any] = dict(
             version=VERSION,
             trigger=digest(trigger),
             custody=digest(custody),
@@ -893,7 +902,7 @@ class Session:
         self.check_return(row, custody, trigger, proof, proof["checked"])
         return proof
 
-    def check_return(self, row, custody, trigger, proof, now):
+    def check_return(self, row: dict[str, Any], custody: Any, trigger: Any, proof: dict[str, Any], now: Any) -> None:
         a = self.anchor
         need(
             type(trigger) is dict and trigger.get("kind") in ("OWNER_RETURN", "OWNER_NOTIFICATION"),
@@ -934,9 +943,9 @@ class Session:
         need(now["mono"] >= row["observer"]["query_bank"]["last_started_mono_ns"] + 120 * NS, "B06_SPACING")
         room(now["utc"], a["overhead_ns"], phase="RETURN")
 
-    def qualifier(self, facts, ordinal, extra=None):
+    def qualifier(self, facts: dict[str, Any], ordinal: int, extra: Any=None) -> Any:
         label = f"TERMINAL_QUERY_{ordinal:02d}"
-        value = dict(
+        value: dict[str, Any] = dict(
             version="stage12_qualifying_terminal_original_binding_v1",
             semantic_role=ROLE,
             policy=self.shared.FIRST_TERMINAL_POLICY,
@@ -951,7 +960,7 @@ class Session:
             value.update(version=VERSION, continuation=extra)
         return self.io.rec(self.root / "QUALIFYING_TERMINAL_OBSERVATION.record", value)
 
-    def deferred(self, custody, trigger, proof, frame):
+    def deferred(self, custody: Any, trigger: Any, proof: dict[str, Any], frame: Any) -> dict[str, Any]:
         """One process, one contender. No automatic, diagnostic or cleanup query."""
         import fcntl
 
@@ -964,7 +973,7 @@ class Session:
             self.check_return(row, custody, trigger, proof, start)
             owner = self.b.deferred_owner(self.directory, row["observer"], start, self.schedule)
 
-            def charge(label, units):
+            def charge(label: str, units: Any) -> None:
                 need(label == "TERMINAL_QUERY_16" and units == 4 and owner.bank["used"] == 16, "B06_CHARGE")
                 self.check_root()
                 need(self.untouched() == row["bank_ctime"], "B06_REPLAY")
@@ -995,7 +1004,7 @@ class Session:
                 facts["status"] == "AUTHORITATIVE_TERMINAL" and facts["all_completed_zero"] is True,
                 "B06_INCOMPLETE_SPENT",
             )
-            extra = dict(
+            extra: dict[str, Any] = dict(
                 custody=custody,
                 trigger=trigger,
                 proof=proof,
@@ -1018,7 +1027,7 @@ class Session:
         finally:
             os.close(fd)
 
-    def charge_record(self, custody, trigger, proof, start, instant, bank):
+    def charge_record(self, custody: Any, trigger: Any, proof: dict[str, Any], start: Any, instant: Any, bank: Any) -> dict[str, Any]:
         return dict(
             version=VERSION,
             identity=self.identity,
@@ -1033,7 +1042,7 @@ class Session:
             no_refund=True,
         )
 
-    def verify_deferred(self, request, plan, qualification, *, external):
+    def verify_deferred(self, request: dict[str, Any], plan: dict[str, Any], qualification: Any, *, external: Any) -> Any:
         """Consumer also needs the separate retained return and closure pins."""
         final = external["final"]
         same(final["binding"], request["B_terminal_binding_ref"])
@@ -1142,7 +1151,7 @@ class Session:
         )
         return self.final_query(op, started)
 
-    def final_query(self, op, started):
+    def final_query(self, op: Any, started: Any) -> Any:
         verified = self.shared._validate_query_original(
             op,
             self.binding(),
@@ -1161,7 +1170,7 @@ class Session:
         return verified
 
 
-def fictional_argv(raw):
+def fictional_argv(raw: bytes) -> list[Any]:
     """The inactive transport can only emit bounded invented bytes locally."""
     import sys
 
@@ -1169,7 +1178,7 @@ def fictional_argv(raw):
     return [sys.executable, "-I", "-B", "-c", "import os;os.write(1," + repr(raw) + ")"]
 
 
-def observe(session, owner, charge, frame_at, service):
+def observe(session: Any, owner: Any, charge: Callable[[int], None], frame_at: Callable[..., Any], service: Any) -> tuple[Any, Any] | tuple[None, Any]:
     """Automatic branch of the inactive controller. Never request slot 16."""
     session.execution()
     returns = []

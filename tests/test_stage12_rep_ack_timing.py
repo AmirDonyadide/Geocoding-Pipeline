@@ -1,5 +1,7 @@
 """Small real ACK-policy/T3 lifecycle; synthetic facts, no native readiness."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -8,6 +10,7 @@ import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage
 from test_stage12_public_operations_v2 import FakeClock, H, offline  # noqa: F401
 from test_stage12_rep_ack_queue import selected_inputs
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_checkpoints as cp
@@ -24,7 +27,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BINDING = dict(policy_sha256=rep.POLICY_SHA, source_sha256=H, task_sha256=H)
 
 
-def observer_at(root, clock, *, policy=rep.POLICY_VERSION, binding=None, **limits):
+def observer_at(
+    root: Path,
+    clock: Any,
+    *,
+    policy: Any=rep.POLICY_VERSION,
+    binding: Any=None,
+    **limits: Any,
+) -> Any:
     return timing.SamplingTiming(
         root,
         phase_count=1,
@@ -38,7 +48,7 @@ def observer_at(root, clock, *, policy=rep.POLICY_VERSION, binding=None, **limit
     )
 
 
-def test_closed_policy_constants_caps_and_legacy_descriptor_bytes():
+def test_closed_policy_constants_caps_and_legacy_descriptor_bytes() -> None:
     assert compact.RA_ACK_POLICY == rep.POLICY_VERSION
     assert compact.RA_ACK_POLICY_SHA256 == rep.POLICY_SHA
     assert rep.POLICY["maximum_unacknowledged_age_ms"] is None
@@ -64,9 +74,9 @@ def test_closed_policy_constants_caps_and_legacy_descriptor_bytes():
     ],
 )
 def test_mixed_family_or_hash_rejected_before_reservation_or_creation(
-    tmp_path, schema, policy, digest
-):
-    charges = []
+    tmp_path: Path, schema: Any, policy: Any, digest: Any
+) -> None:
+    charges: list[Any] = []
     binding = dict(BINDING, policy_sha256=digest)
     with pytest.raises(cp.CheckpointError, match="CHECKPOINT_BINDING_INVALID"):
         timing.SamplingTiming(
@@ -92,7 +102,7 @@ def test_mixed_family_or_hash_rejected_before_reservation_or_creation(
     assert not (tmp_path / "writer").exists()
 
 
-def test_existing_ra_numerical_ceiling_cannot_be_enlarged(tmp_path):
+def test_existing_ra_numerical_ceiling_cannot_be_enlarged(tmp_path: Path) -> None:
     clock = FakeClock()
     observer = observer_at(tmp_path / "at_cap", clock, max_files=2980)
     assert observer.checkpoints is not None
@@ -111,17 +121,17 @@ def test_existing_ra_numerical_ceiling_cannot_be_enlarged(tmp_path):
 
 
 def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
-    offline, tmp_path, monkeypatch
-):
+    offline: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock = FakeClock()
     p, plan, start, authority = selected_inputs(rep, clock)
     observer = observer_at(tmp_path / "timing", clock, max_files=2980)
     observer.phase_open(1, phase_deadline_ns=20_000_000_000, timeout_seconds=2)
     entered, returned = threading.Event(), threading.Event()
     persistence = {}
-    original_write = journal.io.write
+    original_write = s12_storage.write
 
-    def delayed(path, raw):
+    def delayed(path: Path, raw: bytes) -> Any:
         if (
             not entered.is_set()
             and path.parent.name == "events"
@@ -136,7 +146,7 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
             return value
         return original_write(path, raw)
 
-    monkeypatch.setattr(journal.io, "write", delayed)
+    monkeypatch.setattr(s12_storage, "write", delayed)
     co = None
     released = False
     try:
@@ -147,6 +157,7 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
             contract=rep, timing_observer=observer,
         )
         sampler = co.ap_sampler
+        assert sampler is not None
         clock.advance(50_000_000)
         assert entered.wait(1)
         for target in range(100_000_000, 701_000_000, 50_000_000):
@@ -160,12 +171,15 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
         assert sampler.failure is None and co._sampling_gate() is True
         assert sampler.occupied <= 16 and sampler.maximum_gap <= 100_000_000
         assert returned.wait(1)
+        assert sampler is not None
         with sampler.condition:
+            assert sampler is not None
             assert sampler.condition.wait_for(
                 lambda: sampler.witnessed == sampler.acquired and sampler.occupied == 0,
                 timeout=1,
             )
         clock.advance(1)
+        assert sampler is not None
         closed = sampler.close()
         assert closed["result"] == "COMPLETE" and sampler.maximum_age > 500_000_000
         co.writer.release(dict(scope="TEST_ONLY_T3_CONNECTED", scientific_pass=False))
@@ -173,6 +187,7 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
         observer.phase_close(1, timeout_seconds=2)
         snapshot = observer.close(timeout_seconds=2)
         assert snapshot["persistence_complete"] and snapshot["observer_failure_count"] == 0
+        assert sampler.thread is not None
         assert not co.writer.thread.is_alive() and not sampler.thread.is_alive()
         assert not observer.checkpoints._thread.is_alive()
 
@@ -182,7 +197,7 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
         by_seq = {event["seq"]: event for event in events}
         rows = []
 
-        def associate(_ordinal, row):
+        def associate(_ordinal: Any, row: dict[str, Any]) -> None:
             if row["row_kind"] == "PERIODIC_ASYNC":
                 event = by_seq[row["sample_event_seq"]]
                 ack = by_seq[row["ack_event_seq"]]
@@ -203,6 +218,7 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
         assert reopened["last_payload"]["policy_version"] == rep.POLICY_VERSION
         assert reopened["last_payload"]["policy_sha256"] == rep.POLICY_SHA
         asynchronous = [row for row in rows if row["row_kind"] == "PERIODIC_ASYNC"]
+        assert sampler is not None
         assert len(asynchronous) == sampler.witnessed
         assert max(row["event_ack_publish_ns"] - row["observed_ns"] for row in asynchronous) > 500_000_000
         assert reopened["verified_rows"] == snapshot["checkpoint"]["observed_rows"] == len(rows)
@@ -248,6 +264,7 @@ def test_real_sampler_delayed_ack_t3_durability_association_and_fresh_reopening(
             # CHECKPOINT_CANONICAL_INVALID; preserve that original precedence.
             with pytest.raises(cp.CheckpointError, match="CHECKPOINT_CANONICAL_INVALID"):
                 compact.decode_header(compact.encode_header(changed), schema=cp.RA_SCHEMA)
+        assert sampler is not None
         observed = dict(
             scope="TEST_ONLY_REAL_SAMPLER_AND_T3", policy_version=rep.POLICY_VERSION,
             policy_sha256=rep.POLICY_SHA, timing_schema=cp.RA_SCHEMA,

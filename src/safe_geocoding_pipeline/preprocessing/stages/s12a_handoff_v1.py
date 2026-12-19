@@ -4,6 +4,11 @@ import os
 import stat
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable
+    from . import s12_b2_runtime as runtime
+
 from . import s12_b2_contract as b
 from . import s12_storage as io
 
@@ -43,7 +48,7 @@ PLAN_SCHEMA = {
 }
 
 
-def config_shape(value):
+def config_shape(value: 'Any') -> None:
     b.validate_type(value["catalog_source"], {
         "family": {"enum": ["STAGE12A", "HISTORICAL_B2"]}, "grant_sha256": "D",
     })
@@ -53,7 +58,7 @@ def config_shape(value):
         b.require("handoff" not in value, "S12A_SOURCE_FAMILY")
 
 
-def private_path(value):
+def private_path(value: 'Any') -> 'Path':
     result = Path(value)
     b.require(result.is_absolute() and ".." not in result.parts and str(result) == value,
               "S12A_ORIGINAL_NAMESPACE")
@@ -61,7 +66,9 @@ def private_path(value):
 
 
 class MonitorRole:
-    def __init__(self, digest, record):
+    temporary_identity: list[int]
+    native_identities: dict[Path, list[int]]
+    def __init__(self, digest: 'str', record: 'dict[str, Any]') -> None:
         b.validate_type(record, ROLE_SCHEMA)
         b.require(b.digest(record) == digest, "S12A_MONITOR_ROLE_BINDING")
         self.digest, self.record = digest, record
@@ -84,7 +91,7 @@ class MonitorRole:
             "S12A_ORIGINAL_NAMESPACE",
         )
 
-    def observe_identity(self):
+    def observe_identity(self) -> 'Any':
         from .s12a_registered_original import file_identity
         from .s12_ra_g1_assurance import private_root_identity
 
@@ -103,7 +110,7 @@ class MonitorRole:
         )
         return before_file
 
-    def observe_namespace(self, check):
+    def observe_namespace(self, check: 'Callable[[], None]') -> None:
         """Check the selected flat native namespaces without reading file contents."""
         from .s12_ra_g1_assurance import private_root_identity
 
@@ -122,7 +129,7 @@ class MonitorRole:
             b.require(private_root_identity(root) == before, "S12A_MONITOR_ORIGINAL_CHANGED")
 
 
-def plan_shape(plan):
+def plan_shape(plan: 'dict[str, Any]') -> None:
     from .s12_b2_ra_g1_graph import MAX_SLOTS, shape
 
     shape(plan, PLAN_SCHEMA)
@@ -132,7 +139,7 @@ def plan_shape(plan):
 class Invocation:
     """Fixed slot budgets, permanently claimed before reading an original."""
 
-    def __init__(self, port, role, digest, plan):
+    def __init__(self, port: 'runtime.RuntimePort', role: 'MonitorRole', digest: 'str', plan: 'dict[str, Any]') -> None:
         plan_shape(plan)
         pointer = port.resource_binding
         self.role, self.digest = role, digest
@@ -167,10 +174,10 @@ class Invocation:
             "S12A_ORIGINAL_BUDGET_SCOPE",
         )
 
-    def marker(self, slot):
+    def marker(self, slot: 'int') -> 'Any':
         return self.root / f"{slot:06d}.record"
 
-    def claim(self, charge, charge_read):
+    def claim(self, charge: 'Callable[..., Any]', charge_read: 'Callable[[int, int], None]') -> None:
         stamp = {"schema_version": "stage12a_original_budget_scope_v1",
                  "budget_sha256": self.digest, "model_sha256": self.model}
         if not self.root.exists():
@@ -193,7 +200,7 @@ class Invocation:
                   "S12A_ORIGINAL_BUDGET_SCOPE")
         self.claimed = True
 
-    def debit(self, **meters):
+    def debit(self, **meters: 'Any') -> None:
         b.require(self.claimed, "S12A_ORIGINAL_PRECHARGE_REQUIRED")
         for key, amount in meters.items():
             total = self.usage[key] + amount
@@ -201,10 +208,10 @@ class Invocation:
             self.usage[key] = total
 
 
-def bind_runtime(port, reference, roots, paths):
+def bind_runtime(port: 'runtime.RuntimePort', reference: 'dict[str, Any]', roots: 'Iterable[Path]', paths: 'Iterable[Any]') -> 'Any':
     from .s12a_catalog_admission import granted_record
 
-    def read(key, shape):
+    def read(key: 'Any', shape: 'dict[str, Any]') -> 'Any':
         return granted_record(port.records, port.authority, reference[key], shape)
 
     binding = port.ra_binding
@@ -281,7 +288,7 @@ def bind_runtime(port, reference, roots, paths):
     return Invocation(port, role, reference["budget_sha256"], plan)
 
 
-def check_precharge(output_parent, pending, read_record, charge_read):
+def check_precharge(output_parent: 'Path', pending: 'dict[str, Any]', read_record: 'Callable[..., Any]', charge_read: 'Callable[[int, int], None]') -> 'Any':
     """Match the permanent slot claim to its independently bound reservations."""
     digest = pending["budget_sha256"]
     slot = pending["slot_id"]

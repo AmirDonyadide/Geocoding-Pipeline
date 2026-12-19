@@ -1,4 +1,5 @@
 """Read-only bounded metadata inspection of the failed12A catalog; no acceptance."""
+from . import s12_b2_catalog as catalog
 
 import argparse
 import ast
@@ -14,12 +15,16 @@ import sys
 import textwrap
 import time
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+
 from ...execution_policy import require_goethe_nhr_slurm
-from . import s12_b2_catalog as catalog
 from . import s12_b2_contract as b
 from . import s12_storage as io
-from . import s12a_local_preparation as local
+from . import s12a_local_preparation as _export_local
 from .s12_b2_runtime import OfflineGuard
+local = _export_local
 
 VERSION = "stage12a_retained_state_inspection_v1"
 OPERATION = "INSPECT_UNACCEPTED_DEVELOPMENT_CATALOG_METADATA_ONLY"
@@ -67,7 +72,7 @@ MAX_JOURNAL, MAX_RESULT = 48 * 1024, 16 * 1024
 MAX_VM = 50_000_000
 
 
-def validate_config(value):
+def validate_config(value: 'Any') -> 'dict[str, Any]':
     b.require(
         type(value) is dict
         and set(value)
@@ -124,10 +129,11 @@ def validate_config(value):
         Path(value["output_path"]).name == Path(value["scratch_path"]).name,
         "S12A_INSPECTION_CONFIG",
     )
-    return value
+    validated_result: 'dict[str, Any]' = (value)
+    return validated_result
 
 
-def identity(info):
+def identity(info: 'os.stat_result') -> 'dict[str, Any]':
     return {
         "device": info.st_dev,
         "inode": info.st_ino,
@@ -141,7 +147,7 @@ def identity(info):
     }
 
 
-def parents(path, anchor=ROOT):
+def parents(path: 'Path', anchor: 'Path'=ROOT) -> 'list[tuple[Path, dict[str, Any]]]':
     b.require(
         path.is_absolute()
         and path.is_relative_to(anchor)
@@ -167,7 +173,7 @@ def parents(path, anchor=ROOT):
 class BoundFile:
     """One no-follow descriptor plus same-endpoint path/ancestor identity lifetime."""
 
-    def __init__(self, path, *, anchor=ROOT):
+    def __init__(self, path: 'Path', *, anchor: 'Path'=ROOT) -> None:
         self.path, self.fd = Path(path), None
         self.directory_fds = []
         self.ancestors = parents(self.path, anchor)
@@ -194,7 +200,7 @@ class BoundFile:
                 pass
             raise
 
-    def check(self):
+    def check(self) -> None:
         b.require(
             self.fd is not None
             and identity(os.fstat(self.fd)) == self.expected
@@ -202,6 +208,7 @@ class BoundFile:
             and identity(self.path.lstat()) == self.expected,
             "S12A_INSPECTION_IDENTITY",
         )
+        assert self.fd is not None
         for (path, expected), fd in zip(
             self.ancestors, self.directory_fds, strict=True
         ):
@@ -218,7 +225,7 @@ class BoundFile:
                 "S12A_INSPECTION_IDENTITY",
             )
 
-    def close(self):
+    def close(self) -> None:
         fd, self.fd = self.fd, None
         descriptors, self.directory_fds = self.directory_fds, []
         failure = None
@@ -232,7 +239,7 @@ class BoundFile:
             raise failure
 
 
-def read_bytes(path, expected_sha, *, maximum=16384, anchor=ROOT):
+def read_bytes(path: 'Path', expected_sha: 'str | None', *, maximum: int=16384, anchor: 'Path'=ROOT) -> 'bytes':
     bound = BoundFile(path, anchor=anchor)
     primary = None
     try:
@@ -240,9 +247,11 @@ def read_bytes(path, expected_sha, *, maximum=16384, anchor=ROOT):
         b.require(size <= maximum, "S12A_INSPECTION_CONFIG")
         raw = bytearray()
         while len(raw) < size:
+            assert bound.fd is not None
             part = os.read(bound.fd, size - len(raw))
             b.require(bool(part), "S12A_INSPECTION_IDENTITY")
             raw.extend(part)
+        assert bound.fd is not None
         b.require(
             os.read(bound.fd, 1) == b""
             and hashlib.sha256(raw).hexdigest() == expected_sha,
@@ -261,7 +270,7 @@ def read_bytes(path, expected_sha, *, maximum=16384, anchor=ROOT):
                 raise
 
 
-def read_record(path, expected_sha, *, maximum=16384, anchor=ROOT):
+def read_record(path: 'Path', expected_sha: 'str | None', *, maximum: int=16384, anchor: 'Path'=ROOT) -> 'Any':
     raw = read_bytes(path, expected_sha, maximum=maximum, anchor=anchor)
     value = json.loads(raw)
     b.require(b.canonical(value) == raw, "S12A_INSPECTION_CONFIG")
@@ -271,20 +280,21 @@ def read_record(path, expected_sha, *, maximum=16384, anchor=ROOT):
 class Journal:
     """Fixed bounded main-thread records; every completed record is durable."""
 
-    def __init__(self, path, started, *, anchor=ROOT):
+    def __init__(self, path: 'Path', started: 'float', *, anchor: 'Path'=ROOT) -> None:
         self.path, self.started, self.size, self.count = path, started, 0, 0
         self.anchor = anchor
-        self.fd = os.open(
+        self.fd: int | None = os.open(
             path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
         )
         self.initial = identity(os.fstat(self.fd))
         self.digest = hashlib.sha256()
 
-    def emit(self, phase, event, details):
+    def emit(self, phase: 'str', event: 'Any', details: 'Any') -> None:
         b.require(
             phase in PHASES and event in ("BEGIN", "END", "FAILED") and self.count < 40,
             "S12A_INSPECTION_OUTPUT",
         )
+        assert self.fd is not None
         for current in (identity(os.fstat(self.fd)), identity(self.path.lstat())):
             b.require(
                 all(
@@ -306,18 +316,21 @@ class Journal:
         b.require(self.size + len(raw) <= MAX_JOURNAL, "S12A_INSPECTION_OUTPUT")
         view = memoryview(raw)
         while view:
+            assert self.fd is not None
             written = os.write(self.fd, view)
             b.require(written > 0, "S12A_INSPECTION_OUTPUT")
             view = view[written:]
+        assert self.fd is not None
         os.fsync(self.fd)
         self.digest.update(raw)
         self.size += len(raw)
         self.count += 1
 
-    def snapshot(self):
+    def snapshot(self) -> 'dict[str, Any]':
         bound = BoundFile(self.path, anchor=self.anchor)
         primary = None
         try:
+            assert self.fd is not None
             b.require(
                 bound.expected == identity(os.fstat(self.fd))
                 and bound.expected["bytes"] == self.size,
@@ -325,10 +338,12 @@ class Journal:
             )
             digest, seen = hashlib.sha256(), 0
             while seen < self.size:
+                assert bound.fd is not None
                 raw = os.read(bound.fd, self.size - seen)
                 b.require(bool(raw), "S12A_INSPECTION_OUTPUT")
                 digest.update(raw)
                 seen += len(raw)
+            assert bound.fd is not None
             b.require(
                 os.read(bound.fd, 1) == b"" and digest.digest() == self.digest.digest(),
                 "S12A_INSPECTION_OUTPUT",
@@ -350,13 +365,13 @@ class Journal:
                 if primary is None:
                     raise
 
-    def close(self):
+    def close(self) -> None:
         fd, self.fd = self.fd, None
         if fd is not None:
             os.close(fd)
 
 
-def no_sidecars(path):
+def no_sidecars(path: 'Path') -> None:
     b.require(
         all(
             not Path(str(path) + suffix).exists()
@@ -367,8 +382,8 @@ def no_sidecars(path):
     )
 
 
-def schema_expected():
-    tree = ast.parse(textwrap.dedent(inspect.getsource(catalog.Catalog.build.__func__)))
+def schema_expected() -> 'Any':
+    tree = ast.parse(textwrap.dedent(inspect.getsource(getattr(catalog.Catalog.build, "__func__"))))
     sql = next(
         n.args[0].value
         for n in ast.walk(tree)
@@ -381,6 +396,7 @@ def schema_expected():
     db = sqlite3.connect(":memory:")
     primary = None
     try:
+        assert isinstance(sql, str)
         db.executescript(sql)
         return db.execute(
             "select type,name,tbl_name,sql from sqlite_master order by type,name"
@@ -396,7 +412,7 @@ def schema_expected():
                 raise
 
 
-def plans(db):
+def plans(db: 'Any') -> 'Any':
     result = {}
     allowed = {
         "SCAN s": "SCAN_SOURCE",
@@ -429,7 +445,7 @@ def plans(db):
     return result
 
 
-def safe_failure(error):
+def safe_failure(error: 'BaseException') -> 'dict[str, Any]':
     safe = local.safe_failure(error, "CATALOG_BUILD")
     code = error.args[0] if error.args and type(error.args[0]) is str else None
     allowed = {
@@ -451,7 +467,7 @@ def safe_failure(error):
     )
 
 
-def validate_result(value, config):
+def validate_result(value: 'Any', config: 'dict[str, Any]') -> 'dict[str, Any]':
     """Pure closed metadata-result check; never a catalog acceptance validator."""
     validate_config(config)
     base = {
@@ -707,10 +723,11 @@ def validate_result(value, config):
             ),
             "S12A_INSPECTION_OUTPUT",
         )
-    return value
+    validated_result: 'dict[str, Any]' = (value)
+    return validated_result
 
 
-def safe_failure_from_fields(value):
+def safe_failure_from_fields(value: 'Any') -> 'Any':
     # Validate the already-closed report fields without accepting arbitrary text.
     classes = {
         "Stage12Error",
@@ -754,7 +771,7 @@ def safe_failure_from_fields(value):
     return value
 
 
-def run(config, *, repository, started=None):
+def run(config: 'dict[str, Any]', *, repository: 'Path', started: 'float | None'=None) -> 'Any':
     started = time.monotonic() if started is None else started
     require_goethe_nhr_slurm("scientific12A read-only retained catalog metadata")
     b.require(
@@ -786,7 +803,7 @@ def run(config, *, repository, started=None):
         parents(path / "not_created")
     guard = OfflineGuard()
     journal = bound = db = None
-    first = []
+    first: 'list[Any]' = []
     state = dict(
         status="INSPECTION_INCOMPLETE",
         scientific_completion=False,
@@ -807,9 +824,9 @@ def run(config, *, repository, started=None):
     deadline, vm, last_disk = started + 1800, 0, [0.0]
     primary = None
     close_failed = False
-    write_parents = []
+    write_parents: 'list[Any]' = []
 
-    def check():
+    def check() -> None:
         now = time.monotonic()
         b.require(
             now < started + 1800 and now < deadline and vm <= MAX_VM,
@@ -835,13 +852,13 @@ def run(config, *, repository, started=None):
 
     guarded = local.remember_guard_failure(check, first)
 
-    def progress():
+    def progress() -> int:
         nonlocal vm
         vm += 1000
         guarded()
         return 0
 
-    def phase(name, seconds, function):
+    def phase(name: 'str', seconds: 'int', function: 'Callable[..., Any]') -> 'Any':
         nonlocal deadline, vm
         state["phase"], deadline, vm = (
             name,
@@ -854,6 +871,7 @@ def run(config, *, repository, started=None):
             deadline = min(deadline, started + 1560)
         elif name == "COUNT_channel":
             deadline = min(deadline, started + 1740)
+        assert journal is not None
         journal.emit(name, "BEGIN", None)
         guarded()
         if bound is not None:
@@ -867,6 +885,7 @@ def run(config, *, repository, started=None):
         if bound is not None:
             bound.check()
             no_sidecars(bound.path)
+        assert journal is not None
         journal.emit(name, "END", dict(value=value, vm_steps_approx=vm))
         return value
 
@@ -882,7 +901,7 @@ def run(config, *, repository, started=None):
         )
         journal = Journal(out / "state.jsonl", started)
 
-        def opened():
+        def opened() -> 'dict[str, Any]':
             nonlocal bound, db
             original = local.validate_config(read_record(CONFIG_PATH, ORIGINAL_CONFIG))
             b.require(
@@ -907,6 +926,7 @@ def run(config, *, repository, started=None):
                 "S12A_INSPECTION_IDENTITY",
             )
             no_sidecars(bound.path)
+            assert bound.fd is not None
             header = os.pread(bound.fd, 100, 0)
             b.require(
                 len(header) == 100
@@ -929,7 +949,8 @@ def run(config, *, repository, started=None):
 
         phase("OPEN", 60, opened)
 
-        def schema():
+        def schema() -> 'dict[str, Any]':
+            assert db is not None
             actual_schema = db.execute(
                 "select type,name,tbl_name,sql from sqlite_master order by type,name"
             ).fetchall()
@@ -938,7 +959,8 @@ def run(config, *, repository, started=None):
 
         state["schema"] = phase("SCHEMA", 60, schema)
 
-        def pragmas():
+        def pragmas() -> 'Any':
+            assert db is not None
             values = {
                 name: db.execute("pragma " + name).fetchone()[0]
                 for name in ("page_size", "page_count", "freelist_count")
@@ -957,12 +979,14 @@ def run(config, *, repository, started=None):
 
         state["pragmas"] = phase("PRAGMAS", 60, pragmas)
 
-        def count(table):
+        def count(table: 'str') -> 'int':
+            assert db is not None
             value = db.execute("select count(*) from " + table).fetchone()[0]
             b.require(
                 type(value) is int and 0 <= value < 2**63, "S12A_INSPECTION_SCHEMA"
             )
-            return value
+            validated_result: 'int' = (value)
+            return validated_result
 
         for table in TABLES:
             state["counts"][table] = phase(
@@ -970,10 +994,14 @@ def run(config, *, repository, started=None):
             )
         state["plans"] = phase("PLANS", 60, lambda: plans(db))
 
-        def full_hash():
+        def full_hash() -> 'str':
+            assert bound is not None
+            assert bound.fd is not None
             os.lseek(bound.fd, 0, os.SEEK_SET)
             digest = hashlib.sha256()
             while state["hash_bytes_read"] < EXPECTED["bytes"]:
+                assert bound is not None
+                assert bound.fd is not None
                 raw = os.read(
                     bound.fd,
                     min(8 * 2**20, EXPECTED["bytes"] - state["hash_bytes_read"]),
@@ -982,6 +1010,8 @@ def run(config, *, repository, started=None):
                 digest.update(raw)
                 state["hash_bytes_read"] += len(raw)
                 guarded()
+            assert bound is not None
+            assert bound.fd is not None
             b.require(os.read(bound.fd, 1) == b"", "S12A_INSPECTION_IDENTITY")
             return digest.hexdigest()
 
@@ -990,22 +1020,29 @@ def run(config, *, repository, started=None):
             "COUNT_channel", 180, lambda: count("channel")
         )
 
-        def close_original():
+        def close_original() -> None:
             nonlocal db, bound, close_failed
             try:
+                assert db is not None
                 db.close()
             except BaseException as error:
                 close_failed = True
                 state.setdefault("cleanup_failure", safe_failure(error))
                 raise
             db = None
+            assert bound is not None
             bound.check()
+            assert bound is not None
             no_sidecars(bound.path)
+            assert bound is not None
+            assert bound.fd is not None
             state["catalog_identity_after"] = identity(os.fstat(bound.fd))
+            assert bound is not None
             state["ancestor_identities_after"] = [
                 {"path": str(p), **identity(p.lstat())} for p, _ in bound.ancestors
             ]
             try:
+                assert bound is not None
                 bound.close()
             except BaseException as error:
                 close_failed = True
@@ -1097,7 +1134,7 @@ def run(config, *, repository, started=None):
     return state
 
 
-def main(argv=None):
+def main(argv: 'list[str] | None'=None) -> 'Any':
     started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", type=Path, required=True)

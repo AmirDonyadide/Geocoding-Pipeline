@@ -1,4 +1,5 @@
 """The two fixed offline vetoes. No callback may supply a verdict."""
+from __future__ import annotations
 
 from pathlib import Path
 from stage12_ra_g1_environment_launch import epoch_ns
@@ -26,7 +27,9 @@ from stage12_ra_g1_batch import (
 )
 
 
-def factual(batch):
+from typing import Any
+from collections.abc import Iterator
+def factual(batch: Any) -> dict[str, Any]:
     raw = batch.admitted()
     s = batch.selected
     p = batch.p
@@ -225,7 +228,7 @@ def factual(batch):
     )
 
 
-def rebuild(batch):
+def rebuild(batch: Any) -> Any:
     proof = factual(batch)
     same(get(batch.root / "factual"), proof, "FACTUAL")
     s = batch.selected
@@ -246,7 +249,7 @@ def rebuild(batch):
     )
 
 
-def members(data, objects):
+def members(data: dict[str, Any], objects: dict[str, Any]) -> Iterator[Any]:
     yield "input.json", CAN(data)
     for name, obj in objects["role_records"].items():
         yield "binding/" + name + ".record", CAN(obj)
@@ -260,7 +263,7 @@ def members(data, objects):
             yield "binding/resource_evidence/" + key + ".record", CAN(obj)
 
 
-def exact(batch):
+def exact(batch: Any) -> dict[str, Any]:
     """Regenerate from preimages, then apply separate semantic and membership checks."""
     data, objects = rebuild(batch)
     root = batch.root / "prepared"
@@ -344,7 +347,7 @@ def exact(batch):
     )
 
 
-def replay(batch):
+def replay(batch: Any) -> dict[str, Any]:
     value = exact(batch)
     same(get(batch.root / "exact"), value, "EXACT")
     return dict(
@@ -355,7 +358,7 @@ def replay(batch):
     )
 
 
-def dispatch_input(batch):
+def dispatch_input(batch: Any) -> tuple[Any, Any]:
     """Controller only. Bind the exact admitted bytes before the one-shot handoff."""
     verified = replay(batch)
     same(get(batch.root / "handoff"), verified, "HANDOFF")
@@ -367,7 +370,7 @@ def dispatch_input(batch):
     resource_id = batch.selected["resource_selection_sha256"]
     resource = get(batch.root / "prepared/binding/resource_evidence" / (resource_id + ".record"))
     same(digest(resource), resource_id, "RESOURCE")
-    order = dict(
+    order: dict[str, Any] = dict(
         scope="SYNTHETIC_OFFLINE_ONLY",
         job=verified["job"],
         handoff=digest(verified),
@@ -379,7 +382,7 @@ def dispatch_input(batch):
     return order, raw
 
 
-def reserve(data, resource):
+def reserve(data: dict[str, Any], resource: dict[str, Any]) -> dict[str, Any]:
     """Charge the full selected campaign budgets once, before the first attempt."""
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import ApplicationControls
 
@@ -419,7 +422,7 @@ def reserve(data, resource):
     )
 
 
-def verify_counters(batch, data):
+def verify_counters(batch: Any, data: dict[str, Any]) -> Any:
     resource = get(
         batch.root
         / "prepared/binding/resource_evidence"

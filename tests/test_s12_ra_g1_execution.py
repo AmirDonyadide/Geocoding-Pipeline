@@ -1,5 +1,8 @@
 """Author integration of the growing worker pass and independent parent pass."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 import time
 
@@ -10,7 +13,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as base
 from test_s12_ra_g1_core import (
-    H,
+    H as H,
     Authority,
     binding,
     observation,
@@ -19,13 +22,13 @@ from test_s12_ra_g1_core import (
 )
 
 
-def session(tmp_path, *, mutate_original=False):
+def session(tmp_path: Path, *, mutate_original: bool=False) -> tuple[Any, Any, Any]:
     selected = selection()
     authority = Authority(selected)
     charges, reads = [], []
 
-    def factory(retain):
-        def observer(kind):
+    def factory(retain: Any) -> Any:
+        def observer(kind: str) -> dict[Any, Any]:
             row = observation(selected, enter=time.monotonic_ns(), kind=kind)
             original = original_observation(row)
             if mutate_original:
@@ -60,19 +63,19 @@ def session(tmp_path, *, mutate_original=False):
     return value, charges, reads
 
 
-def test_actual_opener_once_growing_first_pass_then_independent_parent_pass(tmp_path):
+def test_actual_opener_once_growing_first_pass_then_independent_parent_pass(tmp_path: Path) -> None:
     value, charges, reads = session(tmp_path)
     value.start()
     called, worker_original_reads = [], []
     actual_reader = value.original_reader
 
-    def worker_read(digest):
+    def worker_read(digest: Any) -> Any:
         worker_original_reads.append(digest)
         return actual_reader(digest)
 
     value.original_reader = worker_read
 
-    def opener():
+    def opener() -> str:
         called.append(value.cursor.coverage.seq)
         assert value.protocol.state == "OPENING"
         return "opened-existing-data"
@@ -88,7 +91,7 @@ def test_actual_opener_once_growing_first_pass_then_independent_parent_pass(tmp_
     assert sum(n for n, _ in charges) <= rows * 16384 + 4 * 8192
     parent_reads = []
 
-    def fresh_parent_read(digest):
+    def fresh_parent_read(digest: Any) -> Any:
         parent_reads.append(digest)
         return actual_reader(digest)
 
@@ -124,7 +127,7 @@ def test_actual_opener_once_growing_first_pass_then_independent_parent_pass(tmp_
     assert len(list(value.original_root.iterdir())) == rows
 
 
-def test_original_and_codec_mismatch_stops_inside_real_opener_stage(tmp_path):
+def test_original_and_codec_mismatch_stops_inside_real_opener_stage(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path, mutate_original=True)
     value.start()
     called = []
@@ -142,7 +145,7 @@ def test_original_and_codec_mismatch_stops_inside_real_opener_stage(tmp_path):
     value.writer.thread.join(1)
 
 
-def test_worker_proof_cannot_hide_changed_original_from_parent(tmp_path):
+def test_worker_proof_cannot_hide_changed_original_from_parent(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path)
     value.start()
     _, records = value.freeze_and_open(
@@ -181,7 +184,7 @@ def test_worker_proof_cannot_hide_changed_original_from_parent(tmp_path):
         )
 
 
-def test_worker_validation_hash_or_timestamps_cannot_replace_actual_history(tmp_path):
+def test_worker_validation_hash_or_timestamps_cannot_replace_actual_history(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path)
     value.start()
     _, records = value.freeze_and_open(
@@ -194,12 +197,12 @@ def test_worker_validation_hash_or_timestamps_cannot_replace_actual_history(tmp_
 
 
 def test_exact_expected_negative_semantic_rejection_retains_monitor_completion(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     value, _, _ = session(tmp_path)
     value.start()
 
-    def negative():
+    def negative() -> None:
         raise base.Stage12Error("S12_PUBLIC_OPERATIONS_INVALID")
 
     result, records = value.freeze_and_open(
@@ -219,11 +222,11 @@ def test_exact_expected_negative_semantic_rejection_retains_monitor_completion(
     assert value.completed
 
 
-def test_expected_negative_callback_cannot_accept_timeout(tmp_path):
+def test_expected_negative_callback_cannot_accept_timeout(tmp_path: Path) -> None:
     value, _, _ = session(tmp_path)
     value.start()
 
-    def timeout():
+    def timeout() -> None:
         raise TimeoutError("unsafe exception detail")
 
     with pytest.raises(TimeoutError):

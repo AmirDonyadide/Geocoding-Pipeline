@@ -1,11 +1,14 @@
 """LP-1 invented authority only. No project/institutional permission fixtures."""
 
+from __future__ import annotations
+from typing import Any, Callable, cast
 from pathlib import Path
 import socket
 import subprocess
 from types import SimpleNamespace
 
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_input
 from stage12_b2_synthetic import World, H
 from test_stage12_b2_runtime import configuration, pin
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
@@ -19,7 +22,13 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def lp1_configuration(w, phase="plan-calibration", *, mutate=None, configure=None):
+def lp1_configuration(
+    w: Any,
+    phase: str="plan-calibration",
+    *,
+    mutate: Callable[..., Any] | None=None,
+    configure: Any=None,
+) -> tuple[Any, Any, Any, dict[str, Any]]:
     config, gate, grants = configuration(w, phase=phase)
     r = config["runtime"]
     r.update(
@@ -115,7 +124,7 @@ def lp1_configuration(w, phase="plan-calibration", *, mutate=None, configure=Non
     return config, output, scratch, a
 
 
-def make_port(w, config):
+def make_port(w: Any, config: Any) -> Any:
     return runtime.RuntimePort(
         config,
         _test={
@@ -128,7 +137,7 @@ def make_port(w, config):
     )
 
 
-def close_invalid(port):
+def close_invalid(port: Any) -> None:
     try:
         port.close()
     except c.Stage12Error:
@@ -136,7 +145,7 @@ def close_invalid(port):
     assert port._closed and port.offline_guard.closed
 
 
-def test_local_selection_has_no_service_permission_or_window(tmp_path):
+def test_local_selection_has_no_service_permission_or_window(tmp_path: Path) -> None:
     w = World(tmp_path, count=4)
     config, out, scratch, _ = lp1_configuration(w)
     p = make_port(w, config)
@@ -152,7 +161,7 @@ def test_local_selection_has_no_service_permission_or_window(tmp_path):
 @pytest.mark.parametrize(
     "phase", ["prepare-bootstrap", "build-workload", "offline-preflight"]
 )
-def test_local_metadata_phases_are_finite_and_not_service_admission(tmp_path, phase):
+def test_local_metadata_phases_are_finite_and_not_service_admission(tmp_path: Path, phase: str) -> None:
     w = World(tmp_path, count=4)
     config, out, scratch, _ = lp1_configuration(w, phase)
     p = make_port(w, config)
@@ -186,7 +195,7 @@ def test_local_metadata_phases_are_finite_and_not_service_admission(tmp_path, ph
         lambda a: a["bounds"].update(phase_generation_max_files=True),
     ],
 )
-def test_local_missing_or_wrong_authority_fails_before_reader(tmp_path, change):
+def test_local_missing_or_wrong_authority_fails_before_reader(tmp_path: Path, change: Any) -> None:
     w = World(tmp_path)
     config, out, scratch, _ = lp1_configuration(w, mutate=change)
     p = make_port(w, config)
@@ -210,7 +219,7 @@ def test_local_missing_or_wrong_authority_fails_before_reader(tmp_path, change):
         "evaluate-calibration",
     ],
 )
-def test_local_runtime_rejects_every_service_or_scientific_phase(tmp_path, phase):
+def test_local_runtime_rejects_every_service_or_scientific_phase(tmp_path: Path, phase: str) -> None:
     w = World(tmp_path)
     config, *_ = lp1_configuration(w)
     config["runtime"]["phase"] = phase
@@ -231,7 +240,7 @@ def test_local_runtime_rejects_every_service_or_scientific_phase(tmp_path, phase
         "register_closed_window",
     ],
 )
-def test_even_registry_grant_cannot_extend_local_authority(tmp_path, purpose):
+def test_even_registry_grant_cannot_extend_local_authority(tmp_path: Path, purpose: str) -> None:
     w = World(tmp_path)
     config, *_ = lp1_configuration(w)
     p = make_port(w, config)
@@ -246,7 +255,7 @@ def test_even_registry_grant_cannot_extend_local_authority(tmp_path, purpose):
         p.close()
 
 
-def test_real_denial_is_installed_before_catalog_and_through_cleanup(tmp_path):
+def test_real_denial_is_installed_before_catalog_and_through_cleanup(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, *_ = lp1_configuration(w)
     p = make_port(w, config)
@@ -272,7 +281,7 @@ def test_real_denial_is_installed_before_catalog_and_through_cleanup(tmp_path):
 @pytest.mark.parametrize(
     "mutation", ["revoked", "source", "workload", "grant", "denial"]
 )
-def test_local_changed_gate_evidence_fails(tmp_path, mutation):
+def test_local_changed_gate_evidence_fails(tmp_path: Path, mutation: str) -> None:
     w = World(tmp_path)
     config, *_ = lp1_configuration(w)
     p = make_port(w, config)
@@ -303,7 +312,7 @@ def test_local_changed_gate_evidence_fails(tmp_path, mutation):
         close_invalid(p)
 
 
-def test_local_output_paths_are_exact_not_only_parent_scoped(tmp_path):
+def test_local_output_paths_are_exact_not_only_parent_scoped(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, out, scratch, _ = lp1_configuration(w)
     p = make_port(w, config)
@@ -315,7 +324,7 @@ def test_local_output_paths_are_exact_not_only_parent_scoped(tmp_path):
     assert not scratch.exists() and p._closed
 
 
-def test_lineage_authority_is_only_the_current_exact_producer_row(tmp_path):
+def test_lineage_authority_is_only_the_current_exact_producer_row(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, *_ = lp1_configuration(w, phase="build-catalog")
     p = make_port(w, config)
@@ -324,7 +333,7 @@ def test_lineage_authority_is_only_the_current_exact_producer_row(tmp_path):
     try:
         with pytest.raises(c.Stage12Error, match="LP1_LINEAGE_SCOPE"):
             p.authority.require("lineage_context", H, {**row, "channels": []})
-        with local.lineage_scope(p, projection):
+        with local.lineage_scope(p, cast(Any, projection)):
             for actual in projection.rows():
                 p.authority.require("lineage_context", H, {**actual, "channels": []})
                 with pytest.raises(c.Stage12Error):
@@ -334,7 +343,7 @@ def test_lineage_authority_is_only_the_current_exact_producer_row(tmp_path):
         p.close()
 
 
-def test_generated_entry_bound_counts_directories_and_files(tmp_path):
+def test_generated_entry_bound_counts_directories_and_files(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, out, scratch, a = lp1_configuration(w)
     p = make_port(w, config)
@@ -352,19 +361,19 @@ def test_generated_entry_bound_counts_directories_and_files(tmp_path):
         close_invalid(p)
 
 
-def test_manifest_constants_bind_the_actual_accepted_readers():
+def test_manifest_constants_bind_the_actual_accepted_readers() -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s10_query_input as accepted
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog as catalog
 
     assert local.accepted_manifest_hashes() == {
         "stage06": accepted.STAGE06_MANIFEST,
-        "stage08": accepted.accepted8.STAGE08_MANIFEST_SHA256,
+        "stage08": s09_reference_input.STAGE08_MANIFEST_SHA256,
         "stage09": accepted.STAGE09_MANIFEST,
         "stage11": catalog.ACCEPTED["manifest_sha256"],
     }
 
 
-def test_phase_executable_closure_rejects_each_missing_critical_module():
+def test_phase_executable_closure_rejects_each_missing_critical_module() -> None:
     complete = [{"path": path, "sha256": H} for path in local.required_source_paths()]
     local.validate_source_closure(complete)
     for omitted in local.required_source_paths():
@@ -374,7 +383,7 @@ def test_phase_executable_closure_rejects_each_missing_critical_module():
             )
 
 
-def test_missing_capability_cannot_seal_local_selections(tmp_path):
+def test_missing_capability_cannot_seal_local_selections(tmp_path: Path) -> None:
     w = World(tmp_path)
     config, out, scratch, _ = lp1_configuration(w)
     p = make_port(w, config)

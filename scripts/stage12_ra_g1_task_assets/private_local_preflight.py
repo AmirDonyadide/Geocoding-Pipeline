@@ -1,16 +1,19 @@
+from __future__ import annotations
 import os,stat,time
 from pathlib import Path
+from typing import Any
+
 VERSION="stage12_private_collection_preconditions_v3"
 ROLES=("driver","driver/cancellation","final-originals","retained","transport")
 class Rejected(RuntimeError):pass
-def need(value,code):
+def need(value: object,code: str) -> None:
  if not value:raise Rejected(code)
-def prepare(root,tc,state=None):
+def prepare(root: Path,tc: Any,state: dict[str, Any] | None=None) -> dict[str, Any]:
  if state is None:state={}
  state.update(operation="ROOT_IDENTITY",role="ROOT")
  root=Path(root);need(root.is_absolute(),"LOCAL_SETUP_PATH")
  chain=tc.ancestors(root,links=False);before=root.lstat();tc.private(before,"DIR",os.geteuid(),os.getegid());root_identity=tc.ident(before)[:5]
- rows=[]
+ rows: list[dict[str, Any]]=[]
  for role in ROLES:
   state.update(operation="ROLE_PREPARE",role=role)
   path=root/role;tc.check_ancestors(chain);need(tc.ident(root.lstat())[:5]==root_identity,"LOCAL_SETUP_REPLACED")
@@ -26,7 +29,7 @@ def prepare(root,tc,state=None):
   fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
   try:
    need(tc.ident(os.fstat(fd))[:5]==tc.ident(info)[:5],"LOCAL_SETUP_REPLACED")
-   members=[]
+   members: list[Any]=[]
    with os.scandir(fd) as scan:
     for entry in scan:
      need(len(members)<2,"LOCAL_SETUP_UNEXPECTED_MEMBER");members.append(entry.name)
@@ -43,7 +46,7 @@ def prepare(root,tc,state=None):
   fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
   try:
    need(list(tc.ident(os.fstat(fd))[:5])==row["identity"],"LOCAL_SETUP_REPLACED")
-   names=[]
+   names: list[Any]=[]
    with os.scandir(fd) as scan:
     for ent in scan:
      need(len(names)<2,"LOCAL_SETUP_UNEXPECTED_MEMBER");names.append(ent.name)

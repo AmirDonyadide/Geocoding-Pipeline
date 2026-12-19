@@ -7,7 +7,7 @@ import os
 import json
 import re
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -159,9 +159,10 @@ SHA256_READ_BLOCK = 8 * 1024 * 1024
 
 
 def sha256_file(
-    path: Path, *, expected_bytes: int | None = None, check=None, buffer=None, verify_fd=None,
+    path: Path, *, expected_bytes: int | None = None, check: Callable[[], None] | None = None, buffer: bytearray | memoryview[int] | None = None, verify_fd: Callable[[os.stat_result], None] | None = None,
 ) -> str:
     digest = hashlib.sha256()
+    block: bytes | memoryview[int]
     if expected_bytes is None:
         with path.open("rb") as stream:
             for block in iter(lambda: stream.read(SHA256_READ_BLOCK), b""):

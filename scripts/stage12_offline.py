@@ -382,7 +382,7 @@ def calibrate(
 
 
 def export(
-    reader: pub.ArtifactReader, rows: Any, folder: Path, state: Record
+    reader: Any, rows: Any, folder: Any, state: Record
 ) -> Record:
     io.reserve(folder)
     totals: Counter[str] = Counter()
@@ -396,7 +396,7 @@ def export(
         totals["zero_results"] += int(count == 0)
     with ExitStack() as stack:
 
-        def table(name: str, header: str) -> Any:
+        def table(name: str, header: Any) -> Any:
             stream = stack.enter_context(
                 (folder / (name + ".csv")).open("x", encoding="utf-8", newline="")
             )
@@ -471,7 +471,7 @@ def export(
         "OFFLINE_MAP_BACK",
     )
     # Terminal publication validates durable success of every planned request.
-    report = dict(
+    report: dict[str, Any] = dict(
         totals,
         failed=0,
         uncertain=0,

@@ -13,9 +13,15 @@ import os
 from pathlib import Path
 import time
 
-import stage12_ra_g1_native as n
+import stage12_ra_g1_native as _n
 from stage12_ra_g1_enrollment import charge, provisioned
-from stage12_ra_g1_native import BOUNDED, M, S, allocation as a, can, digest, need
+from stage12_ra_g1_native import BOUNDED as BOUNDED, M, S as S, allocation as _a, can, digest as digest, need
+
+from typing import Any
+from collections.abc import Callable, Iterator, Sequence
+
+n = _n
+a = _a
 
 ACK = "B_ADMISSION.record"
 FACT = "stage12_b_v2_factual"
@@ -23,15 +29,15 @@ ORDER = "stage12_b_v2_exact"
 TERMS = "SYNTHETIC_DIAGNOSTIC_ONLY"
 
 
-def sha(raw):
+def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def selected(s):
+def selected(s: dict[str, Any]) -> Any:
     return s.get("rep_admin_budget_adoption", {}).get("schema_version") == BOUNDED
 
 
-def terms(s, resource=None):
+def terms(s: dict[str, Any], resource: dict[str, Any] | None=None) -> tuple[Any, Any]:
     from stage12_ra_g1_environment_launch import epoch_ns
 
     need(selected(s), "V2_SELECTOR")
@@ -62,19 +68,19 @@ def terms(s, resource=None):
     return start, end
 
 
-def allocated(clock):
+def allocated(clock: dict[str, Any]) -> bool:
     if "queue_policy_sha256" not in clock:
         return False
     need(clock["queue_policy_sha256"] == digest(n.QUEUE), "V2_CLOCK")
     return True
 
 
-def timing(s, clock):
+def timing(s: dict[str, Any], clock: dict[str, Any]) -> Any:
     need(allocated(clock) == n.queued(s), "V2_CLOCK")
     return allocated(clock)
 
 
-def submit_command(s, intent, clock):
+def submit_command(s: dict[str, Any], intent: dict[str, Any], clock: dict[str, Any]) -> Any:
     """Render only. The caller must precharge and check independent authority."""
     from stage12_ra_g1_task_assets.b_nonwaiting_commands import render_submission
 
@@ -111,7 +117,7 @@ def submit_command(s, intent, clock):
     return command
 
 
-def precharge(control, directory, s, intent, clock):
+def precharge(control: Any, directory: Path, s: dict[str, Any], intent: dict[str, Any], clock: dict[str, Any]) -> Any:
     """The exclusive reservation survives a lost submission reply or process."""
     provisioned()
     charge(control)
@@ -134,12 +140,12 @@ def precharge(control, directory, s, intent, clock):
     return command
 
 
-def verify_intent(reader, root, s, clock):
+def verify_intent(reader: Any, root: Path, s: dict[str, Any], clock: dict[str, Any]) -> None:
     intent = view(reader, root / "intent")["intent"]
     verify_intent_fields(intent, clock, submit_command(s, intent, clock), s)
 
 
-def verify_intent_fields(intent, clock, command, s):
+def verify_intent_fields(intent: dict[str, Any], clock: dict[str, Any], command: Any, s: dict[str, Any]) -> None:
     valid = clock["valid"]
     n.interval(intent["entered"], valid, 11220)
     n.interval(intent["submitted"], valid, 11220)
@@ -158,7 +164,7 @@ def verify_intent_fields(intent, clock, command, s):
     )
 
 
-def controller_ack(control, directory, s, receipt_pin):
+def controller_ack(control: Any, directory: Path, s: dict[str, Any], receipt_pin: Any) -> dict[str, Any]:
     """Reconstruct from the actual original intent and both retained client streams."""
     from stage12_ra_g1_terminal_parent import read_original
 
@@ -188,11 +194,11 @@ def controller_ack(control, directory, s, receipt_pin):
 
 
 class _ControllerView:
-    def __init__(self, selection):
+    def __init__(self, selection: dict[str, Any]) -> None:
         self.s = selection
 
 
-def retain(control, directory, s, **original):
+def retain(control: Any, directory: Path, s: dict[str, Any], **original: Any) -> Any:
     """Persist first, including ambiguous replies. On error there is no handoff."""
     control.record(directory / "response", original, maximum=M)
     raw = n.receipt_bytes(s, **original)
@@ -200,7 +206,7 @@ def retain(control, directory, s, **original):
     return controller_ack(control, directory, s, pin)
 
 
-def check_ack(s, ack, *, job, gate, now, valid):
+def check_ack(s: dict[str, Any], ack: dict[str, Any], *, job: int, gate: str, now: Any, valid: Any) -> None:
     need(
         set(ack)
         == set(
@@ -239,7 +245,7 @@ def check_ack(s, ack, *, job, gate, now, valid):
     )
 
 
-def factual(s, boot, ack):
+def factual(s: dict[str, Any], boot: dict[str, Any], ack: dict[str, Any]) -> dict[str, Any]:
     """Closed projection. The caller reopens the collector evidence first."""
     terms(s)
     need(
@@ -263,7 +269,7 @@ def factual(s, boot, ack):
     )
 
 
-def publish(run, key, value, deadline):
+def publish(run: Any, key: str, value: Any, deadline: int) -> Any:
     start = time.monotonic_ns()
     need(start < ((deadline - 45 * S) // S) * S, "V2_PUBLISH")
     path = run.s["paths"][key]
@@ -274,7 +280,7 @@ def publish(run, key, value, deadline):
     return start
 
 
-def node_facts(run, boot, deadline):
+def node_facts(run: Any, boot: dict[str, Any], deadline: int) -> Any:
     """Factual veto runs inside the existing monitored REVIEW session."""
     s = run.s
     started = time.monotonic_ns()
@@ -310,13 +316,13 @@ def node_facts(run, boot, deadline):
     return record
 
 
-def pin_path(s, gate):
+def pin_path(s: dict[str, Any], gate: str) -> Any:
     """Controller-only publication lane, separate from the allocation and exported tree."""
     need(a.h(gate), "V2_PIN")
     return Path(s["paths"]["records"]).parent / (gate + ".admission-pin.record")
 
 
-def confirm(control, directory, s, receipt_pin, remote_readback):
+def confirm(control: Any, directory: Path, s: dict[str, Any], receipt_pin: Any, remote_readback: Any) -> tuple[Any, bytes]:
     """Release the detached pin only after exclusive ACK delivery and exact readback."""
     n.require_native_release(BOUNDED, selection=s, root=directory, submitting=True)
     value = readback(control, directory, s, receipt_pin, remote_readback)
@@ -324,7 +330,7 @@ def confirm(control, directory, s, receipt_pin, remote_readback):
     return pin_path(s, value["gate"]), can(value)
 
 
-def readback(control, directory, s, receipt_pin, remote_readback):
+def readback(control: Any, directory: Path, s: dict[str, Any], receipt_pin: Any, remote_readback: Any) -> dict[str, Any]:
     ack = controller_ack(control, directory, s, receipt_pin)
     need(
         type(remote_readback) is bytes
@@ -334,7 +340,7 @@ def readback(control, directory, s, receipt_pin, remote_readback):
     return dict(gate=ack["gate"], job=ack["job"], selection=digest(s), ack=digest(ack))
 
 
-def pinned_ack(run, gate):
+def pinned_ack(run: Any, gate: str) -> Any:
     ack = read_ack(run)
     need(
         run.original(pin_path(run.s, gate), limit=4096)
@@ -346,17 +352,17 @@ def pinned_ack(run, gate):
     return ack
 
 
-def read_ack(run):
+def read_ack(run: Any) -> Any:
     return a.parse(run.original(Path(run.s["paths"]["records"]) / ACK, limit=4096))
 
 
-def utc(gate):
+def utc(gate: dict[str, Any]) -> list[Any]:
     t = time.time_ns()
     error = gate["uncertainty_ns"]
     return [t - error, t + error]
 
 
-def order(s, review, data, review_hash):
+def order(s: dict[str, Any], review: dict[str, Any], data: dict[str, Any], review_hash: Any) -> dict[str, Any]:
     """Only these public-to-worker fields cross the supervisor boundary."""
     return dict(
         schema=ORDER,
@@ -373,7 +379,7 @@ def order(s, review, data, review_hash):
     )
 
 
-def exact(run, data, report, deadline, *, issued):
+def exact(run: Any, data: dict[str, Any], report: Any, deadline: int, *, issued: Any) -> Any:
     """Rebuild from fresh originals, then verify every actual member and grant."""
     import stage12_prepare_ra_g1 as builder
 
@@ -445,8 +451,8 @@ def exact(run, data, report, deadline, *, issued):
 
 
 def worker_input(
-    decision, raw, *, pin, job, source, selection, review, factual_sha, issued
-):
+    decision: Any, raw: bytes, *, pin: Any, job: int, source: Any, selection: str, review: str, factual_sha: str, issued: Any
+) -> Any:
     """Check only the supplied order and already pinned input. No private I/O."""
     need(
         type(raw) is bytes
@@ -490,7 +496,7 @@ def worker_input(
     return data
 
 
-def gate_clock(s, gate, binding, now):
+def gate_clock(s: dict[str, Any], gate: dict[str, Any], binding: dict[str, Any], now: int) -> dict[str, Any]:
     """Validate the scoped mapping supplied by the release, never infer UTC accuracy."""
     window = gate["window"]
     start, end = terms(s)
@@ -525,7 +531,7 @@ def gate_clock(s, gate, binding, now):
     )
 
 
-def attach_gate(run, launch):
+def attach_gate(run: Any, launch: Any) -> None:
     """Reopen on every node role without moving either origin."""
     identity = run.environment_gate_sha256
     gate = a.parse(
@@ -577,7 +583,7 @@ def attach_gate(run, launch):
     run.v2_ack = ack
     cutoff = handoff_stop(ack["entered"], clock) + clock["uncertainty_ns"]
 
-    def check():
+    def check() -> None:
         t = utc(clock)
         remaining = max(0, (run.started + 8160 * S - time.monotonic_ns() + S - 1) // S)
         n.interval(t, clock["valid"], 2840 + remaining)
@@ -587,7 +593,7 @@ def attach_gate(run, launch):
     run.check()
 
 
-def check_chain(s, ack, boot, review, decision, data, integration, context):
+def check_chain(s: dict[str, Any], ack: dict[str, Any], boot: dict[str, Any], review: dict[str, Any], decision: Any, data: dict[str, Any], integration: Any, context: dict[str, Any]) -> str:
     """Read-only join used at terminal verification and again on retained originals."""
     need(
         data["configuration"]["resource_execution"] == boot["resource_execution"]
@@ -607,8 +613,8 @@ def check_chain(s, ack, boot, review, decision, data, integration, context):
 
 
 def supervisor_input(
-    raw, *, job, source, selection, review, context, resource, handoff
-):
+    raw: bytes, *, job: int, source: Any, selection: str, review: str, context: dict[str, Any], resource: dict[str, Any], handoff: Any
+) -> Any:
     """The supervisor supplies its own hashes, never any controller originals."""
     decision = a.parse((os.environ["STAGE12_RA_ORDER"] + "\n").encode())
     worker_input(
@@ -633,7 +639,7 @@ def supervisor_input(
     return decision
 
 
-def handoff_stop(entered, clock):
+def handoff_stop(entered: Sequence[Any], clock: dict[str, Any]) -> Any:
     start, end, extra = clock["valid"]
     error = clock["uncertainty_ns"]
     need(type(error) is int and error > 0, "V2_CLOCK")
@@ -642,7 +648,7 @@ def handoff_stop(entered, clock):
     return (expiry if allocated(clock) else min(entered[0] + 8400 * S, expiry)) - error
 
 
-def worker_time(now):
+def worker_time(now: Any) -> None:
     stop = os.environ.get("STAGE12_RA_HANDOFF_STOP_NS", "")
     need(
         stop.isascii() and stop.isdecimal() and len(stop) <= 19 and now < int(stop),
@@ -650,7 +656,7 @@ def worker_time(now):
     )
 
 
-def deliver(control, directory, s, receipt_pin, clock, now):
+def deliver(control: Any, directory: Path, s: dict[str, Any], receipt_pin: Any, clock: dict[str, Any], now: Any) -> bytes:
     """Controller transport payload only. No private file path in this record."""
     n.require_native_release(
         BOUNDED, selection=s, root=directory, clock=clock, submitting=True
@@ -661,7 +667,7 @@ def deliver(control, directory, s, receipt_pin, clock, now):
     return can(ack)
 
 
-def delivery_record(control, directory, s, receipt_pin, clock, now):
+def delivery_record(control: Any, directory: Path, s: dict[str, Any], receipt_pin: Any, clock: dict[str, Any], now: Any) -> Any:
     ack = controller_ack(control, directory, s, receipt_pin)
     check_ack(
         s, ack, job=ack["job"], gate=clock["gate_sha256"], now=now, valid=clock["valid"]
@@ -672,7 +678,7 @@ def delivery_record(control, directory, s, receipt_pin, clock, now):
     return ack
 
 
-def reopen_chain(s, read, data, context, expected_ack, *, state=None):
+def reopen_chain(s: dict[str, Any], read: Callable[..., Any], data: dict[str, Any], context: dict[str, Any], expected_ack: Any, *, state: dict[str, Any] | None=None) -> Any:
     """Join original records under a caller's existing reader and budget."""
     from types import SimpleNamespace
 
@@ -685,7 +691,7 @@ def reopen_chain(s, read, data, context, expected_ack, *, state=None):
     )
     captured["manifest_sha256"] = sha(manifest)
 
-    def get(path, limit=65536):
+    def get(path: Path, limit: int=65536) -> Any:
         return a.parse(read(Path(path), limit=limit))
 
     ack = get(Path(paths["records"]) / ACK, 4096)
@@ -722,13 +728,13 @@ def reopen_chain(s, read, data, context, expected_ack, *, state=None):
     return identity
 
 
-def view(reader, path, limit=65536):
+def view(reader: Any, path: Path, limit: int=65536) -> Any:
     from stage12_ra_g1_terminal_parent import read_original
 
     return a.parse(read_original(Path(path), reader, limit))
 
 
-def capture(s, ack, accounting, clock):
+def capture(s: dict[str, Any], ack: dict[str, Any], accounting: Any, clock: dict[str, Any]) -> str:
     """Replay the single original B observation. No polling, status inference or new query."""
     import stage12_ra_g1_native_post as post
 
@@ -773,7 +779,7 @@ def capture(s, ack, accounting, clock):
     return digest(dict(ack=digest(ack), accounting=accounting))
 
 
-def bracket(epoch, clock, reserve):
+def bracket(epoch: int, clock: dict[str, Any], reserve: int) -> Any:
     error = clock["uncertainty_ns"]
     need(type(error) is int and error > 0, "V2_CLOCK")
     at = [epoch - error, epoch + error]
@@ -781,7 +787,7 @@ def bracket(epoch, clock, reserve):
     return at
 
 
-def post_originals(reader, s, plan, controller, *, entry):
+def post_originals(reader: Any, s: dict[str, Any], plan: dict[str, Any], controller: Any, *, entry: Sequence[Any]) -> Any:
     """Constructor and transaction both reopen originals under external pins."""
     import stage12_ra_g1_native_post as post
     from stage12_ra_g1_terminal_parent import read_original
@@ -827,7 +833,7 @@ def post_originals(reader, s, plan, controller, *, entry):
     return ack
 
 
-def export_cohort(plan, role, entry_epoch_ns):
+def export_cohort(plan: dict[str, Any], role: Any, entry_epoch_ns: int) -> None:
     """Pre-data check on the export node. No local controller or ledger here."""
     import stage12_ra_g1_native_post as post
     import stage12_ra_g1_environment_launch as launch
@@ -885,7 +891,7 @@ def export_cohort(plan, role, entry_epoch_ns):
         raise RuntimeError("V2_PRIVATE")
 
 
-def check_export(ack, plan, observation, terminal, clock):
+def check_export(ack: dict[str, Any], plan: dict[str, Any], observation: dict[str, Any], terminal: dict[str, Any], clock: dict[str, Any]) -> None:
     import stage12_ra_g1_native_post as post
 
     job = terminal["job_id"]
@@ -908,7 +914,7 @@ def check_export(ack, plan, observation, terminal, clock):
         post.check_observations(b_job=ack["job"], **observation)
 
 
-def inspect_retained(role, retained, plan, proof, controller):
+def inspect_retained(role: Any, retained: Any, plan: dict[str, Any], proof: dict[str, Any], controller: Any) -> None:
     """Same independent role and budget through all reads and final marker."""
     import stage12_ra_g1_native_post as post
     from stage12_ra_g1_terminal_parent import read_original
@@ -953,7 +959,7 @@ def inspect_retained(role, retained, plan, proof, controller):
     )
     bracket(proof["entry_epoch_ns"], clock, 1020)
 
-    def read(path, *, limit):
+    def read(path: Any, *, limit: int) -> Any:
         path = Path(path)
         for label, key in (("records", "records"), ("allocation", "allocation_root")):
             root = Path(s["paths"][key])
@@ -963,7 +969,7 @@ def inspect_retained(role, retained, plan, proof, controller):
                 )
         raise RuntimeError("V2_PRIVATE")
 
-    def record(key, limit=65536):
+    def record(key: str, limit: int=65536) -> Any:
         return a.parse(read(s["paths"][key], limit=limit))
 
     data = record("input", 4 * M)
@@ -1013,7 +1019,7 @@ def inspect_retained(role, retained, plan, proof, controller):
     role.check()
 
 
-def export_command(s, plan, entry, clock):
+def export_command(s: dict[str, Any], plan: dict[str, Any], entry: Sequence[Any], clock: dict[str, Any]) -> dict[str, Any]:
     """Render the direct exporter from a previously checked B terminal capture."""
     import shlex
     import stage12_ra_g1_native_post as post
@@ -1050,7 +1056,7 @@ def export_command(s, plan, entry, clock):
     if allocated(clock):
         submit_stop = min(submit_stop, lower + 880 * S - clock["uncertainty_ns"] - 999)
     need(start <= lower and upper < submit_stop, "V2_WINDOW")
-    env = dict(
+    env: dict[str, Any] = dict(
         SOURCE=source,
         SHA=s["source_sha"],
         PYTHON=NATIVE_PYTHON,
@@ -1092,7 +1098,7 @@ def export_command(s, plan, entry, clock):
     )
 
 
-def begin_export(control, s, plan, controller):
+def begin_export(control: Any, s: dict[str, Any], plan: dict[str, Any], controller: Any) -> tuple[Any, Any]:
     """Return one prepaid command and its single-use joined-response callback."""
     entry = (time.monotonic_ns(), time.time_ns())
     pid = os.getpid()
@@ -1122,7 +1128,7 @@ def begin_export(control, s, plan, controller):
     )
     consumed = False
 
-    def check(now, reserve):
+    def check(now: Any, reserve: int) -> None:
         control.check()
         n.require_native_release(BOUNDED, plan=plan, controller=controller)
         need(
@@ -1136,7 +1142,7 @@ def begin_export(control, s, plan, controller):
 
     check(time.time_ns(), 2820)
 
-    def finish(response):
+    def finish(response: dict[str, Any]) -> tuple[Any, Any, Any]:
         nonlocal consumed
         need(not consumed, "V2_SPENT")
         consumed = True
@@ -1149,7 +1155,7 @@ def begin_export(control, s, plan, controller):
         # One scoped private acknowledgement. The original response stays here.
         pending = True
 
-        def confirm_export(original):
+        def confirm_export(original: Any) -> Any:
             nonlocal pending
             need(pending, "V2_SPENT")
             pending = False
@@ -1170,7 +1176,7 @@ def begin_export(control, s, plan, controller):
     return command["argv"], finish
 
 
-def export_paths(plan):
+def export_paths(plan: dict[str, Any]) -> tuple[Any, Any]:
     # The validated B original fixes both the catalog and the sole output.
     base = Path(plan["selection_template"]["roots"][0]["path"]).parent
     head = base / ("stage12_direct_catalog_" + plan["nonce"]) / "controls"
@@ -1179,14 +1185,14 @@ def export_paths(plan):
     )
 
 
-def export_admission(plan, binding):
+def export_admission(plan: dict[str, Any], binding: dict[str, Any]) -> tuple[Any, bytes]:
     need(binding["plan"] == digest(plan), "V2_EXPORT")
     return export_paths(plan)[0], can(
         dict(plan=digest(plan), job=binding["job"], seal=digest(binding))
     )
 
 
-def check_export_entry(plan, output, job, raw):
+def check_export_entry(plan: dict[str, Any], output: Path, job: int, raw: bytes) -> Any:
     record = a.parse(raw)
     need(
         type(job) is int
@@ -1201,7 +1207,7 @@ def check_export_entry(plan, output, job, raw):
     return record["seal"]
 
 
-def check_submission(ack, plan, response, entry, closed, command, clock):
+def check_submission(ack: dict[str, Any], plan: dict[str, Any], response: dict[str, Any], entry: Sequence[Any], closed: Any, command: Any, clock: dict[str, Any]) -> None:
     """Check only same-process elapsed intervals and bounded absolute timestamps."""
     need(allocated(clock), "V2_CLOCK")
     op = response["operation"]
@@ -1244,7 +1250,7 @@ _CLIENT_LIMITS = dict(
 _RECORD = dict(read_calls=1025, read_bytes=1024, write_bytes=1024, creations=2)
 
 
-def check_delivery_usage(binding, control):
+def check_delivery_usage(binding: dict[str, Any], control: Any) -> None:
     need(
         all(
             getattr(control, k) + extra <= binding["used"][k]
@@ -1254,10 +1260,10 @@ def check_delivery_usage(binding, control):
     )
 
 
-def export_binding(ack, plan, response, entry, closed, command, control):
+def export_binding(ack: dict[str, Any], plan: dict[str, Any], response: dict[str, Any], entry: Sequence[int], closed: Any, command: Any, control: Any) -> Any:
     used = {k: getattr(control, k) + 2 * extra for k, extra in _RECORD.items()}
     need(all(used[k] <= v for k, v in _CLIENT_LIMITS.items()), "V2_LIMIT")
-    value = dict(
+    value: dict[str, Any] = dict(
         plan=digest(plan),
         ack=digest(ack),
         job=response["job"],
@@ -1271,7 +1277,7 @@ def export_binding(ack, plan, response, entry, closed, command, control):
     return value
 
 
-def check_seal(reader, controller, ack, plan, response, intent, command):
+def check_seal(reader: Any, controller: Any, ack: dict[str, Any], plan: dict[str, Any], response: dict[str, Any], intent: dict[str, Any], command: Any) -> Any:
     binding = view(reader, controller["root"] / "POST.sealed", 1024)
     check_submission(
         ack,
@@ -1304,7 +1310,7 @@ def check_seal(reader, controller, ack, plan, response, intent, command):
     return binding
 
 
-def return_debit(binding, entry):
+def return_debit(binding: dict[str, Any], entry: Sequence[int]) -> dict[str, Any]:
     return dict(
         trigger=digest(
             dict(scope="ONE_POST_RETURN", seal=digest(binding), job=binding["job"])
@@ -1314,7 +1320,7 @@ def return_debit(binding, entry):
     )
 
 
-def carry(control, used):
+def carry(control: Any, used: Any) -> None:
     need(used.keys() == _CLIENT_LIMITS.keys(), "V2_LIMIT")
     for key, limit in _CLIENT_LIMITS.items():
         need(
@@ -1325,7 +1331,7 @@ def carry(control, used):
         setattr(control, key, getattr(control, key) + used[key])
 
 
-def _post_return(control, s, plan, controller, trigger):
+def _post_return(control: Any, s: dict[str, Any], plan: dict[str, Any], controller: Any, trigger: Any) -> tuple[Any, Any, Any, Any, Any]:
     """Explicit later return only. Reopen the prepaid identity before the sole query."""
     entry = [time.monotonic_ns(), time.time_ns()]
     clock, root = controller["clock"], controller["root"]
@@ -1348,7 +1354,7 @@ def _post_return(control, s, plan, controller, trigger):
     return entry, ack, response, command, intent
 
 
-def restore(control, controller):
+def restore(control: Any, controller: Any) -> None:
     # The controller retains the seal AND its separate original digest.
     # No disk bootstrap of previous charges, even for an incomplete return.
     binding = controller["post_handoff"]
@@ -1357,14 +1363,14 @@ def restore(control, controller):
     charge(control)
 
 
-def resume_debit(control, controller, trigger, entry):
+def resume_debit(control: Any, controller: Any, trigger: Any, entry: Sequence[Any]) -> None:
     binding = controller["post_handoff"]
     debit = return_debit(binding, entry)
     need(trigger == debit["trigger"] and binding["closed"][1] <= entry[1], "V2_TRIGGER")
     control.record(controller["root"] / "POST.return", debit)
 
 
-def export_terminal(ack, plan, observation, response, clock, command, entry):
+def export_terminal(ack: dict[str, Any], plan: dict[str, Any], observation: dict[str, Any], response: dict[str, Any], clock: dict[str, Any], command: Any, entry: Sequence[Any]) -> Any:
     returned = allocated(clock)
     need(
         0 < len(observation["operations"]) <= (1 if returned else 15)
@@ -1407,7 +1413,7 @@ def export_terminal(ack, plan, observation, response, clock, command, entry):
         1800,
         job,
     )
-    terminal = dict(
+    terminal: dict[str, Any] = dict(
         kind="SLURM_TERMINAL",
         job_id=job,
         scheduler_state="COMPLETED",
@@ -1420,7 +1426,7 @@ def export_terminal(ack, plan, observation, response, clock, command, entry):
     return terminal
 
 
-def reopen_export(reader, s, plan, controller, terminal):
+def reopen_export(reader: Any, s: dict[str, Any], plan: dict[str, Any], controller: Any, terminal: dict[str, Any]) -> tuple[Any, Any, Any]:
     root, clock = controller["root"], controller["clock"]
     intent = view(reader, root / "POST.intent")
     obs = view(reader, root / "POST.capture", M)
@@ -1459,8 +1465,8 @@ def reopen_export(reader, s, plan, controller, terminal):
 
 
 def final_outcome(
-    reader, plan, proof, controller, reopened, review, report, manifest, outcome
-):
+    reader: Any, plan: dict[str, Any], proof: dict[str, Any], controller: Any, reopened: Any, review: dict[str, Any], report: bytes, manifest: bytes, outcome: dict[str, Any]
+) -> Any:
     """Join externally reviewed publications with the original reopen. Never issue one."""
     import stage12_ra_g1_native_post as post
 
@@ -1517,7 +1523,7 @@ def final_outcome(
     return outcome["ap_coverage_status"]
 
 
-def return_scope(s, ack, link):
+def return_scope(s: dict[str, Any], ack: dict[str, Any], link: Any) -> dict[str, Any]:
     return dict(
         scope="ONE_B_RETURN",
         job=ack["job"],
@@ -1529,7 +1535,7 @@ def return_scope(s, ack, link):
     )
 
 
-def _b_return(control, s, controller, trigger):
+def _b_return(control: Any, s: dict[str, Any], controller: Any, trigger: Any) -> tuple[Any, Any, Any]:
     """External owner-return binding, checked before the only permitted observation."""
     provisioned()
     charge(control)
@@ -1564,7 +1570,7 @@ def _b_return(control, s, controller, trigger):
     return entry, ack, h
 
 
-def close_capture(control, s, root, ack, accounting, clock):
+def close_capture(control: Any, s: dict[str, Any], root: Path, ack: dict[str, Any], accounting: Any, clock: dict[str, Any]) -> Any:
     debit = view(control, root / "B.intent")
     need(
         can(accounting["entry"]) == can(debit["entry"])
@@ -1589,7 +1595,7 @@ def close_capture(control, s, root, ack, accounting, clock):
     return terminal
 
 
-def closure(run, order_sha, context):
+def closure(run: Any, order_sha: str, context: dict[str, Any]) -> dict[str, Any]:
     from stage12_ra_g1_environment_launch import epoch_ns
 
     clock = run.v2_gate
@@ -1615,7 +1621,7 @@ def closure(run, order_sha, context):
     )
 
 
-def verify_closure(reader, root, s, ack, controller, account=None):
+def verify_closure(reader: Any, root: Path, s: dict[str, Any], ack: dict[str, Any], controller: Any, account: Any=None) -> str:
     """Small original terminal records obtained on return, rejoined to the full mirror."""
     tail = view(reader, root / "tail.record", M)
     state = view(reader, root / "supervisor_state.record")
@@ -1664,7 +1670,7 @@ def verify_closure(reader, root, s, ack, controller, account=None):
     return digest([digest(tail), digest(state)])
 
 
-def export_clocks(ack, observation, exported, clock):
+def export_clocks(ack: dict[str, Any], observation: dict[str, Any], exported: Any, clock: dict[str, Any]) -> None:
     from stage12_ra_g1_native_post import check_observations
 
     # Slurm reports whole seconds. Use actual interior workload observations
@@ -1688,7 +1694,7 @@ def export_clocks(ack, observation, exported, clock):
     check_observations(b_job=ack["job"], **dict(observation, first=first, last=last))
 
 
-def check_queries(reader, root, obs):
+def check_queries(reader: Any, root: Path, obs: Any) -> None:
     need(
         obs["role"] in ("B", "POST_B", "POST_RETURN")
         and 0
@@ -1716,7 +1722,7 @@ def check_queries(reader, root, obs):
 
 
 @contextmanager
-def query_window(control, entry, role):
+def query_window(control: Any, entry: Sequence[Any], role: Any) -> Iterator[Any]:
     """Nested query stop. The original controller and all its charges survive."""
     need(role in ("B", "POST_B", "POST_RETURN"), "V2_CAPTURE")
     end, epoch_end = control.end, control.epoch_end
@@ -1732,17 +1738,19 @@ def query_window(control, entry, role):
         control.end, control.epoch_end = end, epoch_end
 
 
-def start_capture(control, s, controller, trigger):
+def start_capture(control: Any, s: dict[str, Any], controller: Any, trigger: Any) -> Any:
     return _capture_once(control, s, controller, trigger, None)
 
 
-def start_post_capture(control, s, plan, controller, trigger):
+def start_post_capture(control: Any, s: dict[str, Any], plan: dict[str, Any], controller: Any, trigger: Any) -> Any:
     need(plan is not None, "V2_EXPORT")
+    assert plan is not None
     return _capture_once(control, s, controller, trigger, plan)
 
 
-def _capture_once(control, selection, controller, trigger, plan):
+def _capture_once(control: Any, selection: dict[str, Any], controller: Any, trigger: Any, plan: dict[str, Any] | None) -> Any:
     """No query API takes a caller-selected job, nonce, clock or budget."""
+    charges: list[Any]
     root, clock, uid = controller["root"], controller["clock"], controller["uid"]
     if plan is None:
         entry, ack, handoff = _b_return(control, selection, controller, trigger)
@@ -1764,7 +1772,7 @@ def _capture_once(control, selection, controller, trigger, plan):
     control.end = min(control.end, origin + horizon)
     control.epoch_end = min(control.epoch_end, epoch + horizon)
 
-    def guard():
+    def guard() -> None:
         n.require_native_release(
             BOUNDED, plan=plan, controller=controller, selection=selection
         )
@@ -1775,7 +1783,7 @@ def _capture_once(control, selection, controller, trigger, plan):
     label = "TERMINAL_QUERY_01"
     base = role + "." + label
 
-    def debit_query(name, units):
+    def debit_query(name: str, units: Any) -> None:
         guard()
         need((name, units) == (label, 4) and not charges, "V2_CAPTURE")
         control.record(
@@ -1785,7 +1793,7 @@ def _capture_once(control, selection, controller, trigger, plan):
         charges.append([label, units])
         guard()
 
-    def retain_query(name, record):
+    def retain_query(name: str, record: dict[str, Any]) -> None:
         need(name == label + ".record" and len(charges) == 1, "V2_CAPTURE")
         control.record(root / (base + ".record"), record)
 
@@ -1809,7 +1817,7 @@ def _capture_once(control, selection, controller, trigger, plan):
         and result["all_completed_zero"] is True,
         "V2_TERMINAL",
     )
-    obs = dict(
+    obs: dict[str, Any] = dict(
         operations=operations,
         charges=charges,
         role=role,

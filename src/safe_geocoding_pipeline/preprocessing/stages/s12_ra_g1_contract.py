@@ -561,6 +561,8 @@ def verify_authorities(profile: Any, plan: Any, start: Any, authority: Any) -> A
 
 
 def descriptors(*, rep_admin_successor: bool = False, first64_512_successor: bool = False, foreground_successor: bool = False) -> Any:
+    spec: dict[str, Any]
+    schema: dict[str, Any]
     c.require(not first64_512_successor or rep_admin_successor, "RA_G1_SCOPE")
     c.require(not foreground_successor or first64_512_successor, "RA_G1_SCOPE")
     result = {

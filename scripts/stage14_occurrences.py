@@ -475,7 +475,7 @@ def check_children(root: Path, reports: Row) -> None:
         )
 
 
-def receipt(root: Path, cases: tuple[str, ...], pin: str) -> Row:
+def receipt(root: Any, cases: tuple[str, ...], pin: str) -> Row:
     publication.path_check(root)
     check(
         {f.name for f in root.iterdir()}

@@ -29,6 +29,8 @@ from safe_geocoding_pipeline.scoring_v01 import policy
 
 # Byte pins for closed synthetic replay buffers. The independent logical
 # pins in geographic.py cover the fully decoded R, K, bindings and raw bytes.
+from typing import Any
+
 CASES = {
     "direct": (
         "5e95c81ce70edc131b83d57120364118a5e06fbf8fbe8b38657cd962d93a32cc",
@@ -175,7 +177,7 @@ def checked_file(root: Path, name: str, data: bytes, writing: bool) -> str:
 
 
 def run(
-    root: Path,
+    root: Any,
     case: str,
     rows: Path | None,
     expected: str | None = None,
@@ -280,7 +282,7 @@ def run(
             report[mode]["validation"] = geographic_validation.evaluate(
                 current, records, survey=case in ("survey", "coincident")
             )
-    data = dict(
+    data: dict[str, Any] = dict(
         version=geo.VERSION,
         case=case,
         experiments=report,

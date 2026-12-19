@@ -11,8 +11,14 @@ from pathlib import Path
 import re
 import stat
 
-import stage12_ra_g1_allocation as allocation
-import stage12_ra_g1_nonwaiting_submit as wire
+import stage12_ra_g1_allocation as _allocation
+import stage12_ra_g1_nonwaiting_submit as _wire
+
+from typing import Any
+from collections.abc import Sequence
+
+allocation = _allocation
+wire = _wire
 
 S = 10**9
 M = 2**20
@@ -46,7 +52,7 @@ digest = allocation.digest
 can = allocation.canonical
 
 
-def liabilities():
+def liabilities() -> dict[str, Any]:
     """P3 full simultaneous planning test with the 512 successor and real T3 debit.
 
     Do not add the sum of stage caps to the components inside those same caps.
@@ -63,7 +69,7 @@ def liabilities():
         events += 19 * q + 40 + 2 * a + 4
         cuts += (a + q + 16 + 55) // 56 + (ms + 4999) // 5000 + 3
     rows = (8160000 + 499) // 500 + 2 * 9 + 4
-    charges = dict(
+    charges: dict[str, Any] = dict(
         sampling=samples,
         events=events,
         attempts=24 * attempts,
@@ -96,7 +102,7 @@ def liabilities():
     )
 
 
-def require_native_release(version=NATIVE, **bindings):
+def require_native_release(version: Any=NATIVE, **bindings: Any) -> Any:
     """Never infer authority from a descriptor, offline proof or caller pin."""
     if version == BOUNDED and bindings:
         from stage12_ra_g1_enrollment import require
@@ -107,7 +113,7 @@ def require_native_release(version=NATIVE, **bindings):
     raise RuntimeError("RA_G1_NATIVE_RELEASE_UNISSUED")
 
 
-def bounded_terms():
+def bounded_terms() -> dict[str, Any]:
     """Unissued no-service diagnostic. No external custody or capacity guarantee."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as policy
 
@@ -130,15 +136,15 @@ QUEUE = dict(
 )
 
 
-def queue_terms():
+def queue_terms() -> dict[str, Any]:
     return dict(bounded_terms(), queue_policy_sha256=digest(QUEUE))
 
 
-def queued(s):
+def queued(s: dict[str, Any]) -> bool:
     return s.get("rep_admin_budget_adoption") == queue_terms()
 
 
-def check_layout(source, inventory):
+def check_layout(source: Any, inventory: list[dict[str, Any]]) -> str:
     """Match an independently pinned source inventory in a clean proposed tree.
 
     Offline, prior to release. No working tree discovery, Git call or staging.
@@ -198,7 +204,7 @@ def check_layout(source, inventory):
     return digest(inventory)
 
 
-def interval(bounds, valid, reserve=0):
+def interval(bounds: Any, valid: Any, reserve: int=0) -> None:
     """Integer ns from an independently checked mapping, never a clock source."""
     lo, hi = bounds
     start, end, overhead = valid
@@ -210,7 +216,7 @@ def interval(bounds, valid, reserve=0):
     )
 
 
-def admission(intent, submitted, now, valid, *, remaining, allocated=False):
+def admission(intent: Sequence[Any], submitted: Any, now: Any, valid: Any, *, remaining: Any, allocated: bool=False) -> None:
     for bounds in (intent, submitted, now):
         interval(bounds, valid, 11220)
     need(type(remaining) is int and 0 <= remaining <= 8160, "NATIVE_REMAINING")
@@ -221,7 +227,7 @@ def admission(intent, submitted, now, valid, *, remaining, allocated=False):
     )
 
 
-def joined(stream):
+def joined(stream: Any) -> Any:
     need(
         type(stream) is dict
         and "stdout" in stream
@@ -243,7 +249,7 @@ def joined(stream):
     return stream["stdout"].encode("ascii")
 
 
-def check_terms(selected, valid):
+def check_terms(selected: Any, valid: Any) -> None:
     """Unissued projection only. Never reinterpret a dated adoption or an offline grant."""
     from stage12_ra_g1_environment_launch import epoch_ns
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
@@ -251,7 +257,7 @@ def check_terms(selected, valid):
         s12_ra_g1_rep_coverage_contract as policy,
     )
 
-    expected = dict(
+    expected: dict[str, Any] = dict(
         schema_version=NATIVE,
         state="UNISSUED",
         memo_sha256="84d6d14fe1f0aa0911d9d5bc513b388d0bdc4a807d17c5910c0f5a93b6a44e82",
@@ -282,7 +288,7 @@ def check_terms(selected, valid):
     )
 
 
-def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
+def receipt_bytes(selected: Any, intent: dict[str, Any], stream: Any, *, job: int, valid: Any, finished: Any, operation: dict[str, Any]) -> bytes:
     """Reconstruct the proposed delivery from independent intent/client originals."""
     check_terms(selected, valid)
     need(
@@ -334,7 +340,7 @@ def receipt_bytes(selected, intent, stream, *, job, valid, finished, operation):
     )
 
 
-def submission_original(stream, operation, argv_sha256, nonce, stop, seconds, job):
+def submission_original(stream: Any, operation: dict[str, Any], argv_sha256: str, nonce: str, stop: Any, seconds: int, job: int) -> Any:
     """Same joined, within-cap client proof for both one-shot submissions."""
     raw = joined(stream)
     need(
@@ -388,7 +394,7 @@ def submission_original(stream, operation, argv_sha256, nonce, stop, seconds, jo
     return actual
 
 
-def check_delivery(run, expected, receipt_sha256, *, controller_original=None):
+def check_delivery(run: Any, expected: Any, receipt_sha256: str, *, controller_original: Any=None) -> None:
     """Compare the original retained by the submitting controller, never a worker copy."""
     need(
         0 < len(expected) <= M and hashlib.sha256(expected).hexdigest() == receipt_sha256,
@@ -403,7 +409,7 @@ def check_delivery(run, expected, receipt_sha256, *, controller_original=None):
     need(run.original(path, limit=M) == expected, "NATIVE_RECEIPT")
 
 
-def check_waits(selected, context, waits, pids, terminal, *, origin_ns):
+def check_waits(selected: Any, context: dict[str, Any], waits: Any, pids: Any, terminal: dict[str, Any], *, origin_ns: int) -> None:
     """Join canonical shell originals, never infer wait success from file presence."""
     identity = digest(selected)
     supervisor = context["supervisor"]["pid"]
@@ -464,7 +470,7 @@ def check_waits(selected, context, waits, pids, terminal, *, origin_ns):
     )
 
 
-def resource_original(s, raw):
+def resource_original(s: dict[str, Any], raw: bytes) -> Any:
     """Match the separately supplied original. Never reconstruct it from a builder cache."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
 
@@ -497,7 +503,7 @@ def resource_original(s, raw):
     return resource
 
 
-def check_collector_costs(carried, totals, limits):
+def check_collector_costs(carried: Any, totals: Any, limits: dict[str, Any]) -> None:
     """Check original signs before relying on the handoff's fixed suffix."""
     prefix = carried["counter_prefix"]
     usage = prefix["monitor_usage"]
@@ -547,9 +553,9 @@ def check_collector_costs(carried, totals, limits):
 
 
 def reopen_collector(
-    run, *, job, uid, intent, stream, valid, finished, operation, receipt_sha256, resource_raw,
-    controller_original=None,
-):
+    run: Any, *, job: int, uid: int, intent: dict[str, Any], stream: Any, valid: Any, finished: Any, operation: dict[str, Any], receipt_sha256: str, resource_raw: Any,
+    controller_original: Any=None,
+) -> Any:
     """Necessary same-job vetoes on the original collector prefix, before a build.
 
     No issuance. The original controller must also verify current identity, the
@@ -565,7 +571,7 @@ def reopen_collector(
                                    resource_raw=resource_raw)
 
 
-def verify_collector_prefix(run, *, job, uid, valid, finished, resource_raw):
+def verify_collector_prefix(run: Any, *, job: int, uid: int, valid: Any, finished: Any, resource_raw: Any) -> dict[str, Any]:
     """Node-side originals only. Receipt bytes stay with the submission controller."""
     from stage12_ra_g1_environment_launch import epoch_ns
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -743,7 +749,7 @@ def verify_collector_prefix(run, *, job, uid, valid, finished, resource_raw):
     return dict(b, manifest_sha256=hashlib.sha256(manifest).hexdigest())
 
 
-def reopen_materialization(run, data, objects, report, *, issued=True):
+def reopen_materialization(run: Any, data: dict[str, Any], objects: dict[str, Any], report: Any, *, issued: bool=True) -> None:
     """Compare every original with *independently* reconstructed bytes.
 
     Does not delegate decisions to the builder or accept a digest as a review.
@@ -755,7 +761,7 @@ def reopen_materialization(run, data, objects, report, *, issued=True):
     bundle = Path(paths["binding"])
     expected = {Path(paths["input"]): can(data)}
 
-    def add(name, raw):
+    def add(name: str, raw: bytes) -> None:
         rel = Path(name)
         path = bundle / rel
         need(

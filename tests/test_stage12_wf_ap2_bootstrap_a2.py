@@ -1,5 +1,7 @@
 """A2 synthetic boundaries; these fixtures are not live authority or kernel facts."""
 
+from __future__ import annotations
+from typing import Any, Callable
 from copy import deepcopy
 import errno
 import importlib.util
@@ -17,16 +19,17 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "bootstrap_a2_test", ROOT / "scripts/stage12_wf_ap2_bootstrap_a2.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 a = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(a)
 NOW = "2026-11-08T13:00:00.000000Z"
 
 
 @pytest.fixture(autouse=True)
-def denied(monkeypatch, request):
+def denied(monkeypatch: pytest.MonkeyPatch, request: Any) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport
 
-    def no(*args, **kwargs):
+    def no(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("prohibited external/process/provider access")
 
     for name in ("create_connection", "getaddrinfo", "gethostbyname", "gethostbyaddr"):
@@ -40,13 +43,13 @@ def denied(monkeypatch, request):
             monkeypatch.setattr(subprocess, name, no)
 
 
-def private(path):
+def private(path: Path) -> Path:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.chmod(0o700)
     return path
 
 
-def write(path, value, raw=False):
+def write(path: Path, value: Any, raw: bool=False) -> Any:
     data = value if raw else a.s.canonical(value)
     path.write_bytes(data)
     path.chmod(0o600)
@@ -54,7 +57,7 @@ def write(path, value, raw=False):
 
 
 @pytest.fixture
-def environment(tmp_path, monkeypatch):
+def environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from safe_geocoding_pipeline import execution_policy
 
     project = private(tmp_path / "project")
@@ -125,7 +128,7 @@ def environment(tmp_path, monkeypatch):
     selection = parent / "selection.json"
     token = write(selection, v)
 
-    def probe(path):
+    def probe(path: Path) -> dict[str, Any]:
         c = dict(
             f_frsize=4096,
             f_blocks=10**8,
@@ -158,7 +161,7 @@ def environment(tmp_path, monkeypatch):
     )
 
 
-def kernel(**kwargs):
+def kernel(**kwargs: Any) -> dict[str, Any]:
     return dict(
         boot_id="TEST_ONLY",
         namespaces={"mnt": 1},
@@ -168,7 +171,7 @@ def kernel(**kwargs):
     )
 
 
-def collect(env):
+def collect(env: Any) -> Any:
     return a.collect(
         env.value,
         env.selection,
@@ -181,7 +184,7 @@ def collect(env):
     )
 
 
-def make_review(env):
+def make_review(env: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     p = env.value["paths"]
     ack = dict(
         version="stage12_a2_collector_ack_v1",
@@ -212,7 +215,7 @@ def make_review(env):
     return ack, r
 
 
-def complete(env):
+def complete(env: Any) -> Any:
     collect(env)
     make_review(env)
     return a.finalize(
@@ -225,7 +228,7 @@ def complete(env):
     )
 
 
-def rewrite_original(root, name, mutate):
+def rewrite_original(root: Path, name: str, mutate: Callable[..., Any]) -> None:
     f = Path(root) / name
     v = a.s.parse(f.read_bytes())
     mutate(v)
@@ -239,7 +242,7 @@ def rewrite_original(root, name, mutate):
     write(mf, m)
 
 
-def test_successful_collect_review_closure_real_original_reopening(environment):
+def test_successful_collect_review_closure_real_original_reopening(environment: SimpleNamespace) -> None:
     e = environment
     r = complete(e)
     assert r["status"] == "A2_ACTUAL_STRUCTURAL_REOPEN_PASS_PENDING_TERMINAL"
@@ -257,7 +260,7 @@ def test_successful_collect_review_closure_real_original_reopening(environment):
 @pytest.mark.parametrize(
     "change", ["B", "capacity", "limit", "scope", "owner", "source", "expiry"]
 )
-def test_closed_successor_and_real_owner_gates(environment, change):
+def test_closed_successor_and_real_owner_gates(environment: SimpleNamespace, change: str) -> None:
     e = environment
     v = deepcopy(e.value)
     if change == "B":
@@ -289,7 +292,12 @@ def test_closed_successor_and_real_owner_gates(environment, change):
         ("f_flag", 1),
     ],
 )
-def test_unusable_accounting_cannot_start(environment, field, value, monkeypatch):
+def test_unusable_accounting_cannot_start(
+    environment: SimpleNamespace,
+    field: str,
+    value: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     e = environment
     c = e.probe(e.parent)["statvfs"]
     c[field] = value
@@ -299,7 +307,10 @@ def test_unusable_accounting_cannot_start(environment, field, value, monkeypatch
         a.filesystem_probe(e.parent)
 
 
-def test_positive_accounting_explicitly_shared_not_entitled(environment, monkeypatch):
+def test_positive_accounting_explicitly_shared_not_entitled(
+    environment: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     e = environment
     c = e.probe(e.parent)["statvfs"]
     monkeypatch.setattr(os, "fstatvfs", lambda fd: SimpleNamespace(**c))
@@ -309,11 +320,11 @@ def test_positive_accounting_explicitly_shared_not_entitled(environment, monkeyp
     assert row["group_quota_and_reservation"] == "UNKNOWN_NOT_ASSUMED"
 
 
-def test_changed_parent_during_collection_stops(environment):
+def test_changed_parent_during_collection_stops(environment: SimpleNamespace) -> None:
     e = environment
     calls = 0
 
-    def changed(path):
+    def changed(path: Path) -> Any:
         nonlocal calls
         calls += 1
         r = e.probe(path)
@@ -335,12 +346,12 @@ def test_changed_parent_during_collection_stops(environment):
     assert not Path(e.value["paths"]["bootstrap"], "manifest.json").exists()
 
 
-def test_parent_replacement_before_finalize_rejected(environment):
+def test_parent_replacement_before_finalize_rejected(environment: SimpleNamespace) -> None:
     e = environment
     collect(e)
     make_review(e)
 
-    def changed(path):
+    def changed(path: Path) -> Any:
         r = e.probe(path)
         r["parent_identity"][1] += 1
         return r
@@ -365,7 +376,7 @@ def test_parent_replacement_before_finalize_rejected(environment):
         lambda r: r.update(unsupported=True),
     ],
 )
-def test_recomputed_final_cannot_promote_assurance(environment, mutate):
+def test_recomputed_final_cannot_promote_assurance(environment: SimpleNamespace, mutate: Any) -> None:
     e = environment
     complete(e)
     rewrite_original(e.value["paths"]["final"], "result.json", mutate)
@@ -373,7 +384,7 @@ def test_recomputed_final_cannot_promote_assurance(environment, mutate):
         a.open_completed(e.value, e.token, probe=e.probe)
 
 
-def test_changed_original_rejected(environment):
+def test_changed_original_rejected(environment: SimpleNamespace) -> None:
     e = environment
     complete(e)
     Path(e.value["paths"]["bootstrap"], "kernel.json").write_bytes(b"changed")
@@ -391,7 +402,10 @@ def test_changed_original_rejected(environment):
         lambda r: r.update(epoch_centiseconds=True),
     ],
 )
-def test_invalid_collector_receipt_rejected(environment, mutate):
+def test_invalid_collector_receipt_rejected(
+    environment: SimpleNamespace,
+    mutate: Callable[..., Any],
+) -> None:
     e = environment
     collect(e)
     ack, r = make_review(e)
@@ -402,7 +416,7 @@ def test_invalid_collector_receipt_rejected(environment, mutate):
         a.verify_review(e.value, e.token)
 
 
-def test_missing_review_late_acceptance(environment):
+def test_missing_review_late_acceptance(environment: SimpleNamespace) -> None:
     e = environment
     collect(e)
     with pytest.raises(OSError):
@@ -412,7 +426,7 @@ def test_missing_review_late_acceptance(environment):
         a.verify_review(e.value, e.token, acceptance_centiseconds=160100)
 
 
-def test_partial_write_uncertainty_keeps_charge(tmp_path, monkeypatch):
+def test_partial_write_uncertainty_keeps_charge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = private(tmp_path / "private") / "out"
     w = a.MetadataWriter(lambda: None, guard_seconds=0.01)
     b = w.call(
@@ -426,7 +440,7 @@ def test_partial_write_uncertainty_keeps_charge(tmp_path, monkeypatch):
     )
     original = os.write
 
-    def slow(fd, data):
+    def slow(fd: int, data: Any) -> Any:
         n = original(fd, data[:1])
         time.sleep(0.06)
         return n
@@ -446,13 +460,13 @@ def test_partial_write_uncertainty_keeps_charge(tmp_path, monkeypatch):
         w.call(lambda: b.close(a.COLLECTED))
 
 
-def test_enospc_no_refund_or_seal(tmp_path, monkeypatch):
+def test_enospc_no_refund_or_seal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = private(tmp_path / "private") / "out"
     b = a.GuardedBudget(
         root, max_bytes=8, max_creations=8, deadline=time.monotonic_ns() + 10**9
     )
 
-    def full(fd, data):
+    def full(fd: int, data: Any) -> None:
         raise OSError(errno.ENOSPC, "do not log arbitrary text")
 
     monkeypatch.setattr(os, "write", full)
@@ -463,7 +477,7 @@ def test_enospc_no_refund_or_seal(tmp_path, monkeypatch):
         b.close(a.COLLECTED)
 
 
-def test_global_expiry_before_output(environment, monkeypatch):
+def test_global_expiry_before_output(environment: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     e = environment
     monkeypatch.setattr(
         a, "global_deadline", lambda: a.need(False, "A2_GLOBAL_DEADLINE")
@@ -473,7 +487,11 @@ def test_global_expiry_before_output(environment, monkeypatch):
     assert not Path(e.value["paths"]["bootstrap"]).exists()
 
 
-def test_secret_errno_omitted(environment, monkeypatch, capsys):
+def test_secret_errno_omitted(
+    environment: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     e = environment
     monkeypatch.setattr(a, "load_selection", lambda *x: e.value)
     monkeypatch.setattr(a, "ROOT", Path(e.value["paths"]["source"]))
@@ -490,7 +508,7 @@ def test_secret_errno_omitted(environment, monkeypatch, capsys):
     monkeypatch.setenv("STAGE12_AP2_SELECTION", str(e.selection))
     monkeypatch.setenv("STAGE12_AP2_SELECTION_SHA256", e.token)
 
-    def bad(*x, **kw):
+    def bad(*x: Any, **kw: Any) -> None:
         raise OSError("SECRET_CANARY", "unsafe")
 
     monkeypatch.setattr(a, "collect", bad)
@@ -511,7 +529,7 @@ def test_secret_errno_omitted(environment, monkeypatch, capsys):
     assert "SECRET_CANARY" not in out and json.loads(out)["errno"] is None
 
 
-def test_real_installed_audit_and_guarded_writer(tmp_path):
+def test_real_installed_audit_and_guarded_writer(tmp_path: Path) -> None:
     parent = private(tmp_path / "private")
     records = private(parent / "records")
     selection = parent / "input.json"
@@ -547,7 +565,11 @@ w=m.MetadataWriter(lambda:None);b=w.call(lambda:m.GuardedBudget(root,max_bytes=4
         ("storage_after.json", lambda r: r.update(reported_shared_available_bytes=0)),
     ],
 )
-def test_self_consistent_rewritten_A_claims_reject(environment, name, mutate):
+def test_self_consistent_rewritten_A_claims_reject(
+    environment: SimpleNamespace,
+    name: str,
+    mutate: Any,
+) -> None:
     e = environment
     collect(e)
     rewrite_original(e.value["paths"]["bootstrap"], name, mutate)
@@ -555,7 +577,7 @@ def test_self_consistent_rewritten_A_claims_reject(environment, name, mutate):
         a.verify_bootstrap(e.value["paths"]["bootstrap"], e.value, e.token)
 
 
-def test_surplus_directory_and_changed_budget_counters_reject(environment):
+def test_surplus_directory_and_changed_budget_counters_reject(environment: SimpleNamespace) -> None:
     e = environment
     collect(e)
     root = Path(e.value["paths"]["bootstrap"])
@@ -566,11 +588,11 @@ def test_surplus_directory_and_changed_budget_counters_reject(environment):
         a.verify_bootstrap(root, e.value, e.token)
 
 
-def test_missing_final_closure_and_expired_opener_reject(environment):
+def test_missing_final_closure_and_expired_opener_reject(environment: SimpleNamespace) -> None:
     e = environment
     complete(e)
 
-    def expired():
+    def expired() -> None:
         a.need(False, "A2_GLOBAL_DEADLINE")
 
     with pytest.raises(a.s.AllocationError, match="GLOBAL_DEADLINE"):
@@ -593,7 +615,11 @@ def test_missing_final_closure_and_expired_opener_reject(environment):
         "STAGE12_AP2_OUTCOME",
     ],
 )
-def test_environment_mismatch_rejects_before_output(environment, monkeypatch, field):
+def test_environment_mismatch_rejects_before_output(
+    environment: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
     e = environment
     monkeypatch.setattr(a, "ROOT", Path(e.value["paths"]["source"]))
     for key, name in {
@@ -613,7 +639,7 @@ def test_environment_mismatch_rejects_before_output(environment, monkeypatch, fi
     assert not Path(e.value["paths"]["bootstrap"]).exists()
 
 
-def test_phase_deadline_boundary_and_fixed_aggregate(environment):
+def test_phase_deadline_boundary_and_fixed_aggregate(environment: SimpleNamespace) -> None:
     e = environment
     t = [0]
     check, _, _ = a.phase_checks(
@@ -636,7 +662,7 @@ def test_phase_deadline_boundary_and_fixed_aggregate(environment):
     )
 
 
-def test_no_B_entrypoint_and_original_epoch_before_external_chain():
+def test_no_B_entrypoint_and_original_epoch_before_external_chain() -> None:
     text = (ROOT / "cluster/goethe_nhr/stage12_wf_ap2_bootstrap_a2.sbatch").read_text()
     assert (
         "stage12_diverse_offline_diagnostic.py" not in text and "--wf-ap2" not in text
@@ -647,7 +673,7 @@ def test_no_B_entrypoint_and_original_epoch_before_external_chain():
 
 
 @pytest.mark.parametrize("scenario", ["allowed", "symlink", "nonprivate", "replacement", "root_replacement", "unbound", "sync_failure", "trap_failure"])
-def test_shell_logwrite_private_binding(tmp_path, scenario):
+def test_shell_logwrite_private_binding(tmp_path: Path, scenario: str) -> None:
     """Real bash helper; Darwin uses labelled GNU stat/sync API adapters only."""
     import platform
     import shlex
@@ -703,7 +729,7 @@ def test_shell_logwrite_private_binding(tmp_path, scenario):
 
 
 @pytest.mark.parametrize("binding", ["pinned", "missing"])
-def test_shell_logwrite_slurm_staged_dependency(tmp_path, binding):
+def test_shell_logwrite_slurm_staged_dependency(tmp_path: Path, binding: str) -> None:
     """Slurm stages the script apart from its Git-tracked dependencies."""
     import shlex
 
@@ -724,7 +750,7 @@ def test_shell_logwrite_slurm_staged_dependency(tmp_path, binding):
 
 
 @pytest.mark.parametrize("variant", ["valid", "tampered", "nonprivate", "symlink"])
-def test_shell_logwrite_startup_source_scope(tmp_path, variant):
+def test_shell_logwrite_startup_source_scope(tmp_path: Path, variant: str) -> None:
     import platform
     import shlex
 

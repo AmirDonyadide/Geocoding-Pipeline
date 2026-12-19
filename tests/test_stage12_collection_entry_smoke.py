@@ -4,6 +4,8 @@ Only the existing offline validators' scope arguments and the platform SSH
 delivery are represented. No native result, job identity or validator result is
 rewritten. The real driver's strict TEST-vs-NATIVE rejection remains a failure.
 """
+from __future__ import annotations
+from typing import Any
 import base64
 import copy
 import datetime as dt
@@ -17,21 +19,23 @@ import time
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import stage12_ra_g1_collection_driver as driver
 import stage12_ra_g1_nonwaiting_submit as terminal
 import stage12_ra_g1_one_shot_controls as observer
 import stage12_ra_g1_terminal_parent as pair
 import stage12_ra_g1_terminal_transport as transport
 import stage12_ra_g1_terminal_verify as verify
+import stage12_ra_g1_terminal_collect
 from test_stage12_ra_g1_terminal_parent import put
 from test_stage12_ra_g1_terminal_transport import framed_fixture
 
-tc = pair.tc
+ROOT = Path(__file__).resolve().parents[1]
+
+tc = stage12_ra_g1_terminal_collect
 
 
-def driver_fixture_plan(binding):
+def driver_fixture_plan(binding: dict[str, Any]) -> dict[str, Any]:
     root = Path(binding["output_path"]).parent
     logs = root / "driver-final-logs"
     logs.mkdir(mode=0o700)
@@ -50,8 +54,8 @@ def driver_fixture_plan(binding):
         window=binding["window"])
 
 
-def stat_line(info):
-    def stamp(n):
+def stat_line(info: Any) -> bytes:
+    def stamp(n: int) -> Any:
         seconds, sub = divmod(n, 10**9)
         return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + f".{sub:09d} +0000"
     kind = "directory" if stat.S_ISDIR(info[2]) else "regular file" if info[6] else "regular empty file"
@@ -59,18 +63,19 @@ def stat_line(info):
         *map(str, info[3:7]), stamp(info[7]), stamp(info[8]), kind]) + "\n").encode()
 
 
-def pending_frame(rows, nonce):
+def pending_frame(rows: Any, nonce: Any) -> tuple[bytes, Any]:
     paths, extra, ancestors = transport.batch_paths(rows)
     assert not extra and len(paths) == 3
     snapshot = paths + ancestors
-    infos, errors = [], []
+    infos: list[list[int] | None] = []
+    errors = []
     for path in snapshot:
         try:
             infos.append(list(tc.ident(path.lstat())))
         except FileNotFoundError:
             infos.append(None)
             errors.append(f"stat: cannot statx '{path}': No such file or directory\n".encode())
-    def block(stage):
+    def block(stage: str) -> bytes:
         raw = f"{stage}_STATUS|{int(bool(errors))}\n".encode()
         raw += b"".join(os.fsencode(path) + b"|" + stat_line(info)
                         for path, info in zip(snapshot, infos, strict=True) if info is not None)
@@ -88,7 +93,13 @@ def pending_frame(rows, nonce):
     return raw, b"".join(errors) * 2
 
 
-def run_connected_driver(root, binding, admission, plan, monkeypatch):
+def run_connected_driver(
+    root: Path,
+    binding: dict[str, Any],
+    admission: Any,
+    plan: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Called while the real pair waits for its receipt; no premature ACK."""
     policy = admission["one_shot_control_policy"]
     command = dict(version="stage12_selected_pair_remote_directory_exact_commands_v3",
@@ -114,7 +125,7 @@ def run_connected_driver(root, binding, admission, plan, monkeypatch):
         command["submit_sbatch_argv"], command["nonce"], command["selected_original_submission_epoch_ceiling"], 1800)
     put(root / "TEST_ONLY_DRIVER_COMMAND.record", command)
     paths = [Path(command[key]) for key in ("local_binding_path", "local_authority_path", "local_admission_path")]
-    rows = [dict(label=f"control{i}", path=str(path), bytes=path.stat().st_size)
+    rows: list[dict[str, Any]] = [dict(label=f"control{i}", path=str(path), bytes=path.stat().st_size)
             for i, path in enumerate(paths)]
     ancestors = transport.batch_paths(rows)[2]
     ids = [list(tc.ident(path.lstat())) for path in paths + ancestors]
@@ -131,13 +142,13 @@ def run_connected_driver(root, binding, admission, plan, monkeypatch):
     original_binding, original_authority = pair.validate_binding, pair.validate_authority
     original_admission = pair.validate_collection_admission
     children, batch_count, outputs = [], [0], []
-    def offline_binding(value, offline, test_root):
+    def offline_binding(value: Any, offline: bool, test_root: Path) -> Any:
         return original_binding(value, True, root) if getattr(tls, "active", False) else original_binding(value, offline, test_root)
-    def offline_authority(authority, value, offline):
+    def offline_authority(authority: Any, value: Any, offline: bool) -> Any:
         return original_authority(authority, value, True) if getattr(tls, "active", False) else original_authority(authority, value, offline)
-    def offline_admission(value, bound, authority, offline):
+    def offline_admission(value: Any, bound: Any, authority: Any, offline: bool) -> Any:
         return original_admission(value, bound, authority, True) if getattr(tls, "active", False) else original_admission(value, bound, authority, offline)
-    def launch(argv, **kwargs):
+    def launch(argv: Any, **kwargs: Any) -> Any:
         if getattr(tls, "active", False) and argv == command["submit_argv"]:
             script = "import os,time,base64;os.write(1,base64.b64decode(" + repr(base64.b64encode(submit_raw)) + "));time.sleep(.05)"
             child = real_popen([sys.executable, "-c", script], **kwargs)
@@ -146,7 +157,7 @@ def run_connected_driver(root, binding, admission, plan, monkeypatch):
         if getattr(tls, "active", False):
             children.append(child)
         return child
-    def batch(rows, output, control, **kwargs):
+    def batch(rows: Any, output: Any, control: Any, **kwargs: Any) -> Any:
         if getattr(tls, "active", False):
             frame_root = root / ("driver-frame-" + str(batch_count[0]))
             batch_count[0] += 1
@@ -160,7 +171,7 @@ def run_connected_driver(root, binding, admission, plan, monkeypatch):
             else:
                 kwargs["testing_argv"] = framed_fixture(frame_root, rows, nonce=nonce)
         return real_batch(rows, output, control, **kwargs)
-    def poll(*args, **kwargs):
+    def poll(*args: Any, **kwargs: Any) -> Any:
         result = real_poll(*args, **kwargs)
         if getattr(tls, "inject", False):
             raise TypeError("TEST_ONLY_SECRET_INJECTED_AFTER_REAL_PROBE")
@@ -210,7 +221,10 @@ def run_connected_driver(root, binding, admission, plan, monkeypatch):
     assert all(child.stderr is None or child.stderr.closed for child in children)
 
 
-def test_actual_driver_canonical_probe_and_pair_receipt_ack_reopen(tmp_path, monkeypatch):
+def test_actual_driver_canonical_probe_and_pair_receipt_ack_reopen(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_ra_g1_terminal_parent import test_actual_pair_fifo_transport_receipt_and_final_log_boundary
     test_actual_pair_fifo_transport_receipt_and_final_log_boundary(
         tmp_path, monkeypatch, "driver_connected")

@@ -1,7 +1,15 @@
 """Public integration tests: invented bytes, fake authority and no live I/O."""
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator
 from pathlib import Path
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_assets
+import os
+import resource
+import subprocess
+import threading
+import time
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as r
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_response as v
@@ -28,8 +36,8 @@ from stage12_synthetic import body
 
 @pytest.mark.parametrize("count", [4, 5, 9, 35, 131])
 def test_1804272_repeat_join_batches_metadata_but_reopens_each_pair(
-    tmp_path, monkeypatch, count
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
     from test_stage12_public_scheduler import run_offline
 
@@ -39,24 +47,24 @@ def test_1804272_repeat_join_batches_metadata_but_reopens_each_pair(
     read_events = j.read_events
     read = io.read
 
-    def counted_events(*a, **kw):
+    def counted_events(*a: Any, **kw: Any) -> Iterator[Any]:
         nonlocal traversals
         if active:
             traversals += 1
         yield from read_events(*a, **kw)
 
-    def counted_read(path, **kw):
+    def counted_read(path: Path, **kw: Any) -> Any:
         nonlocal payload_reads
         if active and path.suffix == ".zst":
             payload_reads += 1
         return read(path, **kw)
 
-    def counted_stream(self, name, rows):
+    def counted_stream(self: Any, name: str, rows: Any) -> Any:
         nonlocal active, comparisons
         if name != "repeat_comparison.json":
             return stream(self, name, rows)
 
-        def values():
+        def values() -> Iterator[Any]:
             nonlocal comparisons
             for row in rows:
                 comparisons += 1
@@ -100,7 +108,7 @@ def test_1804272_repeat_join_batches_metadata_but_reopens_each_pair(
     assert campaign["report_complete"] and campaign["disposition"] == "COMPLETED"
 
 
-def berlin_work():
+def berlin_work() -> dict[str, Any]:
     return dict(
         work_id=1,
         block_id=1,
@@ -117,7 +125,7 @@ def berlin_work():
     )
 
 
-def warning_body():
+def warning_body() -> dict[str, Any]:
     return dict(
         type="FeatureCollection",
         features=[],
@@ -134,7 +142,7 @@ def warning_body():
     )
 
 
-def test_public_exception_exact_and_legacy_still_rejects():
+def test_public_exception_exact_and_legacy_still_rejects() -> None:
     row = berlin_work()
     raw = c.canonical(warning_body())
     assert v.shapes(raw, row) == ()
@@ -163,7 +171,7 @@ def test_public_exception_exact_and_legacy_still_rejects():
         "malformed",
     ],
 )
-def test_exception_never_broadens(mutation):
+def test_exception_never_broadens(mutation: str) -> None:
     row = berlin_work()
     obj = warning_body()
     geo = obj["geocoding"]
@@ -207,12 +215,12 @@ def test_exception_never_broadens(mutation):
         b'{"type":"FeatureCollection","features":[],"geocoding":{"warnings":[],"errors":[]}}',
     ],
 )
-def test_ordinary_public_validation_equivalent(raw):
+def test_ordinary_public_validation_equivalent(raw: bytes) -> None:
     assert v.shapes(raw, berlin_work()) == cli.public_shapes(raw)
 
 
 @pytest.mark.parametrize("secret", [False, True])
-def test_versioned_capture_reopen_limitation_and_secret_guard(tmp_path, secret):
+def test_versioned_capture_reopen_limitation_and_secret_guard(tmp_path: Path, secret: bool) -> None:
     profile, plan, start, rows, runtime = inputs(1)
     row = berlin_work()
     row["retry_spacing_key"] = row["fixture_id"]
@@ -265,22 +273,22 @@ def test_versioned_capture_reopen_limitation_and_secret_guard(tmp_path, secret):
             )
 
 
-def test_envelope_shared_counter_and_both_transport_deadlines():
+def test_envelope_shared_counter_and_both_transport_deadlines() -> None:
     clock = FakeClock()
     e = r.Envelope(clock, 2, 3)
     writes = []
 
     class Hooks:
-        def started(self, ns):
+        def started(self, ns: int) -> None:
             pass
 
-        def signal(self, *a):
+        def signal(self, *a: Any) -> None:
             pass
 
-        def completed(self, x):
+        def completed(self, x: Any) -> None:
             pass
 
-        def emit(self, write, check):
+        def emit(self, write: Callable[..., Any], check: Callable[..., Any]) -> None:
             check()
             write()
 
@@ -297,7 +305,7 @@ def test_envelope_shared_counter_and_both_transport_deadlines():
     assert writes == [1] and e.attempts == 2
 
 
-def test_progression_requires_exact_actual_report_and_fails_closed(tmp_path):
+def test_progression_requires_exact_actual_report_and_fails_closed(tmp_path: Path) -> None:
     clock = FakeClock()
     e = r.Envelope(clock, 2, 5)
     root = tmp_path / "gate"
@@ -317,7 +325,7 @@ def test_progression_requires_exact_actual_report_and_fails_closed(tmp_path):
         r.progression(root, "capability_subset", {"test_only": True}, clock, e, 1)
 
 
-def config_test_only():
+def config_test_only() -> dict[str, Any]:
     route = {
         "origin": "https://geocode.safe-frankfurt.de",
         "approved_ip": "159.69.61.56",
@@ -406,7 +414,7 @@ def config_test_only():
         "invalid_cell_coverage",
     ],
 )
-def test_configuration_rejects_scope_and_budget_changes(mutation):
+def test_configuration_rejects_scope_and_budget_changes(mutation: str) -> None:
     x = config_test_only()
     if mutation == "bool_budget":
         x["active_seconds"] = True
@@ -430,7 +438,7 @@ def test_configuration_rejects_scope_and_budget_changes(mutation):
         r.validate_config(x)
 
 
-def test_authority_binds_actual_bytes_and_context(tmp_path):
+def test_authority_binds_actual_bytes_and_context(tmp_path: Path) -> None:
     cfg = config_test_only()
     r.validate_config(cfg)
     bundle = tmp_path / "bundle"
@@ -476,23 +484,23 @@ def test_authority_binds_actual_bytes_and_context(tmp_path):
 
 @pytest.mark.parametrize("broken_reopen", [False, True])
 def test_actual_coordinator_capture_report_reopen_and_failure_honesty(
-    monkeypatch, tmp_path, broken_reopen
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, broken_reopen: bool
+) -> None:
     cfg = config_test_only()
     cfg["resources"]["allocated_disk_bytes"] = 2**40
 
     # Use real monotonic and UTC, sole writer and sampler; synthetic transport only.
     monkeypatch.setattr(r, "require_goethe_nhr_slurm", lambda _: None)
-    monkeypatch.setattr(r.assets, "verify", lambda _: None)
+    monkeypatch.setattr(s12_assets, "verify", lambda _: None)
     monkeypatch.setattr(
-        r.subprocess,
+        subprocess,
         "check_output",
         lambda args, **kw: "a" * 40 if "rev-parse" in args else b"",
     )
     monkeypatch.setattr(r, "runtime_inventory", lambda *a: {"scope": "SYNTHETIC_ONLY"})
-    monkeypatch.setattr(r.resource, "setrlimit", lambda *a: None)
+    monkeypatch.setattr(resource, "setrlimit", lambda *a: None)
     monkeypatch.setattr(
-        r.os,
+        os,
         "statvfs",
         lambda _: type("Stat", (), {"f_bavail": 2**50, "f_frsize": 1})(),
     )
@@ -507,8 +515,8 @@ def test_actual_coordinator_capture_report_reopen_and_failure_honesty(
     monkeypatch.delenv("SAFE_PELIAS_API_KEY", raising=False)
     calls = []
 
-    def send(target, profile, key, ops, hooks):
-        hooks.started(r.time.monotonic_ns())
+    def send(target: Any, profile: Any, key: str, ops: Any, hooks: Any) -> Any:
+        hooks.started(time.monotonic_ns())
         hooks.emit(lambda: calls.append(target), lambda: None)
         result = capture(c.canonical(warning_body()))
         hooks.signal(200, result.outcome, result.reason, None)
@@ -517,13 +525,13 @@ def test_actual_coordinator_capture_report_reopen_and_failure_honesty(
 
     monkeypatch.setattr(t, "send", send)
 
-    def stop(*a):
+    def stop(*a: Any) -> None:
         raise c.Stage12Error("S12_PUBLIC_PROGRESSION_REVIEW_UNAVAILABLE")
 
     monkeypatch.setattr(r, "progression", stop)
     if broken_reopen:
 
-        def fail(*a, **kw):
+        def fail(*a: Any, **kw: Any) -> None:
             raise c.Stage12Error("S12_TEST_REOPEN_FAILURE")
 
         monkeypatch.setattr(r, "reopen_completed", fail)
@@ -565,7 +573,7 @@ def test_actual_coordinator_capture_report_reopen_and_failure_honesty(
     assert not (Path(cfg["output_directory"]) / "rate20").exists()
 
 
-def test_low_check_repeat_disagreement_never_authorizes_progression():
+def test_low_check_repeat_disagreement_never_authorizes_progression() -> None:
     block = dict(
         status="EXPLORATORY_ONLY",
         reasons=["EXPLORATORY_NO_QUALIFICATION", "REPEAT_DISAGREEMENT"],
@@ -573,10 +581,13 @@ def test_low_check_repeat_disagreement_never_authorizes_progression():
     assert not r.qualifies(block, smoke=True)
 
 
-def test_runtime_guard_precedes_input_and_key_access(monkeypatch, tmp_path):
+def test_runtime_guard_precedes_input_and_key_access(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     called = []
 
-    def denied(_):
+    def denied(_: Any) -> None:
         raise c.Stage12Error("S12_TEST_SITE_REJECTED")
 
     monkeypatch.setattr(r, "require_goethe_nhr_slurm", denied)
@@ -603,7 +614,7 @@ def test_runtime_guard_precedes_input_and_key_access(monkeypatch, tmp_path):
         "reviewer",
     ],
 )
-def test_progression_validates_actual_report_bound_gate(tmp_path, mismatch):
+def test_progression_validates_actual_report_bound_gate(tmp_path: Path, mismatch: str | None) -> None:
     clock = FakeClock()
     root = tmp_path / "gate"
     io.reserve(root)
@@ -636,25 +647,28 @@ def test_progression_validates_actual_report_bound_gate(tmp_path, mismatch):
 
 
 @pytest.mark.parametrize("status", [200, 429, 403])
-def test_envelope_integrated_real_transport_fake_socket(monkeypatch, status):
+def test_envelope_integrated_real_transport_fake_socket(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+) -> None:
     from email.message import Message
     from safe_geocoding_pipeline.preprocessing.stages import s12_operations as v1
 
     clock = FakeClock()
-    calls = []
+    calls: list[str | tuple[str, Any]] = []
     raw = body([])
 
     class Socket:
-        def settimeout(self, n):
+        def settimeout(self, n: int) -> None:
             pass
 
-        def shutdown(self, *a):
+        def shutdown(self, *a: Any) -> None:
             pass
 
     class Reply:
         length = 0
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.status = status
             self.done = False
             self.headers = Message()
@@ -662,10 +676,10 @@ def test_envelope_integrated_real_transport_fake_socket(monkeypatch, status):
             self.headers["Content-Length"] = str(len(raw))
             self.headers["Retry-After"] = "31"
 
-        def getheader(self, key):
+        def getheader(self, key: str) -> Any:
             return self.headers.get(key)
 
-        def read1(self, n):
+        def read1(self, n: int) -> Any:
             if self.done:
                 return b""
             self.done = True
@@ -674,55 +688,55 @@ def test_envelope_integrated_real_transport_fake_socket(monkeypatch, status):
     class Connection:
         sock = Socket()
 
-        def __init__(self, *a):
+        def __init__(self, *a: Any) -> None:
             pass
 
-        def connect(self):
+        def connect(self) -> None:
             calls.append("connect")
 
-        def putrequest(self, *a, **kw):
+        def putrequest(self, *a: Any, **kw: Any) -> None:
             pass
 
-        def putheader(self, *a):
+        def putheader(self, *a: Any) -> None:
             pass
 
-        def endheaders(self):
+        def endheaders(self) -> None:
             calls.append("emit")
 
-        def getresponse(self):
+        def getresponse(self) -> Any:
             return Reply()
 
-        def close(self):
+        def close(self) -> None:
             calls.append("close")
 
     class Timer:
-        def __init__(self, n, cb):
+        def __init__(self, n: int, cb: Any) -> None:
             assert n == 3
 
-        def start(self):
+        def start(self) -> None:
             pass
 
-        def cancel(self):
+        def cancel(self) -> None:
             pass
 
     class Hooks:
-        def started(self, n):
+        def started(self, n: int) -> None:
             calls.append("start")
 
-        def emit(self, write, check):
+        def emit(self, write: Callable[..., Any], check: Callable[..., Any]) -> None:
             check()
             write()
 
-        def signal(self, *args):
+        def signal(self, *args: Any) -> None:
             calls.append(("signal", args[0]))
 
-        def completed(self, result):
+        def completed(self, result: Any) -> None:
             calls.append("complete")
 
     monkeypatch.setattr(t, "require_goethe_nhr_slurm", lambda _: None)
     monkeypatch.setattr(t, "_Connection", Connection)
-    monkeypatch.setattr(t.threading, "Timer", Timer)
-    monkeypatch.setattr(t.time, "monotonic_ns", clock.now_ns)
+    monkeypatch.setattr(threading, "Timer", Timer)
+    monkeypatch.setattr(time, "monotonic_ns", clock.now_ns)
     e = r.Envelope(clock, 1, 3)
     e.charge()
     result = t.send(
@@ -746,7 +760,11 @@ def test_envelope_integrated_real_transport_fake_socket(monkeypatch, status):
     assert result.payload == (raw if status == 200 else None)
 
 
-def failed_public_pair(tmp_path, monkeypatch, fault=None):
+def failed_public_pair(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None=None,
+) -> tuple[Path, Any, list[Any], Any]:
     """Invented empty features; exact warning text, no retained service replay."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
     from test_stage12_public_scheduler import repair_common
@@ -766,7 +784,7 @@ def failed_public_pair(tmp_path, monkeypatch, fault=None):
     calls = []
     root = tmp_path / "failed_public"
 
-    def send(row, target, hooks):
+    def send(row: dict[str, Any], target: Any, hooks: Any) -> Any:
         calls.append(row["work_id"])
         hooks.started(clock.now_ns())
         hooks.emit(lambda: None, lambda: None)
@@ -778,7 +796,7 @@ def failed_public_pair(tmp_path, monkeypatch, fault=None):
 
     original_stream = j.Journal.stream_array
 
-    def stream(self, name, source):
+    def stream(self: Any, name: str, source: Any) -> Any:
         if name == "repeat_comparison.json":
             if fault == "invalid_pair":
                 # Change a successful synthetic receipt's raw evidence just
@@ -787,7 +805,7 @@ def failed_public_pair(tmp_path, monkeypatch, fault=None):
                 path.write_bytes(b"synthetic corruption")
             if fault == "cleanup":
 
-                def failed_write(*a, **kw):
+                def failed_write(*a: Any, **kw: Any) -> None:
                     raise OSError("SECONDARY_CLEANUP")
 
                 monkeypatch.setattr(io, "write", failed_write)
@@ -811,8 +829,8 @@ def failed_public_pair(tmp_path, monkeypatch, fault=None):
 
 
 def test_1804093_rejected_pair_is_false_and_failure_closes_truthfully(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_recovery as recovery,
@@ -855,8 +873,8 @@ def test_1804093_rejected_pair_is_false_and_failure_closes_truthfully(
 
 @pytest.mark.parametrize("fault", ["invalid_pair", "cleanup"])
 def test_1804093_comparison_or_cleanup_failure_never_erases_terminal(
-    monkeypatch, tmp_path, fault
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fault: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 
     root, report, calls, start = failed_public_pair(tmp_path, monkeypatch, fault)
@@ -884,7 +902,7 @@ def test_1804093_comparison_or_cleanup_failure_never_erases_terminal(
         "missing_criteria",
     ],
 )
-def test_scale120_lower_wrapper_is_explicit_same_rate_and_preserves_legacy(mutation):
+def test_scale120_lower_wrapper_is_explicit_same_rate_and_preserves_legacy(mutation: str | None) -> None:
     cfg = config_test_only()
     r.validate_config(cfg)
     cfg["version"] = r.LOWER_VERSION
@@ -924,8 +942,8 @@ def test_scale120_lower_wrapper_is_explicit_same_rate_and_preserves_legacy(mutat
     ],
 )
 def test_scale120_lower_cli_exit_requires_both_reopened_phases(
-    completed, rates, status
-):
+    completed: list[str] | list[Any], rates: list[int] | list[Any], status: int
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_operations_cli as entry
 
     assert (
@@ -937,7 +955,7 @@ def test_scale120_lower_cli_exit_requires_both_reopened_phases(
     )
 
 
-def test_scale120_legacy_cli_exit_is_preserved():
+def test_scale120_legacy_cli_exit_is_preserved() -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_operations_cli as entry
 
     assert (

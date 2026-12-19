@@ -1,4 +1,5 @@
 """TEST_ONLY shell/interface fixtures; no scheduler, native job or workload."""
+from __future__ import annotations
 from pathlib import Path
 import os
 import subprocess
@@ -15,7 +16,13 @@ SCRIPT = REPO / "cluster/goethe_nhr/stage12_ra_g1_terminal_collection.sbatch"
     ("", "1", 2, None),
     ("1", "unknown", 2, None),
 ])
-def test_actual_collection_launcher_window_arguments(tmp_path, same, handoff, expected_exit, expected_flags):
+def test_actual_collection_launcher_window_arguments(
+    tmp_path: Path,
+    same: str,
+    handoff: str,
+    expected_exit: int,
+    expected_flags: list[str] | None,
+) -> None:
     """Only Git identity and final interpreter are TEST_ONLY command fixtures."""
     tmp_path.chmod(0o700)
     source=tmp_path/"source";source.mkdir(mode=0o700)

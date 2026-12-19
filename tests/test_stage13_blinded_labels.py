@@ -1,5 +1,8 @@
 """Invented fixtures for an experimental blinded label round trip."""
 
+from __future__ import annotations
+from typing import Any, Sequence
+from pathlib import Path
 import json
 from hashlib import sha256
 
@@ -11,14 +14,14 @@ from safe_geocoding_pipeline.scoring_v01 import blinded_labels as blind
 from safe_geocoding_pipeline.scoring_v01 import development_evaluation as development
 
 
-def digest(text):
+def digest(text: str) -> str:
     return sha256(text.encode()).hexdigest()
 
 
 BINDING = {key: digest(key) for key in blind.BINDING_FIELDS}
 
 
-def cases():
+def cases() -> list[dict[str, Any]]:
     return [
         {
             "source_file": "invented.csv",
@@ -34,7 +37,7 @@ def cases():
     ]
 
 
-def prepare(items, **overrides):
+def prepare(items: Any, **overrides: Any) -> Any:
     return blind.prepare(
         items,
         **{
@@ -46,7 +49,7 @@ def prepare(items, **overrides):
     )
 
 
-def judgment(case_id, relevance, reference_independence="INDEPENDENT"):
+def judgment(case_id: Any, relevance: Any, reference_independence: str="INDEPENDENT") -> dict[str, Any]:
     return {
         "case_id": case_id,
         "relevance": relevance,
@@ -57,7 +60,7 @@ def judgment(case_id, relevance, reference_independence="INDEPENDENT"):
     }
 
 
-def _package():
+def _package() -> tuple[Any, Any, list[Any], dict[Any, Any]]:
     shown, mapping = prepare(cases())
     slots = {
         int(case["candidate_address"].split()[-1]): case["case_id"]
@@ -89,7 +92,12 @@ def _package():
     return shown, mapping, [left, right], slots
 
 
-def _resolve(shown, mapping, reviews, **overrides):
+def _resolve(
+    shown: dict[str, Any],
+    mapping: dict[str, Any],
+    reviews: Sequence[dict[str, Any]],
+    **overrides: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     return blind.resolve(
         shown,
         mapping,
@@ -104,7 +112,7 @@ def _resolve(shown, mapping, reviews, **overrides):
     )
 
 
-def test_order_is_reproducible_without_revealing_identity_or_rank():
+def test_order_is_reproducible_without_revealing_identity_or_rank() -> None:
     original = cases()
     shown, mapping = prepare(original)
     assert prepare(list(reversed(original))) == (shown, mapping)
@@ -128,8 +136,8 @@ def test_order_is_reproducible_without_revealing_identity_or_rank():
 
 
 def test_serialized_blinded_import_preserves_disagreement_and_reference_uncertainty(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     shown, mapping, reviews, slots = _package()
     shas = [b2.digest(doc) for doc in reviews]
     adjudication = blind.review(
@@ -189,7 +197,7 @@ def test_serialized_blinded_import_preserves_disagreement_and_reference_uncertai
     }
 
 
-def test_unresolved_reference_in_adjudication_cannot_create_a_known_label():
+def test_unresolved_reference_in_adjudication_cannot_create_a_known_label() -> None:
     shown, mapping, reviews, slots = _package()
     decision = blind.review(
         shown,
@@ -208,7 +216,7 @@ def test_unresolved_reference_in_adjudication_cannot_create_a_known_label():
     assert target["relevance"] == "UNKNOWN"
 
 
-def test_reject_duplicate_and_mismatched_cases_or_judgments():
+def test_reject_duplicate_and_mismatched_cases_or_judgments() -> None:
     sample = cases()
     with pytest.raises(DeliveryError, match="DUPLICATE_IDENTITY"):
         prepare([*sample, {**sample[0], "raw_feature_sha256": digest("different")}])
@@ -235,9 +243,9 @@ def test_reject_duplicate_and_mismatched_cases_or_judgments():
 
 
 @pytest.mark.parametrize("target", ["presentation", "map", "review", "binding"])
-def test_reject_altered_or_incompatible_bindings(target):
+def test_reject_altered_or_incompatible_bindings(target: str) -> None:
     shown, mapping, reviews, slots = _package()
-    expected = {
+    expected: dict[str, Any] = {
         "expected_presentation_sha256": b2.digest(shown),
         "expected_map_sha256": b2.digest(mapping),
         "expected_review_sha256": [b2.digest(doc) for doc in reviews],
@@ -255,7 +263,7 @@ def test_reject_altered_or_incompatible_bindings(target):
 
 
 @pytest.mark.parametrize("defect", ["same_reviewer", "wrong_hashes", "no_dispute"])
-def test_adjudicator_requires_independent_identity_and_actual_conflict(defect):
+def test_adjudicator_requires_independent_identity_and_actual_conflict(defect: str) -> None:
     shown, mapping, reviews, slots = _package()
     shas = [b2.digest(doc) for doc in reviews]
     decision = blind.review(
@@ -276,7 +284,7 @@ def test_adjudicator_requires_independent_identity_and_actual_conflict(defect):
         )
 
 
-def test_shared_response_retains_separate_source_relevance():
+def test_shared_response_retains_separate_source_relevance() -> None:
     one, two = cases()[:2]
     two = {
         **two,
@@ -314,7 +322,7 @@ def test_shared_response_retains_separate_source_relevance():
     }
 
 
-def test_repeated_raw_features_at_distinct_ranks_have_identical_displays():
+def test_repeated_raw_features_at_distinct_ranks_have_identical_displays() -> None:
     first = cases()[0]
     second = {**first, "pelias_rank": 2}
     shown, mapping = prepare([first, second])

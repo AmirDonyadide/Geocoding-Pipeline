@@ -1,5 +1,7 @@
 """Counter boundaries only. No job, issuer, workload, or release."""
 
+from __future__ import annotations
+from typing import Any
 import ast
 from copy import deepcopy
 import inspect
@@ -9,23 +11,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_stage12_ra_g1_native import (
-    M,
-    ROOT,
-    allocation,
-    accounting,
-    app,
-    diagnostic,
-    n,
-    source_rows,
-    paths,
-)
+from test_stage12_ra_g1_native import M, ROOT, source_rows, paths
+import stage12_ra_g1_allocation as allocation
+from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
+from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as app
+import stage12_ra_g1_diagnostic as diagnostic
+import stage12_ra_g1_native as n
 from test_stage12_ra_g1_native import matched, production, private_source, offline  # noqa:F401
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as storage
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as journal
 
 
-def test_precharge_paths(matched):  # noqa:F811
+def test_precharge_paths(matched: Any) -> None:  # noqa:F811
     """Evaluate only the two actual debit expressions, never worker entry."""
     data = allocation.parse(matched.originals["input"])
     selected = allocation.parse(matched.originals["resource_selection"])
@@ -81,7 +78,7 @@ def test_precharge_paths(matched):  # noqa:F811
     )
 
 
-def test_actual_exclusive_and_failed_attempt(tmp_path, matched):  # noqa:F811
+def test_actual_exclusive_and_failed_attempt(tmp_path: Path, matched: Any) -> None:  # noqa:F811
     controls = app.ApplicationControls(
         allocation.parse(matched.originals["resource_selection"]), check=lambda: None
     )
@@ -100,7 +97,7 @@ def test_actual_exclusive_and_failed_attempt(tmp_path, matched):  # noqa:F811
     assert (events / "2.json").read_bytes() == b"x"
 
 
-def test_inventory_and_partial_are_distinct(tmp_path, matched, monkeypatch):  # noqa:F811
+def test_inventory_and_partial_are_distinct(tmp_path: Path, matched: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa:F811
     import threading
 
     # The stream inventory takes its own version, even if its first write fails.
@@ -108,7 +105,7 @@ def test_inventory_and_partial_are_distinct(tmp_path, matched, monkeypatch):  # 
         s12_ra_g1_rep_coverage_contract as contract,
     )
 
-    node = SimpleNamespace(
+    node: Any = SimpleNamespace(
         writer=SimpleNamespace(sampling=object()),
         ap_budget_lock=threading.Lock(),
         ap_inventory_calls=0,
@@ -125,7 +122,7 @@ def test_inventory_and_partial_are_distinct(tmp_path, matched, monkeypatch):  # 
     )
     with storage.allocation_controls(controls):
 
-        def fail(fd):
+        def fail(fd: int) -> None:
             raise OSError("invented sync failure")
 
         monkeypatch.setattr(os, "fsync", fail)
@@ -135,7 +132,7 @@ def test_inventory_and_partial_are_distinct(tmp_path, matched, monkeypatch):  # 
     assert controls.snapshot()["creations"] == 1 and controls.snapshot()["bytes"] == 8
 
 
-def test_role_exhausts_before_aggregate(matched):  # noqa:F811
+def test_role_exhausts_before_aggregate(matched: Any) -> None:  # noqa:F811
     selection = allocation.parse(matched.originals["resource_selection"])
     ctrl = app.ApplicationControls(selection, check=lambda: None)
     for _ in range(selection["limits"]["application_counters"]["COMPARISON_FILE"]):
@@ -145,7 +142,7 @@ def test_role_exhausts_before_aggregate(matched):  # noqa:F811
         ctrl.claim("COMPARISON_FILE")
 
 
-def test_stage_verification_quote(matched):  # noqa:F811
+def test_stage_verification_quote(matched: Any) -> None:  # noqa:F811
     rows = source_rows(ROOT, paths(ROOT))
     flags = dict(
         bootstrap_successor=True,
@@ -181,7 +178,7 @@ def test_stage_verification_quote(matched):  # noqa:F811
             accounting.validate_inventory(bad)
 
 
-def test_seven_grants_are_fresh_reads(matched):  # noqa:F811
+def test_seven_grants_are_fresh_reads(matched: Any) -> None:  # noqa:F811
     data = allocation.parse(matched.originals["input"])
     obj = matched.objects
     bundle = Path(matched.allocation["paths"]["binding"])
@@ -209,17 +206,17 @@ def test_seven_grants_are_fresh_reads(matched):  # noqa:F811
     reads = []
     usage = [0, 0, 0]
 
-    def check():
+    def check() -> None:
         usage[2] += 1
 
-    def charge(calls, size):
+    def charge(calls: Any, size: int) -> None:
         check()
         usage[0] += calls
         usage[1] += size
 
-    run = SimpleNamespace(s=matched.allocation, check=check, read_charge=charge)
+    run: Any = SimpleNamespace(s=matched.allocation, check=check, read_charge=charge)
 
-    def original(path, limit):
+    def original(path: Path, limit: int) -> Any:
         reads.append((path, limit))
         return allocation.Run.original(run, path, limit)
 
@@ -245,7 +242,7 @@ def test_seven_grants_are_fresh_reads(matched):  # noqa:F811
     assert usage[:2] == before
 
 
-def test_worker_has_no_private_record_permission(tmp_path):
+def test_worker_has_no_private_record_permission(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     for path in (
         "records/B_SUBMISSION.record",
@@ -264,20 +261,20 @@ def test_worker_has_no_private_record_permission(tmp_path):
         n.require_native_release()
 
 
-def test_no_release_even_after_arithmetic(monkeypatch):
+def test_no_release_even_after_arithmetic(monkeypatch: pytest.MonkeyPatch) -> None:
     # Isolate the second refusal. No real selector or execution site is supplied.
     monkeypatch.setattr(n, "liabilities", lambda: dict(margin=0))
     with pytest.raises(RuntimeError, match="NATIVE_RELEASE_UNISSUED"):
         n.require_native_release()
 
 
-def test_original_reader_bounds():
+def test_original_reader_bounds() -> None:
     """Positive one-byte original reads plus EOF or first failure byte.
 
     Quote one invocation. No caller count or new stage assignment is implied.
     """
 
-    def quote(files, size, extra_checks=0):
+    def quote(files: Any, size: int, extra_checks: int=0) -> tuple[int, int, int]:
         quantity = size + files
         return (quantity, quantity, 3 * quantity + 2 * files + extra_checks)
 
@@ -299,7 +296,7 @@ def test_original_reader_bounds():
     )
 
 
-def test_poisoned_coverage_writer_retains_charge(matched, tmp_path, monkeypatch):  # noqa:F811
+def test_poisoned_coverage_writer_retains_charge(matched: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa:F811
     controller = matched.controller
     monkeypatch.setattr(controller, "now", lambda: matched.allocation["valid_from"])
     run = controller.Run(matched.allocation, stage="bind", stage_seconds=120)
@@ -310,7 +307,7 @@ def test_poisoned_coverage_writer_retains_charge(matched, tmp_path, monkeypatch)
         before = (run.read_calls, run.read_bytes)
         original_read = controller.read
 
-        def append_before_reopen(path, *args, **kwargs):
+        def append_before_reopen(path: Path, *args: Any, **kwargs: Any) -> Any:
             with path.open("ab") as f:
                 f.write(b"x")
             return original_read(path, *args, **kwargs)
@@ -325,7 +322,7 @@ def test_poisoned_coverage_writer_retains_charge(matched, tmp_path, monkeypatch)
         run.close()
 
 
-def test_collector_suffix_has_its_own_partition(matched):  # noqa:F811
+def test_collector_suffix_has_its_own_partition(matched: Any) -> None:  # noqa:F811
     limits = allocation.parse(matched.originals["resource_selection"])["limits"]
     carried = dict.fromkeys(allocation.HANDOFF_KEYS)
     carried.update(
@@ -342,7 +339,7 @@ def test_collector_suffix_has_its_own_partition(matched):  # noqa:F811
         ),
     )
 
-    def check(value):
+    def check(value: Any) -> None:
         totals = allocation.handoff_counters(value, len(n.can(value)))
         n.check_collector_costs(value, totals, limits)
 
@@ -358,9 +355,12 @@ def test_collector_suffix_has_its_own_partition(matched):  # noqa:F811
         other = deepcopy(carried)
         row = other["counter_prefix"]
         if target == "collect":
+            assert row is not None
             row = row["metadata"]["collect"]
         elif target == "monitor":
+            assert row is not None
             row = row["monitor_usage"]
+        assert row is not None
         row[key] = value
         with pytest.raises(RuntimeError, match="NATIVE_PREFIX|NATIVE_PARTITION"):
             check(other)

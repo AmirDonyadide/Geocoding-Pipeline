@@ -5,6 +5,11 @@ import os
 from pathlib import Path
 import re
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any
+    from . import s12a_profiling as profiling_module
+
 from . import s12_b2_contract as b
 from . import s12_storage as io
 
@@ -43,7 +48,7 @@ INSERT = re.compile(
 )
 
 
-def validate(value, parent):
+def validate(value: 'Any', parent: 'Path') -> 'Any':
     b.require(
         type(value) is dict
         and set(value) == {"schema_version", "summary_path"}
@@ -63,13 +68,20 @@ def validate(value, parent):
 
 
 class Attribution:
-    def __init__(self, config, recorder):
+    active: 'Scan | None'
+    latest: 'dict[str, Any] | None'
+    peak: 'dict[str, Any] | None'
+    failed: 'dict[str, Any] | None'
+    first_limit: 'dict[str, Any] | None'
+    pending: 'dict[str, Any] | None'
+    body: 'dict[str, Any]'
+    def __init__(self, config: 'dict[str, Any]', recorder: 'profiling_module.Recorder') -> None:
         self.path, self.owner = Path(config["summary_path"]), recorder
         self.lock = recorder.lock
         self.active = self.latest = self.peak = self.failed = self.first_limit = None
         self.sequence = 0
         self.publication_attempted = False
-        self.sqlite_settings = None
+        self.sqlite_settings: dict[str, Any] | None = None
         self.inserts = {
             name: dict(attempted=0, completed=0, failed=0) for name in TABLES
         }
@@ -84,13 +96,13 @@ class Attribution:
             bins=[0] * (len(BODY_BINS) + 1),
         )
 
-    def bind_sqlite(self, db):
+    def bind_sqlite(self, db: 'Any') -> None:
         self.sqlite_settings = {
             name: db.execute("pragma " + name).fetchone()[0]
             for name in ("page_size", "cache_size", "temp_store", "max_page_count")
         }
 
-    def before_execute(self, sql, args):
+    def before_execute(self, sql: 'str', args: 'Any') -> 'Any':
         match = INSERT.match(sql)
         if match is None:
             first = sql.lstrip().split(None, 1)
@@ -109,7 +121,7 @@ class Attribution:
             self.pending = dict(table=table, channel_body_bytes=size)
         return table, size
 
-    def after_execute(self, token, success):
+    def after_execute(self, token: 'tuple[str, int | None] | None', success: 'bool') -> None:
         if token is None:
             return
         table, size = token
@@ -136,9 +148,10 @@ class Attribution:
                         (i for i, bound in enumerate(BODY_BINS) if size <= bound),
                         len(BODY_BINS),
                     )
+                    assert self.body is not None
                     self.body["bins"][ordinal] += 1
 
-    def counters(self):
+    def counters(self) -> 'Any':
         return deepcopy(
             dict(
                 contexts_drained=self.owner.contexts_drained,
@@ -148,7 +161,7 @@ class Attribution:
             )
         )
 
-    def begin(self, output, scratch, stage, limit):
+    def begin(self, output: 'Path', scratch: 'Path', stage: 'str', limit: 'int') -> 'Scan':
         with self.lock:
             b.require(self.active is None, "S12A_PROFILE_DISK_SCAN")
             self.sequence += 1
@@ -157,8 +170,9 @@ class Attribution:
             )
             return self.active
 
-    def complete(self, scan, generated):
+    def complete(self, scan: 'Scan', generated: 'int') -> None:
         with self.lock:
+            assert self.active is not None
             b.require(
                 self.active is scan
                 and sum(v["logical_bytes"] for v in scan.roles.values()) == generated,
@@ -179,9 +193,10 @@ class Attribution:
         if value["exceeds_limit"]:
             self.publish("DISK_LIMIT_BEFORE_UNWIND")
 
-    def abort(self, scan, error):
+    def abort(self, scan: 'Any', error: 'BaseException') -> None:
         with self.lock:
             self.failed = scan.snapshot(complete=False)
+            assert self.failed is not None
             self.failed["failure_class"] = (
                 type(error).__name__
                 if type(error).__name__
@@ -197,7 +212,7 @@ class Attribution:
             self.active = None
         self.publish("SCAN_FAILED_BEFORE_UNWIND")
 
-    def publish(self, reason):
+    def publish(self, reason: 'str') -> None:
         b.require(
             reason
             in {
@@ -268,7 +283,7 @@ class Attribution:
 
 
 class Scan:
-    def __init__(self, owner, output, scratch, stage, limit, sequence):
+    def __init__(self, owner: 'Attribution', output: 'Path', scratch: 'Path', stage: 'str', limit: 'int', sequence: 'int') -> None:
         self.owner, self.output, self.scratch = owner, output, scratch
         self.stage, self.limit, self.sequence = stage, limit, sequence
         if self.stage not in {
@@ -291,7 +306,7 @@ class Scan:
             for name in ROLES
         }
 
-    def role(self, path):
+    def role(self, path: 'Path') -> 'Any':
         if path.is_relative_to(self.output):
             parts = path.relative_to(self.output).parts
             if len(parts) == 2 and parts[0] in {"building", "artifact"}:
@@ -314,7 +329,7 @@ class Scan:
                 return prefix + "_SPILL"
         return "SQLITE_SPILL" if parts[0] == "sqlite_spill" else "SCRATCH_OTHER"
 
-    def file(self, path, info):
+    def file(self, path: 'Path', info: 'os.stat_result') -> None:
         role = self.role(path)
         with self.owner.lock:
             values = self.roles[role]
@@ -326,12 +341,12 @@ class Scan:
             else:
                 values["allocated_unknown_files"] += 1
 
-    def walk_error(self, error):
+    def walk_error(self, error: 'BaseException') -> None:
         # An opted-in diagnostic must not call a silently skipped directory a
         # complete scan. The default traversal's policy is not changed.
         raise error
 
-    def snapshot(self, *, complete):
+    def snapshot(self, *, complete: 'bool') -> 'Any':
         return deepcopy(
             dict(
                 sequence=self.sequence,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 import json
 import socket
 
@@ -16,8 +18,12 @@ from safe_geocoding_pipeline.scoring_v01.__main__ import main
 
 
 @pytest.fixture
-def example(tmp_path, monkeypatch, capsys):
-    def forbidden(*args, **kwargs):
+def example(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> tuple[Path, Any]:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("fixture entered a network or credential port")
 
     for obj, name in (
@@ -34,7 +40,10 @@ def example(tmp_path, monkeypatch, capsys):
     return path, json.loads((path / "report.json").read_bytes())
 
 
-def test_independent_hand_calculation_and_existing_ranking_entrypoint(example, capsys):
+def test_independent_hand_calculation_and_existing_ranking_entrypoint(
+    example: tuple[Path, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     path, report = example
     requests = report["request_level"]
     rows = report["source_row_level"]
@@ -131,7 +140,7 @@ def test_independent_hand_calculation_and_existing_ranking_entrypoint(example, c
     assert json.loads(capsys.readouterr().out) == report
 
 
-def test_unknown_ahead_of_relevant_leaves_exact_rank_unresolved():
+def test_unknown_ahead_of_relevant_leaves_exact_rank_unresolved() -> None:
     first = ev.Hit((b"a", 1), 2, b"u", 1, 0)
     second = ev.Hit((b"a", 2), 1, b"r", 1, 0)
     labels = {first.key: ev.UNJUDGED, second.key: ev.RELEVANT}
@@ -155,7 +164,7 @@ def test_unknown_ahead_of_relevant_leaves_exact_rank_unresolved():
     assert report["paired_top_k"]["2"]["stage13_mean"] == "1"
 
 
-def test_failure_pending_and_unjudged_distinct_from_known_absence():
+def test_failure_pending_and_unjudged_distinct_from_known_absence() -> None:
     assert ev._oracle(
         [ev.NOT_RELEVANT], [Status.CANDIDATES_RETURNED, Status.UNKNOWN_DELIVERY]
     ) == ("INCOMPLETE_RETRIEVAL")
@@ -175,7 +184,7 @@ def test_failure_pending_and_unjudged_distinct_from_known_absence():
 @pytest.mark.parametrize(
     "change", ["duplicate", "orphan", "wrong_projection", "primary"]
 )
-def test_input_binding_rejects_bad_label_and_primary_keys(example, change):
+def test_input_binding_rejects_bad_label_and_primary_keys(example: tuple[Path, Any], change: str) -> None:
     path, _ = example
     labels_path, plan_path = path / "labels.json", path / "plan.json"
     labels, plan = (

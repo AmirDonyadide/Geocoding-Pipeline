@@ -58,7 +58,8 @@ def registry() -> dict[str, Any]:
     )
     raw = path.read_bytes()
     require(sha(raw).hex() == BUNDLE_SHA256, "B2_DESCRIPTOR_MISMATCH")
-    return json.loads(raw)
+    loaded: dict[str, Any] = json.loads(raw)
+    return loaded
 
 
 # The registry is a verified immutable module-level type definition, not evidence.
@@ -80,7 +81,8 @@ SCHEMAS["stage12_bounded_acquisition_contract_b2_v1"] = ACQUISITION_ASSET[
 
 def uint(value: Any, positive: bool = False) -> int:
     require(type(value) is int and int(positive) <= value < 2**64, "B2_UINT_INVALID")
-    return value
+    integer: int = value
+    return integer
 
 
 def digest(value: Any) -> str:
@@ -166,7 +168,8 @@ def validate(obj: dict[str, Any], version: str | None = None) -> None:
     version = version or obj.get("schema_version")
     if type(version) is str and version.endswith("_b2_ap_ra_g1_v1"):
         from . import s12_b2_ra_g1_contract as ra
-        return ra.validate(obj, version)
+        validated_result: None = (ra.validate(obj, version))
+        return validated_result
     if version in {
         "stage12_development_operations_b2_ap_v1",
         "stage12_development_workload_plan_b2_ap_v1",
@@ -181,7 +184,8 @@ def validate(obj: dict[str, Any], version: str | None = None) -> None:
     }:
         from . import s12_b2_sampling_contract as successor
 
-        return successor.validate(obj, version)
+        validated_result_2: None = (successor.validate(obj, version))
+        return validated_result_2
     require(version in SCHEMAS, "B2_VERSION_INVALID")
     validate_type(obj, SCHEMAS[version])
 
@@ -189,12 +193,12 @@ def validate(obj: dict[str, Any], version: str | None = None) -> None:
 def parse(raw: bytes, version: str | None = None) -> dict[str, Any]:
     require(type(raw) is bytes and len(raw) <= MAX_METADATA, "B2_METADATA_LIMIT")
 
-    def pairs(items):
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         require(len({k for k, _ in items}) == len(items), "B2_DUPLICATE_KEY")
         return dict(items)
 
     try:
-        obj = json.loads(raw, object_pairs_hook=pairs)
+        obj: dict[str, Any] = json.loads(raw, object_pairs_hook=pairs)
         require(type(obj) is dict and canonical(obj) == raw, "B2_ENCODING_INVALID")
         validate(obj, version)
         return obj
@@ -254,7 +258,7 @@ def attempt_id(execution: bytes, campaign: bytes, ordinal: int) -> bytes:
 def descriptor(relation: str, *, scientific: bool = False) -> dict[str, Any]:
     result = copy.deepcopy(v1.descriptor(relation, scientific=scientific))
     result["schema_version"] = SCHEMA
-    output = []
+    output: list[dict[str, Any]] = []
     for field in result["fields"]:
         name = field["name"]
         if relation == "request_execution" and name == "pelias_deployment_fingerprint":
@@ -290,7 +294,7 @@ def columns(relation: str) -> tuple[str, ...]:
     return tuple(x["name"] for x in descriptor(relation)["fields"])
 
 
-def schema(relation: str):
+def schema(relation: str) -> pa.Schema:
     types = {
         "D": pa.binary(32),
         "T": pa.large_string(),

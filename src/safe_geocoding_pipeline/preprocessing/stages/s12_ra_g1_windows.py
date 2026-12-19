@@ -1,6 +1,8 @@
 """Closed prospective synthetic/collection window; historical windows stay intact."""
 from __future__ import annotations
 from datetime import datetime, timezone
+from typing import Any
+from collections.abc import Callable
 import hashlib
 import json
 
@@ -19,24 +21,24 @@ REP_REMAINING = 10320
 FINAL_REMAINING = 1920
 
 
-def need(value, code="RA_G1_COLLECTION_FIRST_WINDOW"):
+def need(value: object, code: str = "RA_G1_COLLECTION_FIRST_WINDOW") -> None:
     if not value:
         raise RuntimeError(code)
 
 
-def canonical(value):
+def canonical(value: object) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n").encode()
 
 
-def digest(value):
+def digest(value: object) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def is_hash(value, length=64):
+def is_hash(value: object, length: int = 64) -> bool:
     return type(value) is str and len(value) == length and set(value) <= set("0123456789abcdef") and set(value) != {"0"}
 
 
-def epoch_ns(value):
+def epoch_ns(value: str) -> int:
     need(type(value) is str)
     try:
         parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
@@ -46,7 +48,7 @@ def epoch_ns(value):
     return ((delta.days * 86400 + delta.seconds) * 1000000 + delta.microseconds) * 1000
 
 
-def descriptor():
+def descriptor() -> dict[str, Any]:
     return dict(version=WINDOW_VERSION, valid_from=WINDOW_START, valid_until=WINDOW_END,
         scopes=list(SCOPES), representative_grant_kind=REP_GRANT,
         maximum_representative_allocations=1, maximum_collection_allocations=2,
@@ -59,7 +61,7 @@ def descriptor():
         original_failed_selection_sha256=ORIGINAL_SELECTION)
 
 
-def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
+def _legacy_validate_window(value: dict[str, Any], *, scope: str, now_epoch_ns: int, required_remaining_seconds: int) -> dict[str, Any]:
     need(type(value) is dict and set(value) == {"version", "scope", "valid_from", "valid_until", "policy_sha256", "owner_authority_sha256", "grant_nonce"})
     need(scope in SCOPES and value["scope"] == scope and value["version"] == WINDOW_VERSION)
     need(value["valid_from"] == WINDOW_START and value["valid_until"] == WINDOW_END)
@@ -70,7 +72,7 @@ def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
     return value
 
 
-def validate_adoption(value, selected, *, original_validator, budget_policy_sha256):
+def _legacy_validate_adoption(value: dict[str, Any], selected: dict[str, Any], *, original_validator: Callable[[dict[str, Any], dict[str, Any]], object], budget_policy_sha256: str) -> dict[str, Any]:
     keys = {"schema_version", "scope", "window", "original_adoption", "original_adoption_sha256", "grant_kind", "maximum_submissions", "qualification_bundle_sha256", "qualification_review_sha256", "historical_grant_consumed", "original_budget_terms_unchanged"}
     need(type(value) is dict and set(value) == keys)
     need(value["schema_version"] == WINDOW_ADOPTION and value["scope"] == SCOPES[0])
@@ -98,12 +100,12 @@ HANDOFF_WINDOW_VERSION = "SYNTHETIC_AND_COLLECTION_HANDOFF_WINDOW_r2"
 HANDOFF_WINDOW_START = "2026-11-12T14:02:02.000000Z"
 HANDOFF_WINDOW_END = "2026-11-13T19:13:21.620987Z"
 HANDOFF_WINDOW_ADOPTION = "stage12_handoff_rep_admin_window_adoption_v2"
-WINDOW_ADOPTIONS = (WINDOW_ADOPTION, HANDOFF_WINDOW_ADOPTION)
+WINDOW_ADOPTIONS: tuple[str, ...] = (WINDOW_ADOPTION, HANDOFF_WINDOW_ADOPTION)
 Q2_SOURCE = "bb379bd55bd16c5e0c9e2f2a25065869754e5553"
 Q2_BUNDLE = "02ab75bd9bb3b09f61039fac10c87a96d03fe1b86a6d9d5b2a0372e4b288da72"
 Q2_REVIEW = "776e2691494523637b43e3b1b56bff960293a7b5c2ba85d3dcca22a5dec3ea96"
 
-def handoff_descriptor():
+def handoff_descriptor() -> dict[str, Any]:
     value = descriptor()
     value.update(version=HANDOFF_WINDOW_VERSION, valid_from=HANDOFF_WINDOW_START,
         valid_until=HANDOFF_WINDOW_END, maximum_collection_allocations=1,
@@ -113,20 +115,18 @@ def handoff_descriptor():
         no_new_qualification=True, historical_qualification_window_unchanged=True)
     return value
 
-def is_window_adoption(value):
+def is_window_adoption(value: object) -> bool:
     return type(value) is dict and value.get("schema_version") in WINDOW_ADOPTIONS
 
-def selected_descriptor(window):
+def _prior_r2_selected_descriptor(window: dict[str, Any]) -> dict[str, Any]:
     need(type(window) is dict)
     if window.get("version") == WINDOW_VERSION:
         return descriptor()
     need(window.get("version") == HANDOFF_WINDOW_VERSION)
     return handoff_descriptor()
 
-_legacy_validate_window = validate_window
-_legacy_validate_adoption = validate_adoption
 
-def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
+def _prior_r2_validate_window(value: dict[str, Any], *, scope: str, now_epoch_ns: int, required_remaining_seconds: int) -> dict[str, Any]:
     if type(value) is not dict or value.get("version") != HANDOFF_WINDOW_VERSION:
         return _legacy_validate_window(value, scope=scope, now_epoch_ns=now_epoch_ns,
                                       required_remaining_seconds=required_remaining_seconds)
@@ -141,7 +141,7 @@ def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
     need(start <= now_epoch_ns < end and now_epoch_ns + required_remaining_seconds*10**9 <= end, "RA_G1_DEADLINE")
     return value
 
-def validate_adoption(value, selected, *, original_validator, budget_policy_sha256):
+def _prior_r2_validate_adoption(value: dict[str, Any], selected: dict[str, Any], *, original_validator: Callable[[dict[str, Any], dict[str, Any]], object], budget_policy_sha256: str) -> dict[str, Any]:
     if type(value) is not dict or value.get("schema_version") != HANDOFF_WINDOW_ADOPTION:
         return _legacy_validate_adoption(value, selected, original_validator=original_validator,
                                          budget_policy_sha256=budget_policy_sha256)
@@ -178,7 +178,7 @@ DISCRIMINATOR_REP_REMAINING = 10920
 WINDOW_ADOPTIONS = (*WINDOW_ADOPTIONS, DISCRIMINATOR_WINDOW_ADOPTION)
 
 
-def discriminator_descriptor():
+def discriminator_descriptor() -> dict[str, Any]:
     value = handoff_descriptor()
     value.update(version=DISCRIMINATOR_WINDOW_VERSION,
         valid_from=DISCRIMINATOR_WINDOW_START, valid_until=DISCRIMINATOR_WINDOW_END,
@@ -191,18 +191,15 @@ def discriminator_descriptor():
     return value
 
 
-_prior_r2_selected_descriptor = selected_descriptor
-_prior_r2_validate_window = validate_window
-_prior_r2_validate_adoption = validate_adoption
 
 
-def selected_descriptor(window):
+def _prior_r3_selected_descriptor(window: dict[str, Any]) -> dict[str, Any]:
     if type(window) is dict and window.get("version") == DISCRIMINATOR_WINDOW_VERSION:
         return discriminator_descriptor()
     return _prior_r2_selected_descriptor(window)
 
 
-def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
+def _prior_r3_validate_window(value: dict[str, Any], *, scope: str, now_epoch_ns: int, required_remaining_seconds: int) -> dict[str, Any]:
     if type(value) is not dict or value.get("version") != DISCRIMINATOR_WINDOW_VERSION:
         return _prior_r2_validate_window(value, scope=scope, now_epoch_ns=now_epoch_ns,
                                         required_remaining_seconds=required_remaining_seconds)
@@ -219,7 +216,7 @@ def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
     return value
 
 
-def validate_adoption(value, selected, *, original_validator, budget_policy_sha256):
+def _prior_r3_validate_adoption(value: dict[str, Any], selected: dict[str, Any], *, original_validator: Callable[[dict[str, Any], dict[str, Any]], object], budget_policy_sha256: str) -> dict[str, Any]:
     if type(value) is not dict or value.get("schema_version") != DISCRIMINATOR_WINDOW_ADOPTION:
         return _prior_r2_validate_adoption(value, selected, original_validator=original_validator,
                                           budget_policy_sha256=budget_policy_sha256)
@@ -255,7 +252,7 @@ SIMPLE_REP_REMAINING = 10320
 WINDOW_ADOPTIONS = (*WINDOW_ADOPTIONS, SIMPLE_WINDOW_ADOPTION)
 
 
-def simple_descriptor():
+def simple_descriptor() -> dict[str, Any]:
     value = discriminator_descriptor()
     value.pop("collection_preparation_seconds")
     value.update(version=SIMPLE_WINDOW_VERSION, valid_from=SIMPLE_WINDOW_START,
@@ -268,18 +265,15 @@ def simple_descriptor():
     return value
 
 
-_prior_r3_selected_descriptor = selected_descriptor
-_prior_r3_validate_window = validate_window
-_prior_r3_validate_adoption = validate_adoption
 
 
-def selected_descriptor(window):
+def selected_descriptor(window: dict[str, Any]) -> dict[str, Any]:
     if type(window) is dict and window.get("version") == SIMPLE_WINDOW_VERSION:
         return simple_descriptor()
     return _prior_r3_selected_descriptor(window)
 
 
-def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
+def validate_window(value: dict[str, Any], *, scope: str, now_epoch_ns: int, required_remaining_seconds: int) -> dict[str, Any]:
     if type(value) is not dict or value.get("version") != SIMPLE_WINDOW_VERSION:
         return _prior_r3_validate_window(value, scope=scope, now_epoch_ns=now_epoch_ns,
                                         required_remaining_seconds=required_remaining_seconds)
@@ -296,7 +290,7 @@ def validate_window(value, *, scope, now_epoch_ns, required_remaining_seconds):
     return value
 
 
-def validate_adoption(value, selected, *, original_validator, budget_policy_sha256):
+def validate_adoption(value: dict[str, Any], selected: dict[str, Any], *, original_validator: Callable[[dict[str, Any], dict[str, Any]], object], budget_policy_sha256: str) -> dict[str, Any]:
     if type(value) is not dict or value.get("schema_version") != SIMPLE_WINDOW_ADOPTION:
         return _prior_r3_validate_adoption(value, selected, original_validator=original_validator,
                                           budget_policy_sha256=budget_policy_sha256)

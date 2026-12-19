@@ -1,11 +1,15 @@
 """Bounded AP representations and exact canonical evidence; no service access."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import json
 import threading
 import time
 
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_bounded as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_checkpoints as cp
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -14,8 +18,8 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 
 
-def timing_row(n=1, maximum=False):
-    row = {k: None for k in a.ASYNC_FIELDS}
+def timing_row(n: int=1, maximum: bool=False) -> dict[Any, Any]:
+    row: dict[str, Any] = {k: None for k in a.ASYNC_FIELDS}
     row.update(
         row_kind="PERIODIC_ASYNC",
         phase_id=1,
@@ -48,7 +52,7 @@ def timing_row(n=1, maximum=False):
         },
     ],
 )
-def test_packed_rows_are_exact_private_and_fixed(row):
+def test_packed_rows_are_exact_private_and_fixed(row: dict[Any, Any] | dict[str, Any]) -> None:
     expected = json.loads(json.dumps(row))
     raw = b.pack_timing(row)
     assert len(raw) == b.PACKED_ROW_BYTES == 512
@@ -71,7 +75,7 @@ def test_packed_rows_are_exact_private_and_fixed(row):
         {"é": "中" * 2000},
     ],
 )
-def test_canonical_bytes_and_exact_size_boundaries(value):
+def test_canonical_bytes_and_exact_size_boundaries(value: Any) -> None:
     raw = cp._canonical(value)
     assert b.canonical(value, len(raw)) == raw
     b.canonical_match(value, raw)
@@ -85,7 +89,7 @@ def test_canonical_bytes_and_exact_size_boundaries(value):
     assert counter.pos == len(raw) and counter.buffer is None
 
 
-def test_ring_has_fixed_backing_and_evictions_are_not_hidden():
+def test_ring_has_fixed_backing_and_evictions_are_not_hidden() -> None:
     ring = b.TimingRing(16)
     for n in range(1, 18):
         ring.append((n, b.pack_timing(timing_row(n))))
@@ -95,12 +99,12 @@ def test_ring_has_fixed_backing_and_evictions_are_not_hidden():
 
 
 def test_ap_full_retention_no_oversized_candidate_and_exact_reopen(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     seen = []
     original = cp._canonical
 
-    def no_ap_candidate(value):
+    def no_ap_candidate(value: Any) -> Any:
         assert not (type(value) is dict and value.get("schema") == cp.AP_SCHEMA)
         return original(value)
 
@@ -123,8 +127,8 @@ def test_ap_full_retention_no_oversized_candidate_and_exact_reopen(
 
 
 def test_ap_byte_limit_concurrent_eviction_watermarks_and_partial_failure(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     writer = cp.Checkpoints(
         tmp_path / "rows",
         row_schema=cp.AP_SCHEMA,
@@ -143,16 +147,16 @@ def test_ap_byte_limit_concurrent_eviction_watermarks_and_partial_failure(
     partial = cp.Checkpoints(
         tmp_path / "partial", row_schema=cp.AP_SCHEMA, interval_seconds=60
     )
-    write = cp.os.write
+    write = os.write
     calls = [0]
 
-    def fail(fd, raw):
+    def fail(fd: int, raw: bytes) -> Any:
         calls[0] += 1
         if calls[0] == 1:
             return write(fd, raw[:8])
         raise OSError(28, "synthetic")
 
-    monkeypatch.setattr(cp.os, "write", fail)
+    monkeypatch.setattr(os, "write", fail)
     partial.record(timing_row())
     with pytest.raises(cp.CheckpointError):
         partial.close(timeout=5)
@@ -162,11 +166,11 @@ def test_ap_byte_limit_concurrent_eviction_watermarks_and_partial_failure(
     assert cp.read_prefix(partial.root)["incomplete"]
 
 
-def test_ap_serialization_never_holds_producer_lock(tmp_path, monkeypatch):
+def test_ap_serialization_never_holds_producer_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entered, release = threading.Event(), threading.Event()
     original = b.unpack_timing
 
-    def blocked(raw):
+    def blocked(raw: bytes) -> Any:
         entered.set()
         assert release.wait(2)
         return original(raw)
@@ -186,7 +190,7 @@ def test_ap_serialization_never_holds_producer_lock(tmp_path, monkeypatch):
     assert cp.read_prefix(writer.root)["last_watermark"] == 2
 
 
-def test_ap_timer_drains_byte_split_backlog_before_next_idle_interval(tmp_path):
+def test_ap_timer_drains_byte_split_backlog_before_next_idle_interval(tmp_path: Path) -> None:
     entered, release = threading.Event(), threading.Event()
     writer = cp.Checkpoints(
         tmp_path / "drain", row_schema=cp.AP_SCHEMA, interval_seconds=0.02
@@ -194,7 +198,7 @@ def test_ap_timer_drains_byte_split_backlog_before_next_idle_interval(tmp_path):
     original = writer._persist
     calls = [0]
 
-    def persist(raw, index):
+    def persist(raw: bytes, index: int) -> None:
         calls[0] += 1
         if calls[0] == 1:
             entered.set()
@@ -202,7 +206,7 @@ def test_ap_timer_drains_byte_split_backlog_before_next_idle_interval(tmp_path):
             writer._interval = 1000
         original(raw, index)
 
-    writer._persist = persist
+    setattr(writer, "_persist", persist)
     for n in range(1, 129):
         writer.record(timing_row(n))
     assert entered.wait(2)

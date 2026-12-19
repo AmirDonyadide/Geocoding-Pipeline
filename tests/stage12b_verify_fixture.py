@@ -1,7 +1,10 @@
 """Small fictional controls. No grants from any calibration or historical slot."""
 
+from __future__ import annotations
+from typing import Any
 from pathlib import Path
 
+from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_contract
 from stage12_b2_synthetic import H
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_contract as b,
@@ -13,7 +16,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def configuration(world):
+def configuration(world: Any) -> tuple[dict[Any, Any], Any, Any, dict[str, Any]]:
     from test_stage12_b2_runtime import configuration as base
 
     cfg, gate, _ = base(world, phase=verify.PHASE)
@@ -85,7 +88,7 @@ def configuration(world):
     return cfg, output, scratch, authority
 
 
-def roster(value, allocation):
+def roster(value: dict[str, Any], allocation: dict[str, Any]) -> None:
     # Reuse the reviewed fixture's accounting categories only.
     slot = value["slots"][0]
     slot.update(phase=verify.PHASE, predicate_version=verify.PREDICATE, max_memory_bytes=5 * 2**30)
@@ -134,7 +137,7 @@ def roster(value, allocation):
     allocation["invocations"]["SQLITE"] = 3
 
 
-def process_args(clock, role, fault="none"):
+def process_args(clock: Any, role: str, fault: str="none") -> list[str]:
     return [
         str(Path(__file__).with_name("stage12b_verify_process.py").resolve()),
         role,
@@ -143,7 +146,7 @@ def process_args(clock, role, fault="none"):
     ]
 
 
-def observe_worker(patch, config, fault):
+def observe_worker(patch: Any, config: dict[str, Any], fault: str) -> Any:
     """Count original calls without changing their results or the phase clocks."""
     if fault == "immutable":
         from safe_geocoding_pipeline.preprocessing.stages import s12a_registered_original
@@ -172,7 +175,7 @@ def observe_worker(patch, config, fault):
             "grant_directory"
         ]
     )
-    metrics = dict(
+    metrics: dict[str, Any] = dict(
         inventory=0,
         before_command_start=0,
         native_temp_tables=0,
@@ -182,10 +185,10 @@ def observe_worker(patch, config, fault):
         opens_ns=[],
     )
     start = time.monotonic_ns()
-    frozen = []
+    frozen: list[Any] = []
     opened = []
 
-    def inventory(self, *, successor=None):
+    def inventory(self: Any, *, successor: Any=None) -> Any:
         begin = time.monotonic_ns()
         value = runtime_inventory(self, successor=successor)
         if successor:
@@ -193,12 +196,12 @@ def observe_worker(patch, config, fault):
             metrics["inventory_ns"] += time.monotonic_ns() - begin
         return value
 
-    def coverage(self, row):
+    def coverage(self: Any, row: dict[str, Any]) -> Any:
         if row["phase_id"] == 2 and row["kind"] == "START" and not metrics["before_command_start"]:
             metrics["before_command_start"] = metrics["inventory"]
         return acquire(self, row)
 
-    def trace(sql):
+    def trace(sql: str) -> None:
         if sql.lower().strip().startswith("create temp table expected_"):
             metrics["native_temp_tables"] += 1
 
@@ -209,16 +212,16 @@ def observe_worker(patch, config, fault):
             s12_b2_calibration as calibration)
         import stage12b_plan_fixture as roster
         observe = roster.observe
-        def changed(*args):
+        def changed(*args: Any) -> None:
             observe(*args)
             if fault == "parent_missing":
                 args[-1]["registered_process_start_ticks"].pop()
             if fault == "stale_parent":
                 args[-1]["registered_process_start_ticks"][-1][1] += 1
         patch.setattr(roster, "observe", changed)
-        def timed(obj, name):
+        def timed(obj: Any, name: str) -> None:
             fn = getattr(obj, name)
-            def capture(*args, **kwargs):
+            def capture(*args: Any, **kwargs: Any) -> Any:
                 t = time.monotonic_ns()
                 result = fn(*args, **kwargs)
                 metrics.setdefault(name, []).append(time.monotonic_ns()-t)
@@ -226,15 +229,15 @@ def observe_worker(patch, config, fault):
             patch.setattr(obj, name, capture)
         timed(catalog.Catalog, "validate_relations")
         timed(calibration, "select")
-        timed(catalog.s11, "sha256_file")
+        timed(s11_semantic_contract, "sha256_file")
         reserve = allocation.Controls.reserve_remaining
-        def before_reserve(self, **kwargs):
+        def before_reserve(self: Any, **kwargs: Any) -> Any:
             metrics["sqlite_claims"] = self.counts["SQLITE"]
             return reserve(self, **kwargs)
         patch.setattr(allocation.Controls, "reserve_remaining", before_reserve)
 
     class Probe(sqlite3.Connection):
-        def execute(self, sql, *args, **kwargs):
+        def execute(self, sql: str, *args: Any, **kwargs: Any) -> Any:
             result = super().execute(sql, *args, **kwargs)
             if sql.startswith("attach database"):
                 assert args[0] == (catalog_path.as_uri()+"?mode=ro",)
@@ -243,7 +246,7 @@ def observe_worker(patch, config, fault):
                 metrics["attach_ro"] = metrics.get("attach_ro",0)+1
             return result
 
-    def open_db(name, **kwargs):
+    def open_db(name: str, **kwargs: Any) -> Any:
         if integrated:
             kwargs["factory"] = Probe
         db = connect(name, **kwargs)
@@ -259,15 +262,15 @@ def observe_worker(patch, config, fault):
             metrics["ro"] += 1
         return db
 
-    def inventory_names():
+    def inventory_names() -> tuple[set[Any], set[Any]]:
         return (set(records.iterdir()), set(approvals.iterdir()))
 
-    def exclusive(path, raw):
+    def exclusive(path: Path, raw: bytes) -> Any:
         if path == report:
             metrics["report_writes"] += 1
         return write(path, raw)
 
-    def validate():
+    def validate() -> Any:
         metrics["full_hashes"] = len(hashes)
         if integrated:
             metrics["fixture_bytes"] = catalog_path.stat().st_size
@@ -288,14 +291,14 @@ def observe_worker(patch, config, fault):
 
     original_counter = runtime.RuntimePort.resource_monitor_counters
 
-    def counter(self):
+    def counter(self: Any) -> Any:
         if not getattr(self, "ra_setup_running", True) and not hasattr(self, "ra_command_entry_ns"):
             metrics["setup_inventory"] = metrics["inventory"]
         return original_counter(self)
 
     patch.setattr(runtime.RuntimePort, "resource_monitor_counters", counter)
 
-    def observed_freeze(self, **kwargs):
+    def observed_freeze(self: Any, **kwargs: Any) -> Any:
         if self.phase == 2:
             if integrated:
                 metrics["first_half_hashes"] = len(hashes)
@@ -315,7 +318,7 @@ def observe_worker(patch, config, fault):
 
     original_start = execution.PhaseSession.start
 
-    def phase_start(self):
+    def phase_start(self: Any) -> Any:
         if self.phase == 2 and fault == "gap":
             time.sleep(1.05)
         if self.phase == 2:
@@ -328,5 +331,5 @@ def observe_worker(patch, config, fault):
     patch.setattr(sqlite3, "connect", open_db)
     patch.setattr(io, "write", exclusive)
     patch.setattr(execution.PhaseSession, "freeze_and_open", observed_freeze)
-    validate.hashes = hashes
+    setattr(validate, "hashes", hashes)
     return validate

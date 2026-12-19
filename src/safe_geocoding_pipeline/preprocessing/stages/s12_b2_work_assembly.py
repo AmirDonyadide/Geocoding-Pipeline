@@ -12,6 +12,10 @@ import os
 from pathlib import Path
 import stat
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Generator
+
 from . import s12_b2_contract as b
 from . import s12_b2_operations as operations
 from . import s12_b2_allocation_limits as limits
@@ -26,7 +30,7 @@ INTENT_KEYS = frozenset(
 )
 
 
-def validate_layout(layout):
+def validate_layout(layout: dict[str, Any]) -> None:
     b.require(
         type(layout) is dict
         and set(layout)
@@ -56,7 +60,7 @@ def validate_layout(layout):
         type(controls) is list and len(controls) <= MAX_CONTROLS, "LP1_DISPATCH_LAYOUT"
     )
     last = 0
-    recipes = {}
+    recipes: dict[str, Any] = {}
     for row in controls:
         b.require(
             type(row) is dict
@@ -75,7 +79,7 @@ def validate_layout(layout):
         last = row["position"]
 
 
-def intent_rows(path, inventory, intent, check):
+def intent_rows(path: Path, inventory: dict[str, Any], intent: dict[str, Any], check: Callable[[], None]) -> Generator[Any, None, None]:
     """Fresh bounded original read; detect replacement, partial and changed input."""
     check()
     io.private_directory(path.parent)
@@ -84,7 +88,7 @@ def intent_rows(path, inventory, intent, check):
         info = os.fstat(fd)
         identity = (info.st_dev, info.st_ino, info.st_size)
 
-        def unchanged():
+        def unchanged() -> None:
             io.private_directory(path.parent)
             current = path.stat(follow_symlinks=False)
             b.require(
@@ -135,7 +139,7 @@ def intent_rows(path, inventory, intent, check):
         os.close(fd)
 
 
-def assemble(source: Path, output: Path, inventory, intent, layout, *, check):
+def assemble(source: Path, output: Path, inventory: dict[str, Any], intent: dict[str, Any], layout: dict[str, Any], *, check: Callable[[], None]) -> Any:
     """Exclusive deterministic compiler; any failure leaves an unaccepted partial."""
     validate_layout(layout)
     b.validate_type(inventory["sha256"], "D")
@@ -160,7 +164,7 @@ def assemble(source: Path, output: Path, inventory, intent, layout, *, check):
     try:
         with os.fdopen(fd, "wb", closefd=False) as stream:
 
-            def rows():
+            def rows() -> Generator[Any, None, None]:
                 nonlocal used
                 data = iter(intent_rows(source, inventory, intent, check))
                 ci = 0
@@ -233,7 +237,7 @@ def assemble(source: Path, output: Path, inventory, intent, layout, *, check):
     return receipt
 
 
-def reopen(output, inventory, intent, layout, receipt, *, check):
+def reopen(output: Path, inventory: dict[str, Any], intent: dict[str, Any], layout: dict[str, Any], receipt: Any, *, check: Callable[[], None]) -> None:
     """Validate original Work bytes again; never an acceptance-token shortcut."""
     check()
     validate_layout(layout)
@@ -266,4 +270,5 @@ def reopen(output, inventory, intent, layout, receipt, *, check):
     from .s12_b2_runtime import WorkFile
 
     reader = WorkFile(output, receipt["file_sha256"], view, check=check)
+    assert reader.identity is not None
     b.require(reader.identity[2] == receipt["bytes"], "LP1_DISPATCH_BINDING")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 import copy
 
 import pytest
@@ -14,13 +16,13 @@ from test_stage12_recovery import case, run
 
 
 @pytest.fixture
-def complete(tmp_path):
+def complete(tmp_path: Path) -> tuple[Any, Any]:
     workspace, binding, target = case(tmp_path)
     result, _ = run(workspace, binding, target)
     return binding, result.checkpoint
 
 
-def test_verified_history_and_relation_foreign_keys(complete):
+def test_verified_history_and_relation_foreign_keys(complete: tuple[Any, Any]) -> None:
     binding, unit = complete
     item = integrity.HistoryUnit(
         unit, c.sha(io.read(unit / "receipt.json")), HASH, True
@@ -48,7 +50,7 @@ def test_verified_history_and_relation_foreign_keys(complete):
         "missing_workload",
     ],
 )
-def test_corrupt_complete_dataset_cannot_validate(complete, defect):
+def test_corrupt_complete_dataset_cannot_validate(complete: tuple[Any, Any], defect: str) -> None:
     binding, unit = complete
     rows, _, _ = dataset_rows([(unit, binding)])
     rows = copy.deepcopy(rows)
@@ -75,7 +77,7 @@ def test_corrupt_complete_dataset_cannot_validate(complete, defect):
         )
 
 
-def test_unknown_delivery_consumes_budget_never_adopted(tmp_path):
+def test_unknown_delivery_consumes_budget_never_adopted(tmp_path: Path) -> None:
     workspace, binding, target = case(tmp_path)
     old = workspace / "crashed"
     io.begin(old, binding, runtime.begin_row(binding, 1, HASH, NOW))
@@ -96,7 +98,7 @@ def test_unknown_delivery_consumes_budget_never_adopted(tmp_path):
         integrity.history(units[1:], binding, reopen=extract)
 
 
-def test_dispatch_exception_releases_reservation_preserves_primary(tmp_path):
+def test_dispatch_exception_releases_reservation_preserves_primary(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_operations as ops
 
     workspace, binding, target = case(tmp_path)
@@ -109,7 +111,10 @@ def test_dispatch_exception_releases_reservation_preserves_primary(tmp_path):
     assert not list(workspace.glob("*/_SEALED"))
 
 
-def test_streaming_assembly_reopens_four_relations_and_raw_frames(complete, tmp_path):
+def test_streaming_assembly_reopens_four_relations_and_raw_frames(
+    complete: tuple[Any, Any],
+    tmp_path: Path,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_assembly as assembly
     from safe_geocoding_pipeline.preprocessing.stages import s12_response as response
 
@@ -161,7 +166,7 @@ def test_streaming_assembly_reopens_four_relations_and_raw_frames(complete, tmp_
     )
 
 
-def test_assembled_dataset_publication_and_full_reopen(complete, tmp_path):
+def test_assembled_dataset_publication_and_full_reopen(complete: tuple[Any, Any], tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_assembly as assembly
     from safe_geocoding_pipeline.preprocessing.stages import s12_publication as pub
 
@@ -171,7 +176,7 @@ def test_assembled_dataset_publication_and_full_reopen(complete, tmp_path):
     )
     semantic_ids = frozenset({bytes.fromhex(binding["query_semantic_id"])})
 
-    def build(root):
+    def build(root: Any) -> dict[str, Any]:
         result = assembly.assemble(
             root,
             [assembly.ExecutionUnits(binding, (reference,))],
@@ -183,7 +188,7 @@ def test_assembled_dataset_publication_and_full_reopen(complete, tmp_path):
             root,
             tuple(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()),
         )
-        bindings = {key: HASH.hex() for key in pub.BINDINGS if key != "manifest_sha256"}
+        bindings: dict[str, Any] = {key: HASH.hex() for key in pub.BINDINGS if key != "manifest_sha256"}
         bindings.update(
             executable_sha=binding["executable_sha"],
             owner_freeze_sha256=None,
@@ -201,7 +206,7 @@ def test_assembled_dataset_publication_and_full_reopen(complete, tmp_path):
             inventory=inventory,
         )
 
-    def validate(root, manifest):
+    def validate(root: Any, manifest: Any) -> None:
         assembly.reopen_artifact(
             root,
             expected_semantic_ids=semantic_ids,

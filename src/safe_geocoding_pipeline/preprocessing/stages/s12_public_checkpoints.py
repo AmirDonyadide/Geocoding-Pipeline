@@ -9,6 +9,7 @@ exception text, credentials or arbitrary paths belong in this format.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 import hashlib
 import json
 import math
@@ -18,6 +19,7 @@ import re
 import stat
 import threading
 import time
+from typing import Any, TYPE_CHECKING, TypeGuard
 
 
 _TOKEN = re.compile(r"[A-Za-z0-9_]{1,80}\Z")
@@ -61,11 +63,15 @@ _FIELDS = (
 )
 
 
+if TYPE_CHECKING:
+    from .s12_public_bounded import Document
+
+
 class CheckpointError(RuntimeError):
     """A static diagnostic failure code, without unsafe exception contents."""
 
 
-def _canonical(value):
+def _canonical(value: object) -> bytes:
     return (
         json.dumps(
             value,
@@ -78,7 +84,7 @@ def _canonical(value):
     ).encode("ascii")
 
 
-def _token(value):
+def _token(value: object) -> str | None:
     if value is not None and (
         not isinstance(value, str) or not _TOKEN.fullmatch(value)
     ):
@@ -86,7 +92,7 @@ def _token(value):
     return value
 
 
-def _integer(value):
+def _integer(value: object) -> TypeGuard[int]:
     return type(value) is int and 0 <= value < 2**64
 
 
@@ -125,16 +131,17 @@ WF_SCHEMA = "stage12_public_path_timing_v3"
 RA_SCHEMA = "stage12_public_path_timing_ra_g1_v1"
 
 
-def _ap_row(value):
+def _ap_row(value: object) -> dict[str, Any]:
     from .s12_public_bounded import pack_timing, unpack_timing
 
     try:
-        return unpack_timing(pack_timing(value))
+        result: dict[str, Any] = unpack_timing(pack_timing(value))
+        return result
     except BaseException:
         raise CheckpointError("CHECKPOINT_ROW_INVALID") from None
 
 
-def _public_row(value):
+def _public_row(value: object) -> tuple[Any, ...]:
     if not isinstance(value, (list, tuple)) or len(value) != len(PUBLIC_FIELDS):
         raise CheckpointError("CHECKPOINT_ROW_INVALID")
     if (
@@ -149,7 +156,7 @@ def _public_row(value):
     return tuple(value)
 
 
-def _row(value):
+def _row(value: object) -> tuple[Any, ...]:
     if not isinstance(value, (list, tuple)) or len(value) != 9:
         raise CheckpointError("CHECKPOINT_ROW_INVALID")
     _token(value[0])
@@ -159,7 +166,7 @@ def _row(value):
     return tuple(value)
 
 
-def _private(info, directory=False):
+def _private(info: os.stat_result, directory: bool = False) -> bool:
     return (
         stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
     ) and (
@@ -169,7 +176,7 @@ def _private(info, directory=False):
     )
 
 
-def _identity(info):
+def _identity(info: os.stat_result) -> tuple[int, ...]:
     # Reads can legitimately update atime, including under strict-atime mounts.
     return (
         info.st_dev,
@@ -184,7 +191,7 @@ def _identity(info):
     )
 
 
-def _safe_failure(error, fallback):
+def _safe_failure(error: BaseException, fallback: str) -> str:
     return (
         error.args[0]
         if (
@@ -197,8 +204,8 @@ def _safe_failure(error, fallback):
     )
 
 
-def _names(root, maximum):
-    names = []
+def _names(root: Path, maximum: int) -> list[str]:
+    names: list[str] = []
     with os.scandir(root) as entries:
         for entry in entries:
             if len(names) >= maximum:
@@ -220,16 +227,16 @@ class Checkpoints:
 
     def __init__(
         self,
-        root,
-        clock_ns=time.monotonic_ns,
-        budget_charge=lambda n: None,
-        interval_seconds=5,
-        max_files=1500,
-        max_bytes=32768,
-        ring_size=4096,
-        chunk_records=128,
-        row_schema=None,
-    ):
+        root: Path,
+        clock_ns: Callable[[], int] = time.monotonic_ns,
+        budget_charge: Callable[[int], None] = lambda n: None,
+        interval_seconds: float = 5,
+        max_files: int = 1500,
+        max_bytes: int = 32768,
+        ring_size: int = 4096,
+        chunk_records: int = 128,
+        row_schema: str | None = None,
+    ) -> None:
         for value, limit in (
             (max_files, 1500),
             (max_bytes, 32768),
@@ -249,7 +256,7 @@ class Checkpoints:
             raise CheckpointError("CHECKPOINT_ROW_INVALID")
         self._ap = row_schema == AP_SCHEMA
         self._public = row_schema == PUBLIC_SCHEMA
-        self._row = _ap_row if self._ap else _public_row if self._public else _row
+        self._row: Callable[[object], Any] = _ap_row if self._ap else _public_row if self._public else _row
         self.root = Path(root)
         self.root.mkdir(mode=0o700)
         info = self.root.lstat()
@@ -261,7 +268,7 @@ class Checkpoints:
         self._interval = interval_seconds
         self._max_files, self._max_bytes = max_files, max_bytes
         self._chunk_records = min(chunk_records, ring_size)
-        self._rows = deque(maxlen=ring_size)
+        self._rows: Any = deque(maxlen=ring_size)
         if self._ap:
             from .s12_public_bounded import TimingRing, pack_timing
 
@@ -271,16 +278,17 @@ class Checkpoints:
         self._observed = self._watermark = self._dropped = self._overflow = 0
         self._files = self._bytes = self._reserved_files = self._reserved_bytes = 0
         self._requested = self._serviced = 0
-        self._phase = self._stage = None
+        self._phase: str | None = None
+        self._stage: str | None = None
         self._previous = _ZERO
-        self._failure = None
+        self._failure: str | None = None
         self._closing = self._closed = False
         self._thread = threading.Thread(
             target=self._run, name="stage12-diagnostic-checkpoints", daemon=True
         )
         self._thread.start()
 
-    def record(self, row):
+    def record(self, row: object) -> None:
         """Copy an already observed safe row into memory; never persist here."""
         try:
             row = self._row(row)
@@ -299,7 +307,7 @@ class Checkpoints:
                 self._overflow += 1
             self._rows.append((self._observed, row))
 
-    def set_phase(self, phase, stage=None):
+    def set_phase(self, phase: str | None, stage: str | None=None) -> None:
         phase, stage = _token(phase), _token(stage)
         with self._condition:
             self._check_locked()
@@ -307,15 +315,15 @@ class Checkpoints:
                 raise CheckpointError("CHECKPOINT_CLOSED")
             self._phase, self._stage = phase, stage
 
-    def _check_locked(self):
+    def _check_locked(self) -> None:
         if self._failure:
             raise CheckpointError(self._failure)
 
-    def check(self):
+    def check(self) -> None:
         with self._condition:
             self._check_locked()
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self._condition:
             return {
                 "observed_rows": self._observed,
@@ -334,7 +342,7 @@ class Checkpoints:
                 "sampling_coverage_proof": False,
             }
 
-    def _wait(self, ticket, timeout_seconds):
+    def _wait(self, ticket: int, timeout_seconds: float) -> None:
         if (
             not isinstance(timeout_seconds, (int, float))
             or not math.isfinite(timeout_seconds)
@@ -350,7 +358,7 @@ class Checkpoints:
             self._condition.wait(remaining)
         self._check_locked()
 
-    def flush(self, timeout_seconds=5, *, timeout=None):
+    def flush(self, timeout_seconds: float = 5, *, timeout: float | None = None) -> dict[str, Any]:
         """Boundary request and bounded wait; only call outside sampler/writer locks."""
         if timeout is not None:
             timeout_seconds = timeout
@@ -364,7 +372,7 @@ class Checkpoints:
             self._wait(ticket, timeout_seconds)
         return self.snapshot()
 
-    def close(self, timeout_seconds=5, *, timeout=None):
+    def close(self, timeout_seconds: float = 5, *, timeout: float | None = None) -> dict[str, Any]:
         if timeout is not None:
             timeout_seconds = timeout
         with self._condition:
@@ -378,7 +386,7 @@ class Checkpoints:
             self._wait(ticket, timeout_seconds)
         return self.snapshot()
 
-    def _root_check(self):
+    def _root_check(self) -> None:
         info = self.root.lstat()
         if (
             not _private(info, True)
@@ -386,7 +394,7 @@ class Checkpoints:
         ):
             raise CheckpointError("CHECKPOINT_ROOT_CHANGED")
 
-    def _persist(self, raw, index):
+    def _persist(self, raw: bytes | Document, index: int) -> None:
         self._root_check()
         self._charge(len(raw))  # No refund after this point, even if creation fails.
         filename = self.root / f"chunk{index:06d}.json"
@@ -396,7 +404,14 @@ class Checkpoints:
         try:
             # AP uses at most three immutable views over bounded arenas. No
             # concatenation or bytes slice duplicates the selected document.
-            parts = raw.parts if self._ap else (raw,)
+            parts: tuple[bytes | memoryview[int], ...]
+            if self._ap:
+                from .s12_public_bounded import Document
+                assert isinstance(raw, Document)
+                parts = raw.parts
+            else:
+                assert isinstance(raw, bytes)
+                parts = (raw,)
             for part in parts:
                 view = memoryview(part)
                 while view:
@@ -414,7 +429,7 @@ class Checkpoints:
         finally:
             os.close(fd)
 
-    def _run(self):
+    def _run(self) -> None:
         if self._ap:
             return self._run_ap()
         next_due = time.monotonic() + self._interval
@@ -440,7 +455,7 @@ class Checkpoints:
                     if self._ap:
                         total = rows[-1][0] if rows else watermark
                         final = final and total == self._observed
-                    payload = {
+                    payload: dict[str, Any] = {
                         "schema": (
                             AP_SCHEMA
                             if self._ap
@@ -537,7 +552,7 @@ class Checkpoints:
                 self._failure = _safe_failure(error, "CHECKPOINT_PERSISTENCE_FAILED")
                 self._condition.notify_all()
 
-    def _run_ap(self):
+    def _run_ap(self) -> None:
         from .s12_public_bounded import Canonical, Document, envelope, unpack_timing
 
         next_due = time.monotonic() + self._interval
@@ -560,7 +575,7 @@ class Checkpoints:
                     end, watermark = self._observed, self._watermark
                     first = max(watermark + 1, end - len(self._rows) + 1)
                     packed = self._rows.get(first) if first <= end else None
-                    payload = dict(
+                    payload: dict[str, Any] = dict(
                         schema=AP_SCHEMA,
                         units="actual_monotonic_nanoseconds",
                         fields=[],
@@ -647,15 +662,15 @@ class Checkpoints:
 
 
 def read_prefix(
-    root,
+    root: Path,
     *,
-    max_files=1500,
-    max_bytes=32768,
-    record_consumer=None,
-    expected_binding=None,
-    expected_snapshot=None,
-    timing_schema=None,
-):
+    max_files: int = 1500,
+    max_bytes: int = 32768,
+    record_consumer: Callable[[int, Any], None] | None = None,
+    expected_binding: dict[str, Any] | None = None,
+    expected_snapshot: dict[str, Any] | None = None,
+    timing_schema: str | None = None,
+) -> dict[str, Any]:
     """Validate the entire bounded membership and return only a verified prefix.
 
     A partial/invalid tail is never skipped: ``incomplete`` and a static reason
@@ -700,7 +715,7 @@ def read_prefix(
                 or WF_SCHEMA
             ),
         )
-    result = {
+    result: dict[str, Any] = {
         "verified_files": 0,
         "verified_rows": 0,
         "last_watermark": 0,
@@ -755,7 +770,7 @@ def read_prefix(
                     canonical_match(payload, raw)
                 except EncodingLimit:
                     raise CheckpointError("CHECKPOINT_CANONICAL_INVALID") from None
-                canonical_bytes = raw
+                canonical_bytes: bytes | bytearray = raw
             else:
                 canonical_bytes = _canonical(payload)
             if canonical_bytes != raw:
@@ -844,6 +859,7 @@ def read_prefix(
                     or pair[0] <= watermark
                 ):
                     raise CheckpointError("CHECKPOINT_RECORD_ORDER_INVALID")
+                decoded: dict[str, Any] | tuple[Any, ...]
                 if ap:
                     decoded = _ap_row(pair[1])
                 elif public:

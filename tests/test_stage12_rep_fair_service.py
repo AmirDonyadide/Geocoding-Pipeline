@@ -1,4 +1,7 @@
 """Representative checkpoint service; controlled clocks, real durable originals."""
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any, Callable
 from copy import deepcopy
 import json
 import threading
@@ -29,7 +32,7 @@ from test_s12_ra_g1_core import capacity
 from stage12_synthetic import body,feature
 
 
-def selected_inputs(clock):
+def selected_inputs(clock: Any) -> tuple[Any, Any, Any, Any]:
  p,plan,start,old=ack_inputs(ack,clock)
  selected=deepcopy(old.selected);record=deepcopy(old.record)
  selected.update(schema_version=assurance.REP_FAIR_SELECTION,
@@ -47,31 +50,40 @@ def selected_inputs(clock):
 
 
 @pytest.mark.parametrize('wire,cooperative',[(ack,True),(fair,True),(fair,False)],ids=['old_action_quota','selected_outer_checkpoint','fair_without_eligible_checkpoint'])
-def test_real_finish_DATA_connected_before_after(offline,tmp_path,monkeypatch,wire,cooperative):
+def test_real_finish_DATA_connected_before_after(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wire: Any,
+    cooperative: bool,
+) -> None:
  clock=FakeClock();p,plan,start,authority=selected_inputs(clock)if wire is fair else ack_inputs(ack,clock)
  observer=timing.SamplingTiming(tmp_path/'timing',phase_count=1,timing_schema=cp.RA_SCHEMA,
   timing_policy_version=wire.POLICY_VERSION,timing_binding=dict(policy_sha256=wire.POLICY_SHA,source_sha256=H,task_sha256=H),
   phase_windows=[dict(phase_id=1,selected_phase_ms=20000)],cumulative_deadline_ns=100_000_000_000,clock_ns=clock.now_ns,max_files=2980)
  observer.phase_open(1,phase_deadline_ns=20_000_000_000,timeout_seconds=2)
  co=scheduler.Coordinator(p,plan,start,authority=authority,clock=clock,root=tmp_path/'run',block_id=1,segment_authority=H,writer_exclusion_evidence=H,epoch=H,free_bytes=lambda:2**42,contract=wire,timing_observer=observer)
- ap=co.ap_sampler;root=tmp_path/'run'/'invented_data';runtime=ra_inputs()[-1];work=authority.rows[0]
+ ap=co.ap_sampler
+ assert ap is not None and ap.last_observed is not None
+ root=tmp_path/'run'/'invented_data';runtime=ra_inputs()[-1];work=authority.rows[0]
  active=False;steps=0;peak=0;progress=[];released=False
  original_read=io.original_read;original_write=io.write
- def advance(path):
+ def advance(path: Path) -> None:
   nonlocal steps,peak
   if not active or not path.is_relative_to(root)or steps>=22:return
   steps+=1;clock.advance(50_000_000);target=clock.now_ns();until=time.monotonic()+.5
-  while ap.last_observed<target and ap.failure is None and time.monotonic()<until:time.sleep(.001)
+  while ap.last_observed is not None and ap.last_observed<target and ap.failure is None and time.monotonic()<until:time.sleep(.001)
+  assert ap is not None
   peak=max(peak,ap.occupied);progress.append((steps,ap.occupied,ap.witnessed,ap.failure))
- def read(path,**kw):
+ def read(path: Path,**kw: Any) -> Any:
   result=original_read(path,**kw);advance(path);return result
- def write(path,raw):
+ def write(path: Path,raw: bytes) -> Any:
   result=original_write(path,raw);advance(path);return result
  try:
   co.writer.cooperative(lambda:oa.begin_data(root,p,plan,start,work,1,runtime))
   raw=body([feature()]);record=oa.transport_record(work,1,capture(raw),clock.utc())
   monkeypatch.setattr(io,'original_read',read);monkeypatch.setattr(io,'write',write)
-  def commit():
+  def commit() -> Any:
    nonlocal active
    active=True
    try:return oa.finish_data(root,work,record,raw,key=KEY,validator=cli.public_shapes)
@@ -83,17 +95,20 @@ def test_real_finish_DATA_connected_before_after(offline,tmp_path,monkeypatch,wi
   else:
    assert ap.failure is None and peak<=2 and ap.maximum_gap==50_000_000
    assert all(b[0]==a[0]+1 and b[2]>=a[2]for a,b in zip(progress,progress[1:]))
+   assert ap is not None
    with ap.condition:assert ap.condition.wait_for(lambda:ap.occupied==0,timeout=2)
    clock.advance(1);closed=ap.close();assert closed['result']=='COMPLETE'
    co.writer.release(dict(scope='TEST_ONLY_FINISH_DATA_AP_COMPONENT',scientific_pass=False));released=True
    events=list(journal.read_events(tmp_path/'run',wire.digest(start),contract=wire))
    summaries=sampling.inspect(lambda:iter(events),p,start,maximum_segments=1,contract=wire)
+   assert ap is not None
    assert summaries[0]['complete']and ap.witnessed==ap.acquired
    with pytest.raises(c.Stage12Error):list(journal.read_events(tmp_path/'run',ack.digest(start),contract=ack))
   observer.phase_close(1,quiescent=True,timeout_seconds=2);obs=observer.close(timeout_seconds=2)
   prefix=compact.read_prefix(tmp_path/'timing',timing_schema=cp.RA_SCHEMA,max_files=2980,
    expected_binding=dict(policy_sha256=wire.POLICY_SHA,source_sha256=H,task_sha256=H))
   assert prefix['last_payload']['policy_version']==wire.POLICY_VERSION
+  assert ap is not None
   result=dict(scope='TEST_ONLY_ACTUAL_FINISH_DATA_COMPONENT_NOT_NATIVE_OR_CAMPAIGN_PASS',policy=wire.POLICY_VERSION,
    steps=steps,explicit_outer_checkpoints=cooperative,peak_outstanding=peak,acquired=ap.acquired,witnessed=ap.witnessed,failure=ap.failure,progress=progress,
    maximum_gap_ns=ap.maximum_gap,writer_released=released,timing_complete=obs['persistence_complete'])
@@ -101,25 +116,27 @@ def test_real_finish_DATA_connected_before_after(offline,tmp_path,monkeypatch,wi
  finally:
   if not released:co.writer.abort()
   if not observer.closed:observer.close(timeout_seconds=2)
+ assert ap is not None
+ assert ap.thread is not None
  assert not co.writer.thread.is_alive()and not ap.thread.is_alive()
 
 
-def coordinator_at(tmp_path,clock):
+def coordinator_at(tmp_path: Path,clock: Any) -> Any:
  p,plan,start,authority=selected_inputs(clock)
  co=scheduler.Coordinator(p,plan,start,authority=authority,clock=clock,root=tmp_path/'run',block_id=1,
   segment_authority=H,writer_exclusion_evidence=H,epoch=H,free_bytes=lambda:2**42,contract=fair)
  return co
 
 
-def queue_one(co,clock):
+def queue_one(co: Any,clock: Any) -> None:
  before=co.ap_sampler.acquired;clock.advance(50_000_000);until=time.monotonic()+1
  while co.ap_sampler.acquired==before and co.ap_sampler.failure is None and time.monotonic()<until:time.sleep(.001)
  assert co.ap_sampler.acquired==before+1
 
 
-def test_direct_and_callback_entry_share_scratch_exclusion(offline,tmp_path):
+def test_direct_and_callback_entry_share_scratch_exclusion(offline: bool,tmp_path: Path) -> None:
  clock=FakeClock();co=coordinator_at(tmp_path,clock);ap=co.ap_sampler;observed=[]
- def action():
+ def action() -> None:
   queue_one(co,clock);origin=co.writer.ap_active_started
   for kind in ('EVENT','OBSERVATION'):
    before=(ap.appended,ap.witnessed,ap.occupied)
@@ -136,9 +153,13 @@ def test_direct_and_callback_entry_share_scratch_exclusion(offline,tmp_path):
  assert observed==['EVENT','OBSERVATION']and not co.writer.thread.is_alive()and not ap.thread.is_alive()
 
 
-def test_pair_guard_spans_direct_recursion_return_guards_retirement_and_observer(offline,tmp_path,monkeypatch):
+def test_pair_guard_spans_direct_recursion_return_guards_retirement_and_observer(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  clock=FakeClock();co=coordinator_at(tmp_path,clock);ap=co.ap_sampler;sites=[];origin=[None]
- def recursion(site):
+ def recursion(site: Any) -> None:
   assert co.writer.ap_pair_active and co.writer.ap_active_started==origin[0]
   before=(ap.appended,ap.witnessed,ap.occupied)
   co.writer.service_periodic();co.writer.cooperative_checkpoint()
@@ -148,21 +169,21 @@ def test_pair_guard_spans_direct_recursion_return_guards_retirement_and_observer
   sites.append(site)
  for name in ('service','pair_return','after_turn'):
   original=getattr(ap,name)
-  def wrapper(original=original,name=name):
+  def wrapper(original: Callable[..., Any]=original,name: str=name) -> Any:
    if origin[0] is not None:recursion(name)
    return original()
   monkeypatch.setattr(ap,name,wrapper)
  original_guard=co.writer.storage_guard
- def guard():
+ def guard() -> Any:
   if co.writer.ap_pair_active and origin[0]is not None:recursion('post_storage')
   return original_guard()
  monkeypatch.setattr(co.writer,'storage_guard',guard)
  class Observer:
   phase_id=1
-  def periodic(self,row):recursion('observer')
+  def periodic(self,row: Any) -> None:recursion('observer')
  # Ensure a real immutable trace exists for the terminal observer callback.
  observer=Observer();co.timing_observer=observer
- def action():
+ def action() -> None:
   queue_one(co,clock);origin[0]=co.writer.ap_active_started
   co.writer.cooperative_checkpoint()
   assert ap.witnessed==1 and ap.occupied==0
@@ -172,16 +193,21 @@ def test_pair_guard_spans_direct_recursion_return_guards_retirement_and_observer
  assert not co.writer.ap_pair_active and not co.writer.thread.is_alive()and not ap.thread.is_alive()
 
 
-def test_nested_pair_consumes_original_deadline_and_keeps_poisoned_credit(offline,tmp_path,monkeypatch):
+def test_nested_pair_consumes_original_deadline_and_keeps_poisoned_credit(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+ origin: list[Any]
  clock=FakeClock();co=coordinator_at(tmp_path,clock);ap=co.ap_sampler;origin=[];seen=[]
  original=ap.service
- def service():
+ def service() -> Any:
   seen.append(co.writer.ap_active_started);return original()
  monkeypatch.setattr(ap,'service',service)
  original_guard=co.writer.storage_guard
  from safe_geocoding_pipeline.preprocessing.stages.s12_public_recovery import Deadline,FinalizationExpired
  co.writer.check_deadline=Deadline(clock,100_000_000).check
- def guard():
+ def guard() -> Any:
   if co.writer.ap_pair_active and ap.pending_release is not None:
    assert co.writer.ap_active_started==origin[0]
    clock.advance(100_000_000-clock.now_ns())
@@ -189,7 +215,7 @@ def test_nested_pair_consumes_original_deadline_and_keeps_poisoned_credit(offlin
    co.writer.check_deadline()
   return original_guard()
  monkeypatch.setattr(co.writer,'storage_guard',guard)
- def action():
+ def action() -> None:
   origin.append(co.writer.ap_active_started);queue_one(co,clock);co.writer.cooperative_checkpoint()
  try:
   with pytest.raises(FinalizationExpired):co.writer.cooperative(action)
@@ -201,7 +227,11 @@ def test_nested_pair_consumes_original_deadline_and_keeps_poisoned_credit(offlin
 
 
 @pytest.mark.parametrize('policy,digest',[(fair.POLICY_VERSION,H),(ack.POLICY_VERSION,fair.POLICY_SHA),(fair.POLICY_VERSION,ack.POLICY_SHA),(compact.RA_POLICY,fair.POLICY_SHA)])
-def test_timing_constructor_rejects_mixed_family_before_creation(tmp_path,policy,digest):
+def test_timing_constructor_rejects_mixed_family_before_creation(
+    tmp_path: Path,
+    policy: Any,
+    digest: Any,
+) -> None:
  with pytest.raises(cp.CheckpointError,match='CHECKPOINT_BINDING_INVALID'):
   timing.SamplingTiming(tmp_path/'timing',phase_count=1,timing_schema=cp.RA_SCHEMA,timing_policy_version=policy,
    timing_binding=dict(policy_sha256=digest,source_sha256=H,task_sha256=H),phase_windows=[dict(phase_id=1,selected_phase_ms=20000)],
@@ -209,19 +239,23 @@ def test_timing_constructor_rejects_mixed_family_before_creation(tmp_path,policy
  assert not(tmp_path/'timing').exists()
 
 
-def test_storage_tail_pin_is_atomic_when_outer_action_is_cooperative(offline,tmp_path,monkeypatch):
+def test_storage_tail_pin_is_atomic_when_outer_action_is_cooperative(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  clock=FakeClock();co=coordinator_at(tmp_path,clock);ap=co.ap_sampler
  assert co.journal.accounted_bytes is not None
  for i in range(3):co.writer.call(lambda i=i:io.write(co.writer.root/f'invented_{i}',b'invented'))
  original_tree=journal.tree_bytes;original_read=io.original_read;scan_steps=0;tail_queued=False
- def tree(root,exclude=frozenset(),*,check=lambda:None,**kw):
-  def step():
+ def tree(root: Path,exclude: Any=frozenset(),*,check: Callable[..., Any]=lambda:None,**kw: Any) -> Any:
+  def step() -> None:
    nonlocal scan_steps
    if root==co.writer.root and scan_steps<2:
     scan_steps+=1;queue_one(co,clock)
    check()
   return original_tree(root,exclude,check=step,**kw)
- def read(path,**kw):
+ def read(path: Path,**kw: Any) -> Any:
   nonlocal tail_queued
   result=original_read(path,**kw)
   if path.parent.name=='events'and not co.writer.ap_pair_active and not tail_queued:
@@ -229,7 +263,7 @@ def test_storage_tail_pin_is_atomic_when_outer_action_is_cooperative(offline,tmp
   return result
  monkeypatch.setattr(journal,'tree_bytes',tree);monkeypatch.setattr(io,'original_read',read)
  try:
-  def action():
+  def action() -> Any:
    total=co.journal.verify_storage()
    assert total==co.journal.accounted_bytes
    return total
@@ -240,13 +274,13 @@ def test_storage_tail_pin_is_atomic_when_outer_action_is_cooperative(offline,tmp
  assert not co.writer.thread.is_alive()and not ap.thread.is_alive()
 
 
-def test_selected_fair_caller_report_and_actual_reopening(offline,tmp_path):
+def test_selected_fair_caller_report_and_actual_reopening(offline: bool,tmp_path: Path) -> None:
  from test_stage12_public_sampling_integration import RealClock
  from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transport
  from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
  from safe_geocoding_pipeline.preprocessing.stages.s12_public_response import Validation
  clock=RealClock();p,plan,start,authority=selected_inputs(clock);calls=[]
- def invented_dispatch(work,target,hooks):
+ def invented_dispatch(work: Any,target: Any,hooks: Any) -> Any:
   hooks.started(clock.now_ns());hooks.emit(lambda:None,lambda:None);calls.append(work['work_id'])
   raw=body([feature()]);record=transport.Capture('VALIDATION_REQUIRED','OK',200,'application/json','identity',None,raw,len(raw),1)
   hooks.completed(record);return record
@@ -259,14 +293,14 @@ def test_selected_fair_caller_report_and_actual_reopening(offline,tmp_path):
  assert report['sampling_segments']and all(row['complete']for row in report['sampling_segments'])
 
 
-def fair_adoption():
+def fair_adoption() -> dict[str, Any]:
  from test_stage12_rep_ack_queue import policy_adoption
  return dict(policy_adoption(),schema_version=assurance.REP_FAIR_ADOPTION,policy_sha256=fair.POLICY_SHA,
   old_fairness_assertions_withdrawn=True,maximum_pairs_per_outer_checkpoint=1,
   pair_active_through_credit_retirement=True,original_action_deadline_preserved=True)
 
 
-def fair_upgrade(value):
+def fair_upgrade(value: Any) -> Any:
  from test_stage12_rep_ack_queue import ack_upgrade
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
  from test_stage12_foreground_accounting import FLAGS
@@ -282,13 +316,16 @@ def fair_upgrade(value):
 from test_stage12_ra_g1_production_binding import private_source,production  # noqa:E402,F401
 
 
-def test_actual_builder_grants_and_matched_handoff_boundaries(production,monkeypatch):
+def test_actual_builder_grants_and_matched_handoff_boundaries(
+    production: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  import test_stage12_ra_g1_review_handoff as prior
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
  from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
  production.bootstrap['created_utc']=windows.SIMPLE_WINDOW_START
  monkeypatch.setattr(prior,'upgrade',fair_upgrade)
- case=prior.handoff.__wrapped__(production)
+ case=getattr(prior.handoff, "__wrapped__")(production)
  data=case.controller.parse(case.originals['input']);selected=case.controller.parse(case.selection_raw)
  assert selected['version']==case.controller.REP_FAIR_VERSION and data['version']==case.diagnostic.REP_FAIR_VERSION
  case.controller.validate_selection(selected);case.diagnostic.validate_envelope(data,selected['source_sha'],for_execution=True)
@@ -309,9 +346,13 @@ def test_actual_builder_grants_and_matched_handoff_boundaries(production,monkeyp
   with pytest.raises(RuntimeError):prior.helper.preparation_plan(case.controller.canonical(broken),selection_sha256=case.controller.digest(broken),source_sha=broken['source_sha'],job_id=777)
 
 
-def test_uncertain_ACK_still_poisoned_and_credit_not_retired(offline,tmp_path,monkeypatch):
+def test_uncertain_ACK_still_poisoned_and_credit_not_retired(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  clock=FakeClock();co=coordinator_at(tmp_path,clock);ap=co.ap_sampler;original=io.write;broken=threading.Event()
- def partial(path,raw):
+ def partial(path: Path,raw: bytes) -> Any:
   if path.parent.name=='events'and b'"kind":"SAMPLE_ACK"'in raw:
    original(path,raw[:len(raw)//2]);broken.set();raise OSError(5)
   return original(path,raw)
@@ -328,7 +369,10 @@ def test_uncertain_ACK_still_poisoned_and_credit_not_retired(offline,tmp_path,mo
 
 
 @pytest.mark.parametrize('gap,expected',[(-1,'CLOCK_INVALID'),(100_000_000,None),(100_000_001,'ACQUISITION_GAP')])
-def test_selected_fair_keeps_inclusive_true_acquisition_and_clock_guards(gap,expected):
+def test_selected_fair_keeps_inclusive_true_acquisition_and_clock_guards(
+    gap: int,
+    expected: str | None,
+) -> None:
  from test_stage12_public_sampling import component
  _,co,_,clock=component();co.contract=fair;ap=sampling.Sampler(co)
  ap.anchor=ap.last_observed=0;clock.value=gap
@@ -336,7 +380,7 @@ def test_selected_fair_keeps_inclusive_true_acquisition_and_clock_guards(gap,exp
 
 
 @pytest.mark.parametrize('guard,expected',[('action','WRITE_UNCERTAIN'),('close','DRAIN_EXPIRED')])
-def test_selected_fair_five_second_guards_remain(guard,expected):
+def test_selected_fair_five_second_guards_remain(guard: str,expected: str) -> None:
  from test_stage12_public_sampling import component
  _,co,_,clock=component();co.contract=fair;ap=sampling.Sampler(co)
  ap.anchor=0;clock.value=ap.last_observed=5_000_000_000
@@ -345,7 +389,7 @@ def test_selected_fair_five_second_guards_remain(guard,expected):
  ap.health();assert ap.failure==expected
 
 
-def metadata_allocation():
+def metadata_allocation() -> tuple[Any, Any, Any]:
  from test_stage12_rep_ack_queue import metadata_allocation as base
  from test_stage12_foreground_accounting import FLAGS
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
@@ -359,7 +403,7 @@ def metadata_allocation():
  return value,allocation,preparer
 
 
-def test_compiler_family_cost_conservation_and_finite_tail_quote():
+def test_compiler_family_cost_conservation_and_finite_tail_quote() -> None:
  from test_stage12_rep_ack_queue import metadata_allocation as ack_metadata
  from test_stage12_foreground_accounting import FLAGS
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac,s12_public_diagnostics as diagnostics
@@ -396,7 +440,7 @@ def test_compiler_family_cost_conservation_and_finite_tail_quote():
   with pytest.raises(RuntimeError):diagnostic.validate_resource_family(wrong,selected)
 
 
-def test_terminal_original_reader_selects_only_exact_family(tmp_path):
+def test_terminal_original_reader_selects_only_exact_family(tmp_path: Path) -> None:
  import stage12_ra_g1_terminal_verify as verifier
  assert verifier.workload_contract(dict(scope='REPRESENTATIVE_NO_SERVICE',version='stage12_ra_g1_rep_fair_service_allocation_selection_v1'))is fair
  assert verifier.workload_contract(dict(scope='REPRESENTATIVE_NO_SERVICE',version='stage12_ra_g1_rep_ack_queue_allocation_selection_v1'))is ack
@@ -408,7 +452,7 @@ def test_terminal_original_reader_selects_only_exact_family(tmp_path):
   with pytest.raises(RuntimeError):verifier.workload_contract(dict(scope='REPRESENTATIVE_NO_SERVICE',version=version))
 
 
-def test_fair_direct_gate_reuses_exact_old_integrity_without_relabelling(tmp_path):
+def test_fair_direct_gate_reuses_exact_old_integrity_without_relabelling(tmp_path: Path) -> None:
  """Retained metadata rehearsal; synthetic current source/window, no activation."""
  import stage12_ra_g1_environment_launch as gate
  import stage12_ra_g1_terminal_verify as verifier

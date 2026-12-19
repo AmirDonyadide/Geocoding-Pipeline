@@ -1,5 +1,7 @@
 """Bounded invented 12A profiling; no protected inputs, native jobs or timing gate."""
 
+from __future__ import annotations
+from typing import Any
 import json
 from pathlib import Path
 import sqlite3
@@ -8,6 +10,7 @@ import threading
 
 import pytest
 
+import os
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage12_b2_lineage import project
@@ -23,7 +26,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def control(tmp_path):
+def control(tmp_path: Path) -> dict[str, Any]:
     config = successor(tmp_path)
     parent = Path(config["authorization_record_path"]).parent
     return {
@@ -37,7 +40,7 @@ def control(tmp_path):
     }
 
 
-def recorder(tmp_path, *, clock=time.monotonic, started=None, **limits):
+def recorder(tmp_path: Path, *, clock: Any=time.monotonic, started: Any=None, **limits: Any) -> Any:
     tmp_path.chmod(0o700)
     # TEST_ONLY smaller bounds; native pure validator accepts only exact LIMITS.
     return profile.Recorder(
@@ -48,15 +51,15 @@ def recorder(tmp_path, *, clock=time.monotonic, started=None, **limits):
     )
 
 
-def records(r):
+def records(r: Any) -> list[Any]:
     return [json.loads(raw) for raw in r.path.read_bytes().splitlines()]
 
 
 def test_exact_profile_control_is_pure_and_does_not_change_build_policy(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     value = control(tmp_path)
-    monkeypatch.setattr(profile.os, "open", lambda *a, **k: pytest.fail("no I/O"))
+    monkeypatch.setattr(os, "open", lambda *a, **k: pytest.fail("no I/O"))
     assert profile.validate_profile_config(value) is value
     assert value["build_configuration"]["resources"]["max_duration_seconds"] == 43200
     assert (
@@ -80,13 +83,16 @@ def test_exact_profile_control_is_pure_and_does_not_change_build_policy(
         {"decision_record_path": "/tmp/PROFILE_DECISION.record"},
     ],
 )
-def test_mixed_unknown_and_uncontrolled_profile_controls_fail(tmp_path, change):
+def test_mixed_unknown_and_uncontrolled_profile_controls_fail(
+    tmp_path: Path,
+    change: dict[str, Any],
+) -> None:
     value = {**control(tmp_path), **change}
     with pytest.raises(c.Stage12Error):
         profile.validate_profile_config(value)
 
 
-def test_nested_wall_recursion_first_inflight_and_no_callback_writes(tmp_path):
+def test_nested_wall_recursion_first_inflight_and_no_callback_writes(tmp_path: Path) -> None:
     now = [100.0]
     r = recorder(tmp_path, clock=lambda: now[0])
     try:
@@ -111,7 +117,7 @@ def test_nested_wall_recursion_first_inflight_and_no_callback_writes(tmp_path):
     assert r.path.stat().st_mode & 0o777 == 0o600
 
 
-def test_original_application_origin_and_context_deadline_are_independent(tmp_path):
+def test_original_application_origin_and_context_deadline_are_independent(tmp_path: Path) -> None:
     now = [200.0]
     r = recorder(
         tmp_path,
@@ -131,7 +137,7 @@ def test_original_application_origin_and_context_deadline_are_independent(tmp_pa
     assert records(r)[-1]["elapsed_ns"] == 111_000_000_000
 
 
-def test_operation_and_snapshot_limits_are_finite(tmp_path):
+def test_operation_and_snapshot_limits_are_finite(tmp_path: Path) -> None:
     r = recorder(tmp_path, max_operations=2, max_snapshot_records=8)
     try:
         r.boundary("LINEAGE_CONTEXT_PROJECTION_BEGIN")
@@ -149,7 +155,7 @@ def test_operation_and_snapshot_limits_are_finite(tmp_path):
         r.close()
 
 
-def test_independent_monitor_persists_inflight_before_termination_request(tmp_path):
+def test_independent_monitor_persists_inflight_before_termination_request(tmp_path: Path) -> None:
     now = [100.0]
     terminated = threading.Event()
     tmp_path.chmod(0o700)
@@ -175,7 +181,7 @@ def test_independent_monitor_persists_inflight_before_termination_request(tmp_pa
         r.close()
 
 
-def test_scan_measurement_reports_consecutive_slow_scans_without_rescheduling(tmp_path):
+def test_scan_measurement_reports_consecutive_slow_scans_without_rescheduling(tmp_path: Path) -> None:
     now = [100.0]
     r = recorder(tmp_path, clock=lambda: now[0])
     try:
@@ -197,8 +203,8 @@ def test_scan_measurement_reports_consecutive_slow_scans_without_rescheduling(tm
 
 
 def test_real_projection_wrappers_preserve_all_invented_contexts_and_channels(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     r = recorder(tmp_path)
     try:
@@ -227,15 +233,15 @@ def test_real_projection_wrappers_preserve_all_invented_contexts_and_channels(
 
 
 def test_real_catalog_prefix_drains_channels_before_context_cap(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     r = recorder(tmp_path, max_contexts=2)
     try:
         r.bind_projection(p)
-        original = catalog.Catalog.build.__func__
+        original = getattr(catalog.Catalog.build, "__func__")
 
-        def measured(cls, *args, **kwargs):
+        def measured(cls: Any, *args: Any, **kwargs: Any) -> Any:
             return original(cls, *args, profiling=r, **kwargs)
 
         # The same real helper builds full semantic identities before contexts.
@@ -257,15 +263,15 @@ def test_real_catalog_prefix_drains_channels_before_context_cap(
 
 
 def test_sqlite_profile_proxy_preserves_complete_invented_catalog_and_validation(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     r = recorder(tmp_path)
     try:
         baseline = build_invented_catalog(p, tmp_path / "baseline.sqlite")
-        original = catalog.Catalog.build.__func__
+        original = getattr(catalog.Catalog.build, "__func__")
 
-        def measured(cls, *args, **kwargs):
+        def measured(cls: Any, *args: Any, **kwargs: Any) -> Any:
             return original(cls, *args, profiling=r, **kwargs)
 
         # TEST_ONLY no prefix wrapper: exercise the full SQLite reader/validator
@@ -283,17 +289,17 @@ def test_sqlite_profile_proxy_preserves_complete_invented_catalog_and_validation
     assert records(r)[-1]["sqlite_connections_closed"] == 1
 
 
-def test_sqlite_normal_eof_is_returned_and_guard_identity_is_preserved(tmp_path):
+def test_sqlite_normal_eof_is_returned_and_guard_identity_is_preserved(tmp_path: Path) -> None:
     r = recorder(tmp_path)
     db = catalog.connect(tmp_path / "sqlite.sqlite")
     measured = r.sqlite(db)
     original = profile.ProfileStop("OPERATION_CAP")
-    first = []
+    first: list[Any] = []
     try:
         assert list(measured.execute("select 1")) == [(1,)]
         assert r.metrics["SQLITE_SELECT"]["failed"] == 0
 
-        def guard():
+        def guard() -> None:
             raise original
 
         callback = local.remember_guard_failure(r.wrap_call("GUARD", guard), first)
@@ -313,18 +319,18 @@ def test_sqlite_normal_eof_is_returned_and_guard_identity_is_preserved(tmp_path)
         r.close()
 
 
-def test_added_generator_cleanup_cannot_replace_first_exception(tmp_path):
+def test_added_generator_cleanup_cannot_replace_first_exception(tmp_path: Path) -> None:
     r = recorder(tmp_path)
     original = ValueError("INVENTED_SECRET_CANARY")
 
     class Broken:
-        def __iter__(self):
+        def __iter__(self) -> Any:
             return self
 
-        def __next__(self):
+        def __next__(self) -> None:
             raise original
 
-        def close(self):
+        def close(self) -> None:
             raise RuntimeError("OTHER_SECRET")
 
     try:
@@ -337,7 +343,7 @@ def test_added_generator_cleanup_cannot_replace_first_exception(tmp_path):
     assert "SECRET" not in r.path.read_text()
 
 
-def test_profile_launcher_has_external_timeout_and_no_production_default_change():
+def test_profile_launcher_has_external_timeout_and_no_production_default_change() -> None:
     root = Path(__file__).resolve().parents[1]
     launcher = (
         root / "cluster/goethe_nhr/stage12a_profile_catalog_lineage.sbatch"
@@ -349,10 +355,10 @@ def test_profile_launcher_has_external_timeout_and_no_production_default_change(
     assert "STAGE12A_OPERATING_POLICY=" not in launcher
 
 
-def test_native_profile_site_guard_precedes_any_configuration_read(monkeypatch):
+def test_native_profile_site_guard_precedes_any_configuration_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
-    monkeypatch.setattr(profile.io, "read", lambda *a, **k: pytest.fail("no read"))
+    monkeypatch.setattr(io, "read", lambda *a, **k: pytest.fail("no read"))
     with pytest.raises(SystemExit) as caught:
         profile.main(["--configuration", "/tmp/never.record"])
     assert caught.value.code == 1

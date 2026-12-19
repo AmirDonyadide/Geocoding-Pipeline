@@ -10,7 +10,7 @@ import threading
 from contextlib import contextmanager
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -19,12 +19,27 @@ from . import s09_reference_publication as accepted
 from . import s12_response as response
 from . import s12_retrieval_contract as c
 
+class OriginalRead(Protocol):
+    def __call__(self, path: Path, *, limit: int) -> bytes: ...
+
+
+class OriginalReader(Protocol):
+    def contains(self, path: Path) -> bool: ...
+    def read(self, path: Path, *, limit: int = ...) -> bytes: ...
+    def check_path(self) -> None: ...
+
+
+class OriginalReadView(Protocol):
+    def read(self, path: Path, *, limit: int, original: OriginalRead) -> bytes: ...
+    def output(self, path: Path, digest: str) -> None: ...
+
+
 CHECKPOINT_SEAL = "_SEALED"
 _checkpoints = threading.local()
 
 
 @contextmanager
-def allocation_controls(controls):
+def allocation_controls(controls: object) -> Iterator[None]:
     """Explicit RS1 opt-in; the public and legacy defaults remain absent."""
     previous = getattr(_checkpoints, "allocation_controls", None)
     _checkpoints.allocation_controls = controls
@@ -34,7 +49,7 @@ def allocation_controls(controls):
         _checkpoints.allocation_controls = previous
 
 
-def current_allocation_controls():
+def current_allocation_controls() -> Any:
     return getattr(_checkpoints, "allocation_controls", None)
 
 
@@ -146,7 +161,7 @@ def has_read_view() -> bool:
 
 
 @contextmanager
-def read_view(view) -> Iterator[None]:
+def read_view(view: OriginalReadView) -> Iterator[None]:
     """Default-off coordinator hook; original private reads remain the authority."""
     c.require(not has_read_view(), "S12_PUBLIC_SOURCE_CHANGED")
     _checkpoints.read_view = view
@@ -157,20 +172,20 @@ def read_view(view) -> Iterator[None]:
 
 
 def record_read_output(path: Path, digest: str) -> None:
-    view = getattr(_checkpoints, "read_view", None)
+    view: OriginalReadView | None = getattr(_checkpoints, "read_view", None)
     if view is not None:
         view.output(path, digest)
 
 
 def read(path: Path, *, limit: int = 64 * 1024 * 1024) -> bytes:
-    view = getattr(_checkpoints, "read_view", None)
+    view: OriginalReadView | None = getattr(_checkpoints, "read_view", None)
     if view is not None:
         return view.read(path, limit=limit, original=original_read)
     return original_read(path, limit=limit)
 
 
 @contextmanager
-def public_originals(reader):
+def public_originals(reader: OriginalReader) -> Iterator[None]:
     """Explicit public validation scope; default shared reader unchanged."""
     c.require(
         getattr(_checkpoints, "original_view", None) is None,
@@ -183,8 +198,9 @@ def public_originals(reader):
         _checkpoints.original_view = None
 
 
-def public_original_reader():
-    return getattr(_checkpoints, "original_view", None)
+def public_original_reader() -> OriginalReader | None:
+    reader: OriginalReader | None = getattr(_checkpoints, "original_view", None)
+    return reader
 
 
 def original_read(path: Path, *, limit: int = 64 * 1024 * 1024) -> bytes:

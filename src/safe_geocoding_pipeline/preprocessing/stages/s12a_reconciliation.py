@@ -1,4 +1,5 @@
 """Reconcile and publish the exact retained DEVELOPMENT 12A catalog, without a build."""
+from . import s12_b2_catalog as catalog
 
 import argparse
 from contextlib import ExitStack, closing
@@ -13,26 +14,32 @@ import sqlite3
 import subprocess
 import time
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable
+    from . import s12_public_operations as public
+
 from ...execution_policy import require_goethe_nhr_slurm
 from . import s11_semantic_assets as upstream_assets
 from . import s11_semantic_input as upstream
 from . import s12_b2_allocation_limits as limits
-from . import s12_b2_catalog as catalog
-from . import s12_b2_contract as b
+from . import s12_b2_contract as _export_b
 from . import s12_b2_lineage as lineage
 from . import s12_b2_publication as publication
-from . import s12_storage as io
+from . import s12_storage as _export_io
 from . import s12a_local_preparation as local
 from . import s12a_retained_cost as cost
 from . import s12a_retained_state as retained
 from .s12_b2_runtime import OfflineGuard
 from .s12a_public_object_validation import PublicObjectValidation
+b = _export_b
+io = _export_io
 
 VERSION = "stage12a_retained_reconciliation_v1"
 PROOF_PATH = local.CONTROLLED_ROOT / (
     "artifacts/stage12a_cost_20261213T193800Z_aae2c28c9e98/result.json"
 )
-EVIDENCE = {
+EVIDENCE: dict[str, Any] = {
     "job_id": 1829328,
     "source_sha": "fd60ff699fe4b9832bf4173605c316370dbc3f7d",
     "result_sha256": "65d50e7def119092f0acb3a78d0d6c8bb1b32c3a4fe3188ca94d26ace5bc2571",
@@ -72,7 +79,7 @@ CODES = {
 BLOCK = 8 * 2**20
 
 
-def authorization(config):
+def authorization(config: 'dict[str, Any]') -> 'dict[str, Any]':
     return {
         "schema_version": VERSION,
         "operation": local.RETAINED_OPERATION,
@@ -92,7 +99,7 @@ def authorization(config):
     }
 
 
-def operating_successor(original):
+def operating_successor(original: 'dict[str, Any]') -> 'dict[str, Any]':
     """Preserve the accepted operating-record reference and pin the new interval."""
     return {
         **original["operating_policy"],
@@ -102,7 +109,7 @@ def operating_successor(original):
     }
 
 
-def validate_config(config, original):
+def validate_config(config: 'dict[str, Any]', original: 'dict[str, Any]') -> None:
     local.validate_config(config)
     # The original frozen configuration supplies the exact accepted roots and policies.
     allowed_updates = {
@@ -133,7 +140,7 @@ def validate_config(config, original):
     )
 
 
-def validate_run_paths(config, config_path):
+def validate_run_paths(config: 'dict[str, Any]', config_path: 'Path') -> None:
     root = local.CONTROLLED_ROOT
     run_id = config_path.parent.name
     b.require(
@@ -148,7 +155,7 @@ def validate_run_paths(config, config_path):
     )
 
 
-def compare_rows(expected, actual, code):
+def compare_rows(expected: 'Any', actual: 'Iterable[Any]', code: 'str') -> 'Any':
     absent = object()
     count = 0
     for left, right in zip_longest(expected, actual, fillvalue=absent):
@@ -157,7 +164,7 @@ def compare_rows(expected, actual, code):
     return count
 
 
-def compare_lineage(db, sources, contexts, authority):
+def compare_lineage(db: 'Any', sources: 'Any', contexts: 'Any', authority: 'public.Authority') -> 'Any':
     """Compare every canonical byte, including ordered channels and zero-query contexts."""
     totals = {
         "sources": compare_rows(
@@ -205,7 +212,7 @@ def compare_lineage(db, sources, contexts, authority):
     return totals
 
 
-def compare_stage10(db, stage10):
+def compare_stage10(db: 'Any', stage10: 'Any') -> 'dict[str, Any]':
     s11 = catalog.s11
     return {
         "hypothesis_links": compare_rows(
@@ -247,7 +254,7 @@ def compare_stage10(db, stage10):
     }
 
 
-def compare_stage11(db, relations):
+def compare_stage11(db: 'Any', relations: 'dict[str, Callable[..., Any]]') -> 'dict[str, Any]':
     return {
         "semantic_requests": compare_rows(
             (
@@ -273,7 +280,7 @@ def compare_stage11(db, relations):
     }
 
 
-def reconcile(db, config, repo, scratch, authority, progress):
+def reconcile(db: 'Any', config: 'dict[str, Any]', repo: 'Any', scratch: 'Path', authority: 'local.Authority', progress: 'Callable[..., Any]') -> 'tuple[Any, ...]':
     binding = config["input_binding"]
     roots = {key: Path(path) for key, path in config["accepted_roots"].items()}
     memory = config["resources"]["duckdb_memory_bytes"]
@@ -352,7 +359,7 @@ def reconcile(db, config, repo, scratch, authority, progress):
         return provenance, counts, public.report(provenance), b.digest(graph)
 
 
-def retained_identity(bound, expected):
+def retained_identity(bound: 'retained.BoundFile', expected: 'Any') -> None:
     bound.check()
     retained.no_sidecars(bound.path)
     # Linux device numbers can differ across compute nodes. The mount-local
@@ -364,7 +371,7 @@ def retained_identity(bound, expected):
     )
 
 
-def hash_or_copy(bound, check, destination=None):
+def hash_or_copy(bound: 'retained.BoundFile', check: 'Callable[[], None]', destination: 'Path | None'=None) -> 'str':
     digest = hashlib.sha256()
     size = 0
     fd = None
@@ -373,6 +380,7 @@ def hash_or_copy(bound, check, destination=None):
             fd = os.open(
                 destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
             )
+        assert bound.fd is not None
         while block := os.pread(bound.fd, BLOCK, size):
             check()
             size += len(block)
@@ -394,7 +402,7 @@ def hash_or_copy(bound, check, destination=None):
             os.close(fd)
 
 
-def publish(out, config, bound, expected_identity, provenance, check, expected_sha):
+def publish(out: 'Path', config: 'dict[str, Any]', bound: 'retained.BoundFile', expected_identity: 'Iterable[Any]', provenance: 'dict[str, Any]', check: 'Callable[[], None]', expected_sha: 'str') -> 'Any':
     pending, artifact = out / "pending", out / "artifact"
     io.reserve(pending)
     retained_identity(bound, expected_identity)
@@ -419,7 +427,7 @@ def publish(out, config, bound, expected_identity, provenance, check, expected_s
     return seal
 
 
-def configure_temp(db):
+def configure_temp(db: 'Any') -> None:
     b.require(db.execute("pragma temp_store").fetchone() == (1,), "S12A_RECONCILE_TEMP")
     db.execute("pragma temp.auto_vacuum=NONE")
     b.require(
@@ -438,12 +446,12 @@ def configure_temp(db):
     db.set_authorizer(cost._authorize)
 
 
-def read_proof():
+def read_proof() -> 'Any':
     proof = retained.read_record(PROOF_PATH, EVIDENCE["result_sha256"])
     return validate_proof(proof)
 
 
-def validate_proof(proof):
+def validate_proof(proof: 'dict[str, Any]') -> 'Any':
     temp = cost.decode_temporary_storage(proof["temporary_storage"])
     b.require(
         proof["source_git_sha"] == EVIDENCE["source_sha"]
@@ -461,7 +469,7 @@ def validate_proof(proof):
     return proof
 
 
-def run(config, repository, guard, mode, started):
+def run(config: 'dict[str, Any]', repository: 'Path', guard: 'Any', mode: 'str', started: 'float') -> None:
     out, scratch = Path(config["output_path"]), Path(config["scratch_path"])
     anchor = local.CONTROLLED_ROOT
     if mode == "publish":
@@ -480,7 +488,7 @@ def run(config, repository, guard, mode, started):
     last_scan = float("-inf")
     bounds = config["resources"]
 
-    def check(force=False):
+    def check(force: bool=False) -> None:
         nonlocal last_scan
         now = local.check_duration(started, bounds["max_duration_seconds"])
         guard.assert_active()
@@ -505,7 +513,7 @@ def run(config, repository, guard, mode, started):
                     "S12A_FREE_SPACE",
                 )
 
-    first_guard_failure = []
+    first_guard_failure: 'list[Any]' = []
     check = local.remember_guard_failure(check, first_guard_failure)
 
     common = {
@@ -515,10 +523,10 @@ def run(config, repository, guard, mode, started):
         "configuration_sha256": b.digest(config),
     }
 
-    def emit(row):
+    def emit(row: 'Any') -> None:
         print(b.canonical(row).decode("utf-8").rstrip("\n"), flush=True)
 
-    def phase(name, action):
+    def phase(name: 'str', action: 'Callable[..., Any]') -> None:
         begin = time.monotonic()
         marker = {
             **common,
@@ -545,7 +553,7 @@ def run(config, repository, guard, mode, started):
         io.write(out / (name.lower() + ".json"), b.canonical(receipt))
         emit(receipt)
 
-    def write_failure(name, marker, begin, error):
+    def write_failure(name: 'str', marker: 'dict[str, Any]', begin: 'float', error: 'BaseException') -> None:
         code = error.args[0] if error.args and type(error.args[0]) is str else None
         receipt = {
             **marker,
@@ -568,7 +576,7 @@ def run(config, repository, guard, mode, started):
         with closing(retained.BoundFile(retained.CATALOG_PATH)) as bound:
             checked = {}
 
-            def reconcile_phase():
+            def reconcile_phase() -> 'dict[str, Any]':
                 retained_identity(bound, proof["input_identity_after"])
                 b.require(hash_or_copy(bound, check) == sha, "S12A_RECONCILE_PROOF")
                 authority = local.Authority(config, guard, check)
@@ -605,7 +613,7 @@ def run(config, repository, guard, mode, started):
                     initial_free_bytes=initial_free,
                 )
 
-            def publish_phase():
+            def publish_phase() -> 'dict[str, Any]':
                 seal = publish(
                     out,
                     config,
@@ -626,7 +634,7 @@ def run(config, repository, guard, mode, started):
             phase("PUBLICATION", publish_phase)
     else:
 
-        def reopen_phase():
+        def reopen_phase() -> 'dict[str, Any]':
             records = {
                 name: io.metadata(io.read(out / (name.lower() + ".json"), limit=8192))
                 for name in PHASES[:2]
@@ -651,7 +659,7 @@ def run(config, repository, guard, mode, started):
             )
             additional = {}
 
-            def configure_and_count(db):
+            def configure_and_count(db: 'Any') -> None:
                 configure_temp(db)
                 for table in ("channel", "occurrence_tuple", "stratum"):
                     additional[table] = db.execute(
@@ -687,7 +695,7 @@ def run(config, repository, guard, mode, started):
         phase("REOPENING", reopen_phase)
 
 
-def main(argv=None):
+def main(argv: 'list[str] | None'=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", type=Path, required=True)
     parser.add_argument("--phase", choices=("publish", "reopen"), required=True)
@@ -762,7 +770,7 @@ def main(argv=None):
     return 0
 
 
-def stop_at_deadline(_signum, _frame):
+def stop_at_deadline(_signum: 'int', _frame: 'Any') -> None:
     b.require(False, "S12A_RUNTIME_LIMIT")
 
 

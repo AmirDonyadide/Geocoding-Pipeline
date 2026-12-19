@@ -1,5 +1,7 @@
 """Metadata and fail-closed gate tests only; never run the paced diagnostic."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -9,6 +11,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from stage12_synthetic import body
 from test_stage12_public_matrix import configuration
 from test_stage12_public_operations_v2 import H, offline  # noqa: F401
@@ -25,11 +28,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "wf_ap2_diagnostic_test", ROOT / "scripts/stage12_wf_ap2_diagnostic.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 diagnostic = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(diagnostic)
 
 
-def metadata_draft():
+def metadata_draft() -> dict[str, Any]:
     config = configuration()
     config.update(
         version=diagnostic.CONFIG_VERSION,
@@ -51,6 +55,7 @@ def metadata_draft():
     }
     _, _, template, _, _ = m2_inputs()
     inventory = {"scope": "METADATA_TEST_ONLY_NEVER_LIVE_EVIDENCE"}
+    response_keys: set[tuple[str, int]]
     selected, phases, response_keys = [], [], set()
     for number, ((label, duration, hold, count), source_index) in enumerate(
         zip(diagnostic.PHASES, (0, 9, 10, 0), strict=True), 1
@@ -178,7 +183,7 @@ def metadata_draft():
     )
 
 
-def test_prospective_metadata_exact_public_ids_holds_and_new_resource_bounds():
+def test_prospective_metadata_exact_public_ids_holds_and_new_resource_bounds() -> None:
     draft = metadata_draft()
     diagnostic.validate_envelope(draft, "a" * 40, for_execution=False)
     diagnostic.validate_workloads(draft)
@@ -220,7 +225,7 @@ def test_prospective_metadata_exact_public_ids_holds_and_new_resource_bounds():
         "resource_budget",
     ],
 )
-def test_incompatible_or_unknown_metadata_rejects_without_dispatch(mutation):
+def test_incompatible_or_unknown_metadata_rejects_without_dispatch(mutation: str) -> None:
     data = metadata_draft()
     if mutation == "legacy":
         data["version"] = "stage12_complete_matrix_synthetic_input_v2"
@@ -248,12 +253,12 @@ def test_incompatible_or_unknown_metadata_rejects_without_dispatch(mutation):
         data["phases"][0]["start"]["client_git_sha"] = "b" * 40
     else:
         data["limits"]["maximum_creations"] = 50000
-    with pytest.raises((RuntimeError, a.c.Stage12Error)):
+    with pytest.raises((RuntimeError, s12_retrieval_contract.Stage12Error)):
         diagnostic.validate_envelope(data, "a" * 40, for_execution=False)
         diagnostic.validate_workloads(data)
 
 
-def test_live_proof_adapter_cannot_admit_synthetic_memory_even_with_test_flag():
+def test_live_proof_adapter_cannot_admit_synthetic_memory_even_with_test_flag() -> None:
     reached = []
 
     class Original:
@@ -261,10 +266,10 @@ def test_live_proof_adapter_cannot_admit_synthetic_memory_even_with_test_flag():
         configuration_scope_sha256 = H
         test_only = True
 
-        def sampling_bound(self, *args):
+        def sampling_bound(self, *args: Any) -> dict[str, Any]:
             return {"evidence_origin": "SYNTHETIC_TEST_ONLY"}
 
-        def enforcement_facts(self, *args):
+        def enforcement_facts(self, *args: Any) -> None:
             reached.append(True)
 
     adapter = diagnostic.LiveProofDiagnosticAuthority(Original())
@@ -279,7 +284,7 @@ def test_live_proof_adapter_cannot_admit_synthetic_memory_even_with_test_flag():
     assert not reached
 
 
-def test_representative_review_cannot_reinterpret_full_matrix_family(tmp_path):
+def test_representative_review_cannot_reinterpret_full_matrix_family(tmp_path: Path) -> None:
     data = metadata_draft()
     wrong = dict(
         version="stage12_wf_ap2_public_review_binding_v1",
@@ -295,7 +300,10 @@ def test_representative_review_cannot_reinterpret_full_matrix_family(tmp_path):
     assert diagnostic.CONFIG_VERSION != a.CONFIG
 
 
-def test_goethe_gate_precedes_input_payload_or_guard_install(tmp_path, monkeypatch):
+def test_goethe_gate_precedes_input_payload_or_guard_install(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     reached = []
@@ -314,13 +322,13 @@ def test_goethe_gate_precedes_input_payload_or_guard_install(tmp_path, monkeypat
     assert not reached and not args.output.exists()
 
 
-def test_python_path_policy_denies_protected_credentials_and_source_writes(tmp_path):
+def test_python_path_policy_denies_protected_credentials_and_source_writes(tmp_path: Path) -> None:
     source = tmp_path / "source"
     output = tmp_path / "output"
     evidence = tmp_path / "evidence"
     payload = tmp_path / "input"
 
-    def allows(path, write=False):
+    def allows(path: str | Path, write: bool=False) -> Any:
         return diagnostic.open_allowed(
             path,
             write=write,
@@ -349,7 +357,7 @@ def test_python_path_policy_denies_protected_credentials_and_source_writes(tmp_p
     )
 
 
-def test_descriptor_is_nonlive_and_existing_launcher_remains_exact_and_opt_in():
+def test_descriptor_is_nonlive_and_existing_launcher_remains_exact_and_opt_in() -> None:
     path = (
         ROOT
         / "docs/scientific_assets/stage12_wf_ap2_representative_diagnostic_input_v1.json"
@@ -364,11 +372,15 @@ def test_descriptor_is_nonlive_and_existing_launcher_remains_exact_and_opt_in():
     assert "--evidence-review-sha256" in launcher and "--wf-ap2" in launcher
 
 
-def test_preparer_can_only_write_unissued_canonical_metadata(tmp_path, monkeypatch):
+def test_preparer_can_only_write_unissued_canonical_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location(
         "wf_ap2_preparer_test", ROOT / "scripts/stage12_prepare_wf_ap2_diagnostic.py"
     )
+    assert spec is not None and spec.loader is not None
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     data = metadata_draft()

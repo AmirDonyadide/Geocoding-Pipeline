@@ -1,11 +1,19 @@
 """Only virtual clocks and invented identifiers."""
 
+from __future__ import annotations
+from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows
+from typing import Any, TYPE_CHECKING
+
 import pytest
 
-from scripts import stage12_ra_g1_b_window_draft as draft
-from scripts import stage12_ra_g1_environment_launch as gate
+if TYPE_CHECKING:
+    import stage12_ra_g1_b_window_draft as draft
+    import stage12_ra_g1_environment_launch as gate
+else:
+    from scripts import stage12_ra_g1_b_window_draft as draft
+    from scripts import stage12_ra_g1_environment_launch as gate
 
-w = draft.windows
+w = s12_ra_g1_windows
 NS = draft.NS
 
 
@@ -18,8 +26,8 @@ NS = draft.NS
         ("REOPEN", 120),
     ],
 )
-def test_exclusive_stops(phase, seconds):
-    def check(now, overhead=0):
+def test_exclusive_stops(phase: str, seconds: int) -> None:
+    def check(now: Any, overhead: int=0) -> Any:
         return draft.check_clock(
             draft.descriptor(), now, phase=phase, overhead_ns=overhead
         )
@@ -36,7 +44,7 @@ def test_exclusive_stops(phase, seconds):
             check(stop - 1, overhead)
 
 
-def test_no_live_window_and_no_r4_shortcut():
+def test_no_live_window_and_no_r4_shortcut() -> None:
     with pytest.raises(RuntimeError):
         w.validate_window(
             draft.descriptor(),
@@ -54,7 +62,7 @@ def test_no_live_window_and_no_r4_shortcut():
     assert draft.OFFSETS[-1] + 15 + 5 == draft.WATCH
 
 
-def test_nonce_domains_and_consumption():
+def test_nonce_domains_and_consumption() -> None:
     values = ("a" * 64, "b" * 32, "c" * 32)
     draft.check_freshness(*values, spent=set())
     for item in values:
@@ -70,7 +78,7 @@ def test_nonce_domains_and_consumption():
             draft.check_freshness(*trial, spent=set())
 
 
-def test_complete_projection_only():
+def test_complete_projection_only() -> None:
     direct = gate.direct_collection_descriptor(
         fair_service_successor=True, coverage_successor=True
     )
@@ -92,7 +100,7 @@ def test_complete_projection_only():
     )
     projected = draft.projected_gate(row, direct)
 
-    def check(candidate, evidence):
+    def check(candidate: Any, evidence: Any) -> Any:
         return draft.check_projection(
             candidate, evidence, expected=row, direct=direct, now_ns=draft.START_NS
         )

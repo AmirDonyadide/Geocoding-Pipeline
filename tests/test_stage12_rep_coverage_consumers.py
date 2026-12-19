@@ -1,5 +1,7 @@
 """Closed successor bindings; invented outcomes confer no live authority."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 from pathlib import Path
 
@@ -7,6 +9,7 @@ import pytest
 
 import stage12_prepare_ra_g1_public as public_preparer
 import stage12_ra_g1_terminal_verify as terminal
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_checkpoints
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as coverage
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_fair_contract as fair
@@ -20,7 +23,7 @@ H = "7" * 64
 G = "8" * 40
 
 
-def outcome():
+def outcome() -> tuple[dict[str, Any], Any, Any]:
     report, manifest = b"TEST_ONLY independent report\n", b"TEST_ONLY exact manifest\n"
     return dict(schema_version=assurance.REP_COVERAGE_OUTCOME,
         scope="REPRESENTATIVE_NO_SERVICE", source_git_sha=G,
@@ -36,7 +39,7 @@ def outcome():
         authority_attribution="INDEPENDENT_AGENT_OUTCOME_NOT_HUMAN_OR_OPERATOR"), report, manifest
 
 
-def test_all_current_assets_match_without_changing_legacy_assets():
+def test_all_current_assets_match_without_changing_legacy_assets() -> None:
     runtime.verify_successor_assets(REPO, contract=coverage,
         rep_admin_successor=True, first64_512_successor=True, foreground_successor=True,
         fair_service_successor=True, coverage_successor=True)
@@ -46,7 +49,7 @@ def test_all_current_assets_match_without_changing_legacy_assets():
     assert "positive_acquisition_gap_action" not in fair.POLICY
 
 
-def test_exact_runtime_and_original_workload_family_selection():
+def test_exact_runtime_and_original_workload_family_selection() -> None:
     assert runtime.sampling_contract({"schema_version": coverage.PROFILE}) is coverage
     assert runtime.sampling_contract(config={"version": coverage.CONFIG}) is coverage
     assert terminal.workload_contract(dict(scope="REPRESENTATIVE_NO_SERVICE",
@@ -59,17 +62,17 @@ def test_exact_runtime_and_original_workload_family_selection():
         runtime.sampling_contract({"schema_version": coverage.PROFILE}, {"version": fair.CONFIG})
 
 
-def test_timing_version_and_policy_hash_are_matched():
+def test_timing_version_and_policy_hash_are_matched() -> None:
     binding = dict(policy_sha256=coverage.POLICY_SHA, source_sha256=H, task_sha256=H)
     assert timing.validate_policy_binding(coverage.POLICY_VERSION, binding,
         schema=timing.RA_SCHEMA) == coverage.POLICY_VERSION
     for version, policy in ((fair.POLICY_VERSION, coverage.POLICY_SHA),
                             (coverage.POLICY_VERSION, fair.POLICY_SHA)):
-        with pytest.raises(timing.cp.CheckpointError):
+        with pytest.raises(s12_public_checkpoints.CheckpointError):
             timing.validate_policy_binding(version, dict(binding, policy_sha256=policy), schema=timing.RA_SCHEMA)
 
 
-def test_conditional_public_consumer_keeps_workload_admin_and_ap_separate():
+def test_conditional_public_consumer_keeps_workload_admin_and_ap_separate() -> None:
     value, report, manifest = outcome()
     public_preparer.verify_representative(value, report, manifest, G)
     assert assurance.validate_rep_coverage_outcome(value)["ap_coverage_status"] == "INCOMPLETE"
@@ -79,7 +82,7 @@ def test_conditional_public_consumer_keeps_workload_admin_and_ap_separate():
 
 @pytest.mark.parametrize("mutation", ["legacy_combined", "wrong_policy", "missing_records",
     "admin_gap", "false_reopening", "wrong_source", "changed_report", "wrong_version"])
-def test_conditional_public_rejects_mixed_or_ineligible_outcomes(mutation):
+def test_conditional_public_rejects_mixed_or_ineligible_outcomes(mutation: str) -> None:
     value, report, manifest = outcome()
     value = deepcopy(value)
     if mutation == "legacy_combined": value["sampling_and_monitor_coverage"] = "COMPLETE_SELECTED_SCOPE"

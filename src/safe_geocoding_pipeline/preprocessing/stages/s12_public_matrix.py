@@ -17,6 +17,10 @@ from . import s12_response as response
 from . import s12_public_operational_audit as audit
 from . import s12_public_journal as journal
 from . import s12_storage as io
+from typing import Any
+from pathlib import Path
+from collections.abc import Callable, Iterator
+from types import ModuleType
 
 VERSION = "stage12_public_diverse_capability_configuration_v1"
 CHECK_VERSION = "stage12_public_parameter_check_v1"
@@ -28,7 +32,7 @@ DATA_OBSERVATIONS = 576
 CONTROL_OBSERVATIONS = 8
 
 
-def checks():
+def checks() -> list[dict[str, Any]]:
     """Explicit invented public strings, no protected input or free-form URL."""
     values = (
         (
@@ -108,7 +112,7 @@ def checks():
     return result
 
 
-def check_descriptor():
+def check_descriptor() -> dict[str, Any]:
     return {
         "version": CHECK_VERSION,
         "scope": o.SCOPE,
@@ -119,7 +123,7 @@ def check_descriptor():
     }
 
 
-def recipes(transport_hash):
+def recipes(transport_hash: str) -> list[dict[str, Any]]:
     return [
         {
             "recipe_id": x["check_id"],
@@ -135,16 +139,17 @@ def recipes(transport_hash):
 
 
 class CheckAdapter:
-    def __init__(self, recipe):
+    def __init__(self, recipe: dict[str, Any]) -> None:
         self.recipe = deepcopy(recipe)
         self.check = checks()[recipe["recipe_id"] - 1]
         o.require(recipe in recipes(recipe["transport_profile_sha256"]))
 
-    def target(self, recipe):
+    def target(self, recipe: dict[str, Any]) -> bytes:
         o.require(recipe == self.recipe)
-        return self.check["target_ascii"].encode("ascii")
+        target: bytes = self.check["target_ascii"].encode("ascii")
+        return target
 
-    def validate(self, recipe, raw):
+    def validate(self, recipe: dict[str, Any], raw: bytes) -> bytes:
         self.target(recipe)
         features = validation.ordinary_shapes(raw, 1)
         return c.canonical(
@@ -159,11 +164,11 @@ class CheckAdapter:
         )
 
 
-def adapters(plan):
+def adapters(plan: dict[str, Any]) -> dict[int, CheckAdapter]:
     return {r["recipe_id"]: CheckAdapter(r) for r in plan["control_recipes"]}
 
 
-def fragments():
+def fragments() -> list[tuple[str, int, list[dict[str, Any]]]]:
     """Fixed labels/coverage/order, independent of runtime observations."""
     cases = probe.fixtures()
     result = []
@@ -179,7 +184,7 @@ def fragments():
     return result
 
 
-def work_for(index, transport_hash):
+def work_for(index: int, transport_hash: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     _, size, group = fragments()[index]
     if group:
         rows = [
@@ -215,7 +220,7 @@ def work_for(index, transport_hash):
     return rows, rs
 
 
-def binding(size_evidence):
+def binding(size_evidence: str) -> dict[str, Any]:
     return {
         "version": "stage12_public_diverse_capability_selection_v1",
         "fixture_sha256": o.digest(probe.fixtures()),
@@ -237,7 +242,7 @@ def binding(size_evidence):
     }
 
 
-def validate_matrix(config):
+def validate_matrix(config: dict[str, Any]) -> dict[str, int]:
     if (
         config.get("version")
         == "stage12_public_sampling_runtime_configuration_ra_g1_v1"
@@ -315,7 +320,7 @@ def validate_matrix(config):
     }
 
 
-def gate(block, item, selection):
+def gate(block: dict[str, Any], item: dict[str, Any], selection: dict[str, Any]) -> bool:
     from .s12_public_runtime import qualifies
 
     if not qualifies(block, smoke=True):
@@ -348,7 +353,7 @@ def gate(block, item, selection):
     return wait is not None and wait <= selection["max_writer_wait_ms"]
 
 
-def verify_controls(root, plan):
+def verify_controls(root: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
     """Fresh control receipts plus exact repeated full-feature equality, no key access."""
     rs = {r["recipe_id"]: r for r in plan["control_recipes"]}
     if not rs:
@@ -390,7 +395,7 @@ def verify_controls(root, plan):
     return pairs
 
 
-def build_campaigns(profile, *, window_start, window_end, selection_sha256):
+def build_campaigns(profile: dict[str, Any], *, window_start: str, window_end: str, selection_sha256: str) -> list[dict[str, Any]]:
     """Pre-execution finite plans. Caller pins actual authority/resource records."""
     items = []
     for i, (label, _, group) in enumerate(fragments()):
@@ -447,7 +452,7 @@ def build_campaigns(profile, *, window_start, window_end, selection_sha256):
     return items
 
 
-def reconcile(config, output, check):
+def reconcile(config: dict[str, Any], output: Path, check: Callable[[], None]) -> dict[str, Any]:
     """Actual original reopening of every phase, then bounded cross-size evidence.
 
     Metadata is bounded by the fixed584 observations/11 phases. No payload cache:
@@ -459,7 +464,8 @@ def reconcile(config, output, check):
     validate_matrix(config)
     o.require(io.read(output / "configuration.json") == c.canonical(config))
     attempts = events = storage = 0
-    phase_rows, observations = [], {}
+    phase_rows: list[dict[str, Any]] = []
+    observations: dict[tuple[str, int, int], tuple[Path, dict[str, Any], dict[str, Any]]] = {}
     for item in config["campaigns"]:
         check()
         root = output / item["label"]
@@ -536,7 +542,7 @@ def reconcile(config, output, check):
     o.require(actual_task_storage <= config["resources"]["allocated_disk_bytes"])
     adapter = runtime.validation_for(config["public_validation_sha256"])
 
-    def original(entry):
+    def original(entry: tuple[Path, dict[str, Any], dict[str, Any]]) -> tuple[dict[str, Any], ...]:
         check()
         root, work, event = entry
         name = data_audit.name_for(work["work_id"], event["attempt"])
@@ -558,7 +564,7 @@ def reconcile(config, output, check):
         )
         return validation.shapes(raw, work, version=adapter.VERSION)
 
-    prefixes = []
+    prefixes: list[dict[str, Any]] = []
     for (fixture, size, repetition), entry in sorted(observations.items()):
         for lower in MAIN_SIZES:
             prior = observations.get((fixture, lower, repetition))
@@ -622,7 +628,7 @@ def reconcile(config, output, check):
     }
 
 
-def _contract(start):
+def _contract(start: dict[str, Any]) -> ModuleType:
     if start.get("schema_version") == "stage12_public_operations_campaign_ra_g1_v1":
         from . import s12_ra_g1_contract
 
@@ -638,11 +644,11 @@ def _contract(start):
     return o
 
 
-def _events(root, start):
+def _events(root: Path, start: dict[str, Any]) -> Iterator[dict[str, Any]]:
     contract = _contract(start)
     if getattr(contract, "PAGED_HISTORY", False):
 
-        def rows():
+        def rows() -> Iterator[dict[str, Any]]:
             from .s12_paged_history import selected
 
             plan = contract.parse(io.read(root / "workload.json"), contract.PLAN)

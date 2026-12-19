@@ -1,5 +1,7 @@
 """Selected-directory readiness transcripts; actual FD parser, no native jobs."""
 from __future__ import annotations
+import subprocess
+from typing import Any
 import copy
 import hashlib
 import os
@@ -10,18 +12,25 @@ import time
 import types
 import pytest
 
-ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import stage12_ra_g1_terminal_collect
 import stage12_ra_g1_terminal_parent as pair
 import stage12_ra_g1_terminal_transport as transport
 import stage12_ra_g1_one_shot_controls as observer
 import stage12_ra_g1_collection_driver as driver
-tc=pair.tc
 
-PLAN=dict(remote_pair='/invented/owner/pair',source_uid=os.geteuid(),source_gid=os.getegid())
+ROOT=Path(__file__).resolve().parents[1]
+tc=stage12_ra_g1_terminal_collect
+
+PLAN: dict[str, Any]=dict(remote_pair='/invented/owner/pair',source_uid=os.geteuid(),source_gid=os.getegid())
 
 
-def _transcript(*, directory_absent=True, ready=False, mutation=None):
+def _transcript(
+    *,
+    directory_absent: bool=True,
+    ready: bool=False,
+    mutation: str | None=None,
+) -> tuple[Any, Any, Any, Any]:
     """Invented remote metadata only; actual parser/FD/hash/fsync remain live."""
     rows,ancestors=observer.rows_for(PLAN,transport)
     paths,_,_=transport.batch_paths(rows)
@@ -43,7 +52,7 @@ def _transcript(*, directory_absent=True, ready=False, mutation=None):
         size=2 if ready and i==0 else 0
         kind='directory' if stat.S_ISDIR(mode) else 'symbolic link' if stat.S_ISLNK(mode) else 'regular file' if size else 'regular empty file'
         info.append(f'1|{100+i}|{mode:x}|{uid}|{gid}|{1 if i<len(rows) else 2}|{size}|{stamp}|{stamp}|{kind}')
-    def block(stage):
+    def block(stage: str) -> bytes:
         data=bytearray(f'{stage}_STATUS|1\n'.encode())
         for i,path in enumerate(snapshot):
             if i not in absent:
@@ -64,7 +73,7 @@ def _transcript(*, directory_absent=True, ready=False, mutation=None):
     return rows,ancestors,wire,errors
 
 
-def _pipe_process(monkeypatch, wire, errors, exit_code=0):
+def _pipe_process(monkeypatch: pytest.MonkeyPatch, wire: Any, errors: Any, exit_code: int=0) -> Any:
     # Complete, bounded, already-exited invented producer using genuine pipe EOF.
     assert len(wire)<=8192 and len(errors)<=4096
     stdout,write=os.pipe();stderr,ewrite=os.pipe()
@@ -75,23 +84,30 @@ def _pipe_process(monkeypatch, wire, errors, exit_code=0):
     class Process:
         pid=0
         stdin=None
-        def __init__(self):
+        def __init__(self) -> None:
             self.stdout=os.fdopen(stdout,'rb',buffering=0)
             self.stderr=os.fdopen(stderr,'rb',buffering=0)
-        def poll(self):return exit_code
-        def wait(self,timeout=None):return exit_code
+        def poll(self) -> Any:return exit_code
+        def wait(self,timeout: Any=None) -> Any:return exit_code
     proc=Process()
-    monkeypatch.setattr(transport.subprocess,'Popen',lambda *args,**kwargs:proc)
+    monkeypatch.setattr(subprocess,'Popen',lambda *args,**kwargs:proc)
     monkeypatch.setenv('SAFE_STAGE12_INVENTED_TRANSPORT','1')
     return proc
 
 
-def _read(tmp_path,monkeypatch,*,opt_in=True,exit_code=0,**kwargs):
+def _read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    opt_in: bool=True,
+    exit_code: int=0,
+    **kwargs: Any,
+) -> tuple[Any, Any, Any, Any, Path]:
     rows,ancestors,wire,errors=_transcript(**kwargs)
     proc=_pipe_process(monkeypatch,wire,errors,exit_code)
     out=tmp_path/'retained';out.mkdir(mode=0o700)
     c=pair.Control(time.monotonic_ns(),time.time_ns()+10**10,10)
-    options=dict(pending_final_directory=PLAN['remote_pair']) if opt_in else {}
+    options: dict[str, Any]=dict(pending_final_directory=PLAN['remote_pair']) if opt_in else {}
     with pytest.raises(tc.Stop) as caught:
         transport.fetch_batch(rows,out,c,expected_uid=PLAN['source_uid'],expected_gid=PLAN['source_gid'],
             testing_argv=['invented-closed-pipes'],nonce='1'*32,pending_labels=observer.LABELS,
@@ -100,7 +116,10 @@ def _read(tmp_path,monkeypatch,*,opt_in=True,exit_code=0,**kwargs):
     return caught.value,rows,ancestors,c,out
 
 
-def test_selected_absent_exact_enoent_complete_pending(tmp_path,monkeypatch):
+def test_selected_absent_exact_enoent_complete_pending(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     error,rows,ancestors,c,_=_read(tmp_path,monkeypatch)
     states,files,evidence,diagnostic=observer._missing_result(error,rows,ancestors,pair,tc,PLAN['remote_pair'])
     assert observer._classify(states,files)=='PENDING' and evidence is None
@@ -111,7 +130,10 @@ def test_selected_absent_exact_enoent_complete_pending(tmp_path,monkeypatch):
     assert diagnostic['remote_cleanup_status']=='JOINED_NATIVE_EXIT_ZERO' and not c.cleanup_uncertain
 
 
-def test_legacy_reader_still_rejects_missing_directory(tmp_path,monkeypatch):
+def test_legacy_reader_still_rejects_missing_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     error,rows,ancestors,c,_=_read(tmp_path,monkeypatch,opt_in=False)
     assert error.args==('ANCESTOR',)
     assert error.transport_diagnostic['pending_check']['version']=='stage12_task_named_control_absence_v1'
@@ -119,7 +141,10 @@ def test_legacy_reader_still_rejects_missing_directory(tmp_path,monkeypatch):
     with pytest.raises(observer.Stop):observer._missing_result(error,rows,ancestors,pair,tc,PLAN['remote_pair'])
 
 
-def test_existing_private_empty_directory_uses_strict_controls(tmp_path,monkeypatch):
+def test_existing_private_empty_directory_uses_strict_controls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     error,rows,ancestors,c,_=_read(tmp_path,monkeypatch,directory_absent=False)
     states,files,evidence,diagnostic=observer._missing_result(error,rows,ancestors,pair,tc,PLAN['remote_pair'])
     assert observer._classify(states,files)=='PENDING'
@@ -127,7 +152,10 @@ def test_existing_private_empty_directory_uses_strict_controls(tmp_path,monkeypa
     assert not c.cleanup_uncertain
 
 
-def test_existing_ready_keeps_original_hash_and_same_domain(tmp_path,monkeypatch):
+def test_existing_ready_keeps_original_hash_and_same_domain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     error,rows,ancestors,c,out=_read(tmp_path,monkeypatch,directory_absent=False,ready=True)
     states,files,evidence,diagnostic=observer._missing_result(error,rows,ancestors,pair,tc,PLAN['remote_pair'])
     assert observer._classify(states,files)=='READY_ORIGINAL_AWAITING_CONTEXT_VALIDATION'
@@ -137,7 +165,10 @@ def test_existing_ready_keeps_original_hash_and_same_domain(tmp_path,monkeypatch
     assert not c.cleanup_uncertain
 
 
-def test_missing_higher_denial_link_type_change_and_truncation_never_pending(tmp_path,monkeypatch):
+def test_missing_higher_denial_link_type_change_and_truncation_never_pending(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     for index,mutation in enumerate(('higher_absent','denied','link','not_dir','parent_public','changed','appeared','truncated')):
         root=tmp_path/str(index);root.mkdir(mode=0o700)
         error,rows,ancestors,c,_=_read(root,monkeypatch,mutation=mutation,
@@ -145,13 +176,13 @@ def test_missing_higher_denial_link_type_change_and_truncation_never_pending(tmp
         with pytest.raises(observer.Stop):observer._missing_result(error,rows,ancestors,pair,tc,PLAN['remote_pair'])
 
 
-def test_nonzero_exit_never_pending(tmp_path,monkeypatch):
+def test_nonzero_exit_never_pending(tmp_path: Path,monkeypatch: pytest.MonkeyPatch) -> None:
     error,rows,ancestors,c,_=_read(tmp_path,monkeypatch,exit_code=7)
     with pytest.raises(observer.Stop):observer._missing_result(error,rows,ancestors,pair,tc,PLAN['remote_pair'])
     assert error.transport_diagnostic['pending_check']['child_exit']==7
 
 
-def test_generator_exact_opt_in_and_unchanged_process_graph():
+def test_generator_exact_opt_in_and_unchanged_process_graph() -> None:
     rows,ancestors=observer.rows_for(PLAN,transport)
     old=transport.batch_remote_argv(rows,'1'*32,expected_uid=PLAN['source_uid'],expected_gid=PLAN['source_gid'])
     explicit_none=transport.batch_remote_argv(rows,'1'*32,expected_uid=PLAN['source_uid'],expected_gid=PLAN['source_gid'],pending_final_directory=None)
@@ -164,10 +195,11 @@ def test_generator_exact_opt_in_and_unchanged_process_graph():
     with pytest.raises(tc.Stop):transport.batch_remote_argv(rows[:1],'1'*32,expected_uid=PLAN['source_uid'],pending_final_directory=PLAN['remote_pair'])
 
 
-def _admission():
+def _admission() -> tuple[Any, Any, Any, Any]:
     # Existing parser-only legacy fixture; no executable permission facts.
     import importlib.util
     spec=importlib.util.spec_from_file_location('legacy_admission_fixture',ROOT/'tests/test_stage12_ra_g1_oneshot_collection_admission.py')
+    assert spec is not None and spec.loader is not None
     fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
     value,binding,authority=fixture.invented(pair.ONESHOT_ADMISSION_VERSION)
     binding['output_path']=PLAN['remote_pair']
@@ -180,7 +212,7 @@ def _admission():
     return value,binding,authority,fixture
 
 
-def test_closed_selected_admission_preserves_69_208_228_families():
+def test_closed_selected_admission_preserves_69_208_228_families() -> None:
     value,binding,authority,fixture=_admission()
     assert pair.validate_collection_admission(tc.parse(tc.canonical(value)),binding,authority,True)==value
     for legacy in ('stage12_collection_only_admission_v1',pair.ONESHOT_ADMISSION_VERSION):
@@ -196,11 +228,11 @@ def test_closed_selected_admission_preserves_69_208_228_families():
         with pytest.raises(tc.Stop):pair.validate_collection_admission(bad,binding,authority,True)
 
 
-def test_optional_failure_hook_preserves_primary_and_original_clock():
+def test_optional_failure_hook_preserves_primary_and_original_clock() -> None:
     owner=pair.Control(time.monotonic_ns(),time.time_ns()+30*10**9,30)
     primary=dict(stage='OBSERVE',code='RETENTION',transport=dict(metadata_before=[[1,2,3]]))
     before=copy.deepcopy(primary);end=owner.end;calls=[]
-    def callback(**kwargs):
+    def callback(**kwargs: Any) -> None:
         calls.append(kwargs)
         assert kwargs['overall'] is owner and kwargs['overall'].end==end
         kwargs['first_failure_copy']['transport']['metadata_before'][0][0]=99
@@ -214,7 +246,7 @@ def test_optional_failure_hook_preserves_primary_and_original_clock():
     assert driver.execute.__kwdefaults__=={'on_irreversible_failure':None}
 
 
-def test_failure_hook_success_is_separate_not_acceptance():
+def test_failure_hook_success_is_separate_not_acceptance() -> None:
     owner=pair.Control(time.monotonic_ns(),time.time_ns()+30*10**9,30)
     called=[]
     result=driver.run_irreversible_failure_hook(lambda **kwargs:called.append(kwargs),
@@ -223,9 +255,10 @@ def test_failure_hook_success_is_separate_not_acceptance():
     assert 'scientific_acceptance' not in result and 'COMPLETE' not in result['status']
 
 
-def test_execute_calls_hook_once_after_primary_capture_without_submission(tmp_path):
+def test_execute_calls_hook_once_after_primary_capture_without_submission(tmp_path: Path) -> None:
+    records: list[Any]
     calls=[];records=[];marks=[]
-    def callback(**kwargs):
+    def callback(**kwargs: Any) -> None:
         calls.append(kwargs)
         assert records[0][0]=='FIRST_FAILURE.record'
         kwargs['first_failure_copy']['stage']='MUTATED_COPY'
@@ -244,7 +277,7 @@ def test_execute_calls_hook_once_after_primary_capture_without_submission(tmp_pa
     assert 'must remain redacted' not in str(out)
 
 
-def test_execute_default_hook_none_preserves_failure_disposition(tmp_path):
+def test_execute_default_hook_none_preserves_failure_disposition(tmp_path: Path) -> None:
     records=[]
     out=driver.execute(dict(window_end_epoch_ns=time.time_ns()+30*10**9),
         dict(observer_argv=[]),[],[],tmp_path,(tc,pair,transport,None),observer,None,None,

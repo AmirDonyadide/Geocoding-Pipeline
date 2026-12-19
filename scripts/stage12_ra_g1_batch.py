@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Sequence
+from collections.abc import Sequence, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import stage12_ra_g1_allocation as allocation
+import stage12_ra_g1_allocation as _allocation
 import stage12_ra_g1_nonwaiting_submit as wire
+
+allocation = _allocation
 
 S = 10**9
 M = 2**20
@@ -32,7 +34,7 @@ def need(value: object, reason: str) -> None:
         raise ValueError("BATCH_" + reason)
 
 
-def uint(*values):
+def uint(*values: Any) -> None:
     need(all(type(v) is int and 0 <= v < 2**63 for v in values), "INTEGER")
 
 
@@ -40,11 +42,11 @@ def same(actual: object, expected: object, reason: str) -> None:
     need(CAN(actual) == CAN(expected), reason)
 
 
-def sha(raw):
+def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def put(path, raw):
+def put(path: Path, raw: bytes) -> None:
     """Exclusive spend even on a short write, failed sync or lost reply."""
     allocation.private(path.parent)
     need(type(raw) is bytes and len(raw) <= 4 * M, "SIZE")
@@ -67,11 +69,11 @@ def record(path: Path, value: Any) -> str:
     return digest(value)
 
 
-def get(path):
+def get(path: Path) -> Any:
     return parse(read(path))
 
 
-def private_id(path):
+def private_id(path: Path) -> list[Any]:
     need(path.resolve(strict=True) == path, "PATH")
     return [str(path), *allocation.private(path)[:5]]
 
@@ -81,8 +83,8 @@ class Review:
     # Must be supplied under separate custody. No runtime grant grammar exists.
     package: str
     rules: str
-    root: list
-    ledger: list
+    root: list[Any]
+    ledger: list[Any]
     principal: str
     custodian: str
 
@@ -99,14 +101,14 @@ class Window:
         need(self.start <= lo <= hi and hi + reserve * S + self.overhead < self.end, "EXPIRY")
 
 
-def ordered(*samples):
+def ordered(*samples: Any) -> None:
     for lo, hi in samples:
         uint(lo, hi)
         need(lo <= hi, "CLOCK")
     need(all(a[1] <= b[0] for a, b in zip(samples, samples[1:])), "ORDER")
 
 
-def joined(stream):
+def joined(stream: Any) -> Any:
     same(
         {k: v for k, v in stream.items() if k != "stdout"},
         dict(joined=True, exit=0, stdout_eof=True, stderr_eof=True, stderr=""),
@@ -115,13 +117,13 @@ def joined(stream):
     return stream["stdout"].encode("ascii")
 
 
-def submitted(stream, nonce, end, reserve):
+def submitted(stream: Any, nonce: str, end: Any, reserve: int) -> Any:
     parser = wire.SubmitParser(nonce, end, reserve)
     parser.feed(joined(stream))
     return parser.finish(stream["exit"])["submission"]["job_id"]
 
 
-def accounting(stream, job, uid, nonce, earliest, observed, wall):
+def accounting(stream: Any, job: int, uid: int, nonce: str, earliest: Any, observed: Any, wall: int) -> Any:
     parser = wire.QueryParser(job, nonce, uid)
     parser.feed(joined(stream))
     result = parser.finish(stream["exit"])
@@ -150,7 +152,7 @@ def accounting(stream, job, uid, nonce, earliest, observed, wall):
     return next(row for row in result["rows"] if row["job_id_raw"] == str(job) + ".batch")
 
 
-def contained(step, first, last):
+def contained(step: Any, first: Any, last: Any) -> None:
     # At recorded precision, every possible start must precede the work
     # and even the earliest possible accounting end must cover its release.
     need(
@@ -162,12 +164,12 @@ def contained(step, first, last):
 class Batch:
     """The custodian retains the root and unique spend namespace across processes."""
 
-    def __init__(self, root: Path, ledger: Path, review: Review):
+    def __init__(self, root: Any, ledger: Any, review: Review) -> None:
         self.root, self.ledger, self.review = root, ledger, review
         need(not (root.is_relative_to(ledger) or ledger.is_relative_to(root)), "OVERLAP")
         self.validate()
 
-    def validate(self):
+    def validate(self) -> Any:
         from stage12_ra_g1_environment_launch import validate_batch_package
 
         same(private_id(self.root), self.review.root, "ROOT")
@@ -200,18 +202,18 @@ class Batch:
         )
         need("revoked" not in os.listdir(self.ledger), "REVOKED")
 
-    def spend(self, role, value):
+    def spend(self, role: Any, value: Any) -> Any:
         return record(self.ledger / role, dict(package=self.review.package, role=role, value=value))
 
-    def spent(self, role):
+    def spent(self, role: Any) -> Any:
         obj = get(self.ledger / role)
         same(obj, dict(package=self.review.package, role=role, value=obj["value"]), "LEDGER")
         return obj["value"]
 
-    def submit(self, entry, start, client):
+    def submit(self, entry: Sequence[Any], start: Any, client: Callable[..., Any]) -> Any:
         self.validate()
         self.active(entry, 11220)
-        intent = dict(
+        intent: dict[str, Any] = dict(
             entry=entry,
             b0=entry[0],
             nonce=self.nonce,
@@ -228,7 +230,7 @@ class Batch:
         ordered(start, exit_time)
         need(exit_time[1] - start[0] < 15 * S, "SUBMIT_TIME")
         job = submitted(streams, self.nonce, self.window.end, 11220)
-        receipt = dict(
+        receipt: dict[str, Any] = dict(
             version=VERSION,
             intent=digest(intent),
             package=self.review.package,
@@ -240,7 +242,7 @@ class Batch:
         self.spend("delivered", identity)
         return self.receipt()[0]
 
-    def receipt(self):
+    def receipt(self) -> tuple[Any, Any]:
         self.validate()
         r = get(self.root / "receipt")
         slot = self.spent("submit")
@@ -288,7 +290,7 @@ class Batch:
         native(self, times, b0, aggregate=True)
         return raw
 
-    def capture(self, trigger, start, query):
+    def capture(self, trigger: Any, start: Any, query: Callable[..., Any]) -> Any:
         originals = self.terminal_originals()
         self.active(start, 2840)
         ordered(originals["closed"], start)
@@ -310,7 +312,7 @@ class Batch:
         self.spend("terminal", digest(get(self.ledger / "capture_stream")))
         return self.terminal()
 
-    def _query(self, originals):
+    def _query(self, originals: Any) -> Any:
         slot = self.spent("capture")
         job, _ = self.receipt()
         start = slot["start"]
@@ -351,7 +353,7 @@ class Batch:
         contained(step, times["start"]["utc"], originals["closed"])
         return q
 
-    def terminal(self):
+    def terminal(self) -> dict[str, Any]:
         originals = self.terminal_originals()
         q = self._query(originals)
         same(self.spent("terminal"), digest(q), "TERMINAL")
@@ -363,7 +365,7 @@ class Batch:
             finished=q["finish"],
         )
 
-    def joins(self, worker):
+    def joins(self, worker: str) -> dict[str, Any]:
         """Reopen the local parent's joined process originals, outside the worker tree."""
         need(worker in ("worker", "gap"), "ROLE")
         waits = {}
@@ -386,7 +388,7 @@ class Batch:
             workload=digest(self.spent("workload")),
         )
 
-    def terminal_originals(self):
+    def terminal_originals(self) -> Any:
         from stage12_ra_g1_terminal_verify import verify_batch_closure
 
         return verify_batch_closure(self)

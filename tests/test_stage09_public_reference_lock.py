@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from pathlib import Path
 
 import duckdb
@@ -13,7 +14,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s09_reference_pack as p
 
 
 @pytest.fixture(scope="module")
-def public_inputs():
+def public_inputs() -> Any:
     repository = Path(__file__).resolve().parents[1]
     root = repository / "external_data/stage09_reference_freeze_v1"
     if not root.is_dir():
@@ -26,7 +27,7 @@ def public_inputs():
     return p.PublicInputs(root, lock, p.registry_rows(lock))
 
 
-def test_exact_public_lock_inventory_and_scientific_members(public_inputs):
+def test_exact_public_lock_inventory_and_scientific_members(public_inputs: Any) -> None:
     assert len(public_inputs.lock["file_inventory"]) == 25
     assert (
         sum(len(f["member_inventory"]) for f in public_inputs.lock["file_inventory"])
@@ -49,7 +50,7 @@ def test_exact_public_lock_inventory_and_scientific_members(public_inputs):
         assert row["license_expression"] and row["lineage"]
 
 
-def test_actual_public_capability_expansion_and_field_witness_bounds(public_inputs):
+def test_actual_public_capability_expansion_and_field_witness_bounds(public_inputs: Any) -> None:
     import sys
     import pyarrow as pa
 
@@ -75,7 +76,7 @@ def test_actual_public_capability_expansion_and_field_witness_bounds(public_inpu
         )
         seen = set()
 
-        def deep_size(value):
+        def deep_size(value: Any) -> Any:
             if id(value) in seen:
                 return 0
             seen.add(id(value))
@@ -118,7 +119,7 @@ def test_actual_public_capability_expansion_and_field_witness_bounds(public_inpu
                 assert not row["negative_authority"] and not row["positive_authority"]
 
 
-def test_actual_frozen_patterns_in_exact_runtime(public_inputs):
+def test_actual_frozen_patterns_in_exact_runtime(public_inputs: Any) -> None:
     c.require_runtime()
     data = public_inputs.json_data(c.LIA)
     patterns = set()

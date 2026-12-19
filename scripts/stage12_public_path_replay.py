@@ -22,8 +22,11 @@ import sys
 import threading
 import time
 
+from typing import Any
+from collections.abc import Callable, Sequence
+
 SCOPE = "TEST_ONLY_REAL_PUBLIC_ADAPTER_REPLAY_NO_SERVICE_AUTHORITY"
-LIMITS = {
+LIMITS: dict[str, Any] = {
     "seconds": 7200,
     "artifact_bytes": 256 * 2**20,
     "creations": 50000,
@@ -33,14 +36,15 @@ LIMITS = {
 }
 
 
-def load_module(name, path):
+def load_module(name: str, path: Path) -> Any:
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     value = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(value)
     return value
 
 
-def parent_fsync_open(path, flags, output):
+def parent_fsync_open(path: Path, flags: int, output: Path) -> bool:
     """Permit only the output parent's read-only directory handle, not its files."""
     forbidden = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
     required = os.O_DIRECTORY | os.O_NOFOLLOW
@@ -52,7 +56,7 @@ def parent_fsync_open(path, flags, output):
     )
 
 
-def main():
+def main() -> Any:
     entered = time.monotonic_ns()
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("input", "source", "output", "metadata"):
@@ -105,7 +109,7 @@ def main():
     )
     network_guard = guard.deny_linux_network()
 
-    def denied(*_a, **_kw):
+    def denied(*_a: Any, **_kw: Any) -> None:
         raise PermissionError("PUBLIC_REPLAY_ACCESS_DENIED")
 
     for name in ("create_connection", "getaddrinfo", "gethostbyname", "gethostbyaddr"):
@@ -114,7 +118,8 @@ def main():
         setattr(socket.socket, name, denied)
     for name in ("Popen", "run", "call", "check_output", "check_call"):
         setattr(subprocess, name, denied)
-    transport.Secret.runtime = transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     allowed = [
         source,
         args.output.resolve(),
@@ -187,16 +192,16 @@ def main():
     budget.charge(sum(p.stat().st_size for p in metadata_files))
     stop_watchdog = threading.Event()
     active = "NATIVE_OBSERVATION"
-    current = None
+    current: Any = None
 
-    def limit_check():
+    def limit_check() -> None:
         if time.monotonic_ns() >= deadline:
             raise recovery.FinalizationExpired()
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         assert (rss if sys.platform == "darwin" else rss * 1024) < LIMITS["rss_bytes"]
         assert not budget.snapshot()["exceeded"]
 
-    def watch():
+    def watch() -> None:
         while not stop_watchdog.wait(0.25):
             try:
                 limit_check()
@@ -256,7 +261,7 @@ def main():
         assert path.parts[0] in ("src", "tests", "scripts", "docs", "cluster")
         assert path.suffix in (".py", ".json", ".sbatch")
         assert (source / path).resolve().is_relative_to(source)
-    review = {
+    review: dict[str, Any] = {
         "version": "stage12_public_integration_review_binding_v1",
         "scope": operations.SCOPE,
         "disposition": "PASS",
@@ -276,7 +281,7 @@ def main():
         args.source_sha,
         clock,
     )
-    observer = None  # Construct one bounded observer before the first scenario.
+    observer: Any = None  # Construct one bounded observer before the first scenario.
     attempts = 0
     envelope = runtime.Envelope(
         clock, LIMITS["attempts"], LIMITS["seconds"], matrix=True
@@ -291,7 +296,7 @@ def main():
     assert len(responses) == 96 and all(
         0 < len(x) <= LIMITS["response_bytes"] for x in responses.values()
     )
-    metrics = {}
+    metrics: dict[str, Any] = {}
     metrics_lock = threading.Lock()
     phase_periodic = 0
     phase_deadline = None
@@ -300,25 +305,25 @@ def main():
     explicit_hold_ns = 0
     init = scheduler.Coordinator.__init__
 
-    def initialize(self, *a, **kw):
+    def initialize(self: Any, *a: Any, **kw: Any) -> None:
         nonlocal current
         init(self, *a, **kw)
         current = self
 
-    scheduler.Coordinator.__init__ = initialize
+    setattr(scheduler.Coordinator, '__init__', initialize)
     old_event = journal.Journal.event
 
-    def event(self, kind, body, **kw):
+    def event(self: Any, kind: str, body: Any, **kw: Any) -> Any:
         nonlocal phase_periodic
         result = old_event(self, kind, body, **kw)
         if kind == "RESOURCE" and body["cause"] == "PERIODIC":
             phase_periodic += 1
         return result
 
-    journal.Journal.event = event
+    setattr(journal.Journal, 'event', event)
     old_call = journal.Writer.call
 
-    def call(self, action, *a, **kw):
+    def call(self: Any, action: Callable[..., Any], *a: Any, **kw: Any) -> Any:
         nonlocal hold_done, explicit_hold_ns
         if (
             current is not None
@@ -327,6 +332,7 @@ def main():
             and getattr(action, "__self__", None) is current.journal
             and getattr(action, "__name__", None) == "verify_storage"
         ):
+            assert phase_deadline is not None
             hold_started = clock.now_ns()
             try:
                 while phase_periodic < sample_target:
@@ -339,10 +345,10 @@ def main():
             hold_done = True
         return old_call(self, action, *a, **kw)
 
-    journal.Writer.call = call
+    setattr(journal.Writer, 'call', call)
 
-    def measured(tag, fn):
-        def run(*a, **kw):
+    def measured(tag: str, fn: Callable[..., Any]) -> Any:
+        def run(*a: Any, **kw: Any) -> Any:
             begin = time.monotonic_ns()
             try:
                 return fn(*a, **kw)
@@ -379,7 +385,7 @@ def main():
             )
             profile, plan = item["profile"], item["plan"]
             controls = matrix.adapters(plan)
-            start = {
+            start: dict[str, Any] = {
                 "schema_version": operations.START,
                 "scope": operations.SCOPE,
                 "campaign_id": os.urandom(32).hex(),
@@ -416,7 +422,7 @@ def main():
             path = args.output / scenario["name"]
             before_attempts = attempts
 
-            def payload_for(work):
+            def payload_for(work: Any) -> Any:
                 if scenario["expected"] != "COMPLETE" and work["work_id"] == 2:
                     return b"{"
                 if work["kind"] == "SERVICE_CONTROL":
@@ -429,7 +435,7 @@ def main():
                     )
                 return responses[(item["label"], work["work_id"])]
 
-            def dispatch(work, target, hooks):
+            def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
                 nonlocal attempts
                 limit_check()
                 envelope.charge()
@@ -488,17 +494,17 @@ def main():
             verified = {}
             opener_elapsed_ns = 0
 
-            def classify(error):
+            def classify(error: BaseException) -> dict[str, Any]:
                 family, code, errno = diagnostics.classify(error)
                 return {"family": family, "code": code, "errno": errno}
 
-            def note_failure(value):
+            def note_failure(value: Any) -> None:
                 nonlocal failure
                 sequence.note(dict(value, stage=active))
                 if failure is None:
                     failure = sequence.first_failure
 
-            def safety():
+            def safety() -> None:
                 limit_check()
                 phase_deadline.check()
                 scenario_tools.live_safety(
@@ -508,7 +514,7 @@ def main():
                     check=phase_deadline.check,
                 )
 
-            def verify():
+            def verify() -> dict[str, Any]:
                 nonlocal verified
                 verified = scenario_tools.verify_closed(
                     path,
@@ -540,7 +546,7 @@ def main():
                     source_binding=verified["source_binding"],
                 )
 
-            def checkpoint():
+            def checkpoint() -> Any:
                 # All sampler/worker/writer work is quiescent. This is independent
                 # supplementary I/O, never an authoritative writer reuse.
                 try:
@@ -577,7 +583,7 @@ def main():
                 )
                 return snap
 
-            def reopen():
+            def reopen() -> Any:
                 nonlocal opener_elapsed_ns
                 began = clock.now_ns()
                 try:
@@ -595,13 +601,13 @@ def main():
                 finally:
                     opener_elapsed_ns = clock.now_ns() - began
 
-            def revalidate():
+            def revalidate() -> None:
                 assert (
                     scenario_tools.fresh_binding(path, check=phase_deadline.check)
                     == verified["source_binding"]
                 )
 
-            def persist(kind, row):
+            def persist(kind: str, row: dict[str, Any]) -> None:
                 phase_deadline.check()
                 limit_check()
                 row.update(
@@ -670,12 +676,12 @@ def main():
         # One phase inventory at a time: <=20,000 safe digest entries, never a
         # population-sized cache. Join every retained row to freshly read bytes.
         indexed_phase = None
-        event_hashes = {}
+        event_hashes: dict[tuple[int, int], str] = {}
         association_count = 0
         unlinked_rows = 0
         association_digest = hashlib.sha256()
 
-        def associate(ordinal, row):
+        def associate(ordinal: int, row: Sequence[Any]) -> None:
             nonlocal indexed_phase, event_hashes, association_count, unlinked_rows
             limit_check()
             fields = dict(zip(checkpoints.PUBLIC_FIELDS, row, strict=True))
@@ -744,7 +750,7 @@ def main():
         )
         limit_check()
         files = [p for p in args.output.rglob("*") if p.is_file()]
-        summary = {
+        summary: dict[str, Any] = {
             "scope": SCOPE,
             "source_sha": args.source_sha,
             "input_sha256": args.input_sha256,

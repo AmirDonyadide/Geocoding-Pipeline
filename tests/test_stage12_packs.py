@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 import pytest
 
 from safe_geocoding_pipeline.preprocessing.stages import s12_operations as o
@@ -10,7 +12,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from stage12_synthetic import body
 
 
-def sources(tmp_path, count):
+def sources(tmp_path: Path, count: int) -> list[Any]:
     items = []
     for i in range(count):
         raw = body([]) + b" " * i
@@ -20,7 +22,10 @@ def sources(tmp_path, count):
     return items
 
 
-def test_pack_bounds_exact_replay_and_preserved_sources(tmp_path, monkeypatch):
+def test_pack_bounds_exact_replay_and_preserved_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     items = sources(tmp_path, 5)
     old = [io.read(row[1]) for row in items]
     monkeypatch.setattr(packs, "MAX_RESPONSES", 2)
@@ -42,17 +47,20 @@ def test_pack_bounds_exact_replay_and_preserved_sources(tmp_path, monkeypatch):
         ) + b" " * items.index(source)
 
 
-def test_interrupted_pack_yields_no_adoptable_entries(tmp_path, monkeypatch):
+def test_interrupted_pack_yields_no_adoptable_entries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     items = sources(tmp_path, 2)
     original = io.write
 
-    def fail(path, data):
+    def fail(path: Path, data: Any) -> None:
         if path.name == "_SEALED":
             raise OSError("invented fsync fault")
         original(path, data)
 
     monkeypatch.setattr(io, "write", fail)
-    seen = []
+    seen: list[Any] = []
     with pytest.raises(OSError):
         seen.extend(packs.pack(tmp_path / "failed", items))
     assert not seen
@@ -60,7 +68,7 @@ def test_interrupted_pack_yields_no_adoptable_entries(tmp_path, monkeypatch):
     assert all(path.exists() for _, path, _, _ in items)
 
 
-def test_corrupt_source_never_seals(tmp_path):
+def test_corrupt_source_never_seals(tmp_path: Path) -> None:
     items = sources(tmp_path, 1)
     execution, path, length, _ = items[0]
     with pytest.raises(c.Stage12Error):
@@ -72,7 +80,7 @@ def test_corrupt_source_never_seals(tmp_path):
     assert not list((tmp_path / "failed").iterdir())
 
 
-def test_global_memory_reservation_precedes_admission():
+def test_global_memory_reservation_precedes_admission() -> None:
     admission = o.Admission(o.Operations())
     admission.memory_capacity_bytes = admission.reservation_bytes
     admission.admit(0)

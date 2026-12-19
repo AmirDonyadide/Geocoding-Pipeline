@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+from typing import Any
 import json
 from pathlib import Path
 
@@ -13,7 +15,7 @@ from stage12_synthetic import HASH, NOW, core, extract, setup
 from test_stage12_recovery import run
 
 
-def request_binding(base, ordinal):
+def request_binding(base: Any, ordinal: int) -> tuple[dict[str, Any], Any]:
     value = core(text=f"Invented Unicode Café {ordinal}")
     semantic = s11.semantic_id(s11.core_bytes(value))
     binding = {**base, "query_semantic_id": semantic.hex()}
@@ -26,7 +28,7 @@ def request_binding(base, ordinal):
     return binding, target
 
 
-def dataset_rows(units):
+def dataset_rows(units: Any) -> tuple[dict[str, Any], Any, Any]:
     executions, attempts, candidates, captures = [], [], [], []
     for unit, binding in units:
         receipt = c.sha(io.read(unit / "receipt.json"))
@@ -43,7 +45,7 @@ def dataset_rows(units):
         for k in ("request_execution_id", "request_target_sha256", "response_sha256"):
             capture[k] = bytes.fromhex(capture[k])
         captures.append(capture)
-        execution = {k: None for k in c.columns("request_execution")}
+        execution: dict[str, Any] = {k: None for k in c.columns("request_execution")}
         for k in c.EXECUTION_FIELDS[1:]:
             execution[k] = bytes.fromhex(binding[k])
         execution.update(
@@ -88,7 +90,10 @@ def dataset_rows(units):
     return rows, projection, c.sha(c.framed([projection, science]))
 
 
-def test_clean_resumed_partition_order_publication_reopen_replay(tmp_path, monkeypatch):
+def test_clean_resumed_partition_order_publication_reopen_replay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import socket
 
     monkeypatch.setattr(
@@ -122,7 +127,7 @@ def test_clean_resumed_partition_order_publication_reopen_replay(tmp_path, monke
     assert results[0][1:] == results[1][1:] == results[2][1:]
     rows, projection, scientific = results[0]
 
-    def build(root: Path):
+    def build(root: Path) -> dict[str, Any]:
         names = []
         for name in c.RELATIONS:
             if name == "retrieval_policy":
@@ -139,7 +144,7 @@ def test_clean_resumed_partition_order_publication_reopen_replay(tmp_path, monke
                 io.write(root / filename, io.parquet_bytes(name, rows[name]))
                 names.append(filename)
         inventory = io.file_inventory(root, tuple(names))
-        bindings = {k: HASH.hex() for k in pub.BINDINGS if k != "manifest_sha256"}
+        bindings: dict[str, Any] = {k: HASH.hex() for k in pub.BINDINGS if k != "manifest_sha256"}
         bindings.update(
             executable_sha="1" * 40,
             owner_freeze_sha256=None,
@@ -163,7 +168,7 @@ def test_clean_resumed_partition_order_publication_reopen_replay(tmp_path, monke
             "deployment_intervals_closed": True,
         }
 
-    def validate(root, manifest):
+    def validate(root: Path, manifest: dict[str, Any]) -> None:
         restored = {}
         for name in c.RELATIONS:
             if name == "retrieval_policy":

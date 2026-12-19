@@ -4,6 +4,9 @@ Private local file I/O is real. No live kernel, geocoder, protected input or
 source/controller permission is obtained or issued by these orchestration fakes.
 """
 
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any, Iterator
 from copy import deepcopy
 from contextlib import contextmanager
 import hashlib
@@ -13,6 +16,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+import os
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 from test_s12_ra_g1_core import selection, binding, facts, H, G
 from test_stage12_ra_g1_allocation import synthetic_accounting
@@ -20,17 +24,18 @@ from test_stage12_ra_g1_allocation import synthetic_accounting
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def controller():
+def controller() -> Any:
     spec = importlib.util.spec_from_file_location(
         "synthetic_allocation_controller", ROOT / "scripts/stage12_ra_g1_allocation.py"
     )
+    assert spec is not None and spec.loader is not None
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch, offline):  # noqa: F811
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline: bool) -> SimpleNamespace:  # noqa: F811
     m = controller()
     monkeypatch.setattr(m, "now", lambda: "2026-01-01T00:00:00.000000Z")
     source, records = tmp_path / "source", tmp_path / "records"
@@ -144,7 +149,7 @@ def world(tmp_path, monkeypatch, offline):  # noqa: F811
     )
 
     @contextmanager
-    def run(stage):
+    def run(stage: str) -> Iterator[Any]:
         value = m.Run(deepcopy(s), stage=stage, stage_seconds=30)
         try:
             yield value
@@ -163,7 +168,7 @@ def world(tmp_path, monkeypatch, offline):  # noqa: F811
     )
 
 
-def put(world, path, value):
+def put(world: SimpleNamespace, path: Path, value: Any) -> Any:
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_bytes(world.m.canonical(value))
@@ -171,7 +176,7 @@ def put(world, path, value):
     return world.m.digest(value)
 
 
-def test_ready_uses_exact_synthetic_originals_and_changed_source_denies(world):
+def test_ready_uses_exact_synthetic_originals_and_changed_source_denies(world: SimpleNamespace) -> None:
     with world.run("ready") as run:
         assert world.m.ready(run)
         assert run.write_bytes == run.creations == 0
@@ -183,13 +188,13 @@ def test_ready_uses_exact_synthetic_originals_and_changed_source_denies(world):
 
 @pytest.mark.parametrize("mutation", ["grow", "truncate"])
 def test_source_hash_has_captured_byte_boundary_and_change_detection(
-    world, monkeypatch, mutation
-):
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mutation: str
+) -> None:
     target = world.source / "synthetic_only.py"
     saved_read = world.m.os.read
     calls = []
 
-    def changed_read(fd, amount):
+    def changed_read(fd: int, amount: int) -> Any:
         raw = saved_read(fd, amount)
         calls.append(amount)
         if len(calls) == 1:
@@ -204,7 +209,7 @@ def test_source_hash_has_captured_byte_boundary_and_change_detection(
     assert calls == [len(b"# SYNTHETIC_ONLY, NOT AN EXECUTABLE REVIEWED SOURCE\n"), 1]
 
 
-def test_private_unicode_fsync_readback_and_exact_actual_read_accounting(world):
+def test_private_unicode_fsync_readback_and_exact_actual_read_accounting(world: SimpleNamespace) -> None:
     world.root.mkdir(mode=0o700)
     with world.run("collect") as run:
         payload = dict(origin="SYNTHETIC_ONLY", native="Αθήνα ایران 😀", postal="00123")
@@ -224,7 +229,10 @@ def test_private_unicode_fsync_readback_and_exact_actual_read_accounting(world):
 
 
 @pytest.mark.parametrize("stage", ["ready", "collect", "bind", "verify"])
-def test_stage_partitions_are_nonrefundable_and_fail_before_create(world, stage):
+def test_stage_partitions_are_nonrefundable_and_fail_before_create(
+    world: SimpleNamespace,
+    stage: str,
+) -> None:
     world.root.mkdir(mode=0o700)
     with world.run(stage) as run:
         run.charge(run.byte_limit, creations=run.creation_limit)
@@ -235,7 +243,10 @@ def test_stage_partitions_are_nonrefundable_and_fail_before_create(world, stage)
         assert run.write_bytes > run.byte_limit
 
 
-def test_missing_stale_and_noncanonical_records_and_deadlines_fail(world, monkeypatch):
+def test_missing_stale_and_noncanonical_records_and_deadlines_fail(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world.root.mkdir(mode=0o700)
     with world.run("collect") as run:
         run.end = world.m.time.monotonic_ns() - 1
@@ -253,11 +264,14 @@ def test_missing_stale_and_noncanonical_records_and_deadlines_fail(world, monkey
             world.m.parse(raw)
 
 
-def test_uncertain_writer_preserves_first_error_and_partial_file(world, monkeypatch):
+def test_uncertain_writer_preserves_first_error_and_partial_file(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world.root.mkdir(mode=0o700)
     first = OSError(28, "SYNTHETIC_ONLY unsafe detail must not enter safe diagnostics")
 
-    def fail(fd):
+    def fail(fd: int) -> None:
         raise first
 
     monkeypatch.setattr(world.m.os, "fsync", fail)
@@ -272,7 +286,7 @@ def test_uncertain_writer_preserves_first_error_and_partial_file(world, monkeypa
         assert (run.write_bytes, run.creations) == charged
 
 
-def test_metadata_original_refuses_symlink_hardlink_wrong_mode(world):
+def test_metadata_original_refuses_symlink_hardlink_wrong_mode(world: SimpleNamespace) -> None:
     world.root.mkdir(mode=0o700)
     path = world.root / "original.record"
     path.write_bytes(b"{}\n")
@@ -286,7 +300,7 @@ def test_metadata_original_refuses_symlink_hardlink_wrong_mode(world):
         world.m.read(path)
 
 
-def test_original_phase_endpoints_cannot_borrow_parent_suffix_time(world):
+def test_original_phase_endpoints_cannot_borrow_parent_suffix_time(world: SimpleNamespace) -> None:
     row = dict(phase_id=1, phase_start_ns=100, phase_deadline_ns=200)
     originals = dict(
         opener_return=dict(actual_opener_return_ns=140),
@@ -308,7 +322,7 @@ def test_original_phase_endpoints_cannot_borrow_parent_suffix_time(world):
             world.m.validate_original_phase_times(row, altered, world.selected, 1000)
 
 
-def test_future_epoch_and_external_stdout_parent_are_explicit(world):
+def test_future_epoch_and_external_stdout_parent_are_explicit(world: SimpleNamespace) -> None:
     selected = deepcopy(world.s)
     selected["paths"]["log"] = str(world.records / "slurm.log")
     world.m.validate_selection(selected)
@@ -319,7 +333,7 @@ def test_future_epoch_and_external_stdout_parent_are_explicit(world):
         world.m.Run(world.s, epoch_ns=world.m.time.monotonic_ns() + 10**12)
 
 
-def test_safe_failure_keeps_first_static_cause_without_message_or_path(world):
+def test_safe_failure_keeps_first_static_cause_without_message_or_path(world: SimpleNamespace) -> None:
     world.root.mkdir(mode=0o700)
     with world.run("collect") as run:
         first = world.m.safe_failure(
@@ -334,7 +348,7 @@ def test_safe_failure_keeps_first_static_cause_without_message_or_path(world):
 
 
 @pytest.fixture
-def orchestration(world, monkeypatch):
+def orchestration(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     import stat
     from safe_geocoding_pipeline import execution_policy
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -426,7 +440,7 @@ def orchestration(world, monkeypatch):
     calls = []
 
     class FakeAdmin:
-        def __init__(self, run, role):
+        def __init__(self, run: Any, role: str) -> None:
             self.root = world.root / (role.lower() + "_resources")
             run.mkdir(self.root)
             self.phase = execution.ADMIN_ROLES[role]
@@ -435,8 +449,8 @@ def orchestration(world, monkeypatch):
             put(world, self.root / "admin_binding.record", self.binding)
 
         def freeze_and_open(
-            self, *, frozen_data_inventory_sha256, actual_opener, **kwargs
-        ):
+            self, *, frozen_data_inventory_sha256: Any, actual_opener: Any, **kwargs: Any
+        ) -> tuple[None, dict[Any, Any]]:
             actual_opener()
             records = {
                 name: dict(origin="SYNTHETIC_ONLY", phase=self.phase)
@@ -485,13 +499,13 @@ def orchestration(world, monkeypatch):
         integration_review=integration,
     )
 
-    def build(*a, **kw):
+    def build(*a: Any, **kw: Any) -> tuple[Any, Any]:
         assert kw["issued"] is True
         assert a[1]["facts"]["origin"] == "SYNTHETIC_TEST_ONLY"
         calls.append("build-fake-not-live-issuance")
         return deepcopy(data), deepcopy(objects)
 
-    def validate(value, *a, **kw):
+    def validate(value: dict[str, Any], *a: Any, **kw: Any) -> None:
         assert value["origin"] == "SYNTHETIC_ONLY_NONEXECUTABLE"
 
     builder = NS(resource_selection=lambda *a, **kw: deepcopy(selected), build=build)
@@ -517,7 +531,7 @@ def orchestration(world, monkeypatch):
     )
 
 
-def collect_and_release(world):
+def collect_and_release(world: SimpleNamespace) -> tuple[dict[str, Any], dict[str, Any]]:
     m = world.m
     with world.run("collect") as run:
         result = m.collect(run)
@@ -558,7 +572,7 @@ def collect_and_release(world):
     return review, release
 
 
-def test_collect_bind_and_actual_opener_reopen_synthetic_originals(orchestration):
+def test_collect_bind_and_actual_opener_reopen_synthetic_originals(orchestration: SimpleNamespace) -> None:
     world = orchestration
     collect_and_release(world)
     with world.run("bind") as run:
@@ -581,8 +595,8 @@ def test_collect_bind_and_actual_opener_reopen_synthetic_originals(orchestration
     ],
 )
 def test_mismatched_exact_release_keeps_binding_attempt_and_never_handoff(
-    orchestration, field
-):
+    orchestration: SimpleNamespace, field: str
+) -> None:
     world = orchestration
     _, release = collect_and_release(world)
     release[field] = "3" * (40 if field == "source_sha" else 64)
@@ -594,7 +608,7 @@ def test_mismatched_exact_release_keeps_binding_attempt_and_never_handoff(
     assert not (world.root / "binder.handoff.record").exists()
 
 
-def test_bootstrap_manifest_cannot_bind_different_returned_original(orchestration):
+def test_bootstrap_manifest_cannot_bind_different_returned_original(orchestration: SimpleNamespace) -> None:
     world = orchestration
     collect_and_release(world)
     path = Path(world.s["paths"]["bootstrap"]) / "bootstrap.record"
@@ -606,7 +620,7 @@ def test_bootstrap_manifest_cannot_bind_different_returned_original(orchestratio
             world.m.bind(run)
 
 
-def test_handoff_success_suffix_matches_actual_counter_prefix(world):
+def test_handoff_success_suffix_matches_actual_counter_prefix(world: SimpleNamespace) -> None:
     world.root.mkdir(mode=0o700)
     context = dict(origin="SYNTHETIC_ONLY", supervisor=dict(pid=12345))
     with world.run("collect") as run:
@@ -618,7 +632,7 @@ def test_handoff_success_suffix_matches_actual_counter_prefix(world):
         assert world.m.handoff_counters(value, len(raw)) == run.counter_prefix()
 
 
-def bind_and_wait(world):
+def bind_and_wait(world: SimpleNamespace) -> dict[str, Any]:
     import os
     import time
 
@@ -640,8 +654,8 @@ def bind_and_wait(world):
 
 
 def test_handoff_is_deferred_original_checked_and_never_resets_bootstrap(
-    orchestration, monkeypatch
-):
+    orchestration: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     world = orchestration
     bind_and_wait(world)
     with world.run("verify") as run:
@@ -665,9 +679,9 @@ def test_handoff_is_deferred_original_checked_and_never_resets_bootstrap(
         assert got["initial_usage"]["invocations"]["EXCLUSIVE_FILE"] == 0
         assert got["source_counter_prefix"]["source_read_calls"] > 0
         assert got["original"] == original
-        before = len(world.calls)
+        before_count = len(world.calls)
         got["verify_before_data"]()
-        assert len(world.calls) == before + 1
+        assert len(world.calls) == before_count + 1
         with pytest.raises(RuntimeError, match="RA_G1_HANDOFF"):
             got["verify_before_data"]()
         bad = deepcopy(returned)
@@ -684,8 +698,8 @@ def test_handoff_is_deferred_original_checked_and_never_resets_bootstrap(
 
 
 def test_complete_verifier_fresh_callbacks_and_tail_counter_originals(
-    orchestration, monkeypatch
-):
+    orchestration: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time
 
     world = orchestration
@@ -747,14 +761,14 @@ def test_complete_verifier_fresh_callbacks_and_tail_counter_originals(
     )
     observed = []
 
-    def admin(*args, **kw):
+    def admin(*args: Any, **kw: Any) -> list[dict[str, Any]]:
         kw["read_charge"](1, 19)
         assert kw["terminal_name"] == "final_verification.record"
         return [dict(origin="SYNTHETIC_ONLY", role=row["role"]) for row in args[2]]
 
     monkeypatch.setattr(m, "verify_administrative_sessions", admin)
 
-    def tail(**kw):
+    def tail(**kw: Any) -> Any:
         kw["charge_read"](1, 23)
         identity = kw["current_counter_sha256"]()
         observed.append(identity)
@@ -780,7 +794,7 @@ def test_complete_verifier_fresh_callbacks_and_tail_counter_originals(
         assert result == m.parse(m.read(world.s["paths"]["tail"]))
 
 
-def test_exact_path_policy_denies_provider_secrets_raw_and_source_mutation(world):
+def test_exact_path_policy_denies_provider_secrets_raw_and_source_mutation(world: SimpleNamespace) -> None:
     m = world.m
     assert m.allocation_path_policy(world.s, world.source / "synthetic_only.py")
     assert not m.allocation_path_policy(
@@ -795,7 +809,7 @@ def test_exact_path_policy_denies_provider_secrets_raw_and_source_mutation(world
     assert m.allocation_path_policy(world.s, world.root / "collector.wait.record")
 
 
-def test_administrative_monitor_partition_charged_before_creation(world):
+def test_administrative_monitor_partition_charged_before_creation(world: SimpleNamespace) -> None:
     world.root.mkdir(mode=0o700)
     with world.run("collect") as run:
         run.selected_resource = world.selected
@@ -813,7 +827,10 @@ def test_administrative_monitor_partition_charged_before_creation(world):
         )
 
 
-def test_installed_denial_callback_explicit_linux_simulation(world, monkeypatch):
+def test_installed_denial_callback_explicit_linux_simulation(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Exercise installed callbacks only; this never earns a Linux native guard."""
     import os
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport
@@ -824,7 +841,7 @@ def test_installed_denial_callback_explicit_linux_simulation(world, monkeypatch)
     membership.write_bytes(b"0::/SYNTHETIC\n")
     membership.chmod(0o600)
 
-    def substitute(path, flags, *a, **kw):
+    def substitute(path: Path, flags: Any, *a: Any, **kw: Any) -> Any:
         if str(path) == f"/proc/{os.getpid()}/cgroup":
             return original_open(membership, flags, *a, **kw)
         return original_open(path, flags, *a, **kw)
@@ -836,12 +853,12 @@ def test_installed_denial_callback_explicit_linux_simulation(world, monkeypatch)
             s12_transport.Secret, name, s12_transport.Secret.__dict__[name]
         )
 
-    def denied(*a, **kw):
+    def denied(*a: Any, **kw: Any) -> None:
         raise PermissionError("SYNTHETIC_ONLY_DENIED")
 
     guard = NS()
 
-    def install(*args):
+    def install(*args: Any) -> tuple[SimpleNamespace, str, list[int], list[None], Any, Any]:
         assert callable(guard.open_allowed)
         return (
             NS(origin="SYNTHETIC_ONLY_NO_SECCOMP"),
@@ -859,7 +876,7 @@ def test_installed_denial_callback_explicit_linux_simulation(world, monkeypatch)
         world.s, read_charge=lambda calls, size: charged.append((calls, size))
     )
 
-    def allows(path, write=False, self_proc=None):
+    def allows(path: str, write: bool=False, self_proc: Any=None) -> Any:
         return guard.open_allowed(
             path,
             write=write,
@@ -886,7 +903,10 @@ def test_installed_denial_callback_explicit_linux_simulation(world, monkeypatch)
         s12_transport.Secret.runtime()
 
 
-def test_administrative_entry_uses_closed_stage_creation_key(world, monkeypatch):
+def test_administrative_entry_uses_closed_stage_creation_key(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Real controller builder, synthetic kernel/monitor only: no live authority."""
     import os
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -916,7 +936,7 @@ def test_administrative_entry_uses_closed_stage_creation_key(world, monkeypatch)
     )
     captured = []
 
-    def synthetic_monitor(**kw):
+    def synthetic_monitor(**kw: Any) -> SimpleNamespace:
         captured.append(kw)
         kw["directory_charge"](0, 1)
         root = Path(kw["evidence_root"])
@@ -948,7 +968,7 @@ def test_administrative_entry_uses_closed_stage_creation_key(world, monkeypatch)
         "RA_G1_MONITOR_INCOMPLETE",
     ],
 )
-def test_safe_failure_preserves_exact_loaded_stage12_monitor_code(world, code):
+def test_safe_failure_preserves_exact_loaded_stage12_monitor_code(world: SimpleNamespace, code: str) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_retrieval_contract as contract,
     )
@@ -959,7 +979,7 @@ def test_safe_failure_preserves_exact_loaded_stage12_monitor_code(world, code):
     assert result["status"] == "INCOMPLETE" and result["errno"] is None
 
 
-def test_safe_failure_rejects_other_valueerrors_subclasses_and_arbitrary_text(world):
+def test_safe_failure_rejects_other_valueerrors_subclasses_and_arbitrary_text(world: SimpleNamespace) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_retrieval_contract as contract,
     )
@@ -983,7 +1003,10 @@ def test_safe_failure_rejects_other_valueerrors_subclasses_and_arbitrary_text(wo
         assert b"PRIVATE_SENTINEL" not in world.m.canonical(result)
 
 
-def test_safe_failure_missing_contract_does_not_import_pipeline(world, monkeypatch):
+def test_safe_failure_missing_contract_does_not_import_pipeline(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import builtins
     import sys
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -995,7 +1018,7 @@ def test_safe_failure_missing_contract_does_not_import_pipeline(world, monkeypat
     original_import = builtins.__import__
     imports = []
 
-    def guarded_import(name, *args, **kwargs):
+    def guarded_import(name: str, *args: Any, **kwargs: Any) -> Any:
         if name.startswith("safe_geocoding_pipeline"):
             imports.append(name)
             raise AssertionError("error handler must not import pipeline")
@@ -1009,7 +1032,7 @@ def test_safe_failure_missing_contract_does_not_import_pipeline(world, monkeypat
     assert imports == []
 
 
-def test_safe_stage12_failure_preserves_primary_and_poisoned_writer(world):
+def test_safe_stage12_failure_preserves_primary_and_poisoned_writer(world: SimpleNamespace) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_retrieval_contract as contract,
     )
@@ -1028,7 +1051,11 @@ def test_safe_stage12_failure_preserves_primary_and_poisoned_writer(world):
         assert result["status"] == "INCOMPLETE"
 
 
-def test_startup_trace_bounds_static_values_and_early_failure(world, monkeypatch, capsys):
+def test_startup_trace_bounds_static_values_and_early_failure(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     trace = world.m.StartupTrace(100, clock_ns=lambda: 200)
     for _ in range(60):
         trace("PRIVATE_SENTINEL")
@@ -1044,7 +1071,7 @@ def test_startup_trace_bounds_static_values_and_early_failure(world, monkeypatch
     assert len(world.m.canonical(snapshot)) <= 8192
     assert b"PRIVATE_SENTINEL" not in world.m.canonical(snapshot)
     monkeypatch.setattr(world.m, "PROCESS_TRACE", trace)
-    def early():
+    def early() -> None:
         raise RuntimeError("RA_G1_PROJECT_DISTRIBUTION_REQUIRED")
     monkeypatch.setattr(world.m, "main", early)
     assert world.m.cli_entry() == 1
@@ -1055,7 +1082,10 @@ def test_startup_trace_bounds_static_values_and_early_failure(world, monkeypatch
     assert records[1]["hard_kill_guarantee"] == "NONE"
 
 
-def test_startup_trace_keeps_primary_separate_from_cleanup_and_actual_writer(world, monkeypatch):
+def test_startup_trace_keeps_primary_separate_from_cleanup_and_actual_writer(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as contract
     trace = world.m.StartupTrace(100)
     owner = NS(poisoned=False)
@@ -1075,16 +1105,16 @@ def test_startup_trace_keeps_primary_separate_from_cleanup_and_actual_writer(wor
     cleanup_trace = world.m.StartupTrace(100)
     instances = []
     class FailedSession(execution.PhaseSession):
-        def __init__(self, **kwargs):
+        def __init__(self, **kwargs: Any) -> None:
             self.selection = kwargs["selection"]
-            self.check = lambda: None
+            setattr(self, "check", lambda: None)
             self.authority = NS()
             self.aborts = 0
             instances.append(self)
-            def fail_start():
+            def fail_start() -> None:
                 raise first
             self.monitor = NS(start=fail_start, startup_trace=kwargs["startup_trace"])
-        def abort(self):
+        def abort(self) -> None:
             self.aborts += 1
             raise RuntimeError("RA_G1_DEADLINE")
     monkeypatch.setattr(execution, "AdministrativePhaseSession", FailedSession)
@@ -1099,7 +1129,12 @@ def test_startup_trace_keeps_primary_separate_from_cleanup_and_actual_writer(wor
 
 
 @pytest.mark.parametrize("gap,failed", [(999999999,False),(1000000000,False),(1000000001,True)])
-def test_first_start_trace_preserves_inclusive_scope_and_preappend_rejection(world,tmp_path,gap,failed):
+def test_first_start_trace_preserves_inclusive_scope_and_preappend_rejection(
+    world: SimpleNamespace,
+    tmp_path: Path,
+    gap: int,
+    failed: bool,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as monitor
     from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as contract
     from test_s12_ra_g1_core import observation, original_observation
@@ -1114,7 +1149,7 @@ def test_first_start_trace_preserves_inclusive_scope_and_preappend_rejection(wor
     writer = monitor.ObservationWriter(root / "observations.bin", maximum_rows=100,
         charge=lambda *args: None, check=lambda: None, original_root=originals,
         clock_ns=lambda:now[0], startup_trace=trace)
-    def observe(kind):
+    def observe(kind: str) -> dict[str, Any]:
         row = observation(selected,enter=now[0],kind=kind)
         raw = monitor.export_original_observation(original_observation(row),allow_synthetic=True)
         digest = writer.stage_original(raw)
@@ -1141,7 +1176,11 @@ def test_first_start_trace_preserves_inclusive_scope_and_preappend_rejection(wor
     assert not trace.snapshot()["truncated"]
 
 
-def test_first_acquisition_failure_and_uncertain_persist_are_traced(world,tmp_path,monkeypatch):
+def test_first_acquisition_failure_and_uncertain_persist_are_traced(
+    world: SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as monitor
     from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as contract
     from test_s12_ra_g1_core import observation, original_observation
@@ -1155,7 +1194,7 @@ def test_first_acquisition_failure_and_uncertain_persist_are_traced(world,tmp_pa
     writer = monitor.ObservationWriter(root/"observations.bin",maximum_rows=100,
         charge=lambda *args:None,check=lambda:None,clock_ns=lambda:now[0],
         original_root=originals,startup_trace=trace)
-    def failed_observer(kind):
+    def failed_observer(kind: str) -> None:
         raise RuntimeError("RA_G1_READ_LIMIT")
     resource = monitor.ResourceMonitor(observer=failed_observer,writer=writer,selected=selected,
         binding_sha256=H,phase_id=1,seed_sha256=H,deadline_ns=10000000000,
@@ -1165,9 +1204,9 @@ def test_first_acquisition_failure_and_uncertain_persist_are_traced(world,tmp_pa
     assert [r["event"] for r in trace.snapshot()["entries"]][-1] == "FIRST_ACQUIRE_ENTER"
     row = observation(selected,enter=100)
     writer.stage_original(monitor.export_original_observation(original_observation(row),allow_synthetic=True))
-    def uncertain(fd):
+    def uncertain(fd: int) -> None:
         raise OSError(28,"PRIVATE_SENTINEL")
-    monkeypatch.setattr(monitor.os,"fsync",uncertain)
+    monkeypatch.setattr(os,"fsync",uncertain)
     writer.append(monitor.pack_observation(row),1,10000000000)
     with pytest.raises(contract.Stage12Error,match="RA_G1_WRITE_UNCERTAIN"):
         writer.wait(1,10000000000)
@@ -1182,7 +1221,7 @@ def test_first_acquisition_failure_and_uncertain_persist_are_traced(world,tmp_pa
         writer.append(monitor.pack_observation(row),2,10000000000)
 
 
-def test_trace_real_start_preserves_primary_across_actual_abort_failure(world):
+def test_trace_real_start_preserves_primary_across_actual_abort_failure(world: SimpleNamespace) -> None:
     import threading
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_execution as execution,
@@ -1194,16 +1233,16 @@ def test_trace_real_start_preserves_primary_across_actual_abort_failure(world):
     cleanup = RuntimeError("RA_G1_DEADLINE")
     joins = []
 
-    def fail_start():
+    def fail_start() -> None:
         raise primary
 
-    def fail_join(_):
+    def fail_join(_: Any) -> None:
         joins.append(1)
         raise cleanup
 
     value = execution.PhaseSession.__new__(execution.PhaseSession)
     value.selection = world.selected
-    value.check = lambda: None
+    setattr(value, "check", lambda: None)
     value.clock = lambda: 100
     value.deadline = 10**10
     value.monitor = NS(
@@ -1213,8 +1252,8 @@ def test_trace_real_start_preserves_primary_across_actual_abort_failure(world):
         thread=NS(is_alive=lambda: True, join=fail_join),
     )
     value.authority = NS()
-    value.writer = NS(poisoned=False)
-    value.protocol = NS(state="RUNNING")
+    setattr(value, "writer", NS(poisoned=False))
+    setattr(value, "protocol", NS(state="RUNNING"))
     value.cursor = None
     with pytest.raises(contract.Stage12Error) as raised:
         value.start()
@@ -1226,7 +1265,11 @@ def test_trace_real_start_preserves_primary_across_actual_abort_failure(world):
     assert not hasattr(value.authority, "resource_monitor")
 
 
-def test_trace_callback_fault_cannot_prevent_real_writer_poison(world, tmp_path, monkeypatch):
+def test_trace_callback_fault_cannot_prevent_real_writer_poison(
+    world: SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import os
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_monitor as monitor,
@@ -1235,13 +1278,13 @@ def test_trace_callback_fault_cannot_prevent_real_writer_poison(world, tmp_path,
     from test_s12_ra_g1_core import observation
 
     class BadTrace:
-        def __init__(self):
+        def __init__(self) -> None:
             self.faults = 0
 
-        def __call__(self, *args, **kwargs):
+        def __call__(self, *args: Any, **kwargs: Any) -> None:
             raise MemoryError("PRIVATE_SENTINEL")
 
-        def note_instrumentation_fault(self):
+        def note_instrumentation_fault(self) -> None:
             self.faults += 1
 
     trace = BadTrace()
@@ -1256,7 +1299,7 @@ def test_trace_callback_fault_cannot_prevent_real_writer_poison(world, tmp_path,
         startup_trace=trace,
     )
 
-    def failed_fsync(_):
+    def failed_fsync(_: Any) -> None:
         raise OSError(28, "PRIVATE_SENTINEL")
 
     monkeypatch.setattr(os, "fsync", failed_fsync)
@@ -1269,7 +1312,10 @@ def test_trace_callback_fault_cannot_prevent_real_writer_poison(world, tmp_path,
     assert trace.faults >= 2 and writer.acked == 0
 
 
-def test_trace_closed_attribution_saturated_unknowns_and_bounded_encoding(world, monkeypatch):
+def test_trace_closed_attribution_saturated_unknowns_and_bounded_encoding(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import io
 
     trace = world.m.StartupTrace(2**64 - 2, clock_ns=lambda: 2**64 - 2)
@@ -1293,7 +1339,7 @@ def test_trace_closed_attribution_saturated_unknowns_and_bounded_encoding(world,
     assert sink.buffer.getvalue() == raw and b"PRIVATE_SENTINEL" not in raw
     monkeypatch.setattr(trace, "snapshot", lambda: {"unsafe": "x" * 129})
 
-    def forbidden_encoder(*args, **kwargs):
+    def forbidden_encoder(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("encoding occurred before scalar validation")
 
     monkeypatch.setattr(world.m.json, "JSONEncoder", forbidden_encoder)
@@ -1301,12 +1347,16 @@ def test_trace_closed_attribution_saturated_unknowns_and_bounded_encoding(world,
         trace.encoded_snapshot()
 
 
-def test_trace_emission_cannot_allow_late_success(world, monkeypatch, capsys):
+def test_trace_emission_cannot_allow_late_success(
+    world: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     trace = world.m.StartupTrace(100, clock_ns=lambda: 200)
     trace.set_controller_command("collect")
     trace.output_reserved = True
 
-    def expired():
+    def expired() -> None:
         raise RuntimeError("RA_G1_DEADLINE")
 
     trace.admin = NS(

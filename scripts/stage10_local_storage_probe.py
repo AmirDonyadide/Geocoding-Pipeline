@@ -189,7 +189,7 @@ def duckdb_probe(work: Path) -> dict[str, Any]:
     }
 
 
-def local_probe(work: Path) -> dict[str, Any]:
+def local_probe(work: Any) -> dict[str, Any]:
     block = b"".join(
         hashlib.sha256(str(i).encode("ascii")).digest() for i in range(32768)
     )
@@ -256,7 +256,7 @@ def local_probe(work: Path) -> dict[str, Any]:
     }
 
 
-def cleanup_local_files(work: Path) -> None:
+def cleanup_local_files(work: Any) -> None:
     allowed = {
         "synthetic-renamed.bin",
         "synthetic.sqlite3",

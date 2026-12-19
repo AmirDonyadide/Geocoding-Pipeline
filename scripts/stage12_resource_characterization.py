@@ -18,7 +18,8 @@ import sqlite3
 import time
 
 
-def characterize(root):
+from typing import Any
+def characterize(root: Path) -> Any:
     import duckdb
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -30,14 +31,14 @@ def characterize(root):
     root = Path(root)
     root.mkdir(mode=0o700, exist_ok=False)
 
-    def check():
+    def check() -> None:
         if time.monotonic() - start >= 60:
             raise RuntimeError("RESOURCE_DIAGNOSTIC_DEADLINE")
         files = [p for p in root.rglob("*") if p.is_file()]
         if len(files) > 64 or sum(p.stat().st_size for p in files) > 128 * 2**20:
             raise RuntimeError("RESOURCE_DIAGNOSTIC_ARTIFACT_LIMIT")
 
-    def identity(path):
+    def identity(path: Path) -> dict[str, Any]:
         p = Path(path)
         h = hashlib.sha256()
         with p.open("rb") as f:
@@ -46,7 +47,7 @@ def characterize(root):
                 h.update(block)
         return {"file_name": p.name, "sha256": h.hexdigest()}
 
-    report = {
+    report: dict[str, Any] = {
         "schema_version": "stage12_resource_observation_synthetic_v1",
         "scope": "SYNTHETIC_TEST_ONLY",
         "capacity_qualified": False,
@@ -148,7 +149,8 @@ def characterize(root):
     con.execute(
         "create table sample as select i,repeat('synthetic',32) payload from range(256) t(i)"
     )
-    assert con.execute("select count(*) from sample").fetchone()[0] == 256
+    count_row = con.execute("select count(*) from sample").fetchone()
+    assert count_row is not None and count_row[0] == 256
     con.execute("checkpoint")
     con.close()
 

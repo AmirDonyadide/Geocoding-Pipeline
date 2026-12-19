@@ -1,6 +1,7 @@
 """Invented B2 fixtures. No fixture record is an institutional permission."""
 
 from __future__ import annotations
+from typing import Any, Callable
 from pathlib import Path
 
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
@@ -27,14 +28,27 @@ KEY = b"B2_SYNTHETIC_CANARY_NOT_A_CREDENTIAL"
 
 
 class Authority:
-    def __init__(self):
-        self.reject = None
+    clock: Any
+    test_only: bool
+    configuration_scope_sha256: str
+    charge_enforcement_check: Callable[..., None]
+    charge_identity_check: Callable[..., None]
+    sampling_bound: Callable[..., dict[str, Any]]
+    enforcement_facts: Callable[..., dict[str, Any]]
+    resource_facts: Callable[..., dict[str, Any]]
+    initial_resource_facts: Callable[..., dict[str, Any]]
+    resource_selection: Callable[..., dict[str, Any]]
+    capacity_observation: Callable[..., dict[str, Any]]
+    resource_prewrite: Callable[..., None]
 
-    def supported_size(self, digest):
+    def __init__(self) -> None:
+        self.reject: str | None = None
+
+    def supported_size(self, digest: Any) -> int:
         self.require("supported_size", digest, {})
         return 40
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: Any, context: Any) -> None:
         b.require(
             purpose != self.reject and isinstance(digest, str) and len(digest) == 64,
             "SYNTHETIC_AUTHORITY_REJECTED",
@@ -49,58 +63,62 @@ class SyntheticGate:
     """Test-only boundary adapter for invented records."""
 
     selection_hash: str
+    register_coordinator: Callable[..., None]
+    resource_prewrite: Callable[..., None]
 
-    def __init__(self, records, clock):
+    def __init__(self, records: Any, clock: Any) -> None:
         self.records, self.clock, self.authority = records, clock, Authority()
         self.scope = b.SYNTHETIC
         self.closed = False
         self.notice = None
 
-    def require(self, *args):
+    def require(self, *args: Any) -> None:
         self.authority.require(*args)
         self.check()
 
-    def check(self):
+    def check(self) -> dict[str, Any]:
         b.require(
             not self.closed and self.notice is None, "OBSERVATION_CONTRACT_FAILURE"
         )
         return {}
 
-    def admit(self, preflight, nonce):
+    def admit(self, preflight: Any, nonce: Any) -> None:
         self.preflight_hash, self.segment_nonce = preflight, nonce
         self.check()
 
-    def before_dispatch(self):
+    def before_dispatch(self) -> None:
         self.check()
 
-    def emitted(self):
+    def emitted(self) -> None:
         pass
 
-    def validate_campaign(self, *args):
+    def validate_campaign(self, *args: Any) -> None:
         self.check()
 
-    def validate_workload(self, *args):
+    def validate_workload(self, *args: Any) -> Any:
         from safe_geocoding_pipeline.preprocessing.stages import s12_b2_planning
 
         self.check()
         return s12_b2_planning.planned_slot(self.records, args[2], args[4])
 
-    def interrupt(self, h):
+    def interrupt(self, h: Any) -> None:
         self.notice = h
 
-    def segment_closure(self, h, **kwargs):
+    def segment_closure(self, h: Any, **kwargs: Any) -> Any:
         x = self.records.get(h, "segment_closure")
         b.require(x["disposition"] == "CLOSED_OBSERVATIONAL", "CLOSURE_MISSING")
         return x
 
 
 class World:
-    def __init__(self, root: Path, count=2, *, catalog_factory=None, lineage_hash=H):
+    _runtime_constructor_gate: evidence.Gate
+
+    def __init__(self, root: Path, count: int=2, *, catalog_factory: Any=None, lineage_hash: Any=H) -> None:
         root.chmod(0o700)
         self.root = root
         io.reserve(root / "records")
         self.records = evidence.Records(root / "records")
-        self.clock = FakeClock()
+        self.clock: Any = FakeClock()
         self.gate = SyntheticGate(self.records, self.clock)
         self.counter = 0
         self.count = count
@@ -240,7 +258,7 @@ class World:
             secret_guard=lambda raw: response.secret_guard(raw, KEY),
         )
         self.selection = selected
-        self.runtime = {"scope": b.SYNTHETIC, "source": "invented B2 offline runtime"}
+        self.runtime: dict[str, Any] = {"scope": b.SYNTHETIC, "source": "invented B2 offline runtime"}
         self.rules = pipeline.ResponseRules(
             frozenset({"address", "street", "locality"}),
             frozenset({"synthetic"}),
@@ -256,12 +274,12 @@ class World:
             io.write(path, raw)
         return h
 
-    def nonce(self):
+    def nonce(self) -> Any:
         self.counter += 1
         return b.sha(b"SYNTHETIC_NONCE" + str(self.counter).encode()).hex()
 
-    def build_catalog(self, count):
-        semantics = []
+    def build_catalog(self, count: int) -> Any:
+        semantics: list[dict[str, Any]] = []
         contexts = []
         hypotheses = []
         mapping = []
@@ -337,7 +355,14 @@ class World:
             authority=Authority(),
         )
 
-    def inputs(self, *, size=5, kind="FULL_C", repetition=0, subset=None):
+    def inputs(
+        self,
+        *,
+        size: int=5,
+        kind: str="FULL_C",
+        repetition: int=0,
+        subset: Any=None,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[Any, Any], dict[str, Any], dict[str, Any], list[Any]]:
         public_profile, _, _, _, _ = public_inputs(self.count)
         profile = {
             **public_profile,
@@ -368,7 +393,7 @@ class World:
             pending_request_bytes=65536,
             writer_guard_ms=10000,
         )
-        rows = []
+        rows: list[dict[str, Any]] = []
         for semantic in self.catalog.semantics():
             q = semantic["query_semantic_id"].hex()
             if subset is not None and q not in subset:
@@ -540,7 +565,7 @@ class World:
         }
         return profile, plan, start, science, admission, rows
 
-    def preflight(self, segment):
+    def preflight(self, segment: Any) -> Any:
         if not isinstance(self.gate, evidence.Gate):
             return H
         window = self.records.get(self.window_hash, "window_plan")
@@ -561,11 +586,11 @@ class World:
             }
         )
 
-    def close_segment(self, info):
+    def close_segment(self, info: Any) -> tuple[Any, ...]:
         # Metadata-only finite loader tuple; synthetic records constructed after begin.
         state = {}
 
-        def load(i):
+        def load(i: Any) -> Any:
             if "items" not in state:
                 state["items"] = self._close_records(info)
             return next(state["items"])
@@ -575,7 +600,7 @@ class World:
             for i in range(6 if isinstance(self.gate, evidence.Gate) else 2)
         )
 
-    def _close_records(self, info):
+    def _close_records(self, info: Any) -> Any:
         admission = info["admission"]
         postflight = H
         imports = [self.records.raw(H)]
@@ -652,7 +677,15 @@ class World:
             ]
         )
 
-    def dispatch(self, work, target, hooks, *, raw=None, status=200):
+    def dispatch(
+        self,
+        work: Any,
+        target: Any,
+        hooks: Any,
+        *,
+        raw: bytes | None=None,
+        status: int=200,
+    ) -> Any:
         hooks.started(self.clock.now_ns())
         hooks.emit(lambda: None, lambda: None)
         if status != 200:
@@ -683,7 +716,7 @@ class World:
         hooks.completed(capture)
         return capture
 
-    def run(self, name="segment", **options):
+    def run(self, name: str="segment", **options: Any) -> tuple[Any, Any]:
         inputs = options.pop("inputs", None) or self.inputs()
         profile, plan, start, science, admission, rows = inputs
         report = pipeline.run_segment(
@@ -710,7 +743,7 @@ class World:
         return report, inputs
 
 
-def core_subset(world, kind):
+def core_subset(world: Any, kind: str) -> Any:
     bound = world.records.get(world.selection_hash, "calibration_selection")
     return (
         bound["tail_inventory_sha256"]

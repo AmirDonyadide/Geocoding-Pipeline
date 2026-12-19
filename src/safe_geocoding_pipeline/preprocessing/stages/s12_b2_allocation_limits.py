@@ -16,6 +16,10 @@ import threading
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+
 from . import s11_semantic_io as upstream
 from . import s12_b2_contract as b
 from . import s12_storage as storage
@@ -76,7 +80,7 @@ b.require(
 )
 
 
-def parse(raw):
+def parse(raw: bytes) -> dict[str, Any]:
     b.require(type(raw) is bytes and len(raw) <= b.MAX_METADATA, "B2_METADATA_LIMIT")
     value = storage.metadata(raw)
     b.require(
@@ -101,11 +105,11 @@ def parse(raw):
     return value
 
 
-def active():
+def active() -> Any:
     return storage.current_allocation_controls()
 
 
-def validate_binding(value, model, command):
+def validate_binding(value: Any, model: dict[str, Any], command: dict[str, Any]) -> None:
     b.require(
         value["model_sha256"] == b.digest(model)
         and value["command_id"] == command["command_id"]
@@ -175,14 +179,14 @@ class Controls:
     reuse. A later command has its own explicitly cumulative model allocation.
     """
 
-    def __init__(self, value, *, check=lambda: None):
+    def __init__(self, value: Any, *, check: Callable[[], None]=lambda: None) -> None:
         self.value = parse(b.canonical(value))
         self.check = check
         self.counts = dict.fromkeys(ROLES, 0)
         self.python_bytes = 0
         self.lock = threading.Lock()
 
-    def claim(self, role, size=0):
+    def claim(self, role: str, size: int=0) -> None:
         self.check()
         b.uint(size)
         with self.lock:
@@ -198,7 +202,7 @@ class Controls:
             self.counts[role] += 1
             self.python_bytes += size
 
-    def bytes(self, size):
+    def bytes(self, size: int) -> None:
         self.check()
         b.uint(size)
         with self.lock:
@@ -208,7 +212,7 @@ class Controls:
             )
             self.python_bytes += size
 
-    def usage(self):
+    def usage(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "schema_version": "stage12_allocation_usage_b2_rs1_v1",
@@ -218,7 +222,7 @@ class Controls:
                 "native_aggregate_prewrite_bound": "EXTERNAL_EVIDENCE_REQUIRED",
             }
 
-    def reserve_remaining(self, *, report_bytes=65536):
+    def reserve_remaining(self, *, report_bytes: int=65536) -> Any:
         """Precharge a finite finalization sub-budget before writing usage.
 
         The original counters retain the entire reservation. The returned
@@ -247,7 +251,7 @@ class Controls:
         subrange["max_python_write_bytes"] = byte_allowance
         return Controls(subrange, check=self.check)
 
-    def persist_usage(self, path):
+    def persist_usage(self, path: Path) -> None:
         # Fixed metadata reserve includes its own report, even on failure. The
         # thirteen fixed role counters and digests fit below this envelope.
         self.claim("EXCLUSIVE_FILE", 65536)
@@ -257,13 +261,13 @@ class Controls:
             storage.write(path, raw)
 
 
-def claim(role, size=0):
+def claim(role: str, size: int=0) -> None:
     controls = active()
     if controls is not None:
         controls.claim(role, size)
 
 
-def exclusive(path):
+def exclusive(path: Path) -> None:
     """Classify only actual exclusive calls; streaming chunks use bytes()."""
     role = (
         "EVENT_FILE"
@@ -275,7 +279,7 @@ def exclusive(path):
     claim(role)
 
 
-def compressed(raw, compressor):
+def compressed(raw: bytes, compressor: Callable[..., Any]) -> bytes:
     controls = active()
     if controls is not None:
         controls.claim("COMPRESSED_FRAME")
@@ -285,25 +289,26 @@ def compressed(raw, compressor):
             len(frame) <= controls.value["max_compressed_frame_bytes"],
             "B2_RS1_COMPRESSED_FRAME_LIMIT",
         )
-    return frame
+    validated_result: bytes = (frame)
+    return validated_result
 
 
 class CappedBuffer(buffers.RawIOBase):
-    def __init__(self, maximum):
+    def __init__(self, maximum: int) -> None:
         super().__init__()
         b.uint(maximum, True)
         # Fixed capacity avoids BytesIO's implementation-dependent growth.
         # getvalue creates at most one additional selected-size payload copy.
         self.maximum, self.position = maximum, 0
-        self._data = bytearray(maximum)
+        self._data: bytearray | None = bytearray(maximum)
 
-    def writable(self):
+    def writable(self) -> bool:
         return True
 
-    def tell(self):
+    def tell(self) -> int:
         return self.position
 
-    def write(self, data):
+    def write(self, data: Any) -> int:
         b.require(not self.closed, "B2_RS1_SINK_FAILED")
         view = memoryview(data)
         b.require(view.c_contiguous, "B2_RS1_NONCONTIGUOUS_BUFFER")
@@ -313,26 +318,29 @@ class CappedBuffer(buffers.RawIOBase):
             self.tell() + amount <= self.maximum, "B2_RS1_MATERIALIZED_BUFFER_LIMIT"
         )
         stop = self.position + amount
+        assert self._data is not None
         self._data[self.position : stop] = view
         self.position = stop
         return amount
 
-    def getvalue(self):
+    def getvalue(self) -> bytes:
+        assert self._data is not None
         return bytes(memoryview(self._data)[: self.position])
 
-    def close(self):
+    def close(self) -> None:
         try:
             super().close()
         finally:
             self._data = None
 
 
-def candidate_bytes(table):
+def candidate_bytes(table: pa.Table) -> bytes:
     controls = active()
     if controls is None:
         sink = pa.BufferOutputStream()
         pq.write_table(table, sink, compression="zstd")
-        return sink.getvalue().to_pybytes()
+        validated_result: bytes = (sink.getvalue().to_pybytes())
+        return validated_result
     controls.claim("CANDIDATE_BUFFER")
     b.require(
         table.nbytes <= controls.value["max_arrow_batch_bytes"],
@@ -351,11 +359,12 @@ class PhysicalSink(buffers.RawIOBase):
     close retry can append a footer after a prior failed write.
     """
 
-    def __init__(self, path, maximum, role):
+    def __init__(self, path: Path, maximum: int, role: str) -> None:
         super().__init__()
         self.fd = None
         controls = active()
         b.require(controls is not None, "B2_RS1_LIMIT_CONTEXT")
+        assert controls is not None
         controls.claim(role, maximum)
         storage.private_directory(path.parent)
         self.controls = controls
@@ -364,18 +373,18 @@ class PhysicalSink(buffers.RawIOBase):
             path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
         )
 
-    def writable(self):
+    def writable(self) -> bool:
         return True
 
-    def tell(self):
+    def tell(self) -> int:
         return self.position
 
-    def fileno(self):
+    def fileno(self) -> int:
         if self.fd is None:
             raise ValueError("closed RS1 sink")
         return self.fd
 
-    def write(self, data):
+    def write(self, data: Any) -> int:
         b.require(not self.closed and not self.failed, "B2_RS1_SINK_FAILED")
         try:
             view = memoryview(data)
@@ -388,6 +397,7 @@ class PhysicalSink(buffers.RawIOBase):
             self.controls.check()
             while view:
                 self.controls.check()
+                assert self.fd is not None
                 n = os.write(self.fd, view)
                 b.require(n > 0, "B2_RS1_SINK_FAILED")
                 self.position += n
@@ -397,7 +407,7 @@ class PhysicalSink(buffers.RawIOBase):
             self.failed = True
             raise
 
-    def flush(self):
+    def flush(self) -> None:
         if not self.closed and self.fd is not None:
             try:
                 self.controls.check()
@@ -406,7 +416,7 @@ class PhysicalSink(buffers.RawIOBase):
                 self.failed = True
                 raise
 
-    def close(self):
+    def close(self) -> None:
         if not self.closed:
             primary = None
             try:
@@ -429,16 +439,16 @@ class PhysicalSink(buffers.RawIOBase):
 
 
 class BoundedRelationWriter(upstream.RelationWriter):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.failed = False
         super().__init__(*args, **kwargs)
 
-    def append(self, row):
+    def append(self, row: Any) -> None:
         b.require(not self.failed, "B2_RS1_SINK_FAILED")
 
         # Same upper estimate as the accepted writer, checked before holding an
         # oversized scalar. Rejection retains the original evidence unchanged.
-        def estimate(value):
+        def estimate(value: Any) -> Any:
             if isinstance(value, dict):
                 return 128 + sum(estimate(x) for x in value.values())
             if isinstance(value, str):
@@ -456,9 +466,10 @@ class BoundedRelationWriter(upstream.RelationWriter):
         )
         super().append(row)
 
-    def _open(self):
+    def _open(self) -> None:
         controls = active()
         b.require(controls is not None, "B2_RS1_LIMIT_CONTEXT")
+        assert controls is not None
         path = self.directory / f"part-{len(self.paths):06}.parquet"
         try:
             self._physical = PhysicalSink(
@@ -479,7 +490,7 @@ class BoundedRelationWriter(upstream.RelationWriter):
                     pass  # Preserve the initiating allocation/header failure.
             raise
 
-    def flush(self):
+    def flush(self) -> None:
         b.require(not self.failed, "B2_RS1_SINK_FAILED")
         if not self.buffer:
             return
@@ -515,7 +526,7 @@ class BoundedRelationWriter(upstream.RelationWriter):
         if self.file_bytes >= self.target_file_bytes:
             self._close_file()
 
-    def _close_file(self):
+    def _close_file(self) -> None:
         if self.writer is not None:
             primary = None
             try:
@@ -535,7 +546,7 @@ class BoundedRelationWriter(upstream.RelationWriter):
             self.file_bytes = 0
 
 
-def relation_writer(*args, **kwargs):
+def relation_writer(*args: Any, **kwargs: Any) -> Any:
     controls = active()
     if controls is None:
         return upstream.RelationWriter(*args, **kwargs)
@@ -545,7 +556,7 @@ def relation_writer(*args, **kwargs):
     return BoundedRelationWriter(*args, **kwargs)
 
 
-def sqlite_check_main_size(path):
+def sqlite_check_main_size(path: Path) -> None:
     controls = active()
     if controls is not None and Path(path).exists():
         b.require(
@@ -554,14 +565,14 @@ def sqlite_check_main_size(path):
         )
 
 
-def sqlite_before(path):
+def sqlite_before(path: Path) -> None:
     controls = active()
     if controls is not None:
         controls.claim("SQLITE")
         sqlite_check_main_size(path)
 
 
-def sqlite_cap(db, requested=None):
+def sqlite_cap(db: Any, requested: int | None=None) -> Any:
     controls = active()
     if controls is None:
         return requested
@@ -579,7 +590,7 @@ def sqlite_cap(db, requested=None):
     return maximum
 
 
-def duck_connect(connect, *args, **kwargs):
+def duck_connect(connect: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     controls = active()
     if controls is not None:
         controls.claim("DUCKDB")

@@ -8,6 +8,7 @@ table is included in the v3 descriptor and checked against actual fixtures.
 from __future__ import annotations
 from types import MappingProxyType
 from . import s12_retrieval_contract as c
+from typing import Any
 
 MANIFEST_SHA256 = "c3776bc1b7f85df948bf1cb3e293c7ff67562c26ac0108260e8fd0d03ecc00fe"
 FIXTURE_SHA256 = "d015cfab3ad5b0e3f177693657e1763bc5df9b1c2208e728cd49665ed94f3c21"
@@ -1169,7 +1170,7 @@ ENTRIES = (
 _BY_REQUEST = MappingProxyType({(row[0], row[1]): row for row in ENTRIES})
 
 
-def row_object(row):
+def row_object(row: tuple[str, int, str, str, str, str]) -> dict[str, Any]:
     fixture, size, target, text, country, echo = row
     return {
         "fixture_id": fixture,
@@ -1186,11 +1187,11 @@ def row_object(row):
     }
 
 
-def allowlist():
+def allowlist() -> list[dict[str, Any]]:
     return [row_object(row) for row in ENTRIES]
 
 
-def entry(fixture_id, size):
+def entry(fixture_id: object, size: object) -> dict[str, Any] | None:
     # bool/float/string cannot alias integer dictionary keys.
     if type(fixture_id) is not str or type(size) is not int:
         return None

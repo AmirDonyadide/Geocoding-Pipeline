@@ -117,7 +117,7 @@ def attach_b2(
 
     @lru_cache(maxsize=8)
     def read(q: bytes) -> bytes:
-        return bytes(reader.read(q)[1])  # type: ignore[no-untyped-call]
+        return bytes(reader.read(q)[1])
 
     for row in rows:
         # Wait for the upstream synthetic reader to check every lexical

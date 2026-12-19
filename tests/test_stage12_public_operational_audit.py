@@ -1,5 +1,8 @@
 """Real temporary-file capture transactions with invented payloads only."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import pytest
 
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
@@ -15,7 +18,7 @@ from stage12_synthetic import body, feature
 from test_stage12_public_operations_v2 import H, KEY, FakeClock, inputs, offline  # noqa: F401
 
 
-def capture(raw=None, status=200):
+def capture(raw: bytes | None=None, status: int=200) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_operations as v1
 
     outcome, reason = v1.classify(status)
@@ -33,10 +36,10 @@ def capture(raw=None, status=200):
 
 
 class Control:
-    def target(self, recipe):
+    def target(self, recipe: Any) -> bytes:
         return b"/synthetic-control-only"
 
-    def validate(self, recipe, raw):
+    def validate(self, recipe: Any, raw: bytes) -> Any:
         obj = io.metadata(raw)
         c.require(obj == {"synthetic_index": "test"}, "RESPONSE_CONTRACT_INVALID")
         return c.canonical(
@@ -44,7 +47,7 @@ class Control:
         )
 
 
-def recipe(purpose="HEALTH_CHECK"):
+def recipe(purpose: str="HEALTH_CHECK") -> dict[str, Any]:
     return {
         "recipe_id": 1,
         "recipe_sha256": H,
@@ -56,7 +59,7 @@ def recipe(purpose="HEALTH_CHECK"):
     }
 
 
-def control_begin():
+def control_begin() -> dict[str, Any]:
     return {
         "schema_version": o.CONTROL_BEGIN,
         "campaign_start_sha256": H,
@@ -79,7 +82,11 @@ def control_begin():
         (b'{"broken":', "CONTRACT_FAILURE"),
     ],
 )
-def test_T05_T07_DATA_retains_safe_bytes_and_v1_validation(tmp_path, raw, expected):
+def test_T05_T07_DATA_retains_safe_bytes_and_v1_validation(
+    tmp_path: Path,
+    raw: bytes,
+    expected: Any,
+) -> None:
     profile, plan, start, rows, runtime = inputs()
     root = tmp_path / "data"
     a.begin_data(root, profile, plan, start, rows[0], 1, runtime)
@@ -100,7 +107,7 @@ def test_T05_T07_DATA_retains_safe_bytes_and_v1_validation(tmp_path, raw, expect
         old.reopen(root, name, validator=cli.public_shapes)
 
 
-def test_T07_secret_canary_neither_payload_nor_hash_persists(tmp_path):
+def test_T07_secret_canary_neither_payload_nor_hash_persists(tmp_path: Path) -> None:
     profile, plan, start, rows, runtime = inputs()
     root = tmp_path / "secret"
     a.begin_data(root, profile, plan, start, rows[0], 1, runtime)
@@ -126,8 +133,8 @@ def test_T07_secret_canary_neither_payload_nor_hash_persists(tmp_path):
     ],
 )
 def test_T16_distinct_control_outcomes_and_raw_transport(
-    tmp_path, purpose, raw, outcome
-):
+    tmp_path: Path, purpose: str, raw: bytes, outcome: str
+) -> None:
     root = tmp_path / "control"
     a.begin_control(root, control_begin())
     record = a.transport_record({"work_id": 1}, 1, capture(raw), FakeClock().utc())
@@ -151,8 +158,8 @@ def test_T16_distinct_control_outcomes_and_raw_transport(
 
 
 def test_T16_control_identity_failure_overrides_retry_but_keeps_raw_classification(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "identity"
     a.begin_control(root, control_begin())
     record = a.transport_record(
@@ -168,7 +175,10 @@ def test_T16_control_identity_failure_overrides_retry_but_keeps_raw_classificati
     )
 
 
-def test_T07_primary_failure_survives_control_audit_failure(monkeypatch, tmp_path):
+def test_T07_primary_failure_survives_control_audit_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "failed"
     a.begin_control(root, control_begin())
     record = a.transport_record(
@@ -176,7 +186,7 @@ def test_T07_primary_failure_survives_control_audit_failure(monkeypatch, tmp_pat
     )
     original = io.write
 
-    def fail(path, raw):
+    def fail(path: Path, raw: bytes) -> None:
         if path.name == "finish.json":
             raise OSError("synthetic disk fault")
         original(path, raw)

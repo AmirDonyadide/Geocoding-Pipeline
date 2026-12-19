@@ -1,5 +1,7 @@
 """Synthetic-only composed runtime binding; no issued native/capacity facts."""
 
+from __future__ import annotations
+from typing import Any, cast
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -17,7 +19,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def prepare_model(world, values, config):
+def prepare_model(world: Any, values: Any, config: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Reserve the finite synthetic graph; caller then finalizes AP identities."""
     profile, plan, *_ = values
     # These large limits are labelled synthetic ceilings, never live facts.
@@ -54,7 +56,7 @@ def prepare_model(world, values, config):
     model["source_inventory_sha256"] = b.digest(config["runtime"]["source_files"])
     model["runtime_inventory_sha256"] = b.digest(
         runtime.RuntimePort._actual_runtime_inventory(
-            SimpleNamespace(population_scope=b.SYNTHETIC, settings=config["runtime"]),
+            cast(runtime.RuntimePort, SimpleNamespace(population_scope=b.SYNTHETIC, settings=config["runtime"])),
             successor=False,
         )
     )
@@ -85,7 +87,7 @@ def prepare_model(world, values, config):
                 if slot["slot_id"] == 1
                 else 0
             )
-    selected = {
+    selected: dict[str, Any] = {
         "schema_version": limits.VERSION,
         "model_sha256": H,
         "command_id": 1,
@@ -141,7 +143,13 @@ def prepare_model(world, values, config):
     return model, selected
 
 
-def bind_member_and_slot(world, values, config, model, selected):
+def bind_member_and_slot(
+    world: Any,
+    values: Any,
+    config: dict[str, Any],
+    model: Any,
+    selected: Any,
+) -> tuple[Any, dict[str, Any], dict[str, Any], list[Any]]:
     """Append real original bindings after the caller finalizes all AP records."""
     profile, plan, _, _, _, _ = values
     operations.validate_plan(plan, profile)

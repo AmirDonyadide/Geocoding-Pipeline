@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import copy
 import socket
 import subprocess
@@ -24,8 +25,8 @@ KEY = b"SYNTHETIC_ONLY_CANARY"
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    def denied(*_a, **_k):
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(*_a: Any, **_k: Any) -> None:
         raise AssertionError(
             "O-r2 test attempted forbidden network/process/credential access"
         )
@@ -41,7 +42,7 @@ def offline(monkeypatch):
 
 
 class FakeClock:
-    def __init__(self, wall_offset_ns=0):
+    def __init__(self, wall_offset_ns: int=0) -> None:
         self.value = 0
         self.wall_offset_ns = wall_offset_ns
         self.lock = threading.RLock()
@@ -50,11 +51,11 @@ class FakeClock:
         with self.lock:
             return self.value
 
-    def advance(self, ns):
+    def advance(self, ns: int) -> None:
         with self.lock:
             self.value += ns
 
-    def wait_until(self, ns):
+    def wait_until(self, ns: int) -> None:
         with self.lock:
             self.value = max(self.value, ns)
 
@@ -68,17 +69,22 @@ class FakeClock:
 class FakeAuthority:
     """Test-local contract double. Never installed in a production gate."""
 
-    def __init__(self, reject=None):
+    def __init__(self, reject: Any=None) -> None:
         self.reject = reject
-        self.calls = []
+        self.calls: list[Any] = []
 
-    def require(self, purpose, evidence_sha256, context):
+    def require(self, purpose: str, evidence_sha256: Any, context: Any) -> None:
         self.calls.append(purpose)
         if purpose == self.reject or evidence_sha256 != H:
             raise c.Stage12Error("SYNTHETIC_AUTHORITY_REJECTED")
 
 
-def inputs(count=2, rate=20, *, monitored=False):
+def inputs(
+    count: int=2,
+    rate: int=20,
+    *,
+    monitored: bool=False,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     baseline = assets.hashes()
     profile = {
         "schema_version": o.PROFILE,
@@ -160,7 +166,7 @@ def inputs(count=2, rate=20, *, monitored=False):
         "storage_bytes": 2**40,
         "event_count": 10000,
     }
-    plan = {
+    plan: dict[str, Any] = {
         "schema_version": o.PLAN,
         "scope": o.SCOPE,
         "operations_profile_sha256": o.digest(profile),
@@ -217,6 +223,7 @@ def inputs(count=2, rate=20, *, monitored=False):
         plan["blocks"][0]["observation_ids"].append(count + 2)
         plan["blocks"][0]["reserved_control_ids"] = [count + 1]
         for b in (budget, plan["blocks"][0]["budget"]):
+            assert b is not None
             b.update(
                 required_control_observations=1,
                 reserved_control_observations=1,
@@ -242,14 +249,14 @@ def inputs(count=2, rate=20, *, monitored=False):
     return profile, plan, start, rows, runtime
 
 
-def rebind(profile, plan, start, rows=None):
+def rebind(profile: Any, plan: dict[str, Any], start: Any, rows: Any=None) -> None:
     plan["operations_profile_sha256"] = o.digest(profile)
     if rows is not None:
         plan["work_manifest_sha256"] = o.manifest_digest(rows)
     start["profile_sha256"], start["plan_sha256"] = o.digest(profile), o.digest(plan)
 
 
-def test_T01_closed_profile_no_defaults_and_preserved_v1():
+def test_T01_closed_profile_no_defaults_and_preserved_v1() -> None:
     profile, plan, start, rows, _ = inputs()
     o.verify_authorities(profile, plan, start, FakeAuthority())
     o.verify_work_manifest(lambda: iter(rows), plan)
@@ -269,14 +276,14 @@ def test_T01_closed_profile_no_defaults_and_preserved_v1():
 
 
 @pytest.mark.parametrize("bad", [True, False, 0, -1, 1.5, "UNSELECTED", None, 2**64])
-def test_T01_exact_types_overflow_and_unselected_rejected(bad):
+def test_T01_exact_types_overflow_and_unselected_rejected(bad: Any) -> None:
     profile, *_ = inputs()
     profile["states"][0]["rate"]["num"] = bad
     with pytest.raises(c.Stage12Error):
         o.validate_profile(profile)
 
 
-def test_T01_digest_is_not_authority_and_protected_is_rejected():
+def test_T01_digest_is_not_authority_and_protected_is_rejected() -> None:
     profile, plan, start, _, _ = inputs()
     with pytest.raises(c.Stage12Error, match="AUTHORITY"):
         o.verify_authorities(
@@ -287,7 +294,7 @@ def test_T01_digest_is_not_authority_and_protected_is_rejected():
         o.validate_profile(profile)
 
 
-def test_T13_finite_totality_retries_candidate_size_and_control_budget():
+def test_T13_finite_totality_retries_candidate_size_and_control_budget() -> None:
     profile, plan, start, rows, _ = inputs()
     extra = copy.deepcopy(rows[-1])
     extra["work_id"] = 3
@@ -302,7 +309,7 @@ def test_T13_finite_totality_retries_candidate_size_and_control_budget():
         o.validate_plan(plan, profile)
 
 
-def test_T01_descriptor_opt_in_keeps_existing_bytes():
+def test_T01_descriptor_opt_in_keeps_existing_bytes() -> None:
     old = assets.objects()
     new = assets.objects(public_operations=True)
     assert set(new) - set(old) == set(o.SCHEMAS)
@@ -318,11 +325,11 @@ def test_T01_descriptor_opt_in_keeps_existing_bytes():
 @pytest.mark.parametrize(
     "rate,spacing", [(20, 50_000_000), (40, 25_000_000), (60, 16_666_667)]
 )
-def test_T02_integer_spacing_ceiling(rate, spacing):
+def test_T02_integer_spacing_ceiling(rate: int, spacing: int) -> None:
     assert o.interval({"num": rate, "den": 1}) == spacing
 
 
-def test_T01_focused_descriptor_validator_only():
+def test_T01_focused_descriptor_validator_only() -> None:
     import importlib.util
 
     root = Path(__file__).resolve().parents[1]
@@ -330,6 +337,7 @@ def test_T01_focused_descriptor_validator_only():
         "offline_descriptor_validator",
         root / "scripts/validate_stage12_implementation.py",
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert set(module.validate_public_operations()) == set(o.SCHEMAS)

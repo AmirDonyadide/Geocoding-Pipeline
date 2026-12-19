@@ -1,7 +1,12 @@
 """Bounded ephemeral public work lookup; exact source bytes remain authority."""
 
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator
+
 from . import s12_public_operations as o
 from . import s12_probe as probe
+from typing import Any
 
 MAX_INDEXED_WORKS = 256
 
@@ -16,14 +21,14 @@ class WorkIndex:
     from original inputs for every invocation/reopen; never serialize this object.
     """
 
-    def __init__(self, factory, reader, plan):
+    def __init__(self, factory: Callable[[], Iterable[dict[str, Any]]], reader: Callable[[int], dict[str, Any]], plan: dict[str, Any]) -> None:
         self.factory, self.reader, self.plan = factory, reader, plan
         self.manifest = plan["work_manifest_sha256"]
-        self.hashes = {}
+        self.hashes: dict[int, str] | None = {}
 
         first = True
 
-        def capture():
+        def capture() -> Iterator[dict[str, Any]]:
             nonlocal first
             collecting, first = first, False
             for row in factory():
@@ -40,29 +45,31 @@ class WorkIndex:
 
         o.verify_work_manifest(capture, plan)
 
-    def verify(self):
+    def verify(self) -> None:
         o.require(self.plan["work_manifest_sha256"] == self.manifest)
         o.verify_work_manifest(self.factory, self.plan)
 
-    def checked(self, row):
+    def checked(self, row: dict[str, Any]) -> dict[str, Any]:
         if self.hashes is not None:
             o.require(self.hashes.get(row["work_id"]) == o.digest(row))
         return row
 
-    def row(self, work_id):
+    def row(self, work_id: int) -> dict[str, Any]:
         o.uint(work_id, True)
+        row: dict[str, Any] | None
         if self.hashes is not None:
             o.require(work_id in self.hashes)
             row = self.reader(work_id)
         else:
             row = next((r for r in self.factory() if r["work_id"] == work_id), None)
         o.require(row is not None and row["work_id"] == work_id)
+        assert row is not None
         return self.checked(row)
 
-    def pairs(self, block_id):
+    def pairs(self, block_id: int) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
         # Public fixture inventory and size<=40 bound this key space, independent
         # of repetitions/population. Store IDs only; reread each predecessor.
-        first = {}
+        first: dict[tuple[str, int], int] = {}
         maximum_cells = 40 * len(probe.fixtures())
         for row in self.factory():
             row = self.checked(row)

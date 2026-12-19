@@ -1,5 +1,8 @@
 """Whole-file synthetic closure, conservation and durable restart boundaries."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import json
 import sqlite3
 from contextlib import closing
@@ -13,8 +16,8 @@ from safe_geocoding_pipeline.matching_v01.model import Invalid, identity
 from safe_geocoding_pipeline.delivery_v01.inputs import DeliveryError
 
 
-def stop(boundary, nth=1):
-    def interrupt(event):
+def stop(boundary: Any, nth: int=1) -> Any:
+    def interrupt(event: Any) -> None:
         nonlocal nth
         if event == boundary:
             nth -= 1
@@ -24,15 +27,15 @@ def stop(boundary, nth=1):
     return interrupt
 
 
-def load(path):
+def load(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
-def rows(root, entry, name):
+def rows(root: Any, entry: Any, name: str) -> Any:
     return pq.ParquetFile(root / entry["parts"][name]["path"]).read().to_pylist()
 
 
-def test_whole_files(tmp_path):
+def test_whole_files(tmp_path: Path) -> None:
     root = tmp_path / "run"
     report = files.execute(root, 8)
     pin = report["manifest_sha256"]
@@ -59,7 +62,7 @@ def test_whole_files(tmp_path):
         sqlite3.connect(f"file:{root}/offline/registry.sqlite?mode=ro", uri=True)
     ) as db:
         assert db.execute("select count(*) from semantic_requests").fetchone() == (8,)
-    requests = {}
+    requests: dict[str, Any] = {}
     keys = set()
     ranks = []
     for name, file in manifest["files"].items():
@@ -83,7 +86,7 @@ def test_whole_files(tmp_path):
             assert identity(d) not in keys
             keys.add(identity(d))
 
-        def candidate(r):
+        def candidate(r: Any) -> tuple[Any, Any, Any, Any]:
             return (
                 identity(r),
                 r["request_execution_id"],
@@ -140,7 +143,7 @@ def test_whole_files(tmp_path):
         "closure",
     ],
 )
-def test_restart(tmp_path, event):
+def test_restart(tmp_path: Path, event: str) -> None:
     root = tmp_path / "run"
     with pytest.raises(InterruptedError, match=event):
         files.execute(root, 8, stop(event))
@@ -170,7 +173,7 @@ def test_restart(tmp_path, event):
         assert (p.stat().st_ino, run._sha(p)) == pair
 
 
-def test_uncertain_campaign(tmp_path):
+def test_uncertain_campaign(tmp_path: Path) -> None:
     root = tmp_path / "run"
     with pytest.raises(InterruptedError, match="dispatch"):
         files.execute(root, 8, stop("dispatch", 2))
@@ -181,7 +184,7 @@ def test_uncertain_campaign(tmp_path):
     assert list(root.glob("capture/attempts/*/begin.parquet")) == begins
 
 
-def test_large_map_preserves_boundaries(tmp_path):
+def test_large_map_preserves_boundaries(tmp_path: Path) -> None:
     root = tmp_path / "large"
     with pytest.raises(InterruptedError):
         files.execute(root, 520, stop("file", 3))
@@ -206,11 +209,11 @@ def test_large_map_preserves_boundaries(tmp_path):
     assert clean["location_information"] == "Δ,\n" + "界" * 32000
 
 
-def test_interrupted_part_preserved(tmp_path, monkeypatch):
+def test_interrupted_part_preserved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "parts"
     original = run._write_parquet
 
-    def damaged(path, *args):
+    def damaged(path: Path, *args: Any) -> Any:
         if path.name == "decision.parquet":
             path.write_bytes(b"partial")
             raise OSError("write failed")
@@ -236,7 +239,7 @@ def test_interrupted_part_preserved(tmp_path, monkeypatch):
         "files/east.csv/*/part-*/assessment.parquet",
     ],
 )
-def test_changed_prefix_rejected(tmp_path, target):
+def test_changed_prefix_rejected(tmp_path: Path, target: str) -> None:
     root = tmp_path / "run"
     with pytest.raises(InterruptedError):
         files.execute(root, 8, stop("file"))
@@ -247,7 +250,7 @@ def test_changed_prefix_rejected(tmp_path, target):
     assert not (root / "_COMMITTED").exists()
 
 
-def test_substitution_and_limits(tmp_path, monkeypatch):
+def test_substitution_and_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "run"
     pin = files.execute(root, 8)["manifest_sha256"]
     (part,) = root.glob("files/east.csv/*/part-*/score_candidate.parquet")
@@ -263,7 +266,7 @@ def test_substitution_and_limits(tmp_path, monkeypatch):
     assert not (tmp_path / "limited").exists()
 
 
-def test_capture_gap_and_control_integrity(tmp_path):
+def test_capture_gap_and_control_integrity(tmp_path: Path) -> None:
     root = tmp_path / "gap"
     with pytest.raises(InterruptedError):
         files.execute(root, 8, stop("captured"))
@@ -281,7 +284,7 @@ def test_capture_gap_and_control_integrity(tmp_path):
 @pytest.mark.parametrize(
     "relative", ["replay-index.json", "candidate-index.json", "files/*/chunk*.json"]
 )
-def test_original_indices_are_checked_across_restart(tmp_path, relative):
+def test_original_indices_are_checked_across_restart(tmp_path: Path, relative: str) -> None:
     root = tmp_path / "index"
     with pytest.raises(InterruptedError):
         files.execute(root, 8, stop("captured"))
@@ -292,7 +295,7 @@ def test_original_indices_are_checked_across_restart(tmp_path, relative):
     assert not (root / "_COMMITTED").exists()
 
 
-def test_index_coverage_and_no_path_redirection(tmp_path):
+def test_index_coverage_and_no_path_redirection(tmp_path: Path) -> None:
     root = tmp_path / "private"
     with pytest.raises(InterruptedError):
         files.execute(root, 8, stop("captured"))

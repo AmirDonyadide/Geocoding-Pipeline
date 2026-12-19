@@ -5,6 +5,9 @@ never a reason to loop for a favorable real-clock outcome. Bodies are <=64KiB;
 the complete module permits at most12 attempted invented exchanges.
 """
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 import shutil
 
@@ -39,7 +42,15 @@ _ATTEMPTS = 0
 class IntegrationAuthority(SyntheticAuthority):
     """Exact finite synthetic workload extension, with no actual runtime grant."""
 
-    def __init__(self, profile, plan, start, record, work, clock):
+    def __init__(
+        self,
+        profile: Any,
+        plan: dict[str, Any],
+        start: Any,
+        record: Any,
+        work: Any,
+        clock: Any,
+    ) -> None:
         super().__init__(profile, plan, start, record)
         self.clock, self.work = clock, deepcopy(work)
         block = plan["blocks"][0]
@@ -52,7 +63,7 @@ class IntegrationAuthority(SyntheticAuthority):
             ),
         )
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: Any, context: Any) -> None:
         if purpose == "dispatch":
             c.require(
                 self.record["evidence_origin"] == "SYNTHETIC_TEST_ONLY"
@@ -80,7 +91,7 @@ class IntegrationAuthority(SyntheticAuthority):
             super().require(purpose, digest, context)
 
 
-def inputs(*, control):
+def inputs(*, control: Any) -> tuple[Any, Any, Any, Any, Any, Any, dict[int, Any]]:
     profile, plan, start, record, _ = m2_inputs()
     _, _, _, work, inventory, _ = ap_inputs()
     adapters = {}
@@ -111,7 +122,7 @@ def inputs(*, control):
     return profile, plan, start, record, work, inventory, adapters
 
 
-def run_once(tmp_path, *, control=False):
+def run_once(tmp_path: Path, *, control: bool=False) -> dict[str, Any]:
     profile, plan, start, record, work, inventory, adapters = inputs(control=control)
     clock = RealClock()
     deadline = clock.now_ns() + 180_000_000_000
@@ -133,14 +144,15 @@ def run_once(tmp_path, *, control=False):
     authority = IntegrationAuthority(profile, plan, start, record, work, clock)
 
     class FailureSites(diag.Failures):
-        def __init__(self):
+        def __init__(self) -> None:
             super().__init__(clock)
-            self.sites = []
+            self.sites: list[Any] = []
 
-        def record(self, stage, error, **kwargs):
-            super().record(stage, error, **kwargs)
+        def record(self, tag: str, error: BaseException, **kwargs: Any) -> None:
+            super().record(tag, error, **kwargs)
             with self.lock:
                 if len(self.sites) < 4:
+                    sites: list[Any]
                     sites, tb = [], error.__traceback__
                     while tb is not None and len(sites) < 16:
                         sites.append(
@@ -150,12 +162,12 @@ def run_once(tmp_path, *, control=False):
                             )
                         )
                         tb = tb.tb_next
-                    self.sites.append((stage, sites))
+                    self.sites.append((tag, sites))
 
     diagnostics = FailureSites()
     attempted = []
 
-    def dispatch(selected, target, hooks):
+    def dispatch(selected: Any, target: Any, hooks: Any) -> Any:
         global _ATTEMPTS
         _ATTEMPTS += 1
         assert _ATTEMPTS <= 12
@@ -242,12 +254,12 @@ def run_once(tmp_path, *, control=False):
     )
 
 
-def test_real_public_ap2_capture_reopen_t3_and_rejected_source_mutations(tmp_path):
+def test_real_public_ap2_capture_reopen_t3_and_rejected_source_mutations(tmp_path: Path) -> None:
     value = run_once(tmp_path, control=True)
     verify_completed_capture(tmp_path, value)
 
 
-def verify_completed_capture(tmp_path, value):
+def verify_completed_capture(tmp_path: Path, value: dict[str, Any]) -> None:
     """Read-only original verification plus mutations of separate synthetic copies.
 
     This also permits the author to reuse a completed immutable phase after an
@@ -355,12 +367,12 @@ def verify_completed_capture(tmp_path, value):
 
 
 def test_uncertain_public_ap2_writer_retains_failed_closure_and_timing(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     original = journal.Journal._readback
-    fired = []
+    fired: list[Any] = []
 
-    def readback(self, path, raw):
+    def readback(self: Any, path: Path, raw: bytes) -> Any:
         if not fired and path.parent.name == "events" and b'"kind":"SAMPLE_ACK"' in raw:
             fired.append(True)
             raise OSError(5, "SYNTHETIC_TEST_ONLY")
@@ -382,8 +394,8 @@ def test_uncertain_public_ap2_writer_retains_failed_closure_and_timing(
 
 
 def test_genuine_public_runtime_authority_rejects_test_record_before_provider(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     profile, plan, start, record, work, inventory, adapters = inputs(control=False)
     clock = RealClock()
     bundle = tmp_path / "bundle"
@@ -391,7 +403,7 @@ def test_genuine_public_runtime_authority_rejects_test_record_before_provider(
     io.reserve(bundle / "sampling_evidence")
     records = {}
 
-    def add(value):
+    def add(value: Any) -> Any:
         digest = a.digest(value)
         records[digest] = value
         return digest
@@ -458,7 +470,7 @@ def test_genuine_public_runtime_authority_rejects_test_record_before_provider(
     assert authority.test_only is False
     reached = []
 
-    def denied(*args, **kwargs):
+    def denied(*args: Any, **kwargs: Any) -> None:
         reached.append(True)
         raise AssertionError("TEST_ONLY_RECORD_REACHED_PROVIDER")
 
@@ -487,7 +499,7 @@ def test_genuine_public_runtime_authority_rejects_test_record_before_provider(
     assert not reached and not (tmp_path / "never_created").exists()
 
 
-def test_public_ap2_matrix_metadata_projection_preserves_exact_families_and_limits():
+def test_public_ap2_matrix_metadata_projection_preserves_exact_families_and_limits() -> None:
     from test_stage12_public_matrix import configuration
 
     config = configuration()

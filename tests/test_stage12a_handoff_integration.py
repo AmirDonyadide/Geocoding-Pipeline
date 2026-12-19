@@ -1,5 +1,7 @@
 """Fictional 12A successor through the actual RA-G1 worker and monitor."""
 
+from __future__ import annotations
+from typing import Any
 from contextlib import closing
 import os
 from types import SimpleNamespace
@@ -8,6 +10,7 @@ import sqlite3
 
 import pytest
 
+import sys
 from stage12_b2_synthetic import H
 from test_stage12a_catalog_handoff import observe_hashes, proposed_limits, snapshot, stage_fixture, world
 from test_stage12_b2_ra_g1 import ra_lp_runtime
@@ -27,7 +30,15 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only=False, integrated=None):
+def successor(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str="valid",
+    *,
+    graph_kind: Any=None,
+    catalog_only: bool=False,
+    integrated: Any=None,
+) -> tuple[Any, Any, Any]:
     with closing(sqlite3.connect(world.catalog.path)) as db:
         db.execute("create table padding(value)")
         db.execute("insert into padding values (zeroblob(131072))")
@@ -56,7 +67,7 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
         integrated.update(path=path, identity=registration["identity"])
     guarded = {permission[key] for key in ("originals_sha256", "acceptance_sha256", "registration_sha256")}
 
-    def configure(config, binding, model):
+    def configure(config: dict[str, Any], binding: Any, model: Any) -> tuple[list[Any], Any]:
         root = path.parent
         design = io.metadata((Path(__file__).parents[1] / "docs" / "scientific_assets"
                               / "stage12a_handoff_design_adoption_v1.json").read_bytes())
@@ -153,7 +164,10 @@ def successor(world, monkeypatch, case="valid", *, graph_kind=None, catalog_only
                                       sqlite_main_bytes=65536, catalog_only=catalog_only, catalog_case=case, integrated=integrated)
 
 
-def test_integrated_planning_attachment_phase_reopen_and_occupation(world, monkeypatch):
+def test_integrated_planning_attachment_phase_reopen_and_occupation(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, _, (port, config, out, scratch) = successor(world, monkeypatch)
     before = snapshot(path.parent)
     hashes = observe_hashes(monkeypatch, path)
@@ -161,7 +175,7 @@ def test_integrated_planning_attachment_phase_reopen_and_occupation(world, monke
     denied = []
 
     class Probed(sqlite3.Connection):
-        def execute(self, sql, parameters=()):
+        def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
             cursor = super().execute(sql, parameters)
             if sql.lower().startswith("attach database") and str(parameters[0]).startswith(path.as_uri() + "?"):
                 with pytest.raises(sqlite3.OperationalError, match="readonly"):
@@ -169,7 +183,7 @@ def test_integrated_planning_attachment_phase_reopen_and_occupation(world, monke
                 denied.append("attachment")
             return cursor
 
-    def checked(database, **kw):
+    def checked(database: Any, **kw: Any) -> Any:
         db = connect(database, factory=Probed, **kw)
         if str(database).startswith(path.as_uri() + "?"):
             with pytest.raises(sqlite3.OperationalError, match="readonly"):
@@ -208,7 +222,12 @@ def test_integrated_planning_attachment_phase_reopen_and_occupation(world, monke
     ("replayed_job", "S12A_POSTFLIGHT"),
     ("budget_exhausted", "S12A_ORIGINAL_BUDGET_EXHAUSTED"),
 ])
-def test_integrated_admission_refuses_bad_chain(world, monkeypatch, case, reason):
+def test_integrated_admission_refuses_bad_chain(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    reason: str | None,
+) -> None:
     path, _, (port, config, out, scratch) = successor(world, monkeypatch, case=case)
     hashes = observe_hashes(monkeypatch, path)
     with pytest.raises((c.Stage12Error, FileNotFoundError), match=reason):
@@ -216,7 +235,10 @@ def test_integrated_admission_refuses_bad_chain(world, monkeypatch, case, reason
     assert len(hashes) == (1 if case == "budget_exhausted" else 0)
 
 
-def test_unassigned_native_file_rejected_before_catalog_hash(world, monkeypatch):
+def test_unassigned_native_file_rejected_before_catalog_hash(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, native, (port, config, out, scratch) = successor(world, monkeypatch)
     io.write(native / "unassigned.sqlite", b"Fictional unknown file")
     hashes = observe_hashes(monkeypatch, path)
@@ -225,7 +247,10 @@ def test_unassigned_native_file_rejected_before_catalog_hash(world, monkeypatch)
     assert not hashes
 
 
-def test_frozen_configuration_still_rejects_successor_fields(world, monkeypatch):
+def test_frozen_configuration_still_rejects_successor_fields(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, _, (port, config, _, _) = successor(world, monkeypatch)
     with closing(port):
         with pytest.raises(c.Stage12Error, match="B2_RA_CONFIGURATION_FIELDS"):
@@ -236,25 +261,25 @@ def test_frozen_configuration_still_rejects_successor_fields(world, monkeypatch)
             )
 
 
-def test_stage11_legacy_hash_accepts_path_alone(tmp_path):
+def test_stage11_legacy_hash_accepts_path_alone(tmp_path: Path) -> None:
     path = tmp_path / "fictional-content"
     path.write_bytes(b"fictional bytes")
     assert s11.sha256_file(path) == b.sha(b"fictional bytes").hex()
     assert s11.sha256_file(path, expected_bytes=15) == s11.sha256_file(path)
 
 
-def finish_fictional_phase(port, world):
+def finish_fictional_phase(port: Any, world: Any) -> dict[str, Any]:
     session = port.ra_resource_session
     root = session.root
 
-    def guard():
+    def guard() -> None:
         b.require(world.clock.now_ns() < port.deadline, "RA_G1_DEADLINE")
 
-    def read(name):
+    def read(name: str) -> Any:
         return io.metadata(io.read(root / (name + ".record"), limit=8192))
 
     # A no-input local child provides genuine wait status for the fictional phase.
-    pid = os.posix_spawn(os.path.realpath(os.sys.executable), [os.sys.executable, "-c", "pass"], {"PATH": os.defpath})
+    pid = os.posix_spawn(os.path.realpath(sys.executable), [sys.executable, "-c", "pass"], {"PATH": os.defpath})
     assert os.waitpid(pid, 0) == (pid, 0)
     child = {"pid": pid, "wait_status": 0, "acquired_mono_ns": world.clock.now_ns()}
     child_path = root / "child_return.record"
@@ -291,7 +316,11 @@ def finish_fictional_phase(port, world):
 
 
 @pytest.mark.parametrize("damage", ["none", "worker_binding", "monitor_inode", "pending_downgrade", "pending_join"])
-def test_supervisor_release_and_historical_reopen(world, monkeypatch, damage):
+def test_supervisor_release_and_historical_reopen(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
     path, _, (port, config, out, scratch) = successor(world, monkeypatch)
     hashes = observe_hashes(monkeypatch, path)
     cli.execute("plan-calibration", cli.Session(port, config, out, scratch, H))
@@ -323,7 +352,7 @@ def test_supervisor_release_and_historical_reopen(world, monkeypatch, damage):
         assert not (root / "000001.success.json").exists()
         return
     resources.finalize_worker_pending(**arguments)
-    historical = SimpleNamespace(
+    historical: Any = SimpleNamespace(
         settings=port.settings, config=config, resource_binding=port.resource_binding,
         records=port.records, authority=port.authority, test_only=True,
         check_deadline=arguments["check"], charge_ra_original_read=port.charge_ra_original_read,
@@ -335,7 +364,10 @@ def test_supervisor_release_and_historical_reopen(world, monkeypatch, damage):
         resources.require_worker_success(historical, 1)
 
 
-def test_real_site_guard_refuses_successor_before_protected_read(world, monkeypatch):
+def test_real_site_guard_refuses_successor_before_protected_read(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, _, (port, config, _, _) = successor(world, monkeypatch)
     port.close()
     development = config | {"runtime": config["runtime"] | {"population_scope": b.DEVELOPMENT}}
@@ -344,7 +376,11 @@ def test_real_site_guard_refuses_successor_before_protected_read(world, monkeypa
 
 
 @pytest.mark.parametrize("kind", ["RA", "RS1"])
-def test_graph_member_under_successor_monitor(world, monkeypatch, kind):
+def test_graph_member_under_successor_monitor(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_ra_g1_graph as ra_graph, s12_b2_acceptance_graph as rs_graph,
     )
@@ -365,7 +401,7 @@ def test_graph_member_under_successor_monitor(world, monkeypatch, kind):
     phases = []
     actual = resources.actual_phase_opener
 
-    def phase_opener(phase, session, result):
+    def phase_opener(phase: Any, session: Any, result: Any) -> Any:
         before = len(hashes)
         assert before == 4
         checker = graph.RuntimeOriginals(port, world.root / "fictional_prior_graph")
@@ -378,7 +414,10 @@ def test_graph_member_under_successor_monitor(world, monkeypatch, kind):
     assert phases == [1] and len(hashes) == 9
 
 
-def test_generated_database_still_hits_old_cap_and_v1_denies_original(world, monkeypatch):
+def test_generated_database_still_hits_old_cap_and_v1_denies_original(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12a_catalog_handoff import ra_selection
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_catalog as catalog, s12_b2_ra_g1_allocation as allocation,
@@ -395,7 +434,7 @@ def test_generated_database_still_hits_old_cap_and_v1_denies_original(world, mon
                     catalog.connect(source, read_only=read_only)
 
 
-def test_same_plan_slot_cannot_reset_a_precharge(world, monkeypatch):
+def test_same_plan_slot_cannot_reset_a_precharge(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, (port, config, _, _) = successor(world, monkeypatch)
     with closing(port):
         ref = config["handoff"]

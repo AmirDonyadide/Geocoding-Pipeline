@@ -1,3 +1,6 @@
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 import pytest
 from stage12_b2_synthetic import World, H, KEY, offline
@@ -23,7 +26,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_response as respons
         "reserved_monitor",
     ],
 )
-def test_unselected_or_weakened_operating_values_reject(tmp_path, mutation):
+def test_unselected_or_weakened_operating_values_reject(tmp_path: Path, mutation: str) -> None:
     world = World(tmp_path)
     profile, plan, *_ = world.inputs()
     profile = deepcopy(profile)
@@ -46,7 +49,7 @@ def test_unselected_or_weakened_operating_values_reject(tmp_path, mutation):
         o.validate_plan(plan, profile)
 
 
-def test_selection_recomputes_and_window_cannot_transfer(tmp_path):
+def test_selection_recomputes_and_window_cannot_transfer(tmp_path: Path) -> None:
     world = World(tmp_path)
     selected, bound = planning.load_selection(
         world.records,
@@ -105,7 +108,7 @@ def test_selection_recomputes_and_window_cannot_transfer(tmp_path):
 @pytest.mark.parametrize(
     "failure", ["unfinished", "failure", "oversized", "secret", "delay"]
 )
-def test_administrative_failures_preserve_charges_and_block(tmp_path, failure):
+def test_administrative_failures_preserve_charges_and_block(tmp_path: Path, failure: str) -> None:
     world = World(tmp_path)
     profile, plan, start, science, admission, rows = world.inputs()
     if failure == "unfinished":
@@ -118,7 +121,7 @@ def test_administrative_failures_preserve_charges_and_block(tmp_path, failure):
             pipe.bootstrap_spent(world.records, world.put(ledger), plan, profile, start)
         return
 
-    def load_record():
+    def load_record() -> Any:
         if failure == "failure":
             raise RuntimeError("SYNTHETIC INTERRUPTED LOCAL READ")
         if failure == "delay":
@@ -165,7 +168,7 @@ def test_administrative_failures_preserve_charges_and_block(tmp_path, failure):
         assert not (world.records.root / (b.sha(KEY).hex() + ".json")).exists()
 
 
-def test_cli_requires_authorization_before_port_input_or_runtime_key(tmp_path):
+def test_cli_requires_authorization_before_port_input_or_runtime_key(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
 
     class Denied:
@@ -173,15 +176,15 @@ def test_cli_requires_authorization_before_port_input_or_runtime_key(tmp_path):
         population_scope = b.SYNTHETIC
 
         class Auth:
-            def require(self, *args):
+            def require(self, *args: Any) -> None:
                 raise c.Stage12Error("SYNTHETIC_AUTHORITY_REJECTED")
 
         authority = Auth()
 
-        def campaign_inputs(self):
+        def campaign_inputs(self) -> None:
             raise AssertionError("must not access inputs")
 
-        def runtime_key(self):
+        def runtime_key(self) -> None:
             raise AssertionError("must not access secrets")
 
     with pytest.raises(c.Stage12Error):
@@ -197,7 +200,7 @@ def test_cli_requires_authorization_before_port_input_or_runtime_key(tmp_path):
         )
 
 
-def test_new_descriptor_bytes_equal_implemented_definitions():
+def test_new_descriptor_bytes_equal_implemented_definitions() -> None:
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "docs/scientific_assets"

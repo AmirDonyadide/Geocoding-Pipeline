@@ -1,5 +1,8 @@
 """Invented SQLite endpoints only; no native/protected access or authority."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 import hashlib
 import json
@@ -8,13 +11,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12a_retained_state
+import os
 from test_stage12a_retained_cost import endpoint as endpoint, make_owner, finish
 from test_stage12a_retained_state import invented_endpoint as invented_endpoint
 from test_stage12a_catalog_lineage import population as population
 from safe_geocoding_pipeline.preprocessing.stages import s12a_retained_cost as cost
 
 
-def select(endpoint, monkeypatch):
+def select(endpoint: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     config, path = endpoint
     config["validation_temp_policy"] = cost.TEMP_POLICY
     monkeypatch.setattr(
@@ -22,12 +29,12 @@ def select(endpoint, monkeypatch):
     )
     # TEST_ONLY resource report; no corresponding space is allocated or needed.
     monkeypatch.setattr(
-        cost.os, "statvfs", lambda path: SimpleNamespace(f_bavail=2**28, f_frsize=4096)
+        os, "statvfs", lambda path: SimpleNamespace(f_bavail=2**28, f_frsize=4096)
     )
     return config, path
 
 
-def verified_owner(endpoint, monkeypatch):
+def verified_owner(endpoint: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch) -> Any:
     select(endpoint, monkeypatch)
     owner = make_owner(endpoint)
     owner.invoke("OPEN", 60, owner.open)
@@ -37,7 +44,7 @@ def verified_owner(endpoint, monkeypatch):
     return owner
 
 
-def mutate_before_owner(endpoint, sql, parameters):
+def mutate_before_owner(endpoint: tuple[dict[str, Any], Path], sql: str, parameters: Any) -> None:
     _, path = endpoint
     db = sqlite3.connect(path)
     try:
@@ -46,7 +53,7 @@ def mutate_before_owner(endpoint, sql, parameters):
     finally:
         db.close()
     info = path.stat()
-    cost.prior.EXPECTED.update(
+    s12a_retained_state.EXPECTED.update(
         bytes=info.st_size,
         mtime_seconds=info.st_mtime_ns // 10**9,
         ctime_seconds=info.st_ctime_ns // 10**9,
@@ -54,8 +61,8 @@ def mutate_before_owner(endpoint, sql, parameters):
 
 
 def test_selected_real_validation_ro_main_default_and_quote(
-    endpoint, monkeypatch, tmp_path
-):
+    endpoint: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     config, path = select(endpoint, monkeypatch)
     before = path.read_bytes()
     result = cost.run(config, repository=tmp_path)
@@ -94,14 +101,17 @@ def test_selected_real_validation_ro_main_default_and_quote(
     print(
         json.dumps(
             {
-                "selected_result_bytes": len(cost.b.canonical(result)),
+                "selected_result_bytes": len(s12_b2_contract.canonical(result)),
                 "quote": storage["quote"],
             }
         )
     )
 
 
-def test_selected_rejects_wrong_hash_and_existing_temp(endpoint, monkeypatch):
+def test_selected_rejects_wrong_hash_and_existing_temp(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     owner = verified_owner(endpoint, monkeypatch)
     try:
         monkeypatch.setattr(cost, "SELECTED_CATALOG_SHA", "0" * 64)
@@ -118,7 +128,10 @@ def test_selected_rejects_wrong_hash_and_existing_temp(endpoint, monkeypatch):
         finish(owner)
 
 
-def test_named_cap_and_quote_fit_gate_remain_distinct(endpoint, monkeypatch):
+def test_named_cap_and_quote_fit_gate_remain_distinct(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     owner = verified_owner(endpoint, monkeypatch)
     try:
         monkeypatch.setattr(cost, "MAX_DIAGNOSTIC_STORAGE", 1)
@@ -131,7 +144,10 @@ def test_named_cap_and_quote_fit_gate_remain_distinct(endpoint, monkeypatch):
         finish(owner)
 
 
-def test_real_cap13_and_automatic_rollback_sampled_pages(endpoint, monkeypatch):
+def test_real_cap13_and_automatic_rollback_sampled_pages(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     owner = verified_owner(endpoint, monkeypatch)
     monkeypatch.setattr(cost, "TEMP_SAMPLE_INTERVAL", 1)
     try:
@@ -161,7 +177,10 @@ def test_real_cap13_and_automatic_rollback_sampled_pages(endpoint, monkeypatch):
         finish(owner)
 
 
-def test_error_snapshot_failure_preserves_actual_sqlite13_object(endpoint, monkeypatch):
+def test_error_snapshot_failure_preserves_actual_sqlite13_object(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     owner = verified_owner(endpoint, monkeypatch)
     seen = []
     try:
@@ -172,7 +191,7 @@ def test_error_snapshot_failure_preserves_actual_sqlite13_object(endpoint, monke
         )
         monkeypatch.setattr(owner, "sample_temporary_storage", lambda: None)
 
-        def bad_snapshot():
+        def bad_snapshot() -> None:
             error = ValueError("TEST_ONLY_SECRET")
             owner.state["limit"] = {"reason": "TEST_ONLY_SNAPSHOT_LIMIT"}
             owner.first.append(error)
@@ -180,14 +199,14 @@ def test_error_snapshot_failure_preserves_actual_sqlite13_object(endpoint, monke
 
         monkeypatch.setattr(owner, "temporary_snapshot", bad_snapshot)
 
-        def execute(*args):
+        def execute(*args: Any) -> Any:
             try:
                 return owner.db.execute(*args)
             except sqlite3.OperationalError as error:
                 seen.append(error)
                 raise
 
-        def exhausted():
+        def exhausted() -> None:
             for n in range(512):
                 owner.sql_call(
                     "EXPECTED_INSERT",
@@ -212,7 +231,10 @@ def test_error_snapshot_failure_preserves_actual_sqlite13_object(endpoint, monke
         finish(owner)
 
 
-def test_expected_quote_uses_mapped_metadata_not_derived_payload(endpoint, monkeypatch):
+def test_expected_quote_uses_mapped_metadata_not_derived_payload(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     owner = verified_owner(endpoint, monkeypatch)
     try:
         cost.CostView(owner)
@@ -229,7 +251,7 @@ def test_expected_quote_uses_mapped_metadata_not_derived_payload(endpoint, monke
         for key, value in (
             ("edges", 142678),
             ("families", 172113),
-            ("metadata_max", cost.b.MAX_METADATA + 1),
+            ("metadata_max", s12_b2_contract.MAX_METADATA + 1),
         ):
             bad = deepcopy(inputs)
             bad[key] = value
@@ -241,9 +263,9 @@ def test_expected_quote_uses_mapped_metadata_not_derived_payload(endpoint, monke
             families=172112,
             queries=105805,
             contexts=69747,
-            metadata_max=cost.b.MAX_METADATA,
-            metadata_edges=142677 * cost.b.MAX_METADATA,
-            metadata_families=172112 * cost.b.MAX_METADATA,
+            metadata_max=s12_b2_contract.MAX_METADATA,
+            metadata_edges=142677 * s12_b2_contract.MAX_METADATA,
+            metadata_families=172112 * s12_b2_contract.MAX_METADATA,
         )
         assert cost.storage_quote(wide, 4096)["named_quote"] > cost.MAX_NAMED_TEMP
     finally:
@@ -252,8 +274,8 @@ def test_expected_quote_uses_mapped_metadata_not_derived_payload(endpoint, monke
 
 @pytest.mark.parametrize("name", ("UNKNOWN", 'Q1"\\\n', "Q" * 1000))
 def test_quote_rejects_nonfrozen_family_without_exporting_name(
-    endpoint, monkeypatch, name
-):
+    endpoint: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
     mutate_before_owner(
         endpoint,
         "update family set name=? where u=(select u from family limit 1) and name='Q1'",
@@ -265,13 +287,16 @@ def test_quote_rejects_nonfrozen_family_without_exporting_name(
             cost.CostView(owner)
         assert "inputs" not in owner.state["temporary_storage"]
         assert name not in json.dumps(
-            cost.failure(cost.c.Stage12Error("S12A_COST_TEMP_QUOTE"))
+            cost.failure(s12_retrieval_contract.Stage12Error("S12A_COST_TEMP_QUOTE"))
         )
     finally:
         finish(owner)
 
 
-def test_quote_rejects_noncanonical_context_blob_before_fill(endpoint, monkeypatch):
+def test_quote_rejects_noncanonical_context_blob_before_fill(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, path = endpoint
     db = sqlite3.connect(path)
     raw = db.execute("select metadata from context limit 1").fetchone()[0]
@@ -291,7 +316,10 @@ def test_quote_rejects_noncanonical_context_blob_before_fill(endpoint, monkeypat
         finish(owner)
 
 
-def test_quote_canonical_unicode_and_utf8_mode_country_lengths(endpoint, monkeypatch):
+def test_quote_canonical_unicode_and_utf8_mode_country_lengths(
+    endpoint: tuple[dict[str, Any], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, path = endpoint
     db = sqlite3.connect(path)
     raw = db.execute("select metadata from context limit 1").fetchone()[0]
@@ -301,7 +329,7 @@ def test_quote_canonical_unicode_and_utf8_mode_country_lengths(endpoint, monkeyp
     mutate_before_owner(
         endpoint,
         "update context set metadata=? where u=(select u from context limit 1)",
-        (cost.b.canonical(metadata),),
+        (s12_b2_contract.canonical(metadata),),
     )
     mode, country = 'TEST_ONLY_Я\x00"', '国\\"'
     mutate_before_owner(
@@ -320,8 +348,8 @@ def test_quote_canonical_unicode_and_utf8_mode_country_lengths(endpoint, monkeyp
 
 @pytest.mark.parametrize("part", ("initial", "inputs", "quote", "first_error"))
 def test_selected_nested_safe_schema_rejects_unknown_text(
-    endpoint, monkeypatch, tmp_path, part
-):
+    endpoint: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, part: str
+) -> None:
     config, _ = select(endpoint, monkeypatch)
     result = cost.run(config, repository=tmp_path)
     bad = deepcopy(result)
@@ -334,8 +362,8 @@ def test_selected_nested_safe_schema_rejects_unknown_text(
 
 
 def test_selected_complete_late_failure_and_sample_widths_fit(
-    endpoint, monkeypatch, tmp_path
-):
+    endpoint: tuple[dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     config, _ = select(endpoint, monkeypatch)
     result = cost.run(config, repository=tmp_path)
     assert result["status"] == "COST_MEASUREMENTS_CLOSED"
@@ -396,7 +424,7 @@ def test_selected_complete_late_failure_and_sample_widths_fit(
     late.update(
         status="COST_INSPECTION_INCOMPLETE",
         phase="VALIDATE_RELATIONS",
-        failure=cost.failure(cost.c.Stage12Error("S12A_COST_RUN_LIMIT")),
+        failure=cost.failure(s12_retrieval_contract.Stage12Error("S12A_COST_RUN_LIMIT")),
     )
     operands = deepcopy(late["pre_sql"]["before_call"])
     operands.update(run_remaining_ns=-1, run_remaining_ms=-1)
@@ -414,8 +442,8 @@ def test_selected_complete_late_failure_and_sample_widths_fit(
     late["closure_complete"] = False
     cost.validate_result(late, config)
     sizes = {
-        "complete": len(cost.b.canonical(result)),
-        "late_failure": len(cost.b.canonical(late)),
+        "complete": len(s12_b2_contract.canonical(result)),
+        "late_failure": len(s12_b2_contract.canonical(late)),
     }
     print(json.dumps({"selected_wide_result_bytes": sizes}))
     assert max(sizes.values()) + 256 <= cost.MAX_RESULT

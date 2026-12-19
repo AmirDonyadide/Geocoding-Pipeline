@@ -1,5 +1,8 @@
 """Only clean closures can be candidates for separately authorized continuation."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import pytest
 
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery as r
@@ -11,7 +14,7 @@ from test_stage12_public_operations_v2 import H, FakeAuthority, offline  # noqa:
 from test_stage12_public_scheduler import run_offline
 
 
-def test_T12_begin_only_is_unknown_and_reconciliation_never_resumes(tmp_path):
+def test_T12_begin_only_is_unknown_and_reconciliation_never_resumes(tmp_path: Path) -> None:
     root = tmp_path / "unclean"
     io.reserve(root)
     io.reserve(root / "events")
@@ -30,7 +33,7 @@ def test_T12_begin_only_is_unknown_and_reconciliation_never_resumes(tmp_path):
     }
 
 
-def test_T12_corrupt_begin_does_not_fabricate_exact_count(tmp_path):
+def test_T12_corrupt_begin_does_not_fabricate_exact_count(tmp_path: Path) -> None:
     root = tmp_path / "corrupt"
     io.reserve(root)
     io.reserve(root / "events")
@@ -40,7 +43,7 @@ def test_T12_corrupt_begin_does_not_fabricate_exact_count(tmp_path):
     assert result["snapshot"] is None
 
 
-def test_T11_completed_is_not_automatically_resumable(tmp_path):
+def test_T11_completed_is_not_automatically_resumable(tmp_path: Path) -> None:
     report, root, (profile, plan, start, rows, _) = run_offline(tmp_path)
     snapshot = io.metadata(io.read(root / "snapshot.json"))
     assert (
@@ -63,7 +66,7 @@ def test_T11_completed_is_not_automatically_resumable(tmp_path):
     assert state["closed"] and not state["unfinished"] and state["begins_charged"] == 2
 
 
-def test_T12_finalized_without_begin_and_duplicate_ordinal_rejected():
+def test_T12_finalized_without_begin_and_duplicate_ordinal_rejected() -> None:
     start = {
         "schema_version": o.EVENT,
         "campaign_start_sha256": H,
@@ -103,7 +106,7 @@ def test_T12_finalized_without_begin_and_duplicate_ordinal_rejected():
         r.replay([start, finalized])
 
 
-def test_T11_clean_retry_continuation_rewaits_full_delays_and_keeps_ordinals(tmp_path):
+def test_T11_clean_retry_continuation_rewaits_full_delays_and_keeps_ordinals(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from test_stage12_public_operations_v2 import inputs, FakeClock, KEY
     from test_stage12_public_scheduler import synthetic_dispatch
@@ -210,7 +213,7 @@ def test_T11_clean_retry_continuation_rewaits_full_delays_and_keeps_ordinals(tmp
     }
 
 
-def test_T11_T14_multiple_closed_blocks_keep_campaign_totals_and_prefixes(tmp_path):
+def test_T11_T14_multiple_closed_blocks_keep_campaign_totals_and_prefixes(tmp_path: Path) -> None:
     import copy
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from test_stage12_public_operations_v2 import inputs, rebind, FakeClock, KEY
@@ -284,7 +287,7 @@ def test_T11_T14_multiple_closed_blocks_keep_campaign_totals_and_prefixes(tmp_pa
     }
 
 
-def test_T12_known_sealed_receipts_are_checked_without_promoting_history(tmp_path):
+def test_T12_known_sealed_receipts_are_checked_without_promoting_history(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -294,7 +297,7 @@ def test_T12_known_sealed_receipts_are_checked_without_promoting_history(tmp_pat
     _, root, (_, _, start, _, _) = run_offline(tmp_path)
     verified = []
 
-    def check(directory, begin):
+    def check(directory: Any, begin: Any) -> bool:
         name = audit.name_for(begin["call"], begin["attempt"])
         audit.reopen(
             directory, name, validator=cli.public_shapes, context=oa.DataContext()
@@ -314,8 +317,8 @@ def test_T12_known_sealed_receipts_are_checked_without_promoting_history(tmp_pat
     "delay_at", ["fresh_runtime_and_monitoring", "runtime_preflight", "journal_open"]
 )
 def test_F01_T02_T11_rebase_after_delayed_gates_and_open(
-    tmp_path, monkeypatch, status, delay_at
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int | None, delay_at: str
+) -> None:
     from dataclasses import replace
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -356,26 +359,26 @@ def test_F01_T02_T11_rebase_after_delayed_gates_and_open(
     }
     ledger = list(j.read_array(first / "work_ledger.json"))
     delay = ledger[0]["retry_delay_ms"] * 1_000_000
-    clock, seen = FakeClock(wall_offset_ns=1_000_000_000), {}
+    clock = FakeClock(wall_offset_ns=1_000_000_000)
+    seen: dict[str, Any] = {}
 
     class SlowGate(FakeAuthority):
-        def require(self, purpose, evidence_sha256, context):
+        def require(self, purpose: str, evidence_sha256: Any, context: Any) -> None:
             super().require(purpose, evidence_sha256, context)
             if purpose == delay_at:
                 clock.advance(40_000_000_000)
 
     original_open = j.Journal.open_segment
 
-    def delayed_open(self, *args, **kw):
+    def delayed_open(self: Any, *args: Any, **kw: Any) -> Any:
         if delay_at == "journal_open":
             clock.advance(40_000_000_000)
         return original_open(self, *args, **kw)
 
     monkeypatch.setattr(j.Journal, "open_segment", delayed_open)
-    original_coordinator = scheduler.Coordinator
 
-    class ObservedCoordinator(original_coordinator):
-        def __init__(self, *args, **kw):
+    class ObservedCoordinator(scheduler.Coordinator):
+        def __init__(self, *args: Any, **kw: Any) -> None:
             super().__init__(*args, **kw)
             seen.update(
                 opened=self.opened_ns,
@@ -420,7 +423,7 @@ def test_F01_T02_T11_rebase_after_delayed_gates_and_open(
     assert r.replay(j.read_events(second, o.digest(start)))["closed"]
 
 
-def test_F02_T11_required_control_blocks_advance_but_same_block_retry_resumes(tmp_path):
+def test_F02_T11_required_control_blocks_advance_but_same_block_retry_resumes(tmp_path: Path) -> None:
     import copy
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from test_stage12_public_operations_v2 import inputs, rebind, FakeClock
@@ -461,7 +464,7 @@ def test_F02_T11_required_control_blocks_advance_but_same_block_retry_resumes(tm
     rebind(p, plan, start, rows)
     clock1, control_done = FakeClock(), []
 
-    def first_dispatch(work, target, hooks):
+    def first_dispatch(work: Any, target: Any, hooks: Any) -> Any:
         result = synthetic_dispatch(
             clock1, capture(None, 500) if work["kind"] == "SERVICE_CONTROL" else None
         )(work, target, hooks)
@@ -506,7 +509,7 @@ def test_F02_T11_required_control_blocks_advance_but_same_block_retry_resumes(tm
     resumed = tmp_path / "resumed"
     seen = []
 
-    def success(work, target, hooks):
+    def success(work: Any, target: Any, hooks: Any) -> Any:
         seen.append(work["work_id"])
         return synthetic_dispatch(
             clock, capture(c.canonical({"synthetic_index": "test"}))
@@ -551,7 +554,7 @@ def test_F02_T11_required_control_blocks_advance_but_same_block_retry_resumes(tm
     )
 
 
-def test_F02_T11_ledger_totality_allows_only_truly_unused_reserves():
+def test_F02_T11_ledger_totality_allows_only_truly_unused_reserves() -> None:
     from test_stage12_public_operations_v2 import inputs
 
     _, plan, _, rows, _ = inputs(1, monitored=True)

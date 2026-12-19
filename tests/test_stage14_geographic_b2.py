@@ -1,5 +1,8 @@
 """A new B2 publication, never an edit to a historical scoring stream."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from contextlib import closing
 from dataclasses import replace
 
@@ -7,15 +10,8 @@ import pytest
 from stage12_b2_synthetic import Authority, offline as offline
 from stage12_synthetic import feature, body
 from test_stage12_b2_lineage import interpretation
-from test_stage13_development_handoff import (
-    _stage10,
-    synthetic_world,
-    publish_stage11,
-    synthetic_final_publication,
-    synthetic_inputs as synthetic_inputs,
-    reference_view as reference_view,
-    workspace as workspace,
-)
+from test_stage13_development_handoff import _stage10, synthetic_world, synthetic_final_publication, synthetic_inputs as synthetic_inputs, reference_view as reference_view, workspace as workspace
+from test_stage11_pipeline import run as publish_stage11
 from safe_geocoding_pipeline.matching_v01 import boundary, model, stream
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_lineage as lineage,
@@ -29,7 +25,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     [{"complete_source_identity": True, "offline_rows": 6}],
     indirect=True,
 )
-def test_fresh_geographic_b2(tmp_path, workspace):
+def test_fresh_geographic_b2(tmp_path: Path, workspace: Any) -> None:
     stage10 = _stage10(tmp_path, workspace)
     stage11 = publish_stage11(tmp_path / "stage11", stage10)
     path = tmp_path / "b2"
@@ -51,7 +47,7 @@ def test_fresh_geographic_b2(tmp_path, workspace):
         world = synthetic_world(path, stage10, stage11, projection)
         dispatch = world.dispatch
 
-        def respond(work, target, hooks):
+        def respond(work: Any, target: Any, hooks: Any) -> Any:
             # A correctly declared two-letter code also tests an explicit
             # contradiction for the US source contexts.
             hit = feature()
@@ -76,9 +72,9 @@ def test_fresh_geographic_b2(tmp_path, workspace):
             return dispatch(work, target, hooks, raw=body([hit]))
 
         world.dispatch = respond
-        packets = []
+        packets: list[model.Packet] = []
 
-        def check(reader, expected_n, calibration):
+        def check(reader: Any, expected_n: Any, calibration: Any) -> None:
             packets.extend(
                 boundary.b2_packets(
                     reader,

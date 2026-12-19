@@ -5,24 +5,34 @@ never opens HOLDOUT, reruns reference questions, invents aliases or maps an
 arbitrary source region to admin1. Unknown interpretation stays unevaluable.
 """
 
+from typing import Any, Callable, Generator, TYPE_CHECKING
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_input
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_contract
 import os
 from pathlib import Path
+import duckdb
 import stat
 import sys
+
+if TYPE_CHECKING:
+    from . import s12_public_operations as public
 
 from . import s12_b2_contract as b
 from . import s12_b2_allocation_limits as limits
 from . import s12_storage as io
-from . import s10_query_contract as s10
-from . import s10_query_input as inputs
+from . import s10_query_contract as _export_s10
+from . import s10_query_input as _export_inputs
 from . import s10_query_contexts as contexts
 from . import s10_query_transliteration as unicode16
 from . import s09_reference_contract as s9
 from . import s11_semantic_io as sqlio
+s10 = _export_s10
+inputs = _export_inputs
 
 
-def shape_bytes(row):
-    def convert(x):
+def shape_bytes(row: 'Any') -> 'bytes':
+    def convert(x: 'Any') -> 'Any':
         if isinstance(x, bytes):
             return {"bytes": x.hex()}
         if isinstance(x, dict):
@@ -47,14 +57,14 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
         "objects": "reference_object_id",
     }
 
-    def __init__(self, db):
+    def __init__(self, db: 'Any') -> None:
         super().__init__(db)
-        self.point = None
-        self.prepared_points = set()
+        self.point: Any = None
+        self.prepared_points: 'set[Any]' = set()
         self.object_lookup = None
         self.hot_path = False
 
-    def close(self):
+    def close(self) -> None:
         point, self.point = self.point, None
         lookup, self.object_lookup = self.object_lookup, None
         self.prepared_points.clear()
@@ -69,12 +79,12 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
         if failure is not None:
             raise failure
 
-    def _material(self, name, key, identifier):
+    def _material(self, name: 'str', key: 'Any', identifier: 'bytes') -> 'Any':
         b.require(
             self.prepared is None and self._keys.get(name) == key,
             "B2_REFERENCE_LOOKUP_SCOPE",
         )
-        contexts.c.require(
+        s10_query_contract.require(
             type(identifier) is bytes and len(identifier) == 32,
             "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
         )
@@ -102,7 +112,7 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
                 )
                 columns = [column[0] for column in result.description]
                 row, extra = result.fetchone(), result.fetchone()
-                contexts.c.require(
+                s10_query_contract.require(
                     row is not None and extra is None,
                     "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
                 )
@@ -113,7 +123,7 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
                     "objects": "reference_object",
                 }[name]
                 payload = contexts.encoded(
-                    contexts.c.ordered_values(
+                    s10_query_contract.ordered_values(
                         record, contexts.reference_schema(relation)
                     )
                 )
@@ -127,7 +137,7 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
                 raise
         return material[0], material[1]
 
-    def members(self, identifier):
+    def members(self, identifier: 'bytes') -> 'Generator[Any, None, None]':
         if not self.hot_path or self.prepared is not None:
             yield from super().members(identifier)
             return
@@ -141,14 +151,14 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
         if count is None:
             yield from super().members(identifier)
             return
-        saved, size = [], 0
+        saved, size = [], 0  # type: tuple[list[Any] | None, int]
         stream = hot.typed_members(self.db, identifier, count)
         try:
             for row in stream:
                 if saved is not None:
                     size += 1024 + len(
                         contexts.encoded(
-                            contexts.c.ordered_values(
+                            s10_query_contract.ordered_values(
                                 row, contexts.reference_schema("reference_match_member")
                             )
                         )
@@ -170,8 +180,9 @@ class _PointReferenceAccess(contexts.ReferenceAccess):
 
 
 class LineageProjection:
+    _public_object_validation: Any
     @classmethod
-    def synthetic(cls, accepted, **kwargs):
+    def synthetic(cls, accepted: 'Any', **kwargs: 'Any') -> 'Any':
         b.require(
             accepted.binding == {"SYNTHETIC_ONLY": True},
             "B2_SYNTHETIC_LINEAGE_REQUIRED",
@@ -182,17 +193,17 @@ class LineageProjection:
     def open(
         cls,
         *,
-        stage08_root,
-        stage09_root,
-        stage06_root,
-        scratch,
-        memory_bytes,
-        authority,
-        interpretation,
-        interpretation_sha256,
-        progress=None,
-        public_object_validation=None,
-    ):
+        stage08_root: 'Path',
+        stage09_root: 'Path',
+        stage06_root: 'Path',
+        scratch: 'Path',
+        memory_bytes: 'int',
+        authority: 'public.Authority',
+        interpretation: 'dict[str, Any]',
+        interpretation_sha256: 'str',
+        progress: 'Callable[..., Any] | None'=None,
+        public_object_validation: 'Any'=None,
+    ) -> 'Any':
         authority.require(
             "protected_lineage_input", interpretation_sha256, interpretation
         )
@@ -212,7 +223,7 @@ class LineageProjection:
         # Existing consume_inputs enforces Goethe/DEVELOPMENT and all accepted identities.
         pass_number = 0
 
-        def reload():
+        def reload() -> 'Any':
             nonlocal pass_number
             try:
                 if progress is not None:
@@ -261,17 +272,17 @@ class LineageProjection:
 
     def __init__(
         self,
-        accepted,
+        accepted: 'Any',
         *,
-        scratch,
-        memory_bytes,
-        reload_accepted,
-        authority,
-        interpretation,
-        interpretation_sha256,
-        _construction,
-        progress=None,
-    ):
+        scratch: 'Path',
+        memory_bytes: 'int',
+        reload_accepted: 'Callable[..., Any]',
+        authority: 'public.Authority',
+        interpretation: 'dict[str, Any]',
+        interpretation_sha256: 'str',
+        _construction: 'Any',
+        progress: 'Callable[..., Any] | None'=None,
+    ) -> None:
         b.require(
             _construction is _PRODUCTION_CONSTRUCTION
             or _construction is _TEST_CONSTRUCTION,
@@ -380,7 +391,7 @@ class LineageProjection:
         if progress is not None:
             progress("LINEAGE_CTOR_END")
 
-    def validate_source_relations(self):
+    def validate_source_relations(self) -> None:
         """Check source population before any occurrence/query inner join.
 
         Accepted source rows without a representation remain in this population.
@@ -434,7 +445,7 @@ class LineageProjection:
                     "B2_SOURCE_LINEAGE",
                 )
 
-    def source_rows(self):
+    def source_rows(self) -> 'Generator[Any, None, None]':
         """Exact original identity fields, independent of generated contexts."""
         for row in contexts.sql_rows(
             self.db,
@@ -446,7 +457,7 @@ class LineageProjection:
                 "source_file_sha256": row["source_file_sha256"].hex(),
             }
 
-    def assert_accepted_chain(self):
+    def assert_accepted_chain(self) -> None:
         b.require(
             self.population_scope == b.DEVELOPMENT
             and type(self.accepted) is inputs.AcceptedInputs,
@@ -454,7 +465,7 @@ class LineageProjection:
         )
         value = self.accepted.binding
         expected = {
-            "stage08": inputs.accepted8.STAGE08_MANIFEST_SHA256,
+            "stage08": s09_reference_input.STAGE08_MANIFEST_SHA256,
             "stage09": inputs.STAGE09_MANIFEST,
             "stage06_row_map": inputs.STAGE06_MANIFEST,
         }
@@ -469,7 +480,7 @@ class LineageProjection:
             "B2_ACCEPTED_LINEAGE_REQUIRED",
         )
 
-    def validate(self):
+    def validate(self) -> None:
         try:
             if self.population_scope == b.DEVELOPMENT:
                 self.assert_accepted_chain()
@@ -489,7 +500,7 @@ class LineageProjection:
                     pass
             raise
 
-    def country(self, code):
+    def country(self, code: 'str') -> 'tuple[Any, ...]':
         # Exact accepted ISO country object fields, not a hand-maintained mapping.
         if not isinstance(code, str) or not code:
             return None, None
@@ -515,8 +526,8 @@ class LineageProjection:
             "alpha_2" if namespace == "ISO_ALPHA2" else "alpha_3"
         ) if namespace != "UNKNOWN" else None
 
-    def capability(self, country):
-        vector = []
+    def capability(self, country: 'str') -> 'Any':
+        vector: 'list[Any]' = []
         requests = []
         for question in s9.CATALOG:
             for reference in question.references:
@@ -557,31 +568,32 @@ class LineageProjection:
         )
         try:
             current = next(stream, None)
-            for ordinal, question, reference, _ in requests:
-                contexts.c.require(
+            for ordinal, question_id, reference, _ in requests:
+                s10_query_contract.require(
                     current is not None and current["ordinal"] == ordinal,
                     "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
                 )
                 row = current
                 current = next(stream, None)
-                contexts.c.require(
+                s10_query_contract.require(
                     current is None or current["ordinal"] != ordinal,
                     "STAGE10_EXACT_KEY_CARDINALITY_INVALID",
                 )
+                assert row is not None
                 vector[ordinal] = [
-                    question,
+                    question_id,
                     reference,
                     row["enabled"],
                     row["granularity"],
                     row["positive_authority"],
                     row["negative_authority"],
                 ]
-            contexts.c.require(current is None, "STAGE10_EXACT_KEY_CARDINALITY_INVALID")
+            s10_query_contract.require(current is None, "STAGE10_EXACT_KEY_CARDINALITY_INVALID")
         finally:
             stream.close()
         return vector
 
-    def source_channels(self, source, country, candidate_country):
+    def source_channels(self, source: 'Any', country: 'str', candidate_country: 'str') -> 'Generator[Any, None, None]':
         sid = source["stable_source_row_id_v1"]
         for (
             kind,
@@ -645,7 +657,7 @@ class LineageProjection:
                 "origin_record_sha256": b.sha(shape_bytes(source)).hex(),
             }
 
-    def channels(self, occurrence, country, candidate_country):
+    def channels(self, occurrence: 'Any', country: 'str', candidate_country: 'str') -> 'Generator[Any, None, None]':
         source = occurrence["source"]
         yield from self.source_channels(source, country, candidate_country)
         rows = contexts.sql_rows(
@@ -837,7 +849,7 @@ class LineageProjection:
                             },
                         }
 
-    def rows(self):
+    def rows(self) -> 'Generator[Any, None, None]':
         if self.progress is not None:
             self.progress("LINEAGE_CONTEXT_PROJECTION_BEGIN")
         for row in contexts.sql_rows(
@@ -886,7 +898,7 @@ class LineageProjection:
         if self.progress is not None:
             self.progress("LINEAGE_CONTEXT_PROJECTION_END")
 
-    def freeze_reference_inputs(self, workspace, memory_bytes):
+    def freeze_reference_inputs(self, workspace: 'Any', memory_bytes: 'int') -> None:
         """Explicit 12A local selector; default/general callers remain unchanged.
 
         All views were registered and all reference tables were constructed by
@@ -926,7 +938,7 @@ class LineageProjection:
         )
         self.db.execute("checkpoint")
 
-        def identity(info):
+        def identity(info: 'os.stat_result') -> 'tuple[Any, ...]':
             b.require(
                 stat.S_ISREG(info.st_mode)
                 and info.st_uid == os.geteuid()
@@ -936,7 +948,7 @@ class LineageProjection:
             )
             return info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink
 
-        def final(info):
+        def final(info: 'os.stat_result') -> 'tuple[Any, ...]':
             return (*identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
         b.require(path.resolve(strict=True) == path, "B2_REFERENCE_GENERATION")
@@ -951,14 +963,14 @@ class LineageProjection:
                 "B2_REFERENCE_GENERATION",
             )
             db = limits.duck_connect(
-                sqlio.base.duckdb.connect, str(path), read_only=True
+                duckdb.connect, str(path), read_only=True
             )
             try:
                 for setting in (
-                    "memory_limit=" + sqlio.base.sql_literal(str(memory_bytes) + "B"),
+                    "memory_limit=" + s09_reference_io.sql_literal(str(memory_bytes) + "B"),
                     "threads=1",
                     "temp_directory="
-                    + sqlio.base.sql_literal(str(workspace / "spill")),
+                    + s09_reference_io.sql_literal(str(workspace / "spill")),
                     "preserve_insertion_order=false",
                     "autoinstall_known_extensions=false",
                     "autoload_known_extensions=false",
@@ -990,7 +1002,7 @@ class LineageProjection:
         finally:
             os.close(fd)
 
-    def index_reference_objects(self, workspace, *, hot_path=False):
+    def index_reference_objects(self, workspace: 'Any', *, hot_path: bool=False) -> None:
         """Explicit fresh 12A selection; no shared Stage10 closure/revision owner."""
         from . import s12a_reference_lookup as lookup
 
@@ -1048,6 +1060,7 @@ class LineageProjection:
                 and lookup.identity(path.lstat()) == generation,
                 "B2_REFERENCE_GENERATION",
             )
+            assert isinstance(self.access, _PointReferenceAccess)
             self.access.object_lookup = result
             self.access.hot_path = hot_path
         except BaseException as error:
@@ -1065,7 +1078,7 @@ class LineageProjection:
                 if primary is None:
                     raise
 
-    def close(self):
+    def close(self) -> None:
         failure = None
         if isinstance(self.access, _PointReferenceAccess):
             try:

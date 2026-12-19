@@ -7,7 +7,11 @@ The final guarded administrative suffix is explicitly outside periodic coverage.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
+from collections.abc import Callable
+
+if TYPE_CHECKING:
+    from .s12a_handoff_v1 import MonitorRole
 
 import hashlib
 import os
@@ -225,7 +229,7 @@ def _shape(value: Any, spec: Any) -> Any:
         a.shape(value, spec)
 
 
-def validate(record: Any, version: Any = None) -> Any:
+def _strict_validate_original_family(record: Any, version: Any = None) -> Any:
     version = (
         record.get("schema_version")
         if version is None and type(record) is dict
@@ -1037,7 +1041,9 @@ class ResourceMonitor:
             threading.Condition(self.lock) if start_to_start else None
         )
         self.startup_trace = startup_trace
-        self.seq, self.head, self.last, self.failure = 0, seed_sha256, None, None
+        self.seq, self.head = 0, seed_sha256
+        self.last: dict[str, Any] | None = None
+        self.failure: str | None = None
         self.first_primary = None
         self.acquisition_kind, self.acquisition_stage = None, "IDLE"
         self.acquisition_enter, self.acquisition_exit = None, None
@@ -1062,10 +1068,15 @@ class ResourceMonitor:
         """Bounded failure evidence, independent of the observation writer."""
         with self.lock:
             row = self.last
-            published = None if row is None else dict(
-                seq=row["seq"], enter_mono_ns=row["enter_mono_ns"],
-                exit_mono_ns=row["exit_mono_ns"],
-                ack_mono_ns=self._published_prefix["last_ack_ns"])
+            if row is None:
+                published = None
+            else:
+                published_prefix = self._published_prefix
+                assert published_prefix is not None
+                published = dict(
+                    seq=row["seq"], enter_mono_ns=row["enter_mono_ns"],
+                    exit_mono_ns=row["exit_mono_ns"],
+                    ack_mono_ns=published_prefix["last_ack_ns"])
             snapshot = dict(
                 phase_id=self.phase, monitor_failure=self.failure,
                 first_primary=deepcopy_record(self.first_primary),
@@ -1482,7 +1493,7 @@ class PhaseProtocol:
             "RUNNING",
         )
         self.closure, self.opener, self.terminal = None, None, None
-        self.bootstrap_evidence_sha256 = None
+        self.bootstrap_evidence_sha256: str | None = None
 
     def guard(self: Any) -> Any:
         self.check()
@@ -1608,7 +1619,7 @@ def deepcopy_record(record: Any) -> Any:
     return deepcopy(record)
 
 
-def worker_stream_identity(info, digest):
+def worker_stream_identity(info: os.stat_result, digest: str) -> dict[str, int | str]:
     return dict(
         device=info.st_dev, inode=info.st_ino, mode=info.st_mode, uid=info.st_uid,
         gid=info.st_gid, nlink=info.st_nlink, bytes=info.st_size,
@@ -2419,7 +2430,7 @@ ORIGINAL_ROLE_FIELDS = dict(
 )
 
 
-def registered_original_observation(generated, role, clock, check):
+def registered_original_observation(generated: dict[str, Any], role: MonitorRole, clock: Callable[[], int], check: Callable[[], None]) -> dict[str, Any]:
     """Observe the registered leaf and retain disjoint occupancy on the same filesystem."""
     role.observe_namespace(check)
     identity = role.observe_identity()
@@ -2433,7 +2444,7 @@ def registered_original_observation(generated, role, clock, check):
     }
 
 
-def validate_registered_observation(original, role, *, observation, allow_synthetic):
+def validate_registered_observation(original: dict[str, Any], role: MonitorRole, *, observation: dict[str, Any] | None, allow_synthetic: bool) -> dict[str, Any]:
     from .s12a_registered_original import visible_accounting
 
     c.require(type(original) is dict and "generated" in original, "S12A_MONITOR_ROLE_REQUIRED")
@@ -2781,7 +2792,6 @@ def register_bootstrap_protocol_schema(base: Any, spec: Any) -> None:
 for _base in (CLOSURE, OPENER, MONITOR_TERMINAL, PHASE_TERMINAL):
     register_bootstrap_protocol_schema(_base, SCHEMAS[_base])
 SCHEMAS[a.BOOTSTRAP_EVIDENCE] = a.BOOTSTRAP_EVIDENCE_SCHEMA
-_strict_validate_original_family = validate
 
 
 def validate(record: Any, expected: Any = None) -> Any:

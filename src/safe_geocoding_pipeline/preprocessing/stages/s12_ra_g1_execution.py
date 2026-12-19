@@ -7,7 +7,7 @@ stream after the genuine worker return. No boolean replaces either read pass.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 import hashlib
 import os
 from pathlib import Path
@@ -85,6 +85,10 @@ def _identity(info: Any) -> tuple[Any, ...]:
         info.st_gid,
         info.st_nlink,
     )
+
+
+if TYPE_CHECKING:
+    from .s12_public_diagnostics import Failures
 
 
 class GrowingPrefix:
@@ -297,7 +301,7 @@ class PhaseSession:
             phase_id,
         )
         self.external_check, self.charge, self.read_charge = check, charge, read_charge
-        self.bootstrap_record = None
+        self.bootstrap_record: dict[str, Any] | None = None
         self.bootstrap_prefix = bootstrap_prefix
         self.bootstrap_adoption_reader = bootstrap_adoption_reader
         self.bootstrap_rechecks = 0
@@ -690,10 +694,12 @@ class PhaseSession:
         self.check()
         receipt = getattr(self.monitor, "first_start_receipt", None)
         c.require(receipt is not None and receipt["row"]["seq"] == 1, "RA_G1_BOOTSTRAP_REQUIRED")
+        assert receipt is not None
         if self.bootstrap_prefix is None:
             return receipt
         self.bootstrap_rechecks += 1
         c.require(self.bootstrap_rechecks <= 8 and self.bootstrap_record is not None, "RA_G1_BOOTSTRAP_REQUIRED")
+        assert self.bootstrap_record is not None
         actual = m.read_record(self.root / "bootstrap_prefix.record", expected_sha256=o.digest(self.bootstrap_record),
             check=self.check, charge_read=self.read_charge)
         a.validate_bootstrap_evidence(actual, self.selection, binding_sha256=o.digest(self.binding), root=self.root, first=receipt["row"])
@@ -707,7 +713,7 @@ class PhaseSession:
             next_write_bytes=next_write_bytes, next_creations=next_creations
         )
 
-    def _resource_boundary(self, diagnostics, stage, *, completed=False):
+    def _resource_boundary(self, diagnostics: Failures | None, stage: str, *, completed: bool = False) -> None:
         if diagnostics is None:
             return
         try:
@@ -718,7 +724,7 @@ class PhaseSession:
             except BaseException:
                 pass
 
-    def _resource_failure(self, diagnostics, error, *, cleanup=False):
+    def _resource_failure(self, diagnostics: Failures | None, error: BaseException, *, cleanup: bool = False) -> None:
         if diagnostics is None:
             return
         try:
@@ -1495,7 +1501,7 @@ class AdministrativeAuthority:
 class AdministrativePhaseSession(PhaseSession):
     """Same real monitor/opener DAG, with its separate non-AP binding family."""
 
-    def validate_binding(self, binding: Any) -> None:
+    def validate_binding(self: object | None, binding: Any) -> None:
         a.shape(binding, ADMIN_BINDING_SCHEMA)
         c.require(
             binding["role"] in ADMIN_PHASES[binding["scope"]]

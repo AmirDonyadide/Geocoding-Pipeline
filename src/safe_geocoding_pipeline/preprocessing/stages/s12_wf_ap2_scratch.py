@@ -6,6 +6,7 @@ job domain, not an invented64KiB native guarantee. Historical callers opt out.
 """
 
 from contextlib import contextmanager
+from collections.abc import Iterator
 import threading
 
 from . import s12_retrieval_contract as c
@@ -24,14 +25,14 @@ _locks = {key: threading.RLock() for key in RA_G1_CAPS}
 _local = threading.local()
 
 
-def pair_service_safe():
+def pair_service_safe() -> bool:
     """The sole writer must have returned both pair serialization partitions."""
     occupied = getattr(_local, "occupied", ())
     return "EVENT" not in occupied and "OBSERVATION" not in occupied
 
 
 @contextmanager
-def lease(kind, *, requested=None):
+def lease(kind: str, *, requested: int | None = None) -> Iterator[int]:
     """Reserve before materialization; a second same-thread lease is rejected.
 
     Callers pass already claimed backing to nested helpers rather than create
@@ -45,7 +46,7 @@ def lease(kind, *, requested=None):
         ),
         "WF_AP2_SCRATCH_LIMIT",
     )
-    occupied = getattr(_local, "occupied", set())
+    occupied: set[str] = getattr(_local, "occupied", set())
     c.require(kind not in occupied, "WF_AP2_SCRATCH_REENTRANT")
     with _locks[kind]:
         _local.occupied = occupied | {kind}
@@ -56,7 +57,7 @@ def lease(kind, *, requested=None):
 
 
 @contextmanager
-def ra_g1_lease(kind, *, requested=None):
+def ra_g1_lease(kind: str, *, requested: int | None = None) -> Iterator[int]:
     """Independent successor partitions; legacy keys retain their global locks."""
     if kind not in ("MONITOR_CODEC", "MONITOR_READBACK"):
         with lease(kind, requested=requested) as size:
@@ -66,7 +67,7 @@ def ra_g1_lease(kind, *, requested=None):
         requested is None or type(requested) is int and 0 <= requested <= RA_G1_CAPS[kind],
         "WF_AP2_SCRATCH_LIMIT",
     )
-    occupied = getattr(_local, "occupied", set())
+    occupied: set[str] = getattr(_local, "occupied", set())
     c.require(kind not in occupied, "WF_AP2_SCRATCH_REENTRANT")
     with _locks[kind]:
         _local.occupied = occupied | {kind}

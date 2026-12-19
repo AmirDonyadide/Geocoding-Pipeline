@@ -1,5 +1,7 @@
 """AP-1 synthetic records only; never an executable runtime memory proof."""
 
+from __future__ import annotations
+from typing import Any, cast
 from copy import deepcopy
 import pytest
 from test_stage12_public_operations_v2 import (
@@ -15,7 +17,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations a
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def ap_inputs(count=2, rate=20):
+def ap_inputs(count: int=2, rate: int=20) -> tuple[Any, Any, Any, Any, Any, dict[str, Any]]:
     profile, plan, start, rows, runtime = inputs(count, rate)
     profile.pop("resource_sample_period_ms")
     profile.update(
@@ -78,14 +80,14 @@ def ap_inputs(count=2, rate=20):
 class TestOnlyAuthority(FakeAuthority):
     __test__ = False
 
-    def __init__(self, bound, reject=None):
+    def __init__(self, bound: Any, reject: Any=None) -> None:
         super().__init__(reject)
         self.bound = bound
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: Any, start: Any) -> Any:
         return deepcopy(self.bound)
 
-    def require(self, purpose, h, context):
+    def require(self, purpose: str, h: Any, context: Any) -> None:
         if purpose == "sampling_runtime_bound":
             self.calls.append(purpose)
             c.require(
@@ -101,11 +103,11 @@ class TestOnlyAuthority(FakeAuthority):
             super().require(purpose, h, context)
 
 
-def test_AP01_closed_versions_and_actual_record_gate():
+def test_AP01_closed_versions_and_actual_record_gate() -> None:
     p, pl, s, rows, run, bound = ap_inputs()
     a.verify_authorities(p, pl, s, TestOnlyAuthority(bound))
     with pytest.raises(c.Stage12Error):
-        a.verify_authorities(p, pl, s, FakeAuthority())
+        a.verify_authorities(p, pl, s, cast(Any, FakeAuthority()))
     with pytest.raises(c.Stage12Error):
         old.validate_profile(p)
     for key, value in [
@@ -129,7 +131,7 @@ def test_AP01_closed_versions_and_actual_record_gate():
 @pytest.mark.parametrize(
     "bad", ["wrong_client", "unknown_component", "overflow", "observed_method"]
 )
-def test_AP23_runtime_bounds_are_not_memory_reservations(bad):
+def test_AP23_runtime_bounds_are_not_memory_reservations(bad: str) -> None:
     p, pl, s, rows, run, record = ap_inputs()
     if bad == "wrong_client":
         record["client_git_sha"] = "0" * 40
@@ -144,7 +146,7 @@ def test_AP23_runtime_bounds_are_not_memory_reservations(bad):
         a.validate_bound(record, p, s)
 
 
-def test_AP10_AP22_cumulative_sampling_budget_cannot_reuse_old_limits():
+def test_AP10_AP22_cumulative_sampling_budget_cannot_reuse_old_limits() -> None:
     p, pl, s, *_ = ap_inputs()
     for field in [
         "additional_event_tokens",
@@ -160,7 +162,7 @@ def test_AP10_AP22_cumulative_sampling_budget_cannot_reuse_old_limits():
     assert a.POLICY["maximum_unacknowledged_age_ms"] == 500
 
 
-def test_AP01_all_successor_descriptors_and_historical_asset_bytes():
+def test_AP01_all_successor_descriptors_and_historical_asset_bytes() -> None:
     from pathlib import Path
     from safe_geocoding_pipeline.preprocessing.stages import s12_assets
 
@@ -176,5 +178,6 @@ def test_AP01_all_successor_descriptors_and_historical_asset_bytes():
     )
     assert not set(descriptors) & set(s12_assets.objects())
     for row in a.BUNDLE["baseline_contracts"]:
+        assert isinstance(row, dict)
         if row["path"].startswith("docs/"):
             assert c.sha(Path(row["path"]).read_bytes()).hex() == row["sha256"]

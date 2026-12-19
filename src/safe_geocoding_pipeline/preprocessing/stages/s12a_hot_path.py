@@ -1,10 +1,14 @@
 """Exact bounded12A decode/member primitives; accepted Stage10 defaults unchanged."""
 
+from typing import Any, Generator, TYPE_CHECKING
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_operations
 import struct
 
 import pyarrow as pa
 
-from . import s10_query_contexts as cx
+if TYPE_CHECKING:
+    from typing import Any, Generator
+
 from . import s10_reference_store as store
 from . import s12_b2_contract as b
 
@@ -16,10 +20,10 @@ class _OriginalDecode(Exception):
     pass
 
 
-def decoder(schema):
+def decoder(schema: 'Any') -> 'Any':
     """One typed pass for normal frames; unsupported/error frames use the old decoder."""
 
-    def plan(kind):
+    def plan(kind: 'pa.DataType') -> 'tuple[Any, ...]':
         if pa.types.is_struct(kind):
             return "struct", tuple((f.name, plan(f.type)) for f in kind)
         if pa.types.is_list(kind) or pa.types.is_large_list(kind):
@@ -28,10 +32,10 @@ def decoder(schema):
 
     fields = tuple((f.name, plan(f.type)) for f in schema)
 
-    def decode(payload):
+    def decode(payload: 'Any') -> 'Any':
         position, size = 0, len(payload)
 
-        def number():
+        def number() -> 'Any':
             nonlocal position
             if position + 8 > size:
                 raise _OriginalDecode()
@@ -39,7 +43,7 @@ def decoder(schema):
             position += 8
             return value
 
-        def value(spec, depth=0):
+        def value(spec: 'Any', depth: int=0) -> 'Any':
             nonlocal position
             if depth >= 32 or position >= size:
                 raise _OriginalDecode()
@@ -106,7 +110,7 @@ MEMBER_QUERY = (
 )
 
 
-def row_weight(row):
+def row_weight(row: 'Any') -> 'int':
     witness = row["witness"]
     return (
         4096
@@ -120,7 +124,7 @@ def row_weight(row):
     )
 
 
-def _close(cursor, primary):
+def _close(cursor: 'Any', primary: 'Any') -> None:
     try:
         cursor.close()
     except BaseException:
@@ -128,7 +132,7 @@ def _close(cursor, primary):
             raise
 
 
-def batch_size(db, identifier):
+def batch_size(db: 'Any', identifier: 'bytes') -> 'None | int':
     cursor = db.cursor()
     primary = None
     try:
@@ -137,13 +141,15 @@ def batch_size(db, identifier):
         b.require(
             row is not None and result.fetchone() is None, "B2_MEMBER_BATCH_BOUND"
         )
+        assert row is not None
         maximum = row[0]
         if maximum is None:
             return None
         b.require(type(maximum) is int and maximum > 0, "B2_MEMBER_BATCH_BOUND")
-        if maximum > cx.ops.PAGE_BYTES:
+        if maximum > s10_query_operations.PAGE_BYTES:
             return None
-        return min(MAX_BATCH_ROWS, cx.ops.PAGE_BYTES // maximum)
+        validated_result: 'None | int' = (min(MAX_BATCH_ROWS, s10_query_operations.PAGE_BYTES // maximum))
+        return validated_result
     except BaseException as error:
         primary = error
         raise
@@ -151,7 +157,7 @@ def batch_size(db, identifier):
         _close(cursor, primary)
 
 
-def typed_members(db, identifier, count):
+def typed_members(db: 'Any', identifier: 'bytes', count: 'int') -> 'Generator[Any, None, None]':
     b.require(
         type(count) is int and 1 <= count <= MAX_BATCH_ROWS, "B2_MEMBER_BATCH_BOUND"
     )
@@ -167,7 +173,7 @@ def typed_members(db, identifier, count):
             b.require(len(values) <= count, "B2_MEMBER_BATCH_BOUND")
             rows = [dict(zip(columns, value)) for value in values]
             b.require(
-                sum(row_weight(row) for row in rows) <= cx.ops.PAGE_BYTES,
+                sum(row_weight(row) for row in rows) <= s10_query_operations.PAGE_BYTES,
                 "B2_MEMBER_BATCH_BOUND",
             )
             yield from rows

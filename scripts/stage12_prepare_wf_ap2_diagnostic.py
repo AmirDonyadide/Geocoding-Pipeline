@@ -3,6 +3,7 @@
 Profiles, plans, starts, public response provenance and finite resource values
 must be supplied. This does not invent a memory record or inspect a host/kernel.
 """
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -13,7 +14,7 @@ from pathlib import Path
 from stage12_wf_ap2_diagnostic import canonical, validate_envelope, validate_workloads
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--draft", type=Path, required=True)
     parser.add_argument("--source-sha", required=True)

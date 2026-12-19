@@ -1,5 +1,8 @@
 """Small independent oracles for the experimental Stage 13 dependence model."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from collections import Counter
 from fractions import Fraction
 import json
@@ -13,17 +16,17 @@ from safe_geocoding_pipeline.scoring_v01 import evaluation as ev
 from safe_geocoding_pipeline.scoring_v01 import grouped as g
 
 
-def key(file, n):
+def key(file: Any, n: int) -> tuple[Any, int, Any]:
     return file, n, b2.sha(f"invented {file} {n}".encode())
 
 
-def groups(requests, entities):
+def groups(requests: Any, entities: Any) -> Any:
     return g.connect_groups(
         requests, entities, scope=b2.SYNTHETIC, population_sha256="b" * 64
     )
 
 
-def test_transitive_roles_files_and_entities_and_stable_partition():
+def test_transitive_roles_files_and_entities_and_stable_partition() -> None:
     a, b = key("source-a", 1), key("source-a", 2)
     c, d = key("source-b", 1), key("source-c", 1)
     independent = key("source-d", 1)
@@ -55,7 +58,7 @@ def test_transitive_roles_files_and_entities_and_stable_partition():
         )
 
 
-def test_partial_entity_inventory_cannot_certify_split_or_interval():
+def test_partial_entity_inventory_cannot_certify_split_or_interval() -> None:
     a, b = key("source-a", 1), key("source-b", 1)
     linked = groups({a: [], b: []}, {a: None, b: []})
     assert linked.record()["group_count"] == 2  # Observed components only.
@@ -73,7 +76,7 @@ def test_partial_entity_inventory_cannot_certify_split_or_interval():
         groups({a: [], b: []}, {a: []})
 
 
-def _unit(source, baseline, staged):
+def _unit(source: Any, baseline: Any, staged: Any) -> Any:
     return ev.UnitMetrics(
         source,
         None,
@@ -86,7 +89,7 @@ def _unit(source, baseline, staged):
     )
 
 
-def test_hand_calculated_cluster_example(tmp_path):
+def test_hand_calculated_cluster_example(tmp_path: Path) -> None:
     a, b, c, d = [
         key(file, n)
         for file, n in (
@@ -146,7 +149,7 @@ def test_hand_calculated_cluster_example(tmp_path):
     )
 
 
-def test_dominant_group_and_sparse_metric_fail_honestly():
+def test_dominant_group_and_sparse_metric_fail_honestly() -> None:
     a, b, c = key("group-a", 1), key("group-a", 2), key("group-b", 1)
     linked = groups(dict.fromkeys((a, b, c), []), dict.fromkeys((a, b, c), []))
     empty = ev.UnitMetrics(
@@ -175,7 +178,7 @@ def test_dominant_group_and_sparse_metric_fail_honestly():
         )
 
 
-def test_shared_execution_keeps_distinct_relevance_targets_and_one_group():
+def test_shared_execution_keeps_distinct_relevance_targets_and_one_group() -> None:
     a, b = key("source-a", 1), key("source-b", 1)
     q, execution = b"q" * 32, b"e" * 32
     request = ev.Request(q, execution, Status.CANDIDATES_RETURNED, b"r" * 32)
@@ -215,7 +218,7 @@ def test_shared_execution_keeps_distinct_relevance_targets_and_one_group():
     assert linked.membership[a] == linked.membership[b]
 
 
-def test_paired_availability_effect_and_sparse_resample_accounting():
+def test_paired_availability_effect_and_sparse_resample_accounting() -> None:
     files = [key(f"invented-{i}", 1) for i in range(10)]
     linked = groups(dict.fromkeys(files, []), dict.fromkeys(files, []))
     units = [

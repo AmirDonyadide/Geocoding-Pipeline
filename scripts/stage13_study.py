@@ -233,7 +233,7 @@ def fixed_pool(rows: list[development.DevelopmentRow], labels: Row) -> Row:
 def preregister(reader: Any, root: Path) -> Row:
     """Pick primary from lineage before reading any features. Truth sees no scorer."""
     stored = reader.manifest["publication_bindings"]
-    binding = dict(
+    binding: dict[str, Any] = dict(
         stage12_projection_id=stored["response_projection_id"],
         stage12_manifest_sha256=reader.expected_hash.hex(),
         stage11_manifest_sha256=reader.catalog.binding["manifest_sha256"],
@@ -247,7 +247,7 @@ def preregister(reader: Any, root: Path) -> Row:
         q = primary(edges)
         if q is not None:
             primaries.append({**ev._source_record(key), "query_semantic_id": q.hex()})
-    plan = {
+    plan: dict[str, Any] = {
         **binding,
         "version": paired.PLAN_VERSION,
         "top_k": [2, 3],
@@ -317,7 +317,7 @@ def evaluate(
             *["reference/" + a["evidence_id"].hex() for a in row.reference_attempts],
         ]
         rankings[key] = paired._ranking(row)
-    header = dict(
+    header: dict[str, Any] = dict(
         **binding,
         version=paired.VERSION,
         population_scope=b.SYNTHETIC,
@@ -354,7 +354,7 @@ def evaluate(
         stats["eligible"] += bool(ranked.requests)
         stats["mapped_hits"] += len(ranked.hits)
         stats["distinct_requests_within_row"] += len(ranked.requests)
-    report = dict(
+    report: dict[str, Any] = dict(
         source_files=per_file,
         primary_and_union_availability=comparison,
         paired=fixed_pool(rows, labels),

@@ -1,5 +1,8 @@
 """One bounded actual acquisition path; private kernel facts are TEST_ONLY."""
 
+from __future__ import annotations
+from pathlib import Path
+import pytest
 import json
 import os
 import time
@@ -11,7 +14,10 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 from test_stage12_ra_g1_native_root_sessions import KernelSession
 
 
-def test_actual_acquisition_and_durable_original_path_is_measured_once(tmp_path, monkeypatch):
+def test_actual_acquisition_and_durable_original_path_is_measured_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Real observer/parser/retention/fsync/ACK, no historical cost attribution.
 
     Existing finite syscall fixtures supply Linux proc/cgroup records on this

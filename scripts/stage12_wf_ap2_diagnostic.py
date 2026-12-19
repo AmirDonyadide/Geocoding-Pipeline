@@ -24,6 +24,9 @@ import sys
 import threading
 import time
 
+from typing import Any
+from collections.abc import Callable, Iterator
+
 VERSION = "stage12_wf_ap2_representative_diagnostic_input_v1"
 CONFIG_VERSION = "stage12_wf_ap2_representative_configuration_v1"
 REVIEW_VERSION = "stage12_wf_ap2_representative_review_binding_v1"
@@ -85,12 +88,23 @@ _CONFIG = frozenset(
 )
 
 
-def require(condition, code="AP2_DIAGNOSTIC_INPUT_INVALID"):
+def failure_record(error: BaseException, *, at_mono_ns: int, phase_id: int | None = None) -> dict[str, Any]:
+    """Keep the classifier tuple in the existing sanitized record fields."""
+    from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import classify
+
+    family, code, number = classify(error)
+    record: dict[str, Any] = dict(at_mono_ns=at_mono_ns, family=family, code=code, errno=number)
+    if phase_id is not None:
+        record["phase_id"] = phase_id
+    return record
+
+
+def require(condition: object, code: str="AP2_DIAGNOSTIC_INPUT_INVALID") -> None:
     if not condition:
         raise RuntimeError(code)
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -103,7 +117,7 @@ def canonical(value):
     ).encode("ascii")
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
@@ -112,6 +126,7 @@ class PhaseDeadlineExpired(TimeoutError):
 
 
 class PhaseBoundary:
+    rows: list[Any]
     TAGS = frozenset(
         (
             "PHASE_OPEN",
@@ -125,7 +140,7 @@ class PhaseBoundary:
         )
     )
 
-    def __init__(self, clock, end_ns, phase_id, global_check, persist=None):
+    def __init__(self, clock: Any, end_ns: int, phase_id: str | int, global_check: Any, persist: Any=None) -> None:
         self.clock, self.end_ns, self.phase_id = clock, end_ns, phase_id
         self.global_check = global_check
         self.started_ns = clock.now_ns()
@@ -134,7 +149,7 @@ class PhaseBoundary:
         self.checkpoint_ordinal = 0
         self.persistence_uncertain = False
 
-    def checkpoint(self):
+    def checkpoint(self) -> None:
         if self.persist is not None:
             self.checkpoint_ordinal += 1
             require(self.checkpoint_ordinal <= 16, "AP2_DIAGNOSTIC_TRACE_BOUND")
@@ -144,19 +159,19 @@ class PhaseBoundary:
                 self.persistence_uncertain = True
                 raise
 
-    def check(self):
+    def check(self) -> None:
         self.global_check()
         if self.clock.now_ns() >= self.end_ns:
             raise PhaseDeadlineExpired("AP2_DIAGNOSTIC_PHASE_DEADLINE")
 
-    def remaining(self):
+    def remaining(self) -> Any:
         self.check()
         return min(5, (self.end_ns - self.clock.now_ns()) / 1e9)
 
-    def operation(self, tag, action, *args, **kwargs):
+    def operation(self, tag: str, action: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         require(tag in self.TAGS and len(self.rows) < 8, "AP2_DIAGNOSTIC_TRACE_BOUND")
         self.check()
-        row = dict(
+        row: dict[str, Any] = dict(
             operation=tag,
             entered_ns=self.clock.now_ns(),
             completed_ns=None,
@@ -182,7 +197,7 @@ class PhaseBoundary:
         row["returned"] = True
         return result
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return dict(
             phase_id=self.phase_id,
             started_ns=self.started_ns,
@@ -193,7 +208,7 @@ class PhaseBoundary:
         )
 
 
-def expected_stopped_rejection(action, check):
+def expected_stopped_rejection(action: Callable[..., Any], check: Callable[..., Any]) -> None:
     """Only the completed-opener's exact disposition rejection is expected.
 
     Caller first freshly validates STOPPED original snapshot/ledger/raw evidence.
@@ -215,7 +230,7 @@ def expected_stopped_rejection(action, check):
     require(False, "AP2_DIAGNOSTIC_NEGATIVE_ADOPTED")
 
 
-def hash_value(value, size=64):
+def hash_value(value: Any, size: int=64) -> bool:
     return (
         type(value) is str
         and len(value) == size
@@ -224,7 +239,7 @@ def hash_value(value, size=64):
     )
 
 
-def input_scope(data):
+def input_scope(data: dict[str, Any]) -> str:
     value = dict(data)
     value["selection"] = {
         key: cell
@@ -234,7 +249,7 @@ def input_scope(data):
     return digest(value)
 
 
-def validate_envelope(data, source_sha, *, for_execution):
+def validate_envelope(data: dict[str, Any], source_sha: str, *, for_execution: Any) -> Any:
     """Pure bounded metadata shape; this never creates a usable assurance record."""
     require(type(data) is dict and set(data) == _TOP)
     require(data["version"] == VERSION and data["scope"] == SCOPE)
@@ -353,14 +368,14 @@ def validate_envelope(data, source_sha, *, for_execution):
     return data
 
 
-def validate_workloads(data):
+def validate_workloads(data: dict[str, Any]) -> None:
     """Exact existing public corpus, AP2 contracts and cumulative T3 reservation."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_contract as a
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_matrix as matrix
 
     campaign = data["configuration"]["campaigns"]
     indices = (0, 9, 10, 0)
-    wanted = set()
+    wanted: set[Any] = set()
     rows_bound = ordinals = events = selected_bytes = 0
     cuts = 9
     for index, (item, phase) in enumerate(zip(campaign, data["phases"], strict=True)):
@@ -443,7 +458,7 @@ def validate_workloads(data):
     )
 
 
-def _proc_identity(path):
+def _proc_identity(path: Path) -> tuple[Any, Any, Any, Any, Any]:
     info = path.stat()
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
@@ -456,7 +471,7 @@ class SelfProcIdentity(
 ):
     __slots__ = ()
 
-    def current(self):
+    def current(self) -> bool:
         if self.root_identity is None or os.getpid() != self.pid:
             return False
         try:
@@ -470,7 +485,7 @@ class SelfProcIdentity(
         except OSError:
             return False
 
-    def permits(self, original, resolved):
+    def permits(self, original: Any, resolved: Any) -> bool:
         if not self.current():
             return False
         return any(
@@ -480,7 +495,7 @@ class SelfProcIdentity(
         )
 
 
-def capture_self_proc_identity():
+def capture_self_proc_identity() -> Any:
     """Current process/mount binding, never a general /proc permission."""
     pid = os.getpid()
     if sys.platform != "linux":
@@ -496,7 +511,7 @@ def capture_self_proc_identity():
     return result
 
 
-def capture_output_parent(output):
+def capture_output_parent(output: Path) -> tuple[Any, Any, Any, Any, Any]:
     parent = Path(output).parent
     require(parent.resolve(strict=True) == parent, "AP2_DIAGNOSTIC_PARENT_CHANGED")
     info = parent.stat(follow_symlinks=False)
@@ -509,7 +524,7 @@ def capture_output_parent(output):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
 
-def parent_handle_allowed(path, flags, output, binding):
+def parent_handle_allowed(path: Path, flags: int, output: Path, binding: tuple[int, ...]) -> bool:
     allowed_flags = (
         os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     )
@@ -524,7 +539,7 @@ def parent_handle_allowed(path, flags, output, binding):
         return False
 
 
-def public_input_layout(input_path, bundle, controlled):
+def public_input_layout(input_path: Path, bundle: Any, controlled: Any) -> bool:
     """Original sibling layout or one explicitly published private binding root."""
     if input_path.parent == controlled and bundle.parent == controlled:
         return True
@@ -563,7 +578,7 @@ def public_input_layout(input_path, bundle, controlled):
     return True
 
 
-def open_allowed(path, *, write, source, output, input_path, evidence, self_proc=None):
+def open_allowed(path: Any, *, write: Any, source: Any, output: Path, input_path: Path, evidence: Any, self_proc: Any=None) -> Any:
     """Pure audit policy. Kernel/library allowances contain no protected inputs."""
     original = Path(os.fsdecode(path))
     if not original.is_absolute() or ".." in original.parts:
@@ -610,7 +625,7 @@ def open_allowed(path, *, write, source, output, input_path, evidence, self_proc
     return str(path) in kernel_files or path.is_relative_to("/sys/fs/cgroup")
 
 
-def build_live_authority(data, bundle, review, review_hash, source, source_sha, clock):
+def build_live_authority(data: dict[str, Any], bundle: Any, review: dict[str, Any], review_hash: Any, source: Any, source_sha: str, clock: Any) -> Any:
     """Own diagnostic envelope; genuine inherited M2 resolver and kernel facts.
 
     Public runtime configuration v2 keeps its full-matrix interpretation. This
@@ -626,7 +641,8 @@ def build_live_authority(data, bundle, review, review_hash, source, source_sha, 
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
     class DiagnosticRuntimeAuthority(runtime.Authority):
-        def __init__(self):
+        _runtime_inventory_limit: Any
+        def __init__(self) -> None:
             self.config, self.bundle, self.review, self.review_hash = (
                 data["configuration"],
                 bundle,
@@ -685,7 +701,7 @@ def build_live_authority(data, bundle, review, review_hash, source, source_sha, 
                 )
             self.recheck()
 
-        def require(self, purpose, identity, context):
+        def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> Any:
             if purpose == "control_recipe":
                 from safe_geocoding_pipeline.preprocessing.stages import (
                     s12_public_matrix as matrix,
@@ -693,6 +709,7 @@ def build_live_authority(data, bundle, review, review_hash, source, source_sha, 
 
                 self.recheck()
                 require(self.active is not None and self.start is not None)
+                assert self.active is not None and self.start is not None
                 item, plan = self.active
                 require(
                     identity == digest(matrix.check_descriptor())
@@ -709,7 +726,7 @@ def build_live_authority(data, bundle, review, review_hash, source, source_sha, 
     return DiagnosticRuntimeAuthority()
 
 
-def install_denials(source, output, input_path, evidence):
+def install_denials(source: Any, output: Path, input_path: Path, evidence: Any) -> tuple[Any, Any, Any, Any, Any, Any]:
     """Reuse the existing process network guard and Python audit/provider denial.
 
     The returned native guard label is earned only by the actual guard call.
@@ -718,6 +735,7 @@ def install_denials(source, output, input_path, evidence):
     spec = importlib.util.spec_from_file_location(
         "ap2_existing_guard", source / "scripts/stage12_scale120_diagnostic.py"
     )
+    assert spec is not None and spec.loader is not None
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     network = guard.deny_linux_network()
@@ -727,7 +745,7 @@ def install_denials(source, output, input_path, evidence):
     original_open = os.open
     access_context = threading.local()
 
-    def fd_path(fd):
+    def fd_path(fd: int) -> Any:
         if sys.platform == "linux":
             require(self_proc.current(), "AP2_DIAGNOSTIC_PROCESS_CHANGED")
             return os.readlink(f"/proc/{self_proc.pid}/fd/{fd}")
@@ -737,7 +755,7 @@ def install_denials(source, output, input_path, evidence):
             fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
         )
 
-    def access_path(path, directory_fd=None):
+    def access_path(path: str | bytes | int | Path, directory_fd: Any=None) -> Any:
         if isinstance(path, int):
             return fd_path(path)
         value = os.fsdecode(path)
@@ -748,7 +766,7 @@ def install_denials(source, output, input_path, evidence):
             value = os.path.join(base, value)
         return value
 
-    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+    def tracked_open(path: Path, flags: int, mode: int=0o777, *, dir_fd: Any=None) -> Any:
         previous = getattr(access_context, "path", None)
         access_context.path = access_path(path, dir_fd)
         try:
@@ -756,16 +774,16 @@ def install_denials(source, output, input_path, evidence):
         finally:
             access_context.path = previous
 
-    os.open = tracked_open
+    setattr(os, 'open', tracked_open)
 
-    def denied(*args, **kwargs):
+    def denied(*args: Any, **kwargs: Any) -> None:
         raise PermissionError("AP2_DIAGNOSTIC_ACCESS_DENIED")
 
     creations = [0]
     selected_limit = [None]
     lock = threading.Lock()
 
-    def audit(event, values):
+    def audit(event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(
             ("socket.", "subprocess.", "os.exec", "os.spawn")
         ) or event in ("os.system", "os.fork", "os.posix_spawn"):
@@ -838,7 +856,7 @@ def install_denials(source, output, input_path, evidence):
             if event == "os.link":
                 charge(1)
 
-    def charge(amount):
+    def charge(amount: int) -> None:
         with lock:
             creations[0] += amount
             require(
@@ -862,12 +880,12 @@ class LiveProofDiagnosticAuthority:
     test_only = False  # Never makes a synthetic memory record admissible.
     diagnostic_authority = "TEST_ONLY_NO_SERVICE"
 
-    def __init__(self, authority):
+    def __init__(self, authority: Any) -> None:
         self.original = authority
         self.clock = authority.clock
         self.configuration_scope_sha256 = authority.configuration_scope_sha256
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: Any, start: Any) -> Any:
         record = self.original.sampling_bound(profile, start)
         require(
             record["evidence_origin"] == "LIVE_KERNEL_EVIDENCE",
@@ -875,20 +893,20 @@ class LiveProofDiagnosticAuthority:
         )
         return record
 
-    def enforcement_facts(self, record):
+    def enforcement_facts(self, record: dict[str, Any]) -> Any:
         require(
             record["evidence_origin"] == "LIVE_KERNEL_EVIDENCE",
             "AP2_DIAGNOSTIC_LIVE_M2_REQUIRED",
         )
         return self.original.enforcement_facts(record)
 
-    def charge_enforcement_check(self, record):
+    def charge_enforcement_check(self, record: dict[str, Any]) -> Any:
         return self.original.charge_enforcement_check(record)
 
-    def charge_runtime_inventory_check(self, record):
+    def charge_runtime_inventory_check(self, record: dict[str, Any]) -> Any:
         return self.original.charge_runtime_inventory_check(record)
 
-    def require(self, purpose, identity, context):
+    def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> None:
         if purpose == "dispatch":
             from safe_geocoding_pipeline.preprocessing.stages import (
                 s12_wf_ap2_assurance as m,
@@ -901,7 +919,7 @@ class LiveProofDiagnosticAuthority:
         self.original.require(purpose, identity, context)
 
 
-def validate_grants(data, bundle):
+def validate_grants(data: dict[str, Any], bundle: Any) -> None:
     """Fresh actual bytes; no grant is synthesized by this execution asset."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
@@ -953,7 +971,7 @@ def validate_grants(data, bundle):
 
 
 @contextmanager
-def instrumentation(check):
+def instrumentation(check: Callable[..., Any]) -> Iterator[Any]:
     """Existing sole-writer hold hook; it never blocks the sampler/writer thread."""
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_journal as journal,
@@ -962,18 +980,18 @@ def instrumentation(check):
         s12_public_scheduler as scheduler,
     )
 
-    state = dict(current=None, regular=0, role=None, held=False, target=0)
+    state: dict[str, Any] = dict(current=None, regular=0, role=None, held=False, target=0)
     original_init, original_event, original_call = (
         scheduler.Coordinator.__init__,
         journal.Journal.event,
         journal.Writer.call,
     )
 
-    def initialize(self, *args, **kwargs):
+    def initialize(self: Any, *args: Any, **kwargs: Any) -> None:
         original_init(self, *args, **kwargs)
         state["current"] = self
 
-    def event(self, kind, body, **kwargs):
+    def event(self: Any, kind: str, body: Any, **kwargs: Any) -> Any:
         result = original_event(self, kind, body, **kwargs)
         if kind == "RESOURCE_SAMPLE":
             state["role"] = body["observation"]["role"]
@@ -981,7 +999,7 @@ def instrumentation(check):
             state["regular"] += 1
         return result
 
-    def call(self, action, *args, **kwargs):
+    def call(self: Any, action: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         current = state["current"]
         if (
             current is not None
@@ -1012,22 +1030,18 @@ def instrumentation(check):
             state["held"] = True
         return original_call(self, action, *args, **kwargs)
 
-    scheduler.Coordinator.__init__, journal.Journal.event, journal.Writer.call = (
-        initialize,
-        event,
-        call,
-    )
+    setattr(scheduler.Coordinator, '__init__', initialize)
+    setattr(journal.Journal, 'event', event)
+    setattr(journal.Writer, 'call', call)
     try:
         yield state
     finally:
-        scheduler.Coordinator.__init__, journal.Journal.event, journal.Writer.call = (
-            original_init,
-            original_event,
-            original_call,
-        )
+        setattr(scheduler.Coordinator, '__init__', original_init)
+        setattr(journal.Journal, 'event', original_event)
+        setattr(journal.Writer, 'call', original_call)
 
 
-def execute(args, *, started_ns, cpu_started_ns):
+def execute(args: Any, *, started_ns: int, cpu_started_ns: int) -> Any:
     """Only future Goethe invocation; unit tests never execute this campaign."""
     source = args.source.resolve(strict=True)
     sys.path.insert(0, str(source / "src"))
@@ -1039,6 +1053,7 @@ def execute(args, *, started_ns, cpu_started_ns):
         args.evidence_bundle is not None and hash_value(args.evidence_review_sha256),
         "AP2_DIAGNOSTIC_LIVE_PROOF_REQUIRED",
     )
+    assert args.evidence_bundle is not None
     bundle = args.evidence_bundle.resolve(strict=True)
     output, input_path = args.output.absolute(), args.input.resolve(strict=True)
     project = Path("/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline")
@@ -1058,7 +1073,8 @@ def execute(args, *, started_ns, cpu_started_ns):
     )
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transport
 
-    transport.Secret.runtime = transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     # Provider/path/network denial is active BEFORE opening any input payload.
     with input_path.open("rb") as stream:
         raw = stream.read(64 * 2**20 + 1)
@@ -1110,7 +1126,8 @@ def execute(args, *, started_ns, cpu_started_ns):
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transport
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 
-    transport.Secret.runtime = transport.Secret.private_file = denied
+    setattr(transport.Secret, 'runtime', denied)
+    setattr(transport.Secret, 'private_file', denied)
     runtime.verify_successor_assets(source)
     require(
         (source / "docs/scientific_assets" / (VERSION + ".json")).read_bytes()
@@ -1161,7 +1178,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     storage.reserve(output)
     deadline = started_ns + limits["seconds"] * 10**9
 
-    def check():
+    def check() -> None:
         require(clock.now_ns() < deadline, "AP2_DIAGNOSTIC_DEADLINE")
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         require(
@@ -1192,6 +1209,7 @@ def execute(args, *, started_ns, cpu_started_ns):
         "ap2_existing_resource_observer",
         source / "scripts/stage12_resource_characterization.py",
     )
+    assert resource_spec is not None and resource_spec.loader is not None
     resource_module = importlib.util.module_from_spec(resource_spec)
     resource_spec.loader.exec_module(resource_module)
     check()
@@ -1214,7 +1232,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     attempts_lock = threading.Lock()
     negative_starts = 0
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: bytes, hooks: Any) -> Any:
         nonlocal attempts, negative_starts
         check()
         with attempts_lock:
@@ -1273,7 +1291,7 @@ def execute(args, *, started_ns, cpu_started_ns):
                     clock.now_ns() + plan["budgets"]["active_duration_ms"] * 10**6,
                 )
 
-                def persist_phase(ordinal, value):
+                def persist_phase(ordinal: int, value: Any) -> None:
                     raw = canonical(value)
                     require(len(raw) <= 16384, "AP2_DIAGNOSTIC_TRACE_BOUND")
                     path = output / f"phase{phase_id:02d}_timing_{ordinal:02d}.json"
@@ -1451,12 +1469,8 @@ def execute(args, *, started_ns, cpu_started_ns):
                     )
         require(106 <= attempts <= 107)
     except BaseException as error:
-        from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import (
-            classify,
-        )
-
-        first_failure = dict(
-            at_mono_ns=clock.now_ns(), phase_id=len(boundaries), **classify(error)
+        first_failure = failure_record(
+            error, at_mono_ns=clock.now_ns(), phase_id=len(boundaries)
         )
         failure = "AP2_DIAGNOSTIC_INCOMPLETE"
     finally:
@@ -1467,7 +1481,7 @@ def execute(args, *, started_ns, cpu_started_ns):
             )
             require(summary["final_timing_coverage_complete"])
 
-            def associate(ordinal, row):
+            def associate(ordinal: int, row: dict[str, Any]) -> None:
                 check()
                 phase_id = (
                     row["phase_id"]
@@ -1503,6 +1517,7 @@ def execute(args, *, started_ns, cpu_started_ns):
 
             with storage.cooperative_io(check):
                 check()
+                assert observer.checkpoints is not None
                 reopened_timing = cp.read_prefix(
                     observer.checkpoints.root,
                     expected_binding=summary["checkpoint"]["timing_binding"],
@@ -1514,14 +1529,10 @@ def execute(args, *, started_ns, cpu_started_ns):
                 not reopened_timing["incomplete"], "AP2_DIAGNOSTIC_TIMING_INCOMPLETE"
             )
         except BaseException as error:
-            from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import (
-                classify,
-            )
-
-            cleanup_failure = dict(at_mono_ns=clock.now_ns(), **classify(error))
+            cleanup_failure = failure_record(error, at_mono_ns=clock.now_ns())
             summary = observer.snapshot()
             failure = failure or "AP2_DIAGNOSTIC_TIMING_INCOMPLETE"
-    result = dict(
+    result: dict[str, Any] = dict(
         version=VERSION,
         scope=SCOPE,
         source_sha=args.source_sha,
@@ -1551,7 +1562,7 @@ def execute(args, *, started_ns, cpu_started_ns):
     return 0 if result["complete"] else 1
 
 
-def descriptor():
+def descriptor() -> dict[str, Any]:
     return dict(
         descriptor_version=VERSION,
         configuration_version=CONFIG_VERSION,

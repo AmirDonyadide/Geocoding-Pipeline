@@ -1,6 +1,12 @@
 """Inactive B-only r5 projections. No registration in any live window parser."""
+from __future__ import annotations
 
-from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
+from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as _windows
+
+from typing import Any
+from collections.abc import Callable
+
+windows = _windows
 
 NS = 10**9
 VERSION = "REP_COVERAGE_DIRECT_B_ONLY_OPERATING_WINDOW_r5_DRAFT"
@@ -16,7 +22,7 @@ OFFSETS = (*range(0, 7801, 600), 8260, 8380)
 need = windows.need
 
 
-def descriptor():
+def descriptor() -> dict[str, Any]:
     """Only B and its own direct export. Q2 remains historical."""
     return dict(
         windows.simple_descriptor(),
@@ -40,18 +46,18 @@ def descriptor():
     )
 
 
-def check_clock(policy, now_ns, *, phase, overhead_ns=0):
+def check_clock(policy: dict[str, Any], now_ns: int, *, phase: str, overhead_ns: int=0) -> Any:
     """Injected clock for preparation only. A successful check grants nothing."""
     need(windows.canonical(policy) == windows.canonical(descriptor()))
     need(type(now_ns) is int and type(overhead_ns) is int and overhead_ns >= 0)
-    reserves = {"B": REQUIRED, "POST_B": FOLLOW_ON, "TRANSFER": 1020, "REOPEN": 120}
+    reserves: dict[str, Any] = {"B": REQUIRED, "POST_B": FOLLOW_ON, "TRANSFER": 1020, "REOPEN": 120}
     need(phase in reserves)
     stop = END_NS - reserves[phase] * NS - overhead_ns
     need(START_NS <= now_ns < stop, "RA_G1_DEADLINE")
     return stop - now_ns
 
 
-def check_freshness(window, submission, recovery, *, spent):
+def check_freshness(window: Any, submission: Any, recovery: Any, *, spent: Any) -> None:
     """Check a proposed tuple against an explicit ledger, never mint a nonce."""
     need(type(spent) is set)
     need(
@@ -62,7 +68,7 @@ def check_freshness(window, submission, recovery, *, spent):
     need(submission != recovery and spent.isdisjoint((window, submission, recovery)))
 
 
-def projected_gate(selection, direct):
+def projected_gate(selection: dict[str, Any], direct: Any) -> dict[str, Any]:
     """Bind the unissued selection and immutable direct policy by value."""
     need(selection["draft"] == DRAFT and selection["state"] == "UNISSUED")
     need(selection["scope"] == windows.SCOPES[0])
@@ -104,13 +110,13 @@ def projected_gate(selection, direct):
     )
 
 
-def check_projection(selection, gate, *, expected, direct, now_ns, overhead_ns=0):
+def check_projection(selection: dict[str, Any], gate: dict[str, Any], *, expected: Any, direct: Any, now_ns: int, overhead_ns: int=0) -> Any:
     need(windows.canonical(selection) == windows.canonical(expected))
     need(windows.canonical(gate) == windows.canonical(projected_gate(expected, direct)))
     return check_clock(selection["window"], now_ns, phase="B", overhead_ns=overhead_ns)
 
 
-def observation_bounds(schedule, slot_bounds, *, previous_ns, index):
+def observation_bounds(schedule: Any, slot_bounds: Callable[..., Any], *, previous_ns: int, index: int) -> tuple[Any, Any]:
     """Latest inclusive query entry preserving the complete finalization reserve."""
     need(type(index) is int and 0 <= index < len(OFFSETS))
     origin = schedule["entry_mono_ns"]

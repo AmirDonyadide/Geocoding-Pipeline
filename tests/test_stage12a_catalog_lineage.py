@@ -1,5 +1,7 @@
 """Invented 12A population/lineage cases; never a protected run or service call."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 from copy import deepcopy
 import json
 import os
@@ -11,6 +13,7 @@ import sys
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_lineage
 from stage12_b2_synthetic import Authority, H
 from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -27,9 +30,9 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 
 @pytest.fixture
-def population(tmp_path):
+def population(tmp_path: Path) -> Iterator[tuple[Any, Any, list[Any]]]:
     tmp_path.chmod(0o700)
-    sources = []
+    sources: list[dict[str, Any]] = []
     for i in range(3):
         file_hash = b.sha(f"invented file {i}".encode())
         sources.append(
@@ -115,7 +118,9 @@ def population(tmp_path):
     built.close()
 
 
-def test_all_contexts_zero_query_and_contextless_source_survive_reopen(population):
+def test_all_contexts_zero_query_and_contextless_source_survive_reopen(
+    population: tuple[Any, Any, list[Any]],
+) -> None:
     built, q, sources = population
     counts = built.validate_relations()
     assert {
@@ -186,7 +191,10 @@ def test_all_contexts_zero_query_and_contextless_source_survive_reopen(populatio
         "metadata_identity",
     ],
 )
-def test_relational_corruption_cannot_pass_with_new_file_hash(population, mutation):
+def test_relational_corruption_cannot_pass_with_new_file_hash(
+    population: tuple[Any, Any, list[Any]],
+    mutation: str,
+) -> None:
     built, q, sources = population
     db = built.db
     if mutation == "missing_mapping":
@@ -239,7 +247,9 @@ def test_relational_corruption_cannot_pass_with_new_file_hash(population, mutati
         built.validate_relations()
 
 
-def test_duplicate_links_and_sources_fail_at_storage_boundary(population):
+def test_duplicate_links_and_sources_fail_at_storage_boundary(
+    population: tuple[Any, Any, list[Any]],
+) -> None:
     built, _, _ = population
     for query in (
         "insert into source_lineage select * from source_lineage limit 1",
@@ -250,7 +260,9 @@ def test_duplicate_links_and_sources_fail_at_storage_boundary(population):
             built.db.execute(query)
 
 
-def test_shared_request_retains_membership_for_every_distinct_source(population):
+def test_shared_request_retains_membership_for_every_distinct_source(
+    population: tuple[Any, Any, list[Any]],
+) -> None:
     built, q, _ = population
     u = built.db.execute(
         "select u from context c where not exists(select 1 from hypothesis h where h.u=c.u)"
@@ -289,7 +301,7 @@ def test_shared_request_retains_membership_for_every_distinct_source(population)
     ).fetchone() == (2,)
 
 
-def configuration(tmp_path):
+def configuration(tmp_path: Path) -> dict[str, Any]:
     return {
         "schema_version": local.VERSION,
         "operation": local.OPERATION,
@@ -340,8 +352,8 @@ def configuration(tmp_path):
     ],
 )
 def test_12a_authority_rejects_service_calibration_transfer_and_later_stages(
-    tmp_path, purpose
-):
+    tmp_path: Path, purpose: str
+) -> None:
     guard = runtime.OfflineGuard()
     try:
         authority = local.Authority(configuration(tmp_path), guard, lambda: None)
@@ -351,7 +363,7 @@ def test_12a_authority_rejects_service_calibration_transfer_and_later_stages(
         guard.close()
 
 
-def test_12a_denial_is_real_process_wide_and_unknown_interpretation_is_fixed(tmp_path):
+def test_12a_denial_is_real_process_wide_and_unknown_interpretation_is_fixed(tmp_path: Path) -> None:
     guard = runtime.OfflineGuard()
     try:
         authority = local.Authority(configuration(tmp_path), guard, lambda: None)
@@ -385,16 +397,19 @@ def test_12a_denial_is_real_process_wide_and_unknown_interpretation_is_fixed(tmp
         {"holdout": "INCLUDED"},
     ],
 )
-def test_closed_12a_configuration_rejects_scope_expansion(tmp_path, change):
+def test_closed_12a_configuration_rejects_scope_expansion(tmp_path: Path, change: dict[str, Any]) -> None:
     with pytest.raises(c.Stage12Error, match="S12A_LOCAL_SCOPE"):
         local.validate_config({**configuration(tmp_path), **change})
 
 
-def test_site_guard_precedes_protected_and_git_access(tmp_path, monkeypatch):
+def test_site_guard_precedes_protected_and_git_access(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.setattr(
-        local.subprocess,
+        subprocess,
         "check_output",
         lambda *a, **k: pytest.fail("Git must not run before site guard"),
     )
@@ -402,7 +417,7 @@ def test_site_guard_precedes_protected_and_git_access(tmp_path, monkeypatch):
         local.run(configuration(tmp_path), repository=tmp_path)
 
 
-def test_configuration_forbids_writing_outside_exact_controlled_namespace(tmp_path):
+def test_configuration_forbids_writing_outside_exact_controlled_namespace(tmp_path: Path) -> None:
     for path in (
         "/tmp/invented",
         str(local.CONTROLLED_ROOT / "artifacts/../controls/invented"),
@@ -412,9 +427,9 @@ def test_configuration_forbids_writing_outside_exact_controlled_namespace(tmp_pa
             local.validate_config({**configuration(tmp_path), "output_path": path})
 
 
-def test_primary_failure_survives_cleanup_and_failure_output_has_no_exception_text():
+def test_primary_failure_survives_cleanup_and_failure_output_has_no_exception_text() -> None:
     class Broken:
-        def close(self):
+        def close(self) -> None:
             raise ValueError("INVENTED_PROTECTED_CLEANUP_CANARY")
 
     old = os.umask(0o077)
@@ -433,7 +448,7 @@ def test_primary_failure_survives_cleanup_and_failure_output_has_no_exception_te
     assert "CANARY" not in json.dumps(result)
 
 
-def test_genuine_accepted_metadata_graph_and_provenance_fit_bounded_opener(tmp_path):
+def test_genuine_accepted_metadata_graph_and_provenance_fit_bounded_opener(tmp_path: Path) -> None:
     repository = Path(__file__).resolve().parents[1]
     root = repository / "docs/scientific_assets"
     m11 = json.loads((root / "stage11_development_manifest_1788751.json").read_bytes())
@@ -443,8 +458,8 @@ def test_genuine_accepted_metadata_graph_and_provenance_fit_bounded_opener(tmp_p
         "stage10_binding": m11["input_binding"],
         "lineage_binding": m10["input_binding"],
     }
-    accepted_identifier = local.lineage.s10.identity(
-        "stage10-input:v1", local.lineage.s10.canonical(p["lineage_binding"])
+    accepted_identifier = s12_b2_lineage.s10.identity(
+        "stage10-input:v1", s12_b2_lineage.s10.canonical(p["lineage_binding"])
     ).hex()
     p["lineage_projection_sha256"] = b.digest(
         {
@@ -465,7 +480,11 @@ def test_genuine_accepted_metadata_graph_and_provenance_fit_bounded_opener(tmp_p
 @pytest.mark.parametrize(
     "mutation", [None, "binding", "seal", "extra", "missing", "catalog"]
 )
-def test_actual_artifact_reopen_reads_all_originals(population, tmp_path, mutation):
+def test_actual_artifact_reopen_reads_all_originals(
+    population: tuple[Any, Any, list[Any]],
+    tmp_path: Path,
+    mutation: str | None,
+) -> None:
     built, _, _ = population
     config = {"input_binding": built.binding, "source_git_sha": "a" * 40}
     artifact = tmp_path / "artifact"

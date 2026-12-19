@@ -1,8 +1,12 @@
 """Real local clocks/storage and existing phase entry; TEST_ONLY transport/key."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import time
 import pytest
 from datetime import datetime, timezone, timedelta
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from test_stage12_public_operations_v2 import offline, H, KEY  # noqa: F401
 from test_stage12_public_sampling_contract import ap_inputs, TestOnlyAuthority
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
@@ -16,34 +20,34 @@ from stage12_synthetic import body
 
 
 class RealClock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.zero = time.monotonic_ns()
 
-    def now_ns(self):
+    def now_ns(self) -> Any:
         return time.monotonic_ns() - self.zero
 
-    def utc(self):
+    def utc(self) -> Any:
         return (
             datetime(2026, 1, 1, tzinfo=timezone.utc)
             + timedelta(microseconds=self.now_ns() // 1000)
         ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    def wait_until(self, ns):
+    def wait_until(self, ns: int) -> None:
         while self.now_ns() < ns:
             time.sleep(min(0.001, (ns - self.now_ns()) / 1e9))
 
 
 def run_phase(
-    tmp_path,
+    tmp_path: Path,
     *,
-    observer=None,
-    with_control=False,
-    malformed=False,
-    uncertain=False,
-    phase_inputs=None,
-    predecessor=None,
-    pause=False,
-):
+    observer: Any=None,
+    with_control: bool=False,
+    malformed: bool=False,
+    uncertain: bool=False,
+    phase_inputs: Any=None,
+    predecessor: Any=None,
+    pause: bool=False,
+) -> tuple[Any, Any, Any, Any, Path]:
     p, plan, start, rows, inventory, bound = phase_inputs or ap_inputs()
     adapters = {}
     if with_control:
@@ -76,12 +80,12 @@ def run_phase(
     )
 
     class SafeTestFailures(Failures):
-        def __init__(self):
+        def __init__(self) -> None:
             super().__init__(clock)
-            self.sites = []
+            self.sites: list[Any] = []
 
-        def record(self, stage, error, **kwargs):
-            super().record(stage, error, **kwargs)
+        def record(self, tag: str, error: BaseException, **kwargs: Any) -> None:
+            super().record(tag, error, **kwargs)
             if len(self.sites) < 4:
                 tb = error.__traceback__
                 sites = []
@@ -90,15 +94,15 @@ def run_phase(
                         (tb.tb_frame.f_code.co_filename.split("/")[-1], tb.tb_lineno)
                     )
                     tb = tb.tb_next
-                self.sites.append((stage, sites))
+                self.sites.append((tag, sites))
 
     diagnostics = SafeTestFailures()
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
         hooks.emit(lambda: None, lambda: None)
         raw = (
-            a.c.canonical({"synthetic_index": "test"})
+            s12_retrieval_contract.canonical({"synthetic_index": "test"})
             if work["kind"] == "SERVICE_CONTROL"
             else b"{broken"
             if malformed
@@ -153,7 +157,7 @@ def run_phase(
     if not result["report_complete"]:
         io.write(
             tmp_path / "safe_failure_sites.json",
-            a.c.canonical(
+            s12_retrieval_contract.canonical(
                 {"snapshot": diagnostics.snapshot(), "sites": diagnostics.sites}
             ),
         )
@@ -165,7 +169,7 @@ def run_phase(
         return p, plan, start, result, tmp_path / "run"
     if malformed:
         assert not result["report_complete"] and result["disposition"] == "STOPPED"
-        with pytest.raises(a.c.Stage12Error):
+        with pytest.raises(s12_retrieval_contract.Stage12Error):
             runtime.reopen_completed(
                 tmp_path / "run", p, plan, start, control_adapters=adapters
             )
@@ -181,7 +185,7 @@ def run_phase(
             result["blocks"][0]["duration_ns"] is None
         )  # unchanged multi-epoch metric semantics
         assert result["blocks"][0]["resource_sampling_complete"]
-        with pytest.raises(a.c.Stage12Error):
+        with pytest.raises(s12_retrieval_contract.Stage12Error):
             runtime.reopen_completed(tmp_path / "run", p, plan, start)
         return p, plan, start, result, tmp_path / "run"
     assert result["report_complete"], (diagnostics.snapshot(), diagnostics.sites)
@@ -192,20 +196,21 @@ def run_phase(
     return p, plan, start, result, tmp_path / "run"
 
 
-def test_AP25_real_phase_and_actual_opener(tmp_path):
+def test_AP25_real_phase_and_actual_opener(tmp_path: Path) -> None:
     run_phase(tmp_path)
 
 
 @pytest.mark.parametrize("delay", [0.125, 0.300])
-def test_AP02_append_delays_do_not_hold_acquisition(tmp_path, monkeypatch, delay):
-    from safe_geocoding_pipeline.preprocessing.stages import (
-        s12_public_journal as journal,
-    )
+def test_AP02_append_delays_do_not_hold_acquisition(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delay: float,
+) -> None:
 
-    original = journal.io.write
+    original = io.write
     stalled = False
 
-    def write(path, raw):
+    def write(path: Path, raw: bytes) -> Any:
         nonlocal stalled
         if (
             not stalled
@@ -216,7 +221,7 @@ def test_AP02_append_delays_do_not_hold_acquisition(tmp_path, monkeypatch, delay
             time.sleep(delay)
         return original(path, raw)
 
-    monkeypatch.setattr(journal.io, "write", write)
+    monkeypatch.setattr(io, "write", write)
     p, plan, start, result, root = run_phase(tmp_path)
     assert stalled
     summary = result["sampling_segments"][0]
@@ -225,7 +230,7 @@ def test_AP02_append_delays_do_not_hold_acquisition(tmp_path, monkeypatch, delay
     assert summary["maximum_ack_age_ns"] >= int(delay * 1e9)
 
 
-def test_AP19_AP20_fresh_original_mutation_and_missing_terminal(tmp_path):
+def test_AP19_AP20_fresh_original_mutation_and_missing_terminal(tmp_path: Path) -> None:
     from copy import deepcopy
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_journal as journal,
@@ -237,12 +242,12 @@ def test_AP19_AP20_fresh_original_mutation_and_missing_terminal(tmp_path):
     p, plan, start, result, root = run_phase(tmp_path)
     events = list(journal.read_events(root, a.digest(start), contract=a))
 
-    def scan(values):
+    def scan(values: Any) -> Any:
         return sampling.inspect(lambda: iter(values), p, start, maximum_segments=1)[0]
 
     assert scan(events)["complete"]
 
-    def rechain(values):
+    def rechain(values: Any) -> Any:
         previous = None
         for n, event in enumerate(values, 1):
             event["seq"] = n
@@ -269,7 +274,7 @@ def test_AP19_AP20_fresh_original_mutation_and_missing_terminal(tmp_path):
         row["body"][field] = value
         if field == "close_requested_mono_ns":
             row["mono_ns"] = 6_000_000_000
-        with pytest.raises(a.c.Stage12Error):
+        with pytest.raises(s12_retrieval_contract.Stage12Error):
             scan(rechain(bad))
     for change in ("duplicate", "missing", "reorder", "counter", "hash"):
         bad = deepcopy(events)
@@ -286,17 +291,17 @@ def test_AP19_AP20_fresh_original_mutation_and_missing_terminal(tmp_path):
             bad[sample_index]["body"]["observation"]["state"]["pending_count"] += 1
         if change == "hash":
             bad[sample_index]["body"]["observation_sha256"] = "0" * 64
-        with pytest.raises(a.c.Stage12Error):
+        with pytest.raises(s12_retrieval_contract.Stage12Error):
             scan(rechain(bad))
     # Real opener rereads bytes, not a previously computed sampling verdict.
     path = root / "events" / f"{events[sample_index]['seq']:020d}.json"
     with path.open("ab") as stream:
         stream.write(b" ")
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         runtime.reopen_completed(root, p, plan, start)
 
 
-def test_AP24_additive_timing_persists_and_joins_actual_events(tmp_path):
+def test_AP24_additive_timing_persists_and_joins_actual_events(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_timing as timing
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_checkpoints as cp,
@@ -345,7 +350,7 @@ def test_AP24_additive_timing_persists_and_joins_actual_events(tmp_path):
         )
 
 
-def test_AP25_controls_and_required_comparison_through_opener(tmp_path):
+def test_AP25_controls_and_required_comparison_through_opener(tmp_path: Path) -> None:
     p, plan, start, result, root = run_phase(tmp_path, with_control=True)
     assert result["campaign_counts"]["durable_valid_data"]["value"] == 2
     assert result["campaign_counts"]["control_attempt_starts"]["value"] == 1
@@ -362,7 +367,7 @@ def test_AP25_controls_and_required_comparison_through_opener(tmp_path):
     )
 
 
-def test_AP25_negative_is_rejection_not_sampling_failure(tmp_path):
+def test_AP25_negative_is_rejection_not_sampling_failure(tmp_path: Path) -> None:
     p, plan, start, result, root = run_phase(tmp_path, malformed=True)
     assert result["sampling_segments"][-1]["complete"]
     assert result["campaign_counts"]["durable_terminal_failure"]["value"] >= 1
@@ -381,7 +386,7 @@ def test_AP25_negative_is_rejection_not_sampling_failure(tmp_path):
     for path in originals:
         assert (
             response.decompress(
-                io.read(path), length=7, expected_hash=a.c.sha(b"{broken")
+                io.read(path), length=7, expected_hash=s12_retrieval_contract.sha(b"{broken")
             )
             == b"{broken"
         )
@@ -398,7 +403,7 @@ def test_AP25_negative_is_rejection_not_sampling_failure(tmp_path):
     assert (root / "_SEGMENT_SEALED").exists()
 
 
-def test_AP18_AP21_clean_same_block_epochs_preserve_cumulative_evidence(tmp_path):
+def test_AP18_AP21_clean_same_block_epochs_preserve_cumulative_evidence(tmp_path: Path) -> None:
     data = ap_inputs()
     p, plan, start, rows, inventory, bound = data
     budget = plan["sampling_budget"]
@@ -429,7 +434,7 @@ def test_AP18_AP21_clean_same_block_epochs_preserve_cumulative_evidence(tmp_path
     assert not (newroot / "measurement_event_prefix.json").exists()
 
 
-def test_AP13_hard_exit_child(tmp_path, monkeypatch):
+def test_AP13_hard_exit_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Invoked only by the frozen external crash controller; guards autouse."""
     import os
 
@@ -442,13 +447,13 @@ def test_AP13_hard_exit_child(tmp_path, monkeypatch):
         s12_public_recovery as recovery,
     )
 
-    def exit_now():
+    def exit_now() -> None:
         os._exit(86)
 
     if stage in ("RESERVE", "BEFORE_QUERY"):
         original = sm.Sampler._reserve
 
-        def reserve(self, *args, **kwargs):
+        def reserve(self: Any, *args: Any, **kwargs: Any) -> Any:
             value = original(self, *args, **kwargs)
             if value is not None:
                 exit_now()
@@ -456,10 +461,10 @@ def test_AP13_hard_exit_child(tmp_path, monkeypatch):
 
         monkeypatch.setattr(sm.Sampler, "_reserve", reserve)
     elif stage in ("IMMUTABLE_ENQUEUED", "FINAL_ENQUEUED"):
-        original = sm.Sampler.acquire
+        original_acquire = sm.Sampler.acquire
 
-        def acquire(self, final=False):
-            value = original(self, final)
+        def acquire(self: Any, final: bool=False) -> Any:
+            value = original_acquire(self, final)
             if value and (stage == "IMMUTABLE_ENQUEUED" or final):
                 exit_now()
             return value
@@ -472,14 +477,14 @@ def test_AP13_hard_exit_child(tmp_path, monkeypatch):
         "WITNESS_READBACK",
         "CLOSE_READBACK",
     ):
-        original = j.Journal.event
+        old_event = j.Journal.event
 
-        def event(self, kind, *args, **kwargs):
+        def event(self: Any, kind: str, *args: Any, **kwargs: Any) -> Any:
             if (stage == "WRITER_HELD" and kind == "RESOURCE_SAMPLE") or (
                 stage == "ACK_READY" and kind == "SAMPLE_ACK"
             ):
                 exit_now()
-            value = original(self, kind, *args, **kwargs)
+            value = old_event(self, kind, *args, **kwargs)
             if (
                 (stage == "SAMPLE_READBACK" and kind == "RESOURCE_SAMPLE")
                 or (stage == "WITNESS_READBACK" and kind == "SAMPLE_ACK")
@@ -490,40 +495,40 @@ def test_AP13_hard_exit_child(tmp_path, monkeypatch):
 
         monkeypatch.setattr(j.Journal, "event", event)
     elif stage == "CREDIT_RELEASED":
-        original = sm.Sampler.after_turn
+        old_after = sm.Sampler.after_turn
 
-        def after(self):
+        def after(self: Any) -> Any:
             pending = self.pending_release is not None
-            value = original(self)
+            value = old_after(self)
             if pending:
                 exit_now()
             return value
 
         monkeypatch.setattr(sm.Sampler, "after_turn", after)
     elif stage == "CUT":
-        original = sm.Sampler.probe_cut
+        old_cut = sm.Sampler.probe_cut
 
-        def cut(self):
-            value = original(self)
+        def cut(self: Any) -> Any:
+            value = old_cut(self)
             if self.cut is not None:
                 exit_now()
             return value
 
         monkeypatch.setattr(sm.Sampler, "probe_cut", cut)
     elif stage == "SNAPSHOT_SEALED":
-        original = recovery.write_snapshot
+        old_snapshot = recovery.write_snapshot
 
-        def snapshot(*args, **kwargs):
-            value = original(*args, **kwargs)
+        def snapshot(*args: Any, **kwargs: Any) -> Any:
+            value = old_snapshot(*args, **kwargs)
             exit_now()
             return value
 
         monkeypatch.setattr(recovery, "write_snapshot", snapshot)
     elif stage == "REPORT_PERSISTED":
-        original = j.Journal.write
+        old_write = j.Journal.write
 
-        def write(self, name, *args, **kwargs):
-            value = original(self, name, *args, **kwargs)
+        def write(self: Any, name: str, *args: Any, **kwargs: Any) -> Any:
+            value = old_write(self, name, *args, **kwargs)
             if name == "campaign_report.json":
                 exit_now()
             return value
@@ -539,8 +544,8 @@ def test_AP13_hard_exit_child(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["RESOURCE_SAMPLE", "SAMPLE_ACK"])
 def test_AP11_AP24_uncertain_readback_retains_partial_timing(
-    tmp_path, monkeypatch, kind
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_journal as journal,
     )
@@ -555,7 +560,7 @@ def test_AP11_AP24_uncertain_readback_retains_partial_timing(
     original = journal.Journal._readback
     fired = [False]
 
-    def readback(self, path, raw):
+    def readback(self: Any, path: Path, raw: bytes) -> Any:
         if (
             not fired[0]
             and path.parent.name == "events"
@@ -583,7 +588,7 @@ def test_AP11_AP24_uncertain_readback_retains_partial_timing(
     assert all(r["credit_released_ns"] is None for r in partial)
 
 
-def test_AP21_selected_last_segment_cannot_authorize_another_open(tmp_path):
+def test_AP21_selected_last_segment_cannot_authorize_another_open(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_recovery as recovery,
     )
@@ -593,10 +598,10 @@ def test_AP21_selected_last_segment_cannot_authorize_another_open(tmp_path):
     p, plan, start, result, root = run_phase(tmp_path, phase_inputs=data, pause=True)
     assert plan["sampling_budget"]["maximum_segments"] == 1
 
-    def denied(*args):
+    def denied(*args: Any) -> None:
         raise AssertionError("segment bound must reject before receipt iteration")
 
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         recovery.clean_continuation(
             root,
             start,

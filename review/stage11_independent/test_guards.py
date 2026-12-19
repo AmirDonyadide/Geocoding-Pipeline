@@ -1,5 +1,7 @@
 """Guard challenges use path strings only; no protected path is opened."""
 
+from __future__ import annotations
+from typing import Any, TYPE_CHECKING
 import os
 import subprocess
 import sys
@@ -7,10 +9,13 @@ from pathlib import Path
 
 import pytest
 
-import review
+if TYPE_CHECKING:
+    from review.stage11_independent import review
+else:
+    import review
 
 
-def test_execution_guard_precedes_protected_io(monkeypatch):
+def test_execution_guard_precedes_protected_io(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
@@ -19,7 +24,7 @@ def test_execution_guard_precedes_protected_io(monkeypatch):
         review.main()
 
 
-def test_audit_path_scope_and_immutability(monkeypatch):
+def test_audit_path_scope_and_immutability(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(
         "STAGE11_REVIEW_OUTPUT",
         str(review.PROJECT / "derived/controlled/stage11/independent_review/invented"),
@@ -47,7 +52,7 @@ def test_audit_path_scope_and_immutability(monkeypatch):
         review.audit("socket.connect", (None, ("invented", 80)))
 
 
-def test_real_audit_hook_blocks_before_open(tmp_path):
+def test_real_audit_hook_blocks_before_open(tmp_path: Path) -> None:
     # A child is required because Python audit hooks cannot be removed.
     script = """
 import sys
@@ -70,7 +75,7 @@ else:
     assert result.stdout == b"AUDIT_BLOCKED\n" and not result.stderr
 
 
-def test_failure_reporting_has_no_message():
+def test_failure_reporting_has_no_message() -> None:
     try:
         raise ValueError("SYNTHETIC_SECRET_POISON")
     except ValueError as error:
@@ -81,7 +86,7 @@ def test_failure_reporting_has_no_message():
     assert result["errno"] is None
 
 
-def test_os_failure_reporting_retains_only_safe_class_and_errno():
+def test_os_failure_reporting_retains_only_safe_class_and_errno() -> None:
     result = review.portable_failure(
         OSError(28, "SYNTHETIC_SECRET_POISON"), "synthetic"
     )
@@ -89,8 +94,8 @@ def test_os_failure_reporting_retains_only_safe_class_and_errno():
     assert "POISON" not in str(result)
 
 
-def test_review_connection_requires_no_scratch_directory(monkeypatch):
-    def forbidden(*args, **kwargs):
+def test_review_connection_requires_no_scratch_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("review connection attempted scratch directory creation")
 
     monkeypatch.setattr(Path, "mkdir", forbidden)

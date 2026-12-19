@@ -1,5 +1,7 @@
 """Only fictional detached approvals. Never override the installation or site gate."""
 
+from __future__ import annotations
+import stage12_ra_g1_allocation
 import json
 import os
 from pathlib import Path
@@ -11,7 +13,10 @@ from typing import Any
 import pytest
 
 import stage12_ra_g1_enrollment as enrollment
-from test_stage12_bounded_native import b, n, can, digest, S, Control, delivery
+from test_stage12_bounded_native import digest, S, Control, delivery
+import stage12_ra_g1_native as n
+from stage12_ra_g1_native import can
+import stage12_ra_g1_bounded as b
 from test_stage12_ra_g1_native import post_inputs, JOB, UID, stream, source_rows, ROOT
 
 DOMAIN = "TEST_ONLY_NO_AUTHORITY"
@@ -206,7 +211,7 @@ def test_reject_invalid_installation_setting(
 
 
 @pytest.fixture
-def case(tmp_path):
+def case(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     plan, s, _ = post_inputs()
     root = tmp_path.resolve()
     root.chmod(0o700)
@@ -322,7 +327,7 @@ def test_installed_channel_keeps_authority_checks(
             enrollment.require(**bindings)
 
 
-def test_independent_release_join(case):
+def test_independent_release_join(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     head, inputs = case
     pin = digest(head["parent"])
     assert enrollment.verify(can(head), DOMAIN, 2 * S, **inputs) == pin
@@ -362,7 +367,7 @@ def test_independent_release_join(case):
     with pytest.raises(RuntimeError):
         enrollment.verify(can(head), DOMAIN, 2 * S, submitting=True, **without_plan)
     with pytest.raises(RuntimeError, match="UNISSUED"):
-        b.a.validate_selection(s)
+        stage12_ra_g1_allocation.validate_selection(s)
     with pytest.raises(RuntimeError, match="UNISSUED"):
         b.begin_export(None, s, inputs["plan"], inputs["controller"])
     with pytest.raises(RuntimeError, match="UNISSUED"):
@@ -374,7 +379,7 @@ def test_independent_release_join(case):
     "damage",
     "selection inventory tree source roles controller ledger grant_nonce compatibility workload resource review independent consumers terminal nonce job plan expired early truncated duplicate revoked missing".split(),
 )
-def test_refuse(case, damage):
+def test_refuse(case: tuple[dict[str, Any], dict[str, Any]], damage: str) -> None:
     head, inputs = case
     now = 2 * S
     if damage == "expired":
@@ -402,7 +407,7 @@ def test_refuse(case, damage):
         enrollment.verify(raw, DOMAIN, now, **inputs)
 
 
-def test_separate_epochs_and_unchanged_expiry(case):
+def test_separate_epochs_and_unchanged_expiry(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     head, i = case
     clock = i["controller"]["clock"]
     s = i["selection"]
@@ -424,7 +429,7 @@ def test_separate_epochs_and_unchanged_expiry(case):
         receipt="d" * 64,
     )
 
-    def admit(now):
+    def admit(now: Any) -> None:
         b.check_ack(s, ack, job=JOB, gate=ack["gate"], now=[now - 1, now], valid=valid)
 
     end = valid[1] - valid[2] - 11220 * S
@@ -447,7 +452,7 @@ def test_separate_epochs_and_unchanged_expiry(case):
             b.bracket(edge, clock, reserve)
 
 
-def test_post_seal_and_permanent_return(case):
+def test_post_seal_and_permanent_return(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     _, inputs = case
     plan, s = inputs["plan"], inputs["selection"]
     c = inputs["controller"]
@@ -466,12 +471,12 @@ def test_post_seal_and_permanent_return(case):
         deadline_mono_ns=3 * S,
         returned_bytes=len(raw),
     )
-    r = dict(
+    r: dict[str, Any] = dict(
         job=JOB + 1, stream=stream(raw), operation=op, earliest=11 * S, joined_by=12 * S
     )
     intent = dict(plan=digest(plan), ack=digest(ack), entry=entry, units=4, argv=argv)
 
-    def client():
+    def client() -> Any:
         return Control(time.monotonic_ns(), time.time_ns() + 60 * S, 60)
 
     owner = client()
@@ -513,7 +518,7 @@ def test_post_seal_and_permanent_return(case):
         b.check_seal(other, c, ack, plan, r, intent, cmd)
 
 
-def test_endorsement_is_external_and_exact(case):
+def test_endorsement_is_external_and_exact(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     head, inputs = case
     pins = enrollment.publication_pins(
         inputs["plan"],
@@ -525,7 +530,7 @@ def test_endorsement_is_external_and_exact(case):
         {"result": 1},
     )
 
-    def check(value):
+    def check(value: Any) -> Any:
         return enrollment.verify(can(head), DOMAIN, 2 * S, **inputs, publication=value)
 
     with pytest.raises(RuntimeError):
@@ -544,7 +549,7 @@ def test_endorsement_is_external_and_exact(case):
         check(pins)
 
 
-def test_timing_charge_and_no_dispatch_without_release(case):
+def test_timing_charge_and_no_dispatch_without_release(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     _, inputs = case
     s, c = inputs["selection"], inputs["controller"]
     clock = c["clock"]
@@ -567,7 +572,7 @@ def test_timing_charge_and_no_dispatch_without_release(case):
     assert not list(c["root"].iterdir()) and not hasattr(b, "observe")
 
 
-def test_only_submitted_export(case):
+def test_only_submitted_export(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     _, inputs = case
     plan = inputs["plan"]
     binding = dict(job=JOB + 1, plan=digest(plan))
@@ -591,17 +596,17 @@ def test_only_submitted_export(case):
         )
 
 
-def test_budget_before_return_and_no_restart(case):
+def test_budget_before_return_and_no_restart(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     _, inputs = case
     c = inputs["controller"]
     root = c["root"]
 
-    def reader():
+    def reader() -> Any:
         return Control(time.monotonic_ns(), time.time_ns() + 60 * S, 60)
 
     entry = [1, 86400 * S]
 
-    def debit(owner, used):
+    def debit(owner: Any, used: Any) -> None:
         seal = dict(job=JOB + 1, closed=[2, 10 * S], used=used)
         c.update(post_handoff=seal, post_seal=digest(seal))
         b.restore(owner, c)
@@ -640,11 +645,11 @@ def test_enrollment_counts_inside_inspection() -> None:
         enrollment.charge(r)
 
 
-def test_export_reserve_precedes_admission(case):
+def test_export_reserve_precedes_admission(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     head, inputs = case
     stop = head["parent"]["valid"][1] - 2820 * S - 30
 
-    def admit(entry, now, uid=UID):
+    def admit(entry: Any, now: Any, uid: Any=UID) -> Any:
         return enrollment.verify(
             can(head),
             DOMAIN,
@@ -668,7 +673,7 @@ def test_export_reserve_precedes_admission(case):
             admit(entry, now, uid)
 
 
-def test_scoped_delivery_and_seal_share_counter(case):
+def test_scoped_delivery_and_seal_share_counter(case: tuple[dict[str, Any], dict[str, Any]]) -> None:
     _, inputs = case
     c = Control(time.monotonic_ns(), time.time_ns() + 60 * S, 60)
     binding = b.export_binding(

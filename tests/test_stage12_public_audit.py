@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import json
 import socket
 from dataclasses import replace
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_probe
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import s12_assets as assets
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
@@ -23,8 +25,8 @@ NAME = "call_0001_attempt_1"
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    def forbidden(*_a, **_kw):
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*_a: Any, **_kw: Any) -> None:
         pytest.fail("public audit tests must not use sockets")
 
     for name in ("create_connection", "getaddrinfo"):
@@ -35,29 +37,29 @@ def offline(monkeypatch):
     monkeypatch.delenv("SAFE_PELIAS_API_KEY_FILE", raising=False)
 
 
-def setup(monkeypatch, tmp_path, dispatch, calls=1):
+def setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dispatch: Any, calls: int=1) -> tuple[Any, Path]:
     config = harness(monkeypatch, tmp_path, dispatch)
-    original = cli.probe.planned_calls
-    monkeypatch.setattr(cli.probe, "planned_calls", lambda plan: original(plan)[:calls])
+    original = s12_probe.planned_calls
+    monkeypatch.setattr(s12_probe, "planned_calls", lambda plan: original(plan)[:calls])
     return config, Path(config["output_directory"])
 
 
-def run(config):
+def run(config: Any) -> Any:
     return cli.run(config, "1" * 40, Path("."))
 
 
-def capture(raw):
+def capture(raw: bytes) -> Any:
     return replace(successful(), payload=raw, received_body_bytes=len(raw))
 
 
-def stored(root, suffix):
+def stored(root: Path, suffix: str) -> Any:
     return io.metadata(io.read(root / (NAME + suffix)))
 
 
 @pytest.mark.parametrize("count", [0, 1])
 def test_complete_public_capture_has_linked_exact_hash_and_v1_binding(
-    monkeypatch, tmp_path, count
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, count: int
+) -> None:
     raw = body([feature()] * count)
     cfg, root = setup(monkeypatch, tmp_path, lambda *_: capture(raw))
     report = run(cfg)
@@ -100,7 +102,7 @@ def test_complete_public_capture_has_linked_exact_hash_and_v1_binding(
     }.isdisjoint(terminal)
 
 
-def warning():
+def warning() -> bytes:
     obj = json.loads(body([feature()]))
     obj["geocoding"] = {
         "warnings": ["performance optimization: excluding 'address' layer"]
@@ -113,11 +115,15 @@ def warning():
     [warning(), b'{"type":', body([{"type": "Feature"}]), body([feature(), feature()])],
 )
 def test_v1_response_failures_keep_raw_hash_and_failure_inventory(
-    monkeypatch, tmp_path, raw
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, raw: bytes
+) -> None:
     calls = []
+    def record_call(*_: Any) -> Any:
+        calls.append(1)
+        return capture(raw)
+
     cfg, root = setup(
-        monkeypatch, tmp_path, lambda *_: calls.append(1) or capture(raw), calls=2
+        monkeypatch, tmp_path, record_call, calls=2
     )
     report = run(cfg)
     assert report["status"] == "FAILED"
@@ -144,8 +150,8 @@ def test_v1_response_failures_keep_raw_hash_and_failure_inventory(
     ],
 )
 def test_no_payload_transport_failure_never_invents_hash_or_validation(
-    monkeypatch, tmp_path, status, reason, outcome
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int, reason: str, outcome: str
+) -> None:
     cfg, root = setup(
         monkeypatch,
         tmp_path,
@@ -171,11 +177,11 @@ def test_no_payload_transport_failure_never_invents_hash_or_validation(
 
 
 def test_retryable_attempt_sealed_before_existing_retry_then_correct_association(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     calls = []
 
-    def dispatch(*_):
+    def dispatch(*_: Any) -> Any:
         calls.append(1)
         if len(calls) == 1:
             return t.Capture(
@@ -208,8 +214,8 @@ def test_retryable_attempt_sealed_before_existing_retry_then_correct_association
 
 @pytest.mark.parametrize("status", [204, 206])
 def test_complete_non200_2xx_retained_as_contract_failure(
-    monkeypatch, tmp_path, status
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
+) -> None:
     raw = body([])
     cfg, root = setup(
         monkeypatch,
@@ -240,14 +246,22 @@ def test_complete_non200_2xx_retained_as_contract_failure(
         "_SEALED",
     ],
 )
-def test_partial_writes_never_complete_or_continue(monkeypatch, tmp_path, suffix):
+def test_partial_writes_never_complete_or_continue(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suffix: str,
+) -> None:
     calls = []
+    def record_call(*_: Any) -> Any:
+        calls.append(1)
+        return successful()
+
     cfg, root = setup(
-        monkeypatch, tmp_path, lambda *_: calls.append(1) or successful(), calls=2
+        monkeypatch, tmp_path, record_call, calls=2
     )
     write = io.write
 
-    def fault(path, raw):
+    def fault(path: Path, raw: bytes) -> None:
         if path.name == NAME + suffix:
             # Preserve actual partial file; do not clean up failed evidence.
             write(path, raw[: max(1, len(raw) // 2)] if raw else b"partial")
@@ -267,14 +281,18 @@ def test_partial_writes_never_complete_or_continue(monkeypatch, tmp_path, suffix
 
 @pytest.mark.parametrize("stage", ["compress", "decompress", "validation", "reopen"])
 def test_capture_validation_and_reopen_faults_remain_incomplete(
-    monkeypatch, tmp_path, stage
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stage: str
+) -> None:
     calls = []
+    def record_call(*_: Any) -> Any:
+        calls.append(1)
+        return successful()
+
     cfg, root = setup(
-        monkeypatch, tmp_path, lambda *_: calls.append(1) or successful(), calls=2
+        monkeypatch, tmp_path, record_call, calls=2
     )
 
-    def fail(*_a, **_kw):
+    def fail(*_a: Any, **_kw: Any) -> None:
         raise OSError("invented failure")
 
     if stage in ("compress", "decompress"):
@@ -310,15 +328,19 @@ class Interrupted(BaseException):
     ],
 )
 def test_interruption_after_durable_fragment_has_no_completion_or_resume(
-    monkeypatch, tmp_path, suffix
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, suffix: str
+) -> None:
     calls = []
+    def record_call(*_: Any) -> Any:
+        calls.append(1)
+        return successful()
+
     cfg, root = setup(
-        monkeypatch, tmp_path, lambda *_: calls.append(1) or successful(), calls=2
+        monkeypatch, tmp_path, record_call, calls=2
     )
     write = io.write
 
-    def interrupt(path, raw):
+    def interrupt(path: Path, raw: bytes) -> None:
         write(path, raw)
         if path.name == NAME + suffix:
             raise Interrupted()
@@ -335,11 +357,14 @@ def test_interruption_after_durable_fragment_has_no_completion_or_resume(
     assert len(calls) == 1  # No resume policy, overwrite or automatic redispatch.
 
 
-def test_original_failure_survives_terminal_audit_failure(monkeypatch, tmp_path):
+def test_original_failure_survives_terminal_audit_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     cfg, root = setup(monkeypatch, tmp_path, lambda *_: capture(warning()))
     write = io.write
 
-    def fail(path, raw):
+    def fail(path: Path, raw: bytes) -> None:
         if path.name == NAME + "_receipt.json":
             raise OSError("invented second error")
         write(path, raw)
@@ -356,8 +381,8 @@ def test_original_failure_survives_terminal_audit_failure(monkeypatch, tmp_path)
 
 
 def test_secret_canary_retains_only_static_incident_no_payload_hash(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     cfg, root = setup(monkeypatch, tmp_path, lambda *_: capture(b"synthetic-canary"))
     report = run(cfg)
     assert report["failure_code"] == "SECRET_ECHO_DETECTED"
@@ -382,7 +407,11 @@ def test_secret_canary_retains_only_static_incident_no_payload_hash(
         ".zst",
     ],
 )
-def test_corruption_and_overwrite_rejected(monkeypatch, tmp_path, suffix):
+def test_corruption_and_overwrite_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suffix: str,
+) -> None:
     cfg, root = setup(monkeypatch, tmp_path, lambda *_: successful())
     assert run(cfg)["status"] == "COMPLETED"
     path = root / (NAME + suffix)
@@ -396,9 +425,9 @@ def test_corruption_and_overwrite_rejected(monkeypatch, tmp_path, suffix):
 
 
 def test_dispatch_exception_has_only_unknown_delivery_and_no_fake_finish(
-    monkeypatch, tmp_path
-):
-    def dispatch(*_):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def dispatch(*_: Any) -> None:
         raise RuntimeError("invented unexpected exception")
 
     cfg, root = setup(monkeypatch, tmp_path, dispatch)
@@ -419,18 +448,18 @@ def test_dispatch_exception_has_only_unknown_delivery_and_no_fake_finish(
 )
 @pytest.mark.parametrize("suffix", ["_finish.json", "_receipt.json"])
 def test_transport_failure_remains_primary_when_receipt_cannot_be_written(
-    monkeypatch, tmp_path, outcome, reason, status, suffix
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str, reason: str, status: int | None, suffix: str
+) -> None:
     calls = []
 
-    def dispatch(*_):
+    def dispatch(*_: Any) -> Any:
         calls.append(1)
         return t.Capture(outcome, reason, status, "ABSENT", "absent", None, None, 0, 2)
 
     cfg, root = setup(monkeypatch, tmp_path, dispatch)
     write = io.write
 
-    def fault(path, raw):
+    def fault(path: Path, raw: bytes) -> None:
         if path.name == NAME + suffix:
             raise OSError("invented receipt failure")
         write(path, raw)
@@ -461,8 +490,8 @@ def test_transport_failure_remains_primary_when_receipt_cannot_be_written(
     ],
 )
 def test_reopen_checks_logical_binding_even_if_physical_inventory_is_recomputed(
-    monkeypatch, tmp_path, field, value
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str, value: Any
+) -> None:
     cfg, root = setup(monkeypatch, tmp_path, lambda *_: successful())
     assert run(cfg)["status"] == "COMPLETED"
     terminal = stored(root, "_validation.json")
@@ -478,11 +507,11 @@ def test_reopen_checks_logical_binding_even_if_physical_inventory_is_recomputed(
 
 
 def test_existing_circuit_breaker_stops_after_three_durable_timeout_attempts(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     calls = []
 
-    def dispatch(*_):
+    def dispatch(*_: Any) -> Any:
         calls.append(1)
         return t.Capture(
             "TECHNICAL_FAILURE_RETRYABLE",
@@ -509,23 +538,30 @@ def test_existing_circuit_breaker_stops_after_three_durable_timeout_attempts(
         assert terminal["response_sha256"] is None
 
 
-def test_directory_fsync_failure_stops_before_completion(monkeypatch, tmp_path):
+def test_directory_fsync_failure_stops_before_completion(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     calls = []
+    def record_call(*_: Any) -> Any:
+        calls.append(1)
+        return successful()
+
     cfg, root = setup(
-        monkeypatch, tmp_path, lambda *_: calls.append(1) or successful(), calls=2
+        monkeypatch, tmp_path, record_call, calls=2
     )
     write = io.write
     sync = io.fsync_directory
     armed = [False]
 
-    def write_with_fault(path, raw):
+    def write_with_fault(path: Path, raw: bytes) -> None:
         armed[0] = path.name == NAME + "_receipt.json"
         try:
             write(path, raw)
         finally:
             armed[0] = False
 
-    def fail_directory(path):
+    def fail_directory(path: Path) -> None:
         if armed[0]:
             raise OSError("invented directory fsync failure")
         sync(path)
@@ -549,24 +585,28 @@ def test_directory_fsync_failure_stops_before_completion(monkeypatch, tmp_path):
 )
 @pytest.mark.parametrize("failure_kind", ["static_context_error", "io_error"])
 def test_initial_context_read_preserves_only_known_primary_failure(
-    monkeypatch, tmp_path, outcome, reason, status, failure_kind
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str, reason: str, status: int | None, failure_kind: str
+) -> None:
     calls = []
     capture_result = (
         successful()
         if outcome == "VALIDATION_REQUIRED"
         else t.Capture(outcome, reason, status, "ABSENT", "absent", None, None, 0, 2)
     )
+    def record_call(*_: Any) -> Any:
+        calls.append(1)
+        return capture_result
+
     cfg, root = setup(
         monkeypatch,
         tmp_path,
-        lambda *_: calls.append(1) or capture_result,
+        record_call,
         calls=2,
     )
     read, write = io.read, io.write
     initial_reads, saved_finish = [], []
 
-    def fail_initial_read(path, **kwargs):
+    def fail_initial_read(path: Path, **kwargs: Any) -> Any:
         if path.name == NAME + "_begin.json":
             initial_reads.append(path)
             if failure_kind == "static_context_error":
@@ -574,7 +614,7 @@ def test_initial_context_read_preserves_only_known_primary_failure(
             raise OSError("synthetic-canary")
         return read(path, **kwargs)
 
-    def record_finish(path, raw):
+    def record_finish(path: Path, raw: bytes) -> None:
         write(path, raw)
         if path.name == NAME + "_finish.json":
             saved_finish.append(raw)

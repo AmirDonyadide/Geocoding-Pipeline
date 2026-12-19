@@ -1,8 +1,9 @@
 """Offline POST_B. There is deliberately no resume or live dispatch API."""
+from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 
@@ -24,12 +25,14 @@ from stage12_ra_g1_batch import (
     uint,
 )
 
+from typing import Any
+
 INSPECTION_PROFILE = "stage12_post_b_aggregate_inspection_v2"
 INSPECTION_SECONDS = PRACTICAL["seconds"]
 INSPECTION_READS = PRACTICAL["operations"] // 2
 
 
-def construct(batch, when):
+def construct(batch: Any, when: Any) -> Any:
     """The constructor independently reopens the prior job and current scope."""
     batch.active(when, 2820)
     terminal = batch.terminal()
@@ -39,11 +42,11 @@ def construct(batch, when):
     return plan
 
 
-def make_plan(batch, terminal):
+def make_plan(batch: Any, terminal: dict[str, Any]) -> Any:
     root = batch.root
     base = root.parent
     consumers = batch.p["compatibility"]["consumers"]
-    original = dict(
+    original: dict[str, Any] = dict(
         role="B",
         job_id=terminal["job"],
         source_git_sha=terminal["source"],
@@ -52,14 +55,14 @@ def make_plan(batch, terminal):
         terminal_sha256=digest(terminal),
     )
     # Preserve the codec's tighter offline caps. No versioned live grant.
-    limits = dict(
+    limits: dict[str, Any] = dict(
         direct.parent.PRACTICAL,
         members=4096,
         payload_bytes=4 * M,
         manifest_bytes=4 * M,
         wire_bytes=16 * M,
     )
-    template = dict(
+    template: dict[str, Any] = dict(
         version=direct.tc.FIFO_VERSION,
         scope="TEST_ONLY_INVENTED",
         state="TEMPLATE",
@@ -75,7 +78,7 @@ def make_plan(batch, terminal):
         valid_until_epoch_ns=batch.window.end,
         inert_fifos=[],
     )
-    plan = dict(
+    plan: dict[str, Any] = dict(
         version=direct.PLAN_VERSION,
         scope=direct.SCOPE,
         nonce=digest(["POST_B", original])[:32],
@@ -111,13 +114,13 @@ def make_plan(batch, terminal):
     return plan
 
 
-def watch(entry, start, previous=None):
+def watch(entry: Sequence[Any], start: Any, previous: Any=None) -> None:
     ordered(entry if previous is None else previous, start)
     need(previous is None or start[0] - previous[1] >= 120 * S, "SPACING")
     need(start[1] + 15 * S < entry[0] + 1800 * S, "WATCH")
 
 
-def observation(batch, plan, header, index, previous, row):
+def observation(batch: Any, plan: dict[str, Any], header: dict[str, Any], index: int, previous: Any, row: dict[str, Any]) -> Any:
     start, finish = row["start"], row["finish"]
     watch(header["entry"], start, previous)
     ordered(header["joined"], start, finish)
@@ -136,7 +139,7 @@ def observation(batch, plan, header, index, previous, row):
     )
 
 
-def authorization(batch, plan, entry):
+def authorization(batch: Any, plan: dict[str, Any], entry: Sequence[int]) -> str:
     """External fictional inputs. Recovery of B never implies permission to export."""
     base = batch.root.parent
     rights = batch.spent("post_scope")
@@ -199,12 +202,12 @@ def authorization(batch, plan, entry):
     return digest([rights, native, approval])
 
 
-def vacant(batch, plan):
+def vacant(batch: Any, plan: dict[str, Any]) -> None:
     paths = [batch.root.parent / "export", *(Path(row["path"]) for row in plan["export_logs"])]
     need(all(not os.path.lexists(p) for p in paths), "PREEXISTING_EXPORT")
 
 
-def preflight(batch, plan, entry):
+def preflight(batch: Any, plan: dict[str, Any], entry: Sequence[int]) -> Any:
     batch.active(entry, 2820)
     terminal = batch.terminal()
     same(plan, make_plan(batch, terminal), "CONSTRUCTOR")
@@ -215,7 +218,7 @@ def preflight(batch, plan, entry):
     return authorization(batch, plan, entry)
 
 
-def bind_export(batch, plan, job, start, finish):
+def bind_export(batch: Any, plan: dict[str, Any], job: int, start: Any, finish: Any) -> Any:
     """The direct offline codec uses zero. Join the separate fixture job externally."""
     batch.active(start)
     batch.active(finish)
@@ -244,7 +247,7 @@ def bind_export(batch, plan, job, start, finish):
     )
 
 
-def export_original(batch, plan, job, account):
+def export_original(batch: Any, plan: dict[str, Any], job: int, account: Any) -> str:
     bound = batch.spent("export_job")
     start, end = bound["started"], bound["completed"]
     batch.active(start)
@@ -276,12 +279,12 @@ def export_original(batch, plan, job, account):
     return digest(bound)
 
 
-def transaction(batch, plan, entry, start, client, observations):
+def transaction(batch: Any, plan: dict[str, Any], entry: Sequence[int], start: Any, client: Callable[..., Any], observations: Any) -> Any:
     """One stack owns the prelude, joined submit, observations and closure."""
     origin = time.monotonic_ns()
     pid = os.getpid()
 
-    def running():
+    def running() -> None:
         need(os.getpid() == pid and 0 <= time.monotonic_ns() - origin < 1800 * S, "CLIENT_LOST")
 
     batch.spend("post", dict(plan=digest(plan), entry=entry, pid=pid, origin=origin))
@@ -305,7 +308,7 @@ def transaction(batch, plan, entry, start, client, observations):
     batch.active(joined)
     need(job != plan["originals"][0]["job_id"] and joined[1] - start[0] < 15 * S, "SUBMIT")
     running()
-    header = dict(entry=entry, submitted=start, joined=joined, job=job, activation=grant)
+    header: dict[str, Any] = dict(entry=entry, submitted=start, joined=joined, job=job, activation=grant)
     previous = None
     finished = joined
     for i, (at, query) in enumerate(observations):
@@ -322,7 +325,7 @@ def transaction(batch, plan, entry, start, client, observations):
         running()
         raw, finished = query()
         running()
-        row = dict(stream=raw, start=at, finish=finished)
+        row: dict[str, Any] = dict(stream=raw, start=at, finish=finished)
         batch.spend("observed" + str(i), row)
         same(authorization(batch, plan, entry), grant, "ACTIVATION")
         step = observation(batch, plan, header, i, previous, row)
@@ -330,7 +333,7 @@ def transaction(batch, plan, entry, start, client, observations):
             binding = export_original(batch, plan, job, step)
             same(authorization(batch, plan, entry), grant, "ACTIVATION")
             batch.active(finished)
-            result = dict(
+            result: dict[str, Any] = dict(
                 binding=binding,
                 header=header,
                 reads=i + 1,
@@ -346,7 +349,7 @@ def transaction(batch, plan, entry, start, client, observations):
     raise ValueError("BATCH_NO_TERMINAL")
 
 
-def verify_transaction(batch, plan):
+def verify_transaction(batch: Any, plan: dict[str, Any]) -> Any:
     closed = batch.spent("post_closed")
     h = closed["header"]
     same(preflight(batch, plan, h["entry"]), h["activation"], "ACTIVATION")
@@ -390,13 +393,13 @@ def verify_transaction(batch, plan):
     return closed
 
 
-def retained_authorization(batch, plan, closed, when, reserve=0):
+def retained_authorization(batch: Any, plan: dict[str, Any], closed: Any, when: Any, reserve: int=0) -> None:
     h = closed["header"]
     same(authorization(batch, plan, h["entry"]), h["activation"], "ACTIVATION")
     batch.active(when, reserve)
 
 
-def transfer(batch, plan, start, finish, offline_endpoints):
+def transfer(batch: Any, plan: dict[str, Any], start: Any, finish: Any, offline_endpoints: Any) -> Any:
     origin = time.monotonic_ns()
     need(callable(offline_endpoints), "OFFLINE_ONLY")
     batch.active(start, 1020)
@@ -426,7 +429,7 @@ def transfer(batch, plan, start, finish, offline_endpoints):
     return proof
 
 
-def custody(batch, closed, after=False):
+def custody(batch: Any, closed: Any, after: bool=False) -> dict[str, Any]:
     """No reconstruction of a missing debit or incomplete custody prefix."""
     keys = set(
         "scope submit response delivered binder supervisor reserve worker workload joins closure capture capture_stream terminal constructor post_scope preflight activation post post_submit post_response post_closed export_job transfer transferred inspect".split()
@@ -457,26 +460,26 @@ def inspection_reads(
     )
 
     @contextmanager
-    def remaining():
-        def before_read(requested):
+    def remaining() -> Iterator[Any]:
+        def before_read(requested: Any) -> None:
             need(
                 usage["read_calls"] + counts["read_calls"] <= maximum_reads
                 and usage["read_bytes"] + counts["returned_bytes"] + requested <= 4 * 2**30,
                 "READ_BUDGET",
             )
 
-        counts = dict(read_calls=0, returned_bytes=0)
+        counts: dict[str, Any] = dict(read_calls=0, returned_bytes=0)
         with metered_reads(counts, check, lambda n: None, before_read, maximum_reads=maximum_reads):
             yield counts
 
     return remaining()
 
 
-def independent(batch, plan, proof, start, finish):
+def independent(batch: Any, plan: dict[str, Any], proof: dict[str, Any], start: Any, finish: Any) -> Any:
     """Read-only originals, independent archive + mirror, no outcome issuance."""
     origin = time.monotonic_ns()
 
-    def check():
+    def check() -> None:
         need(time.monotonic_ns() - origin < INSPECTION_SECONDS * S, "INSPECT")
 
     with inspection_reads(dict(read_calls=0, read_bytes=0), check, aggregate=True) as counts:
@@ -485,7 +488,7 @@ def independent(batch, plan, proof, start, finish):
         return result
 
 
-def _inspect(batch, plan, proof, start, finish, counts, check):
+def _inspect(batch: Any, plan: dict[str, Any], proof: dict[str, Any], start: Any, finish: Any, counts: dict[str, Any], check: Callable[..., Any]) -> tuple[Any, Any]:
     from stage12_ra_g1_batch_evidence import inspect
     from stage12_ra_g1_terminal_verify import bounded_reads
 
@@ -535,7 +538,7 @@ def _inspect(batch, plan, proof, start, finish, counts, check):
         retained_authorization(batch, plan, closed, finish)
         check()
         need(finish[1] - start[0] < INSPECTION_SECONDS * S, "INSPECT")
-        summary = dict(
+        summary: dict[str, Any] = dict(
             offline=VERSION,
             inspection_profile=INSPECTION_PROFILE,
             evidence_scope="SYNTHETIC_DIAGNOSTIC_ONLY",
@@ -555,7 +558,7 @@ def _inspect(batch, plan, proof, start, finish, counts, check):
     return summary, manifest
 
 
-def publish_inspection(batch, summary, counts, *, aggregate=False):
+def publish_inspection(batch: Any, summary: dict[str, Any], counts: dict[str, Any], *, aggregate: bool=False) -> None:
     """Allow every positive short read and EOF for the small final marker."""
     from stage12_ra_g1_batch import CAN
 
@@ -569,7 +572,7 @@ def publish_inspection(batch, summary, counts, *, aggregate=False):
     batch.spend("inspected", pin)
 
 
-def verify_outcome(batch, outcome, report, manifest, observed):
+def verify_outcome(batch: Any, outcome: dict[str, Any], report: Any, manifest: bytes, observed: Any) -> Any:
     """Only compare supplied originals. A recovery digest alone has no standing."""
     import stage12_prepare_ra_g1_public as prep
     from stage12_ra_g1_batch import parse

@@ -1,5 +1,7 @@
 """Operating-only 12A selection and fixed safe boundaries; invented inputs only."""
 
+from __future__ import annotations
+from typing import Any, cast
 from copy import deepcopy
 import json
 import os
@@ -7,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_input
+import time
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage12a_catalog_lineage import configuration
@@ -20,7 +24,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def successor(tmp_path):
+def successor(tmp_path: Path) -> Any:
     value = configuration(tmp_path)
     value["resources"]["max_duration_seconds"] = 43200
     value["operating_policy"] = {
@@ -36,7 +40,7 @@ def successor(tmp_path):
     return value
 
 
-def test_legacy_controls_and_launcher_remain_unchanged(tmp_path):
+def test_legacy_controls_and_launcher_remain_unchanged(tmp_path: Path) -> None:
     value = configuration(tmp_path)
     value["resources"]["max_duration_seconds"] = 7200
     assert local.validate_config(value) is value
@@ -59,7 +63,7 @@ def test_legacy_controls_and_launcher_remain_unchanged(tmp_path):
     assert "STAGE12A_SCHEDULER_SECONDS=44100" in new
 
 
-def test_successor_requires_exact_explicit_selection_and_native_entry(tmp_path):
+def test_successor_requires_exact_explicit_selection_and_native_entry(tmp_path: Path) -> None:
     value = successor(tmp_path)
     assert local.validate_config(value) is value
     local.validate_operating_entry(
@@ -100,14 +104,14 @@ def test_successor_requires_exact_explicit_selection_and_native_entry(tmp_path):
         ("extra", True),
     ],
 )
-def test_mixed_or_unknown_operating_records_fail_closed(tmp_path, field, value):
+def test_mixed_or_unknown_operating_records_fail_closed(tmp_path: Path, field: str, value: Any) -> None:
     config = successor(tmp_path)
     config["operating_policy"][field] = value
     with pytest.raises(c.Stage12Error, match="S12A_OPERATING_POLICY"):
         local.validate_config(config)
 
 
-def test_successor_rejects_wrong_runtime_or_uncontrolled_decision(tmp_path):
+def test_successor_rejects_wrong_runtime_or_uncontrolled_decision(tmp_path: Path) -> None:
     value = successor(tmp_path)
     value["resources"]["max_duration_seconds"] = 43201
     with pytest.raises(c.Stage12Error, match="S12A_RESOURCE_SCOPE"):
@@ -119,13 +123,13 @@ def test_successor_rejects_wrong_runtime_or_uncontrolled_decision(tmp_path):
 
 
 def test_successor_progress_uses_one_original_deadline_without_resets(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tmp_path.chmod(0o700)
     now = [1000.0]
-    monkeypatch.setattr(local.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
     started = now[0]
-    rows = []
+    rows: list[dict[str, Any]] = []
     progress = local.Progress(
         tmp_path / "progress.jsonl",
         started=started,
@@ -148,19 +152,20 @@ def test_successor_progress_uses_one_original_deadline_without_resets(
 
 
 def test_bounded_progress_is_durable_safe_and_completely_read_back(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tmp_path.chmod(0o700)
     now = [10.0]
-    monkeypatch.setattr(local.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    rows: list[dict[str, Any]]
     rows, synced = [], []
     real_fsync = os.fsync
 
-    def sync(fd):
+    def sync(fd: int) -> None:
         synced.append(fd)
         real_fsync(fd)
 
-    monkeypatch.setattr(local.os, "fsync", sync)
+    monkeypatch.setattr(os, "fsync", sync)
     path = tmp_path / "progress.jsonl"
     progress = local.Progress(
         path,
@@ -192,16 +197,16 @@ def test_bounded_progress_is_durable_safe_and_completely_read_back(
         progress.close()
 
 
-def test_progress_callback_failure_is_not_reclassified_or_formatted(tmp_path):
+def test_progress_callback_failure_is_not_reclassified_or_formatted(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     expected = ValueError("INVENTED_CALLBACK_CANARY")
 
-    def output(_):
+    def output(_: Any) -> None:
         raise expected
 
     progress = local.Progress(
         tmp_path / "progress.jsonl",
-        started=local.time.monotonic(),
+        started=time.monotonic(),
         check=lambda: None,
         output=output,
     )
@@ -217,11 +222,11 @@ def test_progress_callback_failure_is_not_reclassified_or_formatted(tmp_path):
 
 
 def test_same_width_valid_schema_progress_edit_rejects_original_byte_change(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tmp_path.chmod(0o700)
     now = [100.0]
-    monkeypatch.setattr(local.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
     path = tmp_path / "progress.jsonl"
     progress = local.Progress(
         path, started=100.0, check=lambda: None, output=lambda _: None
@@ -250,21 +255,21 @@ def test_same_width_valid_schema_progress_edit_rejects_original_byte_change(
 
 
 def test_running_progress_hash_advances_only_after_successful_fsync(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tmp_path.chmod(0o700)
     progress = local.Progress(
         tmp_path / "progress.jsonl",
-        started=local.time.monotonic(),
+        started=time.monotonic(),
         check=lambda: None,
         output=lambda _: None,
     )
     expected = OSError("INVENTED_FSYNC_FAILURE")
 
-    def fail(_):
+    def fail(_: Any) -> None:
         raise expected
 
-    monkeypatch.setattr(local.os, "fsync", fail)
+    monkeypatch.setattr(os, "fsync", fail)
     try:
         with pytest.raises(OSError) as raised:
             progress(local.PROGRESS_LABELS[0])
@@ -275,21 +280,21 @@ def test_running_progress_hash_advances_only_after_successful_fsync(
         progress.close()
 
 
-def test_all_five_actual_consumer_calls_have_genuine_before_after_labels(monkeypatch):
+def test_all_five_actual_consumer_calls_have_genuine_before_after_labels(monkeypatch: pytest.MonkeyPatch) -> None:
     events = []
     accepted = object()
 
-    def consume(*args):
+    def consume(*args: Any) -> Any:
         events.append("CONSUMER_RETURNING")
         return accepted
 
     class Projection:
-        def __init__(self, actual, **kwargs):
+        def __init__(self, actual: Any, **kwargs: Any) -> None:
             assert actual is accepted
             self.reload = kwargs["reload_accepted"]
 
-    monkeypatch.setattr(lineage.inputs, "consume_inputs", consume)
-    p = lineage.LineageProjection.open.__func__(
+    monkeypatch.setattr(s10_query_input, "consume_inputs", consume)
+    p = getattr(lineage.LineageProjection.open, "__func__")(
         Projection,
         stage08_root=None,
         stage09_root=None,
@@ -314,25 +319,25 @@ def test_all_five_actual_consumer_calls_have_genuine_before_after_labels(monkeyp
     ]
 
 
-def test_failing_consumer_keeps_primary_and_never_emits_completion(monkeypatch):
+def test_failing_consumer_keeps_primary_and_never_emits_completion(monkeypatch: pytest.MonkeyPatch) -> None:
     expected = ValueError("INVENTED_CONSUMER_PRIMARY")
     events = []
 
-    def consume(*_):
+    def consume(*_: Any) -> None:
         raise expected
 
-    def progress(label):
+    def progress(label: str) -> None:
         events.append(label)
         if label.endswith("END"):
             raise RuntimeError("INVENTED_SECONDARY_CALLBACK")
 
-    monkeypatch.setattr(lineage.inputs, "consume_inputs", consume)
+    monkeypatch.setattr(s10_query_input, "consume_inputs", consume)
     with pytest.raises(ValueError) as raised:
         lineage.LineageProjection.open(
-            stage08_root=None,
-            stage09_root=None,
-            stage06_root=None,
-            scratch=None,
+            stage08_root=cast(Any, None),
+            stage09_root=cast(Any, None),
+            stage06_root=cast(Any, None),
+            scratch=cast(Any, None),
             memory_bytes=1,
             authority=Authority(),
             interpretation={},
@@ -344,8 +349,8 @@ def test_failing_consumer_keeps_primary_and_never_emits_completion(monkeypatch):
 
 
 def test_optional_constructor_and_context_callbacks_preserve_rows(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     tmp_path.chmod(0o700)
     value = interpretation()
     common = {
@@ -355,7 +360,7 @@ def test_optional_constructor_and_context_callbacks_preserve_rows(
         "interpretation": value,
         "interpretation_sha256": b.digest(value),
     }
-    events = []
+    events: list[Any] = []
     plain = lineage.LineageProjection.synthetic(
         synthetic_inputs, scratch=tmp_path / "plain", **common
     )
@@ -366,7 +371,7 @@ def test_optional_constructor_and_context_callbacks_preserve_rows(
         **common,
     )
 
-    def materialize(projection):
+    def materialize(projection: Any) -> list[dict[str, Any]]:
         return [{**row, "channels": list(row["channels"])} for row in projection.rows()]
 
     try:
@@ -381,14 +386,21 @@ def test_optional_constructor_and_context_callbacks_preserve_rows(
         observed.close()
 
 
-def test_run_entry_anchor_precedes_guard_without_accessing_data(tmp_path, monkeypatch):
+def test_run_entry_anchor_precedes_guard_without_accessing_data(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events = []
     expected = RuntimeError("SYNTHETIC_SITE_STOP")
+    def record_call() -> Any:
+        events.append('ORIGINAL_ENTRY_CLOCK')
+        return 1.0
+
     monkeypatch.setattr(
-        local.time, "monotonic", lambda: events.append("ORIGINAL_ENTRY_CLOCK") or 1.0
+        time, "monotonic", record_call
     )
 
-    def stop(_):
+    def stop(_: Any) -> None:
         events.append("SITE_GUARD")
         raise expected
 
@@ -399,7 +411,7 @@ def test_run_entry_anchor_precedes_guard_without_accessing_data(tmp_path, monkey
     assert events == ["ORIGINAL_ENTRY_CLOCK", "SITE_GUARD"]
 
 
-def test_authorization_digest_binds_explicit_operating_selection(tmp_path):
+def test_authorization_digest_binds_explicit_operating_selection(tmp_path: Path) -> None:
     old = configuration(tmp_path)
     new = successor(tmp_path)
     assert local.authorization_record(old) != local.authorization_record(new)

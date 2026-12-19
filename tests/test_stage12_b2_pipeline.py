@@ -1,9 +1,12 @@
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import pytest
 from stage12_b2_synthetic import World, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def test_synthetic_coordinator_capture_report_reopen(tmp_path):
+def test_synthetic_coordinator_capture_report_reopen(tmp_path: Path) -> None:
     world = World(tmp_path)
     report, _ = world.run()
     assert report["disposition"] == "COMPLETED"
@@ -25,7 +28,7 @@ def test_synthetic_coordinator_capture_report_reopen(tmp_path):
         "resource_gap",
     ],
 )
-def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
+def test_failures_preserve_evidence_without_clean_seal(tmp_path: Path, failure: str) -> None:
     from stage12_b2_synthetic import KEY, H
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_storage as io,
@@ -34,7 +37,7 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
     )
 
     world = World(tmp_path)
-    options = {}
+    options: dict[str, Any] = {}
     if failure in ("malformed", "secret", "warning"):
         payload = {
             "malformed": b'{"invalid": true}',
@@ -46,7 +49,7 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
         )
     elif failure == "unknown_delivery":
 
-        def uncertain(work, target, hooks):
+        def uncertain(work: Any, target: Any, hooks: Any) -> None:
             hooks.started(world.clock.now_ns())
             hooks.emit(lambda: None, lambda: None)
             raise RuntimeError("invented uncertain delivery; no payload")
@@ -58,7 +61,7 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
         options["notice"] = lambda: H
     else:
 
-        def stalled(work, target, hooks):
+        def stalled(work: Any, target: Any, hooks: Any) -> Any:
             world.clock.advance(101_000_000)
             return world.dispatch(work, target, hooks)
 
@@ -86,7 +89,7 @@ def test_failures_preserve_evidence_without_clean_seal(tmp_path, failure):
             assert not measured["resource_sampling_complete"]
 
 
-def test_clean_same_window_continuation_preserves_totality(tmp_path):
+def test_clean_same_window_continuation_preserves_totality(tmp_path: Path) -> None:
     from copy import deepcopy
     from stage12_b2_synthetic import H, KEY
     from safe_geocoding_pipeline.preprocessing.stages import (

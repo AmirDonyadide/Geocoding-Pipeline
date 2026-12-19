@@ -17,20 +17,22 @@ import stat
 import sys
 import time
 
+from typing import Any
+
 WINDOW_END = "2026-11-13T19:13:21.620987Z"
 BASE = Path(__file__).resolve().parents[2]
 ROOT = Path("/Users/amir/Documents/GitHub/safe_geocoding_pipeline")
 REFERENCES = Path(__file__).with_name("GENUINE_INPUT_REFERENCES.record")
 
-def need(value, code="CURRENT_PREPARATION_BINDING"):
+def need(value: object, code: str="CURRENT_PREPARATION_BINDING") -> None:
     if not value: raise RuntimeError(code)
 
-def sha(raw): return hashlib.sha256(raw).hexdigest()
+def sha(raw: bytes) -> str: return hashlib.sha256(raw).hexdigest()
 
-def ident(s): return(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,
+def ident(s: os.stat_result) -> tuple[int, ...]: return(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,
                        s.st_size,s.st_mtime_ns,s.st_ctime_ns)
 
-def read_ref(value, maximum=4*2**20):
+def read_ref(value: Any, maximum: int=4*2**20) -> Any:
     need(type(value) is dict and set(value)=={"path","sha256"})
     p=Path(value["path"])
     need(p.is_absolute() and p.resolve(strict=True)==p and ".." not in p.parts)
@@ -49,11 +51,11 @@ def read_ref(value, maximum=4*2**20):
     raw=bytes(out);need(sha(raw)==value["sha256"])
     return raw
 
-def ref(p):
+def ref(p: Any) -> dict[str, Any]:
     p=Path(p).resolve(strict=True)
     return dict(path=str(p),sha256=sha(p.read_bytes()))
 
-def put(p, raw):
+def put(p: Any, raw: bytes) -> dict[str, Any]:
     p=Path(p);need(p.parent.is_dir() and stat.S_IMODE(p.parent.stat().st_mode)==0o700)
     fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
@@ -67,17 +69,18 @@ def put(p, raw):
     finally:os.close(fd)
     return dict(path=str(p),sha256=sha(raw))
 
-def module(name):
+def module(name: str) -> Any:
     p=ROOT/"scripts"/(name+".py")
     spec=importlib.util.spec_from_file_location("current_prep_"+name,p)
+    assert spec is not None and spec.loader is not None
     result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result)
     return result
 
-def core():
+def core() -> tuple[Any, Any]:
     sys.path.insert(0,str(ROOT/"src"))
     return module("stage12_ra_g1_allocation"),module("stage12_prepare_ra_g1")
 
-def factory_assignments(preparer, allocation):
+def factory_assignments(preparer: Any, allocation: Any) -> Any:
     """Only known pure source-owned build() expressions; no bootstrap invented."""
     path=Path(preparer.__file__);tree=ast.parse(path.read_text())
     build=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="build")
@@ -92,7 +95,7 @@ def factory_assignments(preparer, allocation):
         env[name]=result[name]
     return result
 
-def prepare_assets(*args, **kwargs):
+def prepare_assets(*args: Any, **kwargs: Any) -> None:
     raise RuntimeError("CURRENT_PREPARATION_USE_REVIEWED_REBIND_SUPPORT")
 
 NATIVE_LAYOUT_VERSION = "stage12_rep_direct_allocation_separate_records_v1"
@@ -100,7 +103,7 @@ NATIVE_PROJECT = Path("/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipel
 NATIVE_CONTROLLED = NATIVE_PROJECT/"derived/controlled/stage12/client_diagnostics"
 
 
-def selected_native_layout(native_root, native_records, native_source):
+def selected_native_layout(native_root: Any, native_records: Any, native_source: Any) -> dict[str, Any]:
     """Select disjoint native roots; this does not create or attest to them."""
     values=(native_root,native_records,native_source)
     need(all(type(value) is str for value in values), "CURRENT_PREPARATION_NATIVE_LAYOUT")
@@ -124,10 +127,10 @@ def selected_native_layout(native_root, native_records, native_source):
         allocation_creation_owner="NATIVE_COLLECTOR_EXCLUSIVE")
 
 
-def derive(*, final_source_sha, source_tree, source_inventory_ref, source_report_ref,
-           native_source, native_root, native_records, valid_from, intent_id,
-           qualification_bundle_ref, qualification_review_ref, owner_authority_ref,
-           backend_inventory_ref, remote_directory_adoption_ref, window_grant_nonce):
+def derive(*, final_source_sha: str, source_tree: Any, source_inventory_ref: Any, source_report_ref: Any,
+           native_source: Any, native_root: Any, native_records: Any, valid_from: Any, intent_id: Any,
+           qualification_bundle_ref: Any, qualification_review_ref: Any, owner_authority_ref: Any,
+           backend_inventory_ref: Any, remote_directory_adoption_ref: Any, window_grant_nonce: str) -> dict[str, Any]:
     ctl,preparer=core()
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
     gate=module("stage12_ra_g1_environment_launch")
@@ -145,7 +148,7 @@ def derive(*, final_source_sha, source_tree, source_inventory_ref, source_report
     need(type(window_grant_nonce) is str and len(window_grant_nonce)==64
          and set(window_grant_nonce)<=set("0123456789abcdef") and set(window_grant_nonce)!={"0"},
          "CURRENT_PREPARATION_WINDOW_BINDING")
-    window=dict(version=windows.HANDOFF_WINDOW_VERSION, scope=ctl.SCOPE,
+    window: dict[str, Any]=dict(version=windows.HANDOFF_WINDOW_VERSION, scope=ctl.SCOPE,
         valid_from=windows.HANDOFF_WINDOW_START,valid_until=windows.HANDOFF_WINDOW_END,
         policy_sha256=windows.digest(windows.handoff_descriptor()),
         owner_authority_sha256=sha(oraw),grant_nonce=window_grant_nonce)
@@ -201,7 +204,7 @@ def derive(*, final_source_sha, source_tree, source_inventory_ref, source_report
     for key in ("bootstrap_prefix_adoption","rep_admin_budget_adoption","rep_first64_512_adoption"):
         allocation[key]=objects[key];allocation[key+"_sha256"]=pins["records"][key]["sha256"]
     original_admin=objects["rep_admin_budget_adoption"]
-    windowed_admin=dict(schema_version=windows.HANDOFF_WINDOW_ADOPTION,scope=ctl.SCOPE,
+    windowed_admin: dict[str, Any]=dict(schema_version=windows.HANDOFF_WINDOW_ADOPTION,scope=ctl.SCOPE,
         window=window,original_adoption=original_admin,
         original_adoption_sha256=pins["records"]["rep_admin_budget_adoption"]["sha256"],
         grant_kind=windows.REP_GRANT,maximum_submissions=1,
@@ -217,7 +220,7 @@ def derive(*, final_source_sha, source_tree, source_inventory_ref, source_report
     allocation["accounting_inventory"],allocation["accounting"]=inventory,accounting
     raw_report=read_ref(source_report_ref,1024*1024)
     produced=factory_assignments(preparer,allocation)
-    required=dict(source_sha=final_source_sha,scope=ctl.SCOPE,source_files=len(rows),
+    required: dict[str, Any]=dict(source_sha=final_source_sha,scope=ctl.SCOPE,source_files=len(rows),
                   source_bytes=sum(r["bytes"] for r in rows),
                   descriptor_inventory_sha256=ctl.digest(produced["descriptor_inventory"]),
                   workload_graph_sha256=ctl.digest(produced["graph"]),
@@ -235,7 +238,7 @@ def derive(*, final_source_sha, source_tree, source_inventory_ref, source_report
                 native_full_hashes="PENDING_IN_NEW_ALLOCATION_NOT_INVENTED",
                 local_template_scope="ONLY_REP512_ADOPTION_OBJECTS_NOT_MAC_BACKEND_OR_TEST_REVIEWS")
 
-def attach_local_catalog(cfg, *, selected_raw, local_records_dir, output, helper, controller):
+def attach_local_catalog(cfg: Any, *, selected_raw: Any, local_records_dir: Path, output: Path, helper: Any, controller: Any) -> dict[str, Any]:
     """Bind exact local copies without changing any selected native path."""
     selected=controller.validate_selection(controller.parse(selected_raw))
     need(cfg["schema_version"]==helper.SCHEMA and "local_record_catalog" not in cfg
@@ -248,8 +251,8 @@ def attach_local_catalog(cfg, *, selected_raw, local_records_dir, output, helper
     return dict(cfg,schema_version=helper.CATALOG_SCHEMA,local_record_catalog=reference)
 
 
-def finalize(derived, *, software_review_ref, resource_review_ref, environment_adoption_ref,
-             assets, output):
+def finalize(derived: Any, *, software_review_ref: Any, resource_review_ref: Any, environment_adoption_ref: Any,
+             assets: Any, output: Path) -> Any:
     ctl,preparer=core();gate=module("stage12_ra_g1_environment_launch")
     allocation=deepcopy(derived["allocation"])
     swraw=read_ref(software_review_ref,16384);rrraw=read_ref(resource_review_ref,65536)
@@ -283,7 +286,7 @@ def finalize(derived, *, software_review_ref, resource_review_ref, environment_a
          and binding["qualification_review_sha256"]==derived["qualification_review_ref"]["sha256"]
          and binding["owner_authority_sha256"]==derived["owner_authority_ref"]["sha256"],
          "CURRENT_PREPARATION_QUALIFICATION_BINDING")
-    companion=dict(version=gate.HANDOFF_COLLECTION_VERSION,scope=gate.SCOPE,
+    companion: dict[str, Any]=dict(version=gate.HANDOFF_COLLECTION_VERSION,scope=gate.SCOPE,
         state="ISSUED_FOR_COLLECTION_QUALIFIED_ONE_FRESH_REP",source_git_sha=allocation["source_sha"],
         source_tree=binding["source_tree"],**{k:binding[k] for k in (*gate.COLLECTION_BINDING_HASHES,*gate.REMOTE_COLLECTION_FIELDS)},
         selection_sha256=ctl.digest(allocation),resource_selection_sha256=ctl.digest(selected),
@@ -300,7 +303,7 @@ def finalize(derived, *, software_review_ref, resource_review_ref, environment_a
     output=Path(output);output.mkdir(mode=0o700)
     records=output/"records";records.mkdir(mode=0o700)
     uploads=[]
-    def retain(raw,name,remote_name=None):
+    def retain(raw: bytes,name: str,remote_name: Any=None) -> Any:
         pin=put(records/name,raw)
         uploads.append(dict(local=pin["path"],remote=str(Path(allocation["paths"]["records"])/(remote_name or name)),
                             bytes=len(raw),sha256=pin["sha256"]))
@@ -333,8 +336,9 @@ def finalize(derived, *, software_review_ref, resource_review_ref, environment_a
         qualification=ctl.parse(read_ref(derived["qualification_bundle_ref"],65536)),
         qualification_validator=verifier.validate_qualification)
     hspec=importlib.util.spec_from_file_location("current_prepared_handoff",Path(assets["directory"])/"prearmed_handoff.py")
+    assert hspec is not None and hspec.loader is not None
     h=importlib.util.module_from_spec(hspec);hspec.loader.exec_module(h)
-    cfg=dict(schema_version=h.SCHEMA,source_sha=allocation["source_sha"],source_dir=str(ROOT),
+    cfg: dict[str, Any]=dict(schema_version=h.SCHEMA,source_sha=allocation["source_sha"],source_dir=str(ROOT),
         python_executable=str(ROOT/".venv/bin/python"),source_inventory=refs["SOURCE_FILES"],
         selection=refs["SELECTION"],resource_selection=refs["RESOURCE_SELECTION"],
         resource_review=refs["RESOURCE_REVIEW"],job_id=None,host="goethe",expected_uid=60099,
@@ -345,7 +349,7 @@ def finalize(derived, *, software_review_ref, resource_review_ref, environment_a
         local_records_dir=records,output=output,helper=h,controller=ctl)
     template=put(output/"HANDOFF_CONFIG_UNISSUED.record",h.canonical(cfg))
     h.Bound(read_ref(template),unissued=True)
-    result=dict(status="CANONICAL_BINDINGS_GENERATED_NOT_NATIVE_READY_OR_SUBMISSION",
+    result: dict[str, Any]=dict(status="CANONICAL_BINDINGS_GENERATED_NOT_NATIVE_READY_OR_SUBMISSION",
         source_sha=allocation["source_sha"],selection=refs["SELECTION"],
         resource_selection=refs["RESOURCE_SELECTION"],resource_review=refs["RESOURCE_REVIEW"],
         source_inventory=refs["SOURCE_FILES"],gate=gatepin,gate_sha256=gsha,

@@ -1,3 +1,5 @@
+from __future__ import annotations
+from pathlib import Path
 from copy import deepcopy
 import pytest
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
@@ -6,7 +8,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 from stage12_b2_synthetic import World, H, offline
 
 
-def test_closed_successor_identity_and_scope(tmp_path):
+def test_closed_successor_identity_and_scope(tmp_path: Path) -> None:
     world = World(tmp_path)
     profile, plan, start, science, admission, rows = world.inputs()
     o.validate_plan(plan, profile)
@@ -50,7 +52,7 @@ def test_closed_successor_identity_and_scope(tmp_path):
         b.parse(b'{"schema_version":"x","schema_version":"y"}\n')
 
 
-def test_real_population_cannot_be_small_fixture(tmp_path):
+def test_real_population_cannot_be_small_fixture(tmp_path: Path) -> None:
     world = World(tmp_path)
     bad = {**world.catalog.binding, "population_scope": b.DEVELOPMENT}
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog as cat

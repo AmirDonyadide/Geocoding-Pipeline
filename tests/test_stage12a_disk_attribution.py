@@ -1,5 +1,7 @@
 """Invented live disk operands, rollback, and one-shot profile-only evidence."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import json
 from pathlib import Path
 import sqlite3
@@ -8,6 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+import os
 from test_stage12a_operating_successor import successor
 from test_stage12a_profiling import control
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -20,7 +24,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def recorder(tmp_path, *, enabled=True):
+def recorder(tmp_path: Path, *, enabled: bool=True) -> Any:
     tmp_path.chmod(0o700)
     option = dict(
         schema_version=disk.VERSION,
@@ -33,7 +37,7 @@ def recorder(tmp_path, *, enabled=True):
     )
 
 
-def write(root, relative, size):
+def write(root: Path, relative: str | Path, size: int) -> Path:
     path = root / relative
     pending = []
     parent = path.parent
@@ -47,14 +51,14 @@ def write(root, relative, size):
     return path
 
 
-def roots(tmp_path):
+def roots(tmp_path: Path) -> tuple[Any, Any]:
     out, scratch = tmp_path / "out", tmp_path / "scratch"
     out.mkdir(mode=0o700)
     scratch.mkdir(mode=0o700)
     return out, scratch
 
 
-def test_old_profile_and_native_full_configs_do_not_select_attribution(tmp_path):
+def test_old_profile_and_native_full_configs_do_not_select_attribution(tmp_path: Path) -> None:
     old = control(tmp_path)
     assert profile.validate_profile_config(old) is old
     assert "disk_attribution" not in old
@@ -87,7 +91,7 @@ def test_old_profile_and_native_full_configs_do_not_select_attribution(tmp_path)
         dict(summary_path="/tmp/../disk-attribution.json"),
     ],
 )
-def test_unknown_mixed_uncontrolled_options_fail(tmp_path, change):
+def test_unknown_mixed_uncontrolled_options_fail(tmp_path: Path, change: dict[str, Any]) -> None:
     cfg = control(tmp_path)
     parent = Path(cfg["build_configuration"]["authorization_record_path"]).parent
     cfg["disk_attribution"] = {
@@ -102,8 +106,8 @@ def test_unknown_mixed_uncontrolled_options_fail(tmp_path, change):
 
 
 def test_every_role_and_other_uses_the_same_stats_without_an_added_walk(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     out, scratch = roots(tmp_path)
     entries = [
         (out, "building/catalog.sqlite"),
@@ -126,7 +130,7 @@ def test_every_role_and_other_uses_the_same_stats_without_an_added_walk(
     original = Path.stat
     calls = []
 
-    def stat_call(path, *args, **kwargs):
+    def stat_call(path: Path, *args: Any, **kwargs: Any) -> Any:
         calls.append(True)
         return original(path, *args, **kwargs)
 
@@ -155,7 +159,7 @@ def test_every_role_and_other_uses_the_same_stats_without_an_added_walk(
     assert len(raw) <= disk.MAX_BYTES and b"SECRET_CANARY" not in raw
 
 
-def test_peak_and_final_are_distinct_and_cleanup_never_replaces_live_scan(tmp_path):
+def test_peak_and_final_are_distinct_and_cleanup_never_replaces_live_scan(tmp_path: Path) -> None:
     out, scratch = roots(tmp_path)
     path = write(out, "building/catalog.sqlite", 1000)
     r = recorder(tmp_path)
@@ -179,8 +183,8 @@ def test_peak_and_final_are_distinct_and_cleanup_never_replaces_live_scan(tmp_pa
 
 
 def test_failed_scan_keeps_previous_complete_operand_and_preserves_primary(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     out, scratch = roots(tmp_path)
     write(out, "one", 1000)
     r = recorder(tmp_path)
@@ -189,7 +193,7 @@ def test_failed_scan_keeps_previous_complete_operand_and_preserves_primary(
         original = local._tree_bytes
         primary = OSError("SECRET_CANARY")
 
-        def broken(path, **kwargs):
+        def broken(path: Path, **kwargs: Any) -> None:
             original(path, **kwargs)
             raise primary
 
@@ -208,8 +212,8 @@ def test_failed_scan_keeps_previous_complete_operand_and_preserves_primary(
 
 
 def test_real_sqlite_interrupt_snapshot_precedes_rollback_and_has_statement_bins(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     out, scratch = roots(tmp_path)
     (out / "building").mkdir(mode=0o700)
     r = recorder(tmp_path)
@@ -217,7 +221,7 @@ def test_real_sqlite_interrupt_snapshot_precedes_rollback_and_has_statement_bins
     db.executescript(
         "create table channel(u blob,ordinal integer,body blob,primary key(u,ordinal)) without rowid;"
     )
-    first = []
+    first: list[Any] = []
     callback = local.remember_guard_failure(
         lambda: local._generated_disk_bytes(out, scratch, 512 * 1024, profiling=r),
         first,
@@ -246,35 +250,35 @@ def test_real_sqlite_interrupt_snapshot_precedes_rollback_and_has_statement_bins
         assert peak["counters"]["completed_channel_bodies"]["maximum"] > 1024
         assert peak["counters"]["pending_statement"]["table"] == "channel"
         assert item["sqlite_settings"]["page_size"] == 4096
-        digest = local.b.sha((tmp_path / "disk-attribution.json").read_bytes())
+        digest = s12_b2_contract.sha((tmp_path / "disk-attribution.json").read_bytes())
         db.close()
         assert (out / "building/catalog.sqlite").stat().st_size < peak["roles"][
             "OUTPUT_CATALOG_MAIN"
         ]["logical_bytes"]
-        assert local.b.sha((tmp_path / "disk-attribution.json").read_bytes()) == digest
+        assert s12_b2_contract.sha((tmp_path / "disk-attribution.json").read_bytes()) == digest
     finally:
         db.close()
         r.close()
 
 
 def test_publication_failure_cannot_replace_disk_guard_or_be_overwritten(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     out, scratch = roots(tmp_path)
     write(out, "building/catalog.sqlite", 1000)
     r = recorder(tmp_path)
     with r.span("TREE_SCAN"):
         pass
-    original = disk.os.write
+    original = os.write
 
-    def failed(fd, raw):
+    def failed(fd: int, raw: bytes) -> Any:
         if fd == r.fd:
             return original(fd, raw)
         original(fd, raw[:3])
         raise OSError("SECRET_WRITE")
 
     try:
-        with patch.object(disk.os, "write", failed):
+        with patch.object(os, "write", failed):
             with pytest.raises(c.Stage12Error, match="S12A_DISK_LIMIT"):
                 local._generated_disk_bytes(out, scratch, 10, profiling=r)
         assert r.disk.first_limit["guard_generated_logical_bytes"] == 1000
@@ -287,7 +291,7 @@ def test_publication_failure_cannot_replace_disk_guard_or_be_overwritten(
     ) == 3
 
 
-def test_sqlite_handle_is_not_retained_or_read_by_deadline_publisher(tmp_path):
+def test_sqlite_handle_is_not_retained_or_read_by_deadline_publisher(tmp_path: Path) -> None:
     r = recorder(tmp_path)
     try:
         assert not hasattr(r.disk, "sqlite")
@@ -299,17 +303,20 @@ def test_sqlite_handle_is_not_retained_or_read_by_deadline_publisher(tmp_path):
         r.close()
 
 
-def test_opted_in_walk_error_is_incomplete_not_a_complete_zero(tmp_path, monkeypatch):
+def test_opted_in_walk_error_is_incomplete_not_a_complete_zero(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     out, scratch = roots(tmp_path)
     r = recorder(tmp_path)
     primary = OSError("SECRET_DIRECTORY")
 
-    def walk(path, **kwargs):
+    def walk(path: Path, **kwargs: Any) -> Iterator[tuple[Path, list[Any], list[Any]]]:
         kwargs["onerror"](primary)
         yield path, [], []
 
     try:
-        monkeypatch.setattr(local.os, "walk", walk)
+        monkeypatch.setattr(os, "walk", walk)
         with pytest.raises(OSError) as caught:
             local._generated_disk_bytes(out, scratch, 1000, profiling=r)
         assert caught.value is primary
@@ -323,7 +330,7 @@ def test_opted_in_walk_error_is_incomplete_not_a_complete_zero(tmp_path, monkeyp
     assert "SECRET" not in json.dumps(item)
 
 
-def test_unknown_insert_is_counted_without_retaining_sql_or_arguments(tmp_path):
+def test_unknown_insert_is_counted_without_retaining_sql_or_arguments(tmp_path: Path) -> None:
     r = recorder(tmp_path)
     try:
         token = r.disk.before_execute(

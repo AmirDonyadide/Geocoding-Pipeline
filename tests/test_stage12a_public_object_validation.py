@@ -1,5 +1,7 @@
 """Actual default-off public seam and invocation-owned deterministic reuse."""
 
+from __future__ import annotations
+from typing import Any, cast
 import ast
 import inspect
 import json
@@ -10,6 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_publication
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage
+import pyarrow
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage12a_catalog_lineage import configuration
@@ -23,12 +30,12 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def owner(root, pin, monkeypatch, *, late=None):
+def owner(root: Path, pin: Any, monkeypatch: pytest.MonkeyPatch, *, late: Any=None) -> Any:
     monkeypatch.setattr(
         inputs, "PUBLIC_MANIFEST", pin
     )  # TEST_ONLY synthetic manifest pin.
 
-    def reader(*args, _public_object_validation=None):
+    def reader(*args: Any, _public_object_validation: Any=None) -> SimpleNamespace:
         manifest, paths = inputs._consume_stage09(
             root, pin, _public_object_validation=_public_object_validation
         )
@@ -45,29 +52,29 @@ def owner(root, pin, monkeypatch, *, late=None):
 
 
 def test_named_scope_is_default_off_and_not_a_generic_digest_callback(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = configuration(tmp_path)
     assert local.validate_config(cfg) is cfg
     selected = {**cfg, "public_object_validation": validation.VERSION}
     assert local.validate_config(selected) is selected
-    for value in (None, True, "UNKNOWN", {}):
+    for value in (None, True, "UNKNOWN", dict[str, object]()):
         with pytest.raises(Exception, match="S12A_LOCAL_IMPLEMENTATION"):
             local.validate_config({**cfg, "public_object_validation": value})
     monkeypatch.setattr(
-        inputs.publication9,
+        s09_reference_publication,
         "validate_terminal",
         lambda *a: pytest.fail("Reject callback before read"),
     )
     with pytest.raises(Exception, match="STAGE10_12A_PUBLIC_REUSE_SCOPE"):
         inputs._consume_stage09(
-            tmp_path, "0" * 64, _public_object_validation=lambda *a: "0" * 64
+            tmp_path, "0" * 64, _public_object_validation=cast(Any, lambda *a: "0" * 64)
         )
 
 
 def test_five_whole_consumes_rehash_all_original_bytes_and_report_exactly(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 64)
     default = inputs._consume_stage09(root, pin)
     session = owner(root, pin, monkeypatch)
@@ -117,8 +124,8 @@ def test_five_whole_consumes_rehash_all_original_bytes_and_report_exactly(
     ],
 )
 def test_mutation_or_failed_crossbind_poison_and_never_reuse(
-    synthetic_inputs, tmp_path, monkeypatch, mutation
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 8)
     session = owner(root, pin, monkeypatch)
     session.consume(root, root, root)
@@ -142,11 +149,11 @@ def test_mutation_or_failed_crossbind_poison_and_never_reuse(
     elif mutation == "mode":
         path.chmod(0o644)
     elif mutation == "runtime":
-        monkeypatch.setattr(validation.pa, "__version__", "TEST_ONLY_CHANGED")
+        monkeypatch.setattr(pyarrow, "__version__", "TEST_ONLY_CHANGED")
     elif mutation == "late_failure":
         previous = session._reader
 
-        def failed(*args, **kw):
+        def failed(*args: Any, **kw: Any) -> None:
             previous(*args, **kw)
             raise OSError("TEST_ONLY_LATE_CROSS_BIND")
 
@@ -160,13 +167,13 @@ def test_mutation_or_failed_crossbind_poison_and_never_reuse(
 
 @pytest.mark.parametrize("caller_fails", [False, True])
 def test_close_failure_does_not_commit_and_preserves_first_caller(
-    synthetic_inputs, tmp_path, monkeypatch, caller_fails
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller_fails: bool
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 8)
     primary = ValueError("TEST_ONLY_FIRST")
     secondary = OSError("TEST_ONLY_FD_CLOSE")
 
-    def late():
+    def late() -> None:
         if caller_fails:
             raise primary
 
@@ -174,7 +181,7 @@ def test_close_failure_does_not_commit_and_preserves_first_caller(
     real = os.close
 
     # _teardown removes the FD before closing: use descriptors observed while held.
-    def close(fd):
+    def close(fd: int) -> None:
         target = any(value[1] == fd for value in session._observed)
         real(fd)
         if target:
@@ -188,13 +195,13 @@ def test_close_failure_does_not_commit_and_preserves_first_caller(
 
 
 def test_first_logical_computation_lifetime_rejects_replacement(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 8)
     session = owner(root, pin, monkeypatch)
-    original = inputs.s9.relation_fingerprint
+    original = s09_reference_contract.relation_fingerprint
 
-    def fingerprint(name, *args, **kwargs):
+    def fingerprint(name: str, *args: Any, **kwargs: Any) -> Any:
         result = original(name, *args, **kwargs)
         if name == "reference_object":
             path = root / "reference_object/TEST_ONLY.parquet"
@@ -204,22 +211,25 @@ def test_first_logical_computation_lifetime_rejects_replacement(
             os.replace(replacement, path)
         return result
 
-    monkeypatch.setattr(inputs.s9, "relation_fingerprint", fingerprint)
+    monkeypatch.setattr(s09_reference_contract, "relation_fingerprint", fingerprint)
     with pytest.raises(Exception, match="S12A_PUBLIC_OBJECT_IDENTITY"):
         session.consume(root, root, root)
     assert session._poisoned and session._ready is None and session._held == []
 
 
-def test_constructor_and_later_reload_failure_invalidate_owner(tmp_path, monkeypatch):
+def test_constructor_and_later_reload_failure_invalidate_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # TEST_ONLY original-reader binding; no native path or accepted claim.
-    def reader(*a, _public_object_validation):
+    def reader(*a: Any, _public_object_validation: Any) -> Any:
         _public_object_validation._pending = (
             "TEST_ONLY_KEY",
             "TEST_ONLY_DIGEST",
             (),
             False,
         )
-        return inputs.AcceptedInputs(None, {}, {}, {}, {}, {"SYNTHETIC_ONLY": True})
+        return inputs.AcceptedInputs(cast(Any, None), {}, {}, {}, {}, {"SYNTHETIC_ONLY": True})
 
     monkeypatch.setattr(inputs, "consume_inputs", reader)
     monkeypatch.setattr(validation, "require_goethe_nhr_slurm", lambda *a: None)
@@ -228,7 +238,7 @@ def test_constructor_and_later_reload_failure_invalidate_owner(tmp_path, monkeyp
     primary = OSError("TEST_ONLY_CTOR")
 
     class Broken:
-        def __init__(self, *a, **kw):
+        def __init__(self, *a: Any, **kw: Any) -> None:
             kw["reload_accepted"]()
             raise primary
 
@@ -244,23 +254,23 @@ def test_constructor_and_later_reload_failure_invalidate_owner(tmp_path, monkeyp
         public_object_validation=session,
     )
     with pytest.raises(OSError) as actual:
-        lineage.LineageProjection.open.__func__(Broken, **args)
+        getattr(lineage.LineageProjection.open, "__func__")(Broken, **args)
     assert actual.value is primary and session._poisoned and session._ready is None
     # A successful owner still poisons when a later reload/progress fails.
     other = validation.PublicObjectValidation("a" * 40)
 
     class Opened:
-        def __init__(self, accepted, **kw):
+        def __init__(self, accepted: Any, **kw: Any) -> None:
             self.reload = kw["reload_accepted"]
 
-    obj = lineage.LineageProjection.open.__func__(
+    obj = getattr(lineage.LineageProjection.open, "__func__")(
         Opened, **{**args, "public_object_validation": other}
     )
 
-    def failed(*a, **k):
+    def failed(*a: Any, **k: Any) -> None:
         raise primary
 
-    other._reader = failed
+    setattr(other, "_reader", failed)
     with pytest.raises(OSError) as actual:
         obj.reload()
     assert actual.value is primary and other._poisoned and other._ready is None
@@ -270,16 +280,16 @@ def test_constructor_and_later_reload_failure_invalidate_owner(tmp_path, monkeyp
     "kind", ["foreign", "synthetic", "closed", "poisoned", "active", "reader"]
 )
 def test_production_open_rejects_foreign_test_or_unavailable_owner_before_dispatch(
-    tmp_path, kind
-):
-    def forbidden(*a, **k):
+    tmp_path: Path, kind: str
+) -> None:
+    def forbidden(*a: Any, **k: Any) -> None:
         pytest.fail("No consumer or protected read may run")
 
-    session = validation.PublicObjectValidation("a" * 40)
+    session: Any = validation.PublicObjectValidation("a" * 40)
     if kind == "foreign":
         session = SimpleNamespace(consume=forbidden)
     elif kind == "synthetic":
-        session = validation.PublicObjectValidation.synthetic("0" * 64, forbidden)
+        session = validation.PublicObjectValidation.synthetic(cast(Any, "0" * 64), forbidden)
     elif kind == "reader":
         session._reader = forbidden
     else:
@@ -298,11 +308,11 @@ def test_production_open_rejects_foreign_test_or_unavailable_owner_before_dispat
         )
 
 
-def test_native_site_failure_precedes_reads_and_poisons_existing_state(monkeypatch):
+def test_native_site_failure_precedes_reads_and_poisons_existing_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     session = validation.PublicObjectValidation("a" * 40)
-    session._ready = ("TEST_ONLY_PREVIOUS",)
+    setattr(session, "_ready", ("TEST_ONLY_PREVIOUS",))
     session._reader = lambda *a, **k: pytest.fail(
         "No input read before real native guard"
     )
@@ -312,17 +322,17 @@ def test_native_site_failure_precedes_reads_and_poisons_existing_state(monkeypat
 
 
 def test_every_non_object_logical_fingerprint_still_runs_each_pass(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 8)
-    original = inputs.s9.relation_fingerprint
-    counts = {}
+    original = s09_reference_contract.relation_fingerprint
+    counts: dict[str, Any] = {}
 
-    def fingerprint(name, *a, **k):
+    def fingerprint(name: str, *a: Any, **k: Any) -> Any:
         counts[name] = counts.get(name, 0) + 1
         return original(name, *a, **k)
 
-    monkeypatch.setattr(inputs.s9, "relation_fingerprint", fingerprint)
+    monkeypatch.setattr(s09_reference_contract, "relation_fingerprint", fingerprint)
     session = owner(root, pin, monkeypatch)
     for _ in range(5):
         session.consume(root, root, root)
@@ -336,20 +346,21 @@ def test_every_non_object_logical_fingerprint_still_runs_each_pass(
 
 @pytest.mark.parametrize("when", ["before_fstat", "after_fstat"])
 def test_fresh_original_extent_is_checked_before_bounded_reads_and_one_eof(
-    synthetic_inputs, tmp_path, monkeypatch, when
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 8)
     session = owner(root, pin, monkeypatch)
     path = root / "reference_object/TEST_ONLY.parquet"
     extent = path.stat().st_size
     original_open, original_read = os.open, os.read
+    requests: list[int]
     target, requests = [], []
 
-    def grow():
+    def grow() -> None:
         with path.open("ab") as stream:
             stream.write(b"TEST_ONLY_EXTRA")
 
-    def opened(name, flags, *a, **k):
+    def opened(name: str, flags: Any, *a: Any, **k: Any) -> Any:
         fd = original_open(name, flags, *a, **k)
         if name == path.name and flags & os.O_NONBLOCK:
             target.append(fd)
@@ -357,7 +368,7 @@ def test_fresh_original_extent_is_checked_before_bounded_reads_and_one_eof(
                 grow()
         return fd
 
-    def read(fd, amount):
+    def read(fd: int, amount: int) -> Any:
         if fd in target:
             if not requests and when == "after_fstat":
                 grow()
@@ -374,8 +385,8 @@ def test_fresh_original_extent_is_checked_before_bounded_reads_and_one_eof(
 
 @pytest.mark.parametrize("passes", [4, 5])
 def test_actual_post_close_report_precedes_any_artifact_seal(
-    synthetic_inputs, tmp_path, monkeypatch, passes
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passes: int
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, 8)
     session = owner(root, pin, monkeypatch)
     for _ in range(passes):
@@ -418,9 +429,9 @@ def test_actual_post_close_report_precedes_any_artifact_seal(
         pending=pending,
         config=configuration(tmp_path),
         catalog_sha="0" * 64,
-        provenance_raw=local.b.canonical(provenance),
-        b=local.b,
-        io=local.io,
+        provenance_raw=s12_b2_contract.canonical(provenance),
+        b=s12_b2_contract,
+        io=s12_storage,
         artifact_seal=lambda *a: {"SYNTHETIC_ONLY": True},
     )
     code = compile(
@@ -440,8 +451,8 @@ def test_actual_post_close_report_precedes_any_artifact_seal(
 
 @pytest.mark.parametrize("count", [1000, 4000])
 def test_paired_actual_public_consumer_seam_retains_equal_complete_results(
-    synthetic_inputs, tmp_path, monkeypatch, count
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
     root, pin = published(synthetic_inputs, tmp_path, count)
     started = time.perf_counter()
     expected = [inputs._consume_stage09(root, pin) for _ in range(5)]

@@ -1,11 +1,15 @@
 """Focused denied RA-G1 DATA-path integration, not Goethe qualification."""
 
+from __future__ import annotations
+from typing import Any, Callable
+from pathlib import Path
 from copy import deepcopy
 
 import pytest
-from test_stage12_public_operations_v2 import H, KEY, offline  # noqa: F401
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery
+from test_stage12_public_operations_v2 import H as H, KEY as KEY, offline  # noqa: F401
 from test_stage12_public_sampling_contract import ap_inputs
-from test_stage12_public_sampling_integration import RealClock
+from test_stage12_public_sampling_integration import RealClock as RealClock
 from test_s12_ra_g1_core import selection, binding, facts, capacity
 from stage12_synthetic import body, feature
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
@@ -13,14 +17,14 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as a
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s12_transport as t
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
-from safe_geocoding_pipeline.preprocessing.stages.s12_public_response import Validation
+from safe_geocoding_pipeline.preprocessing.stages.s12_public_response import Validation as Validation
 from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import (
     ApplicationControls,
     Authority,
 )
 
 
-def synthetic_previous_terminal():
+def synthetic_previous_terminal() -> dict[str, Any]:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_monitor as monitor,
     )
@@ -46,7 +50,7 @@ def synthetic_previous_terminal():
 
 @pytest.mark.parametrize("gap", [999999999, 1000000000, 1000000001])
 @pytest.mark.parametrize("duration", [500000, 180000, 2000000])
-def test_actual_transition_window_exposes_delayed_next_start_to_coverage(gap, duration):
+def test_actual_transition_window_exposes_delayed_next_start_to_coverage(gap: int, duration: int) -> None:
     from types import SimpleNamespace
     from test_s12_ra_g1_core import observation
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -80,15 +84,15 @@ def test_actual_transition_window_exposes_delayed_next_start_to_coverage(gap, du
             scope.add(actual)
 
 
-def test_transition_does_not_reset_expired_task_or_accept_unclosed_predecessor():
+def test_transition_does_not_reset_expired_task_or_accept_unclosed_predecessor() -> None:
     from types import SimpleNamespace
 
     previous = {"monitor_terminal": synthetic_previous_terminal()}
-    with pytest.raises(runtime.recovery.FinalizationExpired):
+    with pytest.raises(s12_public_recovery.FinalizationExpired):
         runtime.resource_transition_window(
             SimpleNamespace(now_ns=lambda: 3000000), previous, 1, 10**15
         )
-    with pytest.raises(runtime.recovery.FinalizationExpired):
+    with pytest.raises(s12_public_recovery.FinalizationExpired):
         runtime.resource_transition_window(
             SimpleNamespace(now_ns=lambda: 2000), previous, 500000, 1500
         )
@@ -99,7 +103,7 @@ def test_transition_does_not_reset_expired_task_or_accept_unclosed_predecessor()
         )
 
 
-def source_only_authority(root, raw):
+def source_only_authority(root: Any, raw: bytes) -> Any:
     """The actual source fence alone; this fixture grants no execution authority."""
     import hashlib
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance
@@ -117,12 +121,12 @@ def source_only_authority(root, raw):
     }
     result._deadline_check = lambda: None
     result._source_root_identity = s12_ra_g1_assurance.private_root_identity(root)
-    result.charge_original = lambda calls, size: None
+    setattr(result, "charge_original", lambda calls, size: None)
     result._source_verified = False
     return result
 
 
-def test_real_source_fence_rejects_equal_content_internal_directory_alias(tmp_path):
+def test_real_source_fence_rejects_equal_content_internal_directory_alias(tmp_path: Path) -> None:
     repo, outside = tmp_path / "repo", tmp_path / "outside"
     repo.mkdir(mode=0o700)
     outside.mkdir(mode=0o700)
@@ -136,10 +140,9 @@ def test_real_source_fence_rejects_equal_content_internal_directory_alias(tmp_pa
 
 
 def test_real_source_fence_detects_midread_directory_alias_even_same_file_inode(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import os
-    from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public
 
     repo, outside = tmp_path / "repo", tmp_path / "outside"
     repo.mkdir(mode=0o700)
@@ -152,9 +155,9 @@ def test_real_source_fence_detects_midread_directory_alias_even_same_file_inode(
     authority = source_only_authority(repo, raw)
     authority.source_fence()
     old_read = os.read
-    changed = []
+    changed: list[Any] = []
 
-    def replace_parent(fd, size):
+    def replace_parent(fd: int, size: int) -> Any:
         data = old_read(fd, size)
         if not changed:
             changed.append(True)
@@ -162,19 +165,24 @@ def test_real_source_fence_detects_midread_directory_alias_even_same_file_inode(
             inside.symlink_to(outside, target_is_directory=True)
         return data
 
-    monkeypatch.setattr(s12_ra_g1_public.os, "read", replace_parent)
+    monkeypatch.setattr(os, "read", replace_parent)
     with pytest.raises(c.Stage12Error, match="RA_G1_SOURCE_CHANGED"):
         authority.source_fence()
     assert not authority._source_verified
 
 
 class SyntheticAuthority:
+    resource_monitor: Any
+    diagnostic_scope: str
+    service_authority: bool
+    resource_current: Callable[..., Any]
+
     test_only = True
     configuration_scope_sha256 = H
 
     def __init__(
-        self, profile, plan, start, record, selected, rows, clock, *, reject=None
-    ):
+        self, profile: Any, plan: Any, start: Any, record: dict[str, Any], selected: Any, rows: Any, clock: Any, *, reject: Any=None
+    ) -> None:
         self.profile, self.plan, self.start = deepcopy((profile, plan, start))
         self.record, self.selected = deepcopy(record), deepcopy(selected)
         self.configuration_scope_sha256 = record["configuration_scope_sha256"]
@@ -183,35 +191,35 @@ class SyntheticAuthority:
         self.controls = ApplicationControls(selected, check=lambda: None)
         self.charges = 0
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: Any, start: Any) -> Any:
         c.require(profile == self.profile and start == self.start)
         return deepcopy(self.record)
 
-    def resource_facts(self, record):
+    def resource_facts(self, record: Any) -> Any:
         return facts()
 
-    def initial_resource_facts(self, record):
+    def initial_resource_facts(self, record: Any) -> Any:
         return facts()
 
-    def resource_selection(self, record):
+    def resource_selection(self, record: Any) -> Any:
         return self.selected
 
-    def capacity_observation(self, record):
+    def capacity_observation(self, record: Any) -> Any:
         return capacity(self.selected)
 
-    def charge_identity_check(self, record):
+    def charge_identity_check(self, record: dict[str, Any]) -> None:
         self.charges += 1
         c.require(self.charges <= record["maximum_identity_checks"])
 
-    def register_coordinator(self, coordinator):
+    def register_coordinator(self, coordinator: Any) -> None:
         self.coordinator = coordinator
         coordinator.writer.allocation_controls = self.controls
 
-    def resource_prewrite(self, *, next_write_bytes, next_creations):
+    def resource_prewrite(self, *, next_write_bytes: Any, next_creations: Any) -> None:
         c.require(self.reject != "resource_prewrite", "SYNTHETIC_RESOURCE_DENIED")
         c.require(next_write_bytes > 0 and next_creations == 1)
 
-    def require(self, purpose, identity, context):
+    def require(self, purpose: str, identity: Any, context: Any) -> None:
         c.require(purpose != self.reject, "SYNTHETIC_SCOPE_DENIED")
         ctx = {"profile": self.profile, "plan": self.plan, "start": self.start}
         block_ctx = {"start": self.start, "block": self.plan["blocks"][0]}
@@ -290,7 +298,7 @@ class SyntheticAuthority:
             raise c.Stage12Error("SYNTHETIC_UNKNOWN_SCOPE")
 
 
-def ra_inputs():
+def ra_inputs() -> tuple[Any, Any, Any, Any, Any, Any, Any]:
     p, pl, s, rows, inventory, _ = ap_inputs()
     selected = selection()
     selected["source_git_sha"] = s["client_git_sha"]
@@ -354,14 +362,14 @@ def ra_inputs():
 
 @pytest.mark.parametrize("candidate_features", [[], [feature()]])
 def test_actual_ra_data_path_reopens_without_strict_memory_claim(
-    tmp_path, candidate_features
-):
+    tmp_path: Path, candidate_features: list[Any]
+) -> None:
     p, pl, s, record, selected, rows, inventory = ra_inputs()
     clock = RealClock()
     authority = SyntheticAuthority(p, pl, s, record, selected, rows, clock)
     calls = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
         hooks.emit(lambda: None, lambda: None)
         calls.append(work["work_id"])
@@ -415,10 +423,10 @@ def test_actual_ra_data_path_reopens_without_strict_memory_claim(
         )
         == report["blocks"][0]
     )
-    assert authority.coordinator.ra_charged_snapshot == (2, 0)
+    assert authority.coordinator is not None and authority.coordinator.ra_charged_snapshot == (2, 0)
 
 
-def test_ra_resource_barrier_refuses_before_dispatch(tmp_path):
+def test_ra_resource_barrier_refuses_before_dispatch(tmp_path: Path) -> None:
     p, pl, s, record, selected, rows, inventory = ra_inputs()
     clock = RealClock()
     authority = SyntheticAuthority(

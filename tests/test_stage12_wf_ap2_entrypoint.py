@@ -1,5 +1,7 @@
 """Bounded fake Linux-path and deadline cases; no Linux execution claim."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import importlib.util
 import os
 from pathlib import Path
@@ -16,13 +18,14 @@ SPEC = importlib.util.spec_from_file_location(
     "entrypoint_repair",
     Path(__file__).parents[1] / "scripts/stage12_wf_ap2_diagnostic.py",
 )
+assert SPEC is not None and SPEC.loader is not None
 d = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = d
 SPEC.loader.exec_module(d)
 
 
 @pytest.fixture
-def simulated_proc(monkeypatch):
+def simulated_proc(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], list[Any]]:
     original = os.path.realpath
     identities = {
         "/proc": (1, 1, 0, 0, 0),
@@ -40,7 +43,7 @@ def simulated_proc(monkeypatch):
             else original(path, **kw)
         ),
     )
-    hooks = []
+    hooks: list[Any] = []
     monkeypatch.setattr(
         d,
         "sys",
@@ -54,7 +57,7 @@ def simulated_proc(monkeypatch):
     return identities, hooks
 
 
-def paths(tmp_path):
+def paths(tmp_path: Path) -> dict[str, Any]:
     return dict(
         source=Path(__file__).parents[1],
         output=tmp_path,
@@ -65,8 +68,8 @@ def paths(tmp_path):
 
 @pytest.mark.parametrize("name", ["status", "cgroup", "mountinfo"])
 def test_actual_installed_audit_and_original_m2_reader(
-    tmp_path, monkeypatch, simulated_proc, name
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, simulated_proc: tuple[dict[str, Any], list[Any]], name: str
+) -> None:
     identities, hooks = simulated_proc
     params = paths(tmp_path)
     monkeypatch.setattr(os, "open", os.open)  # Restore installed process wrapper too.
@@ -78,9 +81,9 @@ def test_actual_installed_audit_and_original_m2_reader(
     fixture = tmp_path / "kernel_original"
     fixture.write_bytes(raw)
     fixture.chmod(0o600)
-    real_open, real_path = os.open, m.Path
+    real_open, real_path = os.open, Path
 
-    def guarded_open(path, flags, *args, **kwargs):
+    def guarded_open(path: Path, flags: Any, *args: Any, **kwargs: Any) -> Any:
         if str(path).startswith("/proc/"):
             hooks[0]("open", (str(path), None, flags))
             return real_open(fixture, flags, *args, **kwargs)
@@ -112,15 +115,19 @@ def test_actual_installed_audit_and_original_m2_reader(
         "/proc/1/mountinfo",
     ],
 )
-def test_proc_near_misses_reject(tmp_path, simulated_proc, name):
+def test_proc_near_misses_reject(
+    tmp_path: Path,
+    simulated_proc: tuple[dict[str, Any], list[Any]],
+    name: str,
+) -> None:
     assert not d.open_allowed(
         name, write=False, self_proc=d.capture_self_proc_identity(), **paths(tmp_path)
     )
 
 
 def test_actual_m2_observer_with_installed_guard_simulated_linux(
-    tmp_path, monkeypatch, simulated_proc
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, simulated_proc: tuple[dict[str, Any], list[Any]]
+) -> None:
     from test_stage12_wf_ap2_assurance import Kernel, m2_inputs, facts
 
     _, hooks = simulated_proc
@@ -133,12 +140,12 @@ def test_actual_m2_observer_with_installed_guard_simulated_linux(
     original_read, original_lines = m._kernel_read, m._kernel_lines
     reads = []
 
-    def read(path, maximum=2048):
+    def read(path: Path, maximum: int=2048) -> Any:
         hooks[0]("open", (str(path), None, os.O_RDONLY))
         reads.append(str(path))
         return original_read(path, maximum)
 
-    def lines(path):
+    def lines(path: Path) -> Iterator[Any]:
         hooks[0]("open", (str(path), None, os.O_RDONLY))
         yield from original_lines(path)
 
@@ -152,8 +159,11 @@ def test_actual_m2_observer_with_installed_guard_simulated_linux(
         m.observe_linux_domain(record["domain"])
 
 
-def test_installed_guard_fd_and_parent_handles_are_narrow(tmp_path, monkeypatch):
-    hooks = []
+def test_installed_guard_fd_and_parent_handles_are_narrow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hooks: list[Any] = []
     monkeypatch.setattr(
         d,
         "sys",
@@ -194,8 +204,8 @@ def test_installed_guard_fd_and_parent_handles_are_narrow(tmp_path, monkeypatch)
 
 
 def test_write_stale_pid_namespace_and_sensitive_aliases_reject(
-    tmp_path, monkeypatch, simulated_proc
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, simulated_proc: tuple[dict[str, Any], list[Any]]
+) -> None:
     identities, _ = simulated_proc
     binding = d.capture_self_proc_identity()
     assert not d.open_allowed(
@@ -213,16 +223,16 @@ def test_write_stale_pid_namespace_and_sensitive_aliases_reject(
 class Clock:
     value = 0
 
-    def now_ns(self):
+    def now_ns(self) -> Any:
         return self.value
 
 
 @pytest.mark.parametrize("tag", sorted(d.PhaseBoundary.TAGS))
-def test_each_actual_operation_rejects_completion_at_deadline(tag):
+def test_each_actual_operation_rejects_completion_at_deadline(tag: Any) -> None:
     clock = Clock()
     boundary = d.PhaseBoundary(clock, 100, 1, lambda: None)
 
-    def work():
+    def work() -> str:
         clock.value = 100
         return "must not be accepted"
 
@@ -232,13 +242,13 @@ def test_each_actual_operation_rejects_completion_at_deadline(tag):
     assert row["entered_ns"] == 0 and row["completed_ns"] == 100 and not row["returned"]
 
 
-def test_cooperative_phase_expiry_and_global_expiry():
+def test_cooperative_phase_expiry_and_global_expiry() -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
     clock = Clock()
     boundary = d.PhaseBoundary(clock, 100, 1, lambda: None)
 
-    def opener():
+    def opener() -> None:
         clock.value = 101
         io._checkpoint()
 
@@ -259,21 +269,21 @@ def test_cooperative_phase_expiry_and_global_expiry():
         c.Stage12Error("S12_PUBLIC_SOURCE_CHANGED"),
     ],
 )
-def test_negative_opener_does_not_swallow_other_failures(error):
+def test_negative_opener_does_not_swallow_other_failures(error: Any) -> None:
     with pytest.raises(type(error)):
         d.expected_stopped_rejection(lambda: (_ for _ in ()).throw(error), lambda: None)
 
 
-def test_expected_rejection_and_crossing_time_remain_distinct():
+def test_expected_rejection_and_crossing_time_remain_distinct() -> None:
     clock = Clock()
     boundary = d.PhaseBoundary(clock, 100, 1, lambda: None)
 
-    def reject():
+    def reject() -> None:
         raise c.Stage12Error("S12_PUBLIC_OPERATIONS_INVALID")
 
     d.expected_stopped_rejection(reject, boundary.check)
 
-    def late_reject():
+    def late_reject() -> None:
         clock.value = 100
         reject()
 
@@ -281,10 +291,10 @@ def test_expected_rejection_and_crossing_time_remain_distinct():
         d.expected_stopped_rejection(late_reject, boundary.check)
 
 
-def test_primary_survives_checkpoint_failure_and_bounded_timestamps():
+def test_primary_survives_checkpoint_failure_and_bounded_timestamps() -> None:
     clock, persisted = Clock(), []
 
-    def persist(number, row):
+    def persist(number: Any, row: Any) -> None:
         if number == 2:
             raise OSError(5, "do not replace initiating failure")
         persisted.append(row)
@@ -302,8 +312,8 @@ def test_primary_survives_checkpoint_failure_and_bounded_timestamps():
         clean.operation("NORMAL_OPEN", lambda: None)
 
 
-def test_completed_action_failed_checkpoint_is_uncertain_not_pass():
-    def persist(number, _row):
+def test_completed_action_failed_checkpoint_is_uncertain_not_pass() -> None:
+    def persist(number: Any, _row: Any) -> None:
         if number == 2:
             raise OSError(5, "invented partial persistence")
 

@@ -7,6 +7,9 @@ from pathlib import Path
 import re
 import time
 
+from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+
 VERSION = "stage12_task_oneshot_selected_pair_v2"
 REMOTE_VERSION = "stage12_task_oneshot_remote_directory_v3"
 REMOTE_DIRECTORY_SCOPE = "stage12_task_remote_directory_identity_v1"
@@ -24,19 +27,19 @@ BODY_PRECHARGE = 3 * 65536
 RECORD_PRECHARGE = 65536
 
 class Stop(RuntimeError):
-    def __init__(self, code):
+    def __init__(self, code: str) -> None:
         self.one_shot_code = code
         super().__init__(code)
 
-def need(value, code):
+def need(value: object, code: str) -> None:
     if not value:
         raise Stop(code)
 
-def rows_for(plan, transport):
+def rows_for(plan: dict[str, Any], transport: Any) -> tuple[Any, Any]:
     parent = Path(plan["remote_pair"])
     need(parent.is_absolute() and str(parent) == plan["remote_pair"]
          and ".." not in parent.parts, "POLL_PATH")
-    rows = [dict(label=label, path=str(parent/name), maximum=65536,
+    rows: list[dict[str, Any]] = [dict(label=label, path=str(parent/name), maximum=65536,
                  local_name=label+".original")
             for label,name in zip(LABELS,NAMES,strict=True)]
     need(all(len(r["path"]) <= 1024
@@ -45,22 +48,27 @@ def rows_for(plan, transport):
     need(not extras and len(ancestors)<=24, "POLL_PATH")
     return rows, ancestors
 
-def next_start(previous_start):
+def next_start(previous_start: Any) -> Any:
     need(type(previous_start) is int and previous_start > 0, "POLL_CONFIG")
     return previous_start + SPACING_NS
 
-def _phase(pair, overall, start):
-    class ProbeControl(pair.Control):
-        def __init__(self):
+def _phase(pair: Any, overall: Any, start: Any) -> Any:
+    if TYPE_CHECKING:
+        from stage12_ra_g1_terminal_parent import Control as _TypedControl
+    else:
+        _TypedControl = pair.Control
+
+    class ProbeControl(_TypedControl):
+        def __init__(self) -> None:
             super().__init__(start, overall.epoch_end, 15)
             self.end=min(self.end,overall.end)
             self.check_calls=0
-        def check(self):
+        def check(self) -> None:
             need(self.check_calls < MAX_CHECKS, "PROBE_CHECK_LIMIT")
             self.check_calls+=1
             overall.check()
             pair.Control.check(self)
-        def read(self, fd, amount):
+        def read(self, fd: int, amount: int) -> Any:
             self.check()
             need(self.read_calls < MAX_READ_CALLS
                  and self.read_bytes+amount <= MAX_READ_BYTES, "PROBE_READ_LIMIT")
@@ -69,14 +77,14 @@ def _phase(pair, overall, start):
             self.read_bytes+=len(raw)
             self.check()
             return raw
-        def claim(self, amount, creation=False):
+        def claim(self, amount: int, creation: bool=False) -> None:
             self.check()
             overall.claim(amount,creation)
             self.write_bytes+=amount
             if creation:self.creations+=1
     return ProbeControl()
 
-def _missing_result(error, rows, ancestors, pair, tc, selected_final_directory, remote_directory_scope=None):
+def _missing_result(error: BaseException, rows: list[Any], ancestors: Any, pair: Any, tc: Any, selected_final_directory: Any, remote_directory_scope: str | None=None) -> tuple[Any, Any, Any, Any]:
     """Accept ENOENT only after the actual complete named reader validates it."""
     need(type(error) is tc.Stop and error.args == ("RETENTION",), "PROBE_FAILED")
     d=getattr(error,"transport_diagnostic",None)
@@ -88,6 +96,7 @@ def _missing_result(error, rows, ancestors, pair, tc, selected_final_directory, 
          and d.get("first_phase")=="BEFORE"
          and d.get("cleanup_uncertain") is False
          and d.get("remote_cleanup_status")=="JOINED_NATIVE_EXIT_ZERO", "PROBE_FAILED")
+    assert d is not None
     p=d.get("pending_check")
     need(type(p) is dict and p.get("version")=="stage12_task_selected_pair_absence_v2"
          and p.get("selected_final_directory")==selected_final_directory
@@ -143,17 +152,19 @@ def _missing_result(error, rows, ancestors, pair, tc, selected_final_directory, 
              and entries[i].get("kind")=="ANCESTOR"
              and entries[i].get("before")==entries[i].get("after")=="PRESENT",
              "PROBE_METADATA")
+    assert d is not None
     files=d.get("retained_files")
     need(type(files) is list, "PROBE_METADATA")
     by_label={r["label"]:r for r in files}
     need(len(by_label)==len(files)
          and set(by_label)==set(LABELS)-set(missing), "PROBE_METADATA")
     if files:
-        evidence=dict(version=REMOTE_TRANSPORT_VERSION if selected_remote else "stage12_same_session_transfer_v2",
+        evidence: dict[str, Any] | None=dict(version=REMOTE_TRANSPORT_VERSION if selected_remote else "stage12_same_session_transfer_v2",
                       domain_before=d["domain_before"],domain_after=d["domain_after"],
                       ancestors=[dict(path=str(path),before=before[len(rows)+i],
                                       after=after[len(rows)+i]) for i,path in enumerate(ancestors)],
                       files=files,exit_code=0,observed_joined=True)
+        assert evidence is not None
         if selected_remote:
             evidence["remote_directory_scope"] = remote_directory_scope
         pair.validate_transport_evidence(evidence, remote_directory_scope=remote_directory_scope)
@@ -161,16 +172,16 @@ def _missing_result(error, rows, ancestors, pair, tc, selected_final_directory, 
         evidence=None
     return states,by_label,evidence,d
 
-def _classify(states, by_label):
+def _classify(states: Any, by_label: Any) -> str:
     need(not ({"incomplete","provisional"} & set(by_label)), "PROBE_TERMINAL_CONTROL")
     if "ready" in by_label:
         return "READY_ORIGINAL_AWAITING_CONTEXT_VALIDATION"
     need(all(r["before"]==r["after"]=="ABSENT_ENOENT" for r in states), "PROBE_FAILED")
     return "PENDING"
 
-def probe(plan, output_root, overall, transport, pair, tc, record, charge,
-          *, index=1, previous_ack=None, testing_argv=None, nonce=None,
-          local_directory_scope=None, remote_directory_scope=None):
+def probe(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, pair: Any, tc: Any, record: Callable[..., Any], charge: Callable[..., Any],
+          *, index: int=1, previous_ack: Any=None, testing_argv: Any=None, nonce: str | None=None,
+          local_directory_scope: str | None=None, remote_directory_scope: str | None=None) -> Any:
     """One complete/closed probe. READY is still subject to the caller's full gate."""
     start=time.monotonic_ns(); epoch=time.time_ns()
     transport._local_scope(local_directory_scope)
@@ -200,7 +211,7 @@ def probe(plan, output_root, overall, transport, pair, tc, record, charge,
     tc.check_ancestors(local_chain)
     need(tc.ident(output_root.lstat())[:5]==root_identity,"POLL_PATH_CHANGED")
     charge("ONE_SHOT_CONTROL_PROBE_%02d_MAXIMUM"%index,PROCESS_UNITS_PER_PROBE)
-    result=dict(version=REMOTE_VERSION if remote_directory_scope is not None else VERSION,index=index,entry_mono_ns=start,entry_epoch_ns=epoch,
+    result: dict[str, Any]=dict(version=REMOTE_VERSION if remote_directory_scope is not None else VERSION,index=index,entry_mono_ns=start,entry_epoch_ns=epoch,
                 deadline_mono_ns=c.end,window_end_epoch_ns=c.epoch_end,
                 previous_probe_record_ack_mono_ns=previous_ack,
                 status="FAILED",present_absent=None,actual_process=None,
@@ -222,7 +233,7 @@ def probe(plan, output_root, overall, transport, pair, tc, record, charge,
             try:
                 states,by_label,ev,d=_missing_result(error,rows,ancestors,pair,tc,plan["remote_pair"],remote_directory_scope)
             except BaseException as classification_error:
-                error.one_shot_predicate=getattr(classification_error,"one_shot_code","PROBE_CLASSIFICATION_FAILED")
+                setattr(error, 'one_shot_predicate', getattr(classification_error,"one_shot_code","PROBE_CLASSIFICATION_FAILED"))
                 raise error
             result["actual_process"]=d["pending_check"]
             result["transport_diagnostic"]=d
@@ -266,16 +277,16 @@ def probe(plan, output_root, overall, transport, pair, tc, record, charge,
     try:
         c.check()
     except BaseException as error:
-        error.one_shot_stage="RESULT_ACKNOWLEDGEMENT"
-        error.one_shot_probe_index=index
-        error.one_shot_probe_deadline_mono_ns=c.end
-        error.one_shot_record_acknowledged=False
+        setattr(error, 'one_shot_stage', "RESULT_ACKNOWLEDGEMENT")
+        setattr(error, 'one_shot_probe_index', index)
+        setattr(error, 'one_shot_probe_deadline_mono_ns', c.end)
+        setattr(error, 'one_shot_record_acknowledged', False)
         raise
     result["durable_record_ack_mono_ns"]=time.monotonic_ns()
     need(result["durable_record_ack_mono_ns"]<c.end, "PROBE_DEADLINE")
     return result
 
-def poll(plan, output_root, overall, transport, pair, tc, charge, record, *, local_directory_scope=None, remote_directory_scope=None):
+def poll(plan: dict[str, Any], output_root: Any, overall: Any, transport: Any, pair: Any, tc: Any, charge: Callable[[int], None], record: Callable[..., Any], *, local_directory_scope: str | None=None, remote_directory_scope: str | None=None) -> dict[str, Any]:
     """Native policy: never overlap, retry a failure, or reset the owner deadline."""
     results=[];last_start=last_ack=None
     for index in range(1,MAX_PROBES+1):

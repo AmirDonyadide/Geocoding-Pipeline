@@ -1,4 +1,6 @@
 """Matched ADMIN and REP512 handoff policy paths; all fixtures synthetic/unissued."""
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import hashlib
 import os
@@ -13,15 +15,15 @@ from test_stage12_ra_g1_rep_first64_512 import upgrade as rep512_upgrade
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
 
 @pytest.fixture(params=["ADMIN", "REP512"])
-def matched(request, production, monkeypatch):
+def matched(request: Any, production: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     # Reuse the real builder/control-schema fixture and exact original lifetimes.
     monkeypatch.setattr(legacy, "upgrade", admin_upgrade if request.param == "ADMIN" else rep512_upgrade)
-    case = legacy.handoff.__wrapped__(production)
+    case = getattr(legacy.handoff, "__wrapped__")(production)
     case.family = request.param
     return case
 
 
-def test_matched_preparation_exact_contract_and_publication(matched):
+def test_matched_preparation_exact_contract_and_publication(matched: Any) -> None:
     case = matched
     expected = assurance.REP_ADMIN_SELECTION if case.family == "ADMIN" else assurance.REP512_SELECTION
     resource = case.controller.parse(case.originals["resource_selection"])
@@ -47,7 +49,7 @@ def test_matched_preparation_exact_contract_and_publication(matched):
         stdout=plan["expected_stdout_utf8"].encode())["native_acceptance"] == "NOT_OBSERVED"
 
 
-def test_resealed_cross_family_still_fails_exact_policy(matched):
+def test_resealed_cross_family_still_fails_exact_policy(matched: Any) -> None:
     case = matched
     other = deepcopy(case.allocation)
     if case.family == "REP512":
@@ -74,7 +76,7 @@ def test_resealed_cross_family_still_fails_exact_policy(matched):
 
 
 @pytest.mark.parametrize("change", ["selection_hash", "source", "sealed_bytes", "input_original", "phase_deadline", "window", "terminal", "existing_release", "resource_hash", "input_family"])
-def test_matched_families_preserve_required_rejections(matched, change):
+def test_matched_families_preserve_required_rejections(matched: Any, change: str) -> None:
     case = matched
     if change == "selection_hash":
         case.plan_kwargs["selection_sha256"] = "a"*64

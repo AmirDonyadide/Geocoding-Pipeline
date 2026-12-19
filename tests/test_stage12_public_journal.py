@@ -1,16 +1,20 @@
 """Single-writer and durable ordering faults; no socket or provider use."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Iterator
 import threading
 
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from test_stage12_public_operations_v2 import H, FakeClock, inputs, offline  # noqa: F401
 
 
-def setup(tmp_path):
+def setup(tmp_path: Path) -> tuple[Any, Any, Any]:
     _, _, start, _, _ = inputs()
     stopped = threading.Event()
     writer = j.Writer(tmp_path / "journal", 2, 1000, stopped.set)
@@ -36,7 +40,7 @@ def setup(tmp_path):
     return writer, log, stopped
 
 
-def test_T05_one_writer_and_complete_hash_chain(tmp_path):
+def test_T05_one_writer_and_complete_hash_chain(tmp_path: Path) -> None:
     writer, log, stopped = setup(tmp_path)
     seen = []
     threads = [
@@ -60,7 +64,11 @@ def test_T05_one_writer_and_complete_hash_chain(tmp_path):
 
 
 @pytest.mark.parametrize("boundary", ["write", "fsync", "reopen"])
-def test_T07_durability_failure_poison_and_no_reuse(monkeypatch, tmp_path, boundary):
+def test_T07_durability_failure_poison_and_no_reuse(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    boundary: str,
+) -> None:
     writer, log, stopped = setup(tmp_path)
     if boundary == "write":
         monkeypatch.setattr(
@@ -89,18 +97,18 @@ def test_T07_durability_failure_poison_and_no_reuse(monkeypatch, tmp_path, bound
         writer.call(lambda: None)
 
 
-def test_T14_mutation_and_timing_closed_shapes(tmp_path):
+def test_T14_mutation_and_timing_closed_shapes(tmp_path: Path) -> None:
     writer, log, _ = setup(tmp_path)
     with pytest.raises(c.Stage12Error):
         log.event("RESOURCE", {"observed_mono_ns": 0, "cause": "PERIODIC"})
     assert writer.failed.is_set()
 
 
-def test_1804093_stream_derivation_is_outside_writer_and_exact(tmp_path):
+def test_1804093_stream_derivation_is_outside_writer_and_exact(tmp_path: Path) -> None:
     writer, log, stopped = setup(tmp_path)
     rows = [{"row": i, "scope": "SYNTHETIC_ONLY"} for i in range(8)]
 
-    def derive():
+    def derive() -> Iterator[Any]:
         for i, row in enumerate(rows):
             assert threading.current_thread() is not writer.thread
             # Each previous row was written before the next was requested.
@@ -122,14 +130,14 @@ def test_1804093_stream_derivation_is_outside_writer_and_exact(tmp_path):
 
 
 def test_1804093_stream_derivation_failure_survives_cleanup_failure(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     writer, log, _ = setup(tmp_path)
 
-    def derive():
+    def derive() -> Iterator[dict[str, Any]]:
         yield {"row": 1}
         monkeypatch.setattr(
-            j.os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("SECONDARY"))
+            os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("SECONDARY"))
         )
         raise ValueError("PRIMARY")
 
@@ -143,19 +151,19 @@ def test_1804093_stream_derivation_failure_survives_cleanup_failure(
         writer.abort()
 
 
-def test_1804093_periodic_failure_at_safe_point_poison_is_bounded(tmp_path):
+def test_1804093_periodic_failure_at_safe_point_poison_is_bounded(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
 
     writer, log, stopped = setup(tmp_path)
     io.write(writer.root / "synthetic", b"synthetic")
     entered, proceed = threading.Event(), threading.Event()
-    result = []
+    result: list[str | tuple[Any, ...]] = []
 
-    def transaction():
+    def transaction() -> None:
         entered.set()
         assert proceed.wait(1)
 
-        def validate(_):
+        def validate(_: Any) -> tuple[Any, ...]:
             io.read(writer.root / "synthetic")
             return ()
 
@@ -173,7 +181,7 @@ def test_1804093_periodic_failure_at_safe_point_poison_is_bounded(tmp_path):
             )
         )
 
-    def run():
+    def run() -> None:
         try:
             writer.cooperative(transaction)
         except OSError as error:

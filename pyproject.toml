@@ -47,6 +47,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 addopts = "-ra"
 testpaths = ["tests"]
+pythonpath = ["src", "scripts"]
 markers = [
     "slow: generated large-field tests",
     "requires_production_transfer_payload: requires an ignored controlled production transfer payload",
@@ -55,6 +56,12 @@ markers = [
 [tool.mypy]
 python_version = "3.11"
 strict = true
+# The CLI, standalone scripts and pytest helpers have distinct import roots.
+explicit_package_bases = true
+# Local evidence may contain duplicate copies of third-party packages.
+exclude_gitignore = true
+mypy_path = ["$MYPY_CONFIG_FILE_DIR/src", "$MYPY_CONFIG_FILE_DIR/scripts", "$MYPY_CONFIG_FILE_DIR/tests"]
+files = ["src", "scripts", "tests", "cluster", "review"]
 
 [[tool.mypy.overrides]]
 module = [

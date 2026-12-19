@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import duckdb
 import pyarrow as pa
@@ -38,6 +38,10 @@ STAGE09_SCHEMA = "7374b70fae76149b825f523e8317577bd6d868bee3fde648ea915301d4bcb7
 STAGE09_STAGE08_BINDING = (
     "64f7678a76e3f29f57859f050329be925b216d2b1290eff5d36b9cb4482cea90"
 )
+if TYPE_CHECKING:
+    from .s12a_public_object_validation import PublicObjectValidation
+
+
 PUBLIC_MANIFEST = "dd7994b907250d515470b820bcbf42993a08e4f3116409b7c94168446e1c064a"
 READ_STAGE09 = ("candidate_reference_evidence", "reference_match_member")
 READ_PUBLIC = ("reference_registry", "reference_capability", "reference_object")
@@ -179,7 +183,7 @@ def _consume_stage06(
 
 
 def _consume_stage09(
-    root: Path, expected: str, *, _public_object_validation=None
+    root: Path, expected: str, *, _public_object_validation: PublicObjectValidation | None = None
 ) -> tuple[dict[str, Any], dict[str, tuple[Path, ...]]]:
     if _public_object_validation is not None:
         from .s12a_public_object_validation import PublicObjectValidation
@@ -219,7 +223,7 @@ def _consume_stage09(
                 )
             group.append(path)
 
-        def logical():
+        def logical() -> str:
             return s9.relation_fingerprint(
                 name, record["row_count"], upstream_io.parquet_rows(group, batch_rows=1)
             ).hex()
@@ -281,7 +285,7 @@ def consume_inputs(
     stage09_root: Path,
     stage06_root: Path,
     *,
-    _public_object_validation=None,
+    _public_object_validation: PublicObjectValidation | None = None,
 ) -> AcceptedInputs:
     require_goethe_nhr_slurm("stage10-query-input")
     c.require_runtime()

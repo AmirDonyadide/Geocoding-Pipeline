@@ -1,5 +1,9 @@
 """One read budget across direct reopening and independent content inspection."""
 
+from __future__ import annotations
+from typing import Any, cast
+import stage12_ra_g1_terminal_parent
+from pathlib import Path
 import os
 from types import SimpleNamespace
 
@@ -7,13 +11,18 @@ import pytest
 
 import stage12_ra_g1_batch_post as post
 from stage12_ra_g1_batch import Batch, CAN, digest
-from test_stage12_direct_recovery import case, exported, recover, direct, tc
+from test_stage12_direct_recovery import case, exported, recover
+import stage12_ra_g1_direct_recovery as direct
+import stage12_ra_g1_terminal_collect as tc
 
 
-def test_last_marker_reserves_readback_including_eof(tmp_path, monkeypatch):
+def test_last_marker_reserves_readback_including_eof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     batch = SimpleNamespace(ledger=tmp_path, review=SimpleNamespace(package="a" * 64))
-    batch.spend = lambda *args: Batch.spend(batch, *args)
+    batch.spend = lambda *args: Batch.spend(cast(Batch, batch), *args)
     summary = {"offline": "TEST_ONLY_INVENTED"}
     raw = CAN(
         dict(package=batch.review.package, role="inspected", value=digest(summary))
@@ -36,14 +45,17 @@ def test_last_marker_reserves_readback_including_eof(tmp_path, monkeypatch):
     assert (tmp_path / "inspected").read_bytes() == raw
 
 
-def test_guard_stops_before_read_beyond_remaining_calls(tmp_path, monkeypatch):
+def test_guard_stops_before_read_beyond_remaining_calls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     p = tmp_path / "original"
     p.write_bytes(b"abc")
     fd = os.open(p, os.O_RDONLY)
     original = os.read
     seen = []
 
-    def short(fd, amount):
+    def short(fd: int, amount: int) -> Any:
         seen.append(amount)
         return original(fd, min(amount, 1))
 
@@ -63,14 +75,14 @@ def test_guard_stops_before_read_beyond_remaining_calls(tmp_path, monkeypatch):
         os.close(fd)
 
 
-def test_guard_includes_requested_bytes_before_io(tmp_path, monkeypatch):
+def test_guard_includes_requested_bytes_before_io(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     p = tmp_path / "original"
     p.write_bytes(b"abc")
     fd = os.open(p, os.O_RDONLY)
     original = os.read
     seen = []
 
-    def measured(fd, amount):
+    def measured(fd: int, amount: int) -> Any:
         seen.append(amount)
         return original(fd, amount)
 
@@ -95,14 +107,14 @@ def test_guard_includes_requested_bytes_before_io(tmp_path, monkeypatch):
         dict(read_calls=0, read_bytes=-1),
     ],
 )
-def test_guard_rejects_bad_inherited_usage(bad):
+def test_guard_rejects_bad_inherited_usage(bad: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="READ_BUDGET"):
         post.inspection_reads(bad, lambda: None)
 
 
 def test_reopen_usage_includes_publication_eof_and_failed_readback(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root, plan = case(tmp_path)
     code, _, err = exported(root, plan)
     assert code == 0, err
@@ -110,7 +122,7 @@ def test_reopen_usage_includes_publication_eof_and_failed_readback(
     measured = []
     original = direct._ReadBudget.read
 
-    def meter(self, fd, amount):
+    def meter(self: Any, fd: int, amount: int) -> Any:
         result = original(self, fd, amount)
         measured.append(len(result))
         return result
@@ -127,15 +139,15 @@ def test_reopen_usage_includes_publication_eof_and_failed_readback(
     )
     assert tc.parse((root / "review/DIRECT_REOPEN.record").read_bytes()) == result
     before = len(measured)
-    original_read = direct.parent.read_original
+    original_read = stage12_ra_g1_terminal_parent.read_original
 
-    def interrupted(path, *args, **kwargs):
+    def interrupted(path: Path, *args: Any, **kwargs: Any) -> Any:
         raw = original_read(path, *args, **kwargs)
         if path.name == "DIRECT_REOPEN.record":
             raise InterruptedError("TEST_ONLY")
         return raw
 
-    monkeypatch.setattr(direct.parent, "read_original", interrupted)
+    monkeypatch.setattr(stage12_ra_g1_terminal_parent, "read_original", interrupted)
     with post.inspection_reads(
         dict(read_bytes=0, read_calls=0), lambda: None
     ) as failed:
@@ -154,7 +166,10 @@ def test_reopen_usage_includes_publication_eof_and_failed_readback(
     assert (root / "failed/DIRECT_REOPEN_INCOMPLETE.record").is_file()
 
 
-def test_same_size_export_log_change_after_capture_fails(tmp_path, monkeypatch):
+def test_same_size_export_log_change_after_capture_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, plan = case(tmp_path)
     code, _, err = exported(root, plan)
     assert code == 0, err

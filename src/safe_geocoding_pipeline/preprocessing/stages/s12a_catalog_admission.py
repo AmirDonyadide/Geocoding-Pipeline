@@ -1,10 +1,16 @@
 """Explicit catalog origins and the unissued Stage 12A postflight adapter."""
+from . import s12_b2_catalog as catalogs
 
 import os
 from functools import partial
 from pathlib import Path
 
-from . import s12_b2_catalog as catalogs
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+    from . import s12_b2_evidence as evidence
+    from . import s12_public_operations as public
+
 from . import s12_b2_contract as b
 from . import s12_retrieval_contract as contract
 from . import s12_storage as io
@@ -17,7 +23,7 @@ HISTORICAL = "HISTORICAL_B2"
 STAGE12A = "STAGE12A"
 
 
-def granted_record(records, authority, digest, schema):
+def granted_record(records: 'evidence.Records', authority: 'public.Authority', digest: 'str', schema: 'Any') -> 'Any':
     raw = records.raw(digest)
     record = io.metadata(raw)
     optional = {name: shape for name, shape in schema.items() if isinstance(shape, tuple)}
@@ -34,7 +40,7 @@ def granted_record(records, authority, digest, schema):
     return record
 
 
-def has_publication_metadata(root):
+def has_publication_metadata(root: 'Path') -> bool:
     if os.path.lexists(root / "accepted_inputs.json"):
         return True
     marker = root / "_COMMITTED"
@@ -48,7 +54,7 @@ def has_publication_metadata(root):
         return False
 
 
-def check_lineage(config, records, expected):
+def check_lineage(config: 'dict[str, Any]', records: 'evidence.Records', expected: 'Any') -> None:
     b.require(config.get("lineage_binding_sha256") == expected, "S12A_LINEAGE_BINDING")
     for field, stem in (("calibration_plan_sha256", "calibration_plan"),
                         ("selection_sha256", "calibration_selection")):
@@ -57,7 +63,7 @@ def check_lineage(config, records, expected):
             b.require(row["lineage_binding_sha256"] == expected, "S12A_LINEAGE_BINDING")
 
 
-def require_rollback_original(path, charge=lambda size: None):
+def require_rollback_original(path: 'Path', charge: 'Callable[..., Any]'=lambda size: None) -> None:
     b.require(not any(os.path.lexists(str(path) + suffix)
                       for suffix in ("-wal", "-shm", "-journal")),
               "S12A_CATALOG_JOURNAL_MODE")
@@ -69,7 +75,7 @@ def require_rollback_original(path, charge=lambda size: None):
         os.close(fd)
 
 
-def historical_origin(path, config, binding, records, authority, digest):
+def historical_origin(path: 'Path', config: 'dict[str, Any]', binding: 'dict[str, Any]', records: 'evidence.Records', authority: 'public.Authority', digest: 'str') -> 'Any':
     from . import s12a_retained_cost
 
     b.require(
@@ -104,12 +110,12 @@ def historical_origin(path, config, binding, records, authority, digest):
     catalogs.s11io.private(path)
     identity = file_identity(path.lstat())
 
-    def check_identity():
+    def check_identity() -> None:
         b.require(path.is_file() and identity == file_identity(path.lstat()),
                   "S12A_ORIGINAL_IDENTITY")
         require_rollback_original(path)
 
-    def reauthorize():
+    def reauthorize() -> None:
         authority.require("protected_input", digest, io.metadata(records.raw(digest)))
         records.raw(origin["builder_result_sha256"])
 
@@ -120,7 +126,7 @@ def historical_origin(path, config, binding, records, authority, digest):
     )
 
 
-def completion_from_originals(records, originals, *, fixture):
+def completion_from_originals(records: 'evidence.Records', originals: 'Any', *, fixture: 'bool') -> 'tuple[Any, ...]':
     """Replay the native verifier. The completion identity names its raw inputs."""
     from . import s12a_postflight as post
 
@@ -172,7 +178,7 @@ def completion_from_originals(records, originals, *, fixture):
     return producer, provenance, completion
 
 
-def authorized_stage12a(path, config, binding, records, authority, digest, *, invocation):
+def authorized_stage12a(path: 'Path', config: 'dict[str, Any]', binding: 'dict[str, Any]', records: 'evidence.Records', authority: 'public.Authority', digest: 'str', *, invocation: 'Any') -> 'tuple[Any, ...]':
     from . import s12a_postflight as post
     from .s12a_registered_original import RESOURCE_SCHEMA
 
@@ -182,6 +188,7 @@ def authorized_stage12a(path, config, binding, records, authority, digest, *, in
     if successor:
         handoff.config_shape(config)
         b.require(invocation is not None, "S12A_ORIGINAL_PRECHARGE_REQUIRED")
+        assert invocation is not None
         reference = config["handoff"]
         role = invocation.role
         b.require(reference["monitor_role_sha256"] == role.digest
@@ -250,10 +257,11 @@ def authorized_stage12a(path, config, binding, records, authority, digest, *, in
             and role.identity[8] * 512 <= resources["occupied_bytes_limit"],
             "S12A_ORIGINAL_REGISTRATION",
         )
+        assert resources is not None
     return grant, originals, producer, provenance, result, registration, fixture
 
 
-def open_stage12a(path, config, binding, records, authority, digest):
+def open_stage12a(path: 'Path', config: 'dict[str, Any]', binding: 'dict[str, Any]', records: 'evidence.Records', authority: 'public.Authority', digest: 'str') -> 'Any':
     from . import s12a_postflight as post
     from .s12a_registered_original import RegisteredOriginal
 
@@ -278,7 +286,7 @@ def open_stage12a(path, config, binding, records, authority, digest):
     original.check_identity()
     require_rollback_original(path, original.charge_metadata)
 
-    def reauthorize():
+    def reauthorize() -> None:
         # Verify the exact bytes again. Parsing those same bytes a second
         # time cannot change the completion or the separately accepted result.
         for value in (digest, grant["originals_sha256"], grant["acceptance_sha256"], registration_id):
@@ -298,7 +306,7 @@ def open_stage12a(path, config, binding, records, authority, digest):
     )
 
 
-def prepare_catalog(config, binding, records, authority):
+def prepare_catalog(config: 'dict[str, Any]', binding: 'dict[str, Any]', records: 'evidence.Records', authority: 'public.Authority') -> 'Any':
     """Check grants and cheap originals before opening a catalog."""
 
     path = Path(config["catalog_path"])
@@ -313,5 +321,5 @@ def prepare_catalog(config, binding, records, authority):
     return open_stage12a(path, config, binding, records, authority, selection["grant_sha256"])
 
 
-def open_catalog(config, binding, records, authority):
+def open_catalog(config: 'dict[str, Any]', binding: 'dict[str, Any]', records: 'evidence.Records', authority: 'public.Authority') -> 'Any':
     return prepare_catalog(config, binding, records, authority)()

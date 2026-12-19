@@ -1,5 +1,7 @@
 """Invented proc/mount facts only; no host cgroup or quota access."""
 
+from __future__ import annotations
+from typing import Any
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
@@ -12,12 +14,13 @@ SPEC = spec_from_file_location(
     Path(__file__).resolve().parents[1]
     / "scripts/stage12_native_enforcement_observer.py",
 )
+assert SPEC is not None and SPEC.loader is not None
 observer = module_from_spec(SPEC)
 SPEC.loader.exec_module(observer)
 
 
 @pytest.fixture
-def host(tmp_path, monkeypatch):
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
     proc = tmp_path / "proc_self"
     cgroup = tmp_path / "sys_cgroup"
     work = tmp_path / "controlled"
@@ -37,7 +40,7 @@ def host(tmp_path, monkeypatch):
     return proc, cgroup, work
 
 
-def collect(host, *, paths=None):
+def collect(host: tuple[Path, Path, Path], *, paths: Any=None) -> Any:
     proc, cgroup, work = host
     return observer._collect(
         reader=observer._Reader(proc_root=proc, sys_root=cgroup),
@@ -49,7 +52,7 @@ def collect(host, *, paths=None):
     )
 
 
-def v2(host, *, root="/", member="/slurm/job_17/step_batch"):
+def v2(host: tuple[Path, Path, Path], *, root: str="/", member: str="/slurm/job_17/step_batch") -> Any:
     proc, cgroup, work = host
     (proc / "mountinfo").write_text(
         f"1 0 0:30 {root} {cgroup} rw - cgroup2 cgroup rw\n"
@@ -79,7 +82,9 @@ def v2(host, *, root="/", member="/slurm/job_17/step_batch"):
     return leaf
 
 
-def test_v2_effective_ancestor_limit_and_requested_memory_remain_distinct(host):
+def test_v2_effective_ancestor_limit_and_requested_memory_remain_distinct(
+    host: tuple[Path, Path, Path],
+) -> None:
     leaf = v2(host)
     (leaf / "memory.max").write_text(str(8 * 2**30))
     (leaf.parent / "memory.max").write_text(str(7 * 2**30))
@@ -100,7 +105,7 @@ def test_v2_effective_ancestor_limit_and_requested_memory_remain_distinct(host):
     assert len(encoded) < observer.MAX_OUTPUT_BYTES
 
 
-def test_absent_membership_or_unreadable_hard_limit_is_unknown(host):
+def test_absent_membership_or_unreadable_hard_limit_is_unknown(host: tuple[Path, Path, Path]) -> None:
     leaf = v2(host)
     (leaf / "memory.max").write_text("4096")
     (leaf.parent / "memory.max").unlink()
@@ -113,7 +118,7 @@ def test_absent_membership_or_unreadable_hard_limit_is_unknown(host):
     assert result["observed_finite_ceiling_bytes"] is None
 
 
-def test_hidden_ancestor_domain_is_not_complete_effective_limit(host):
+def test_hidden_ancestor_domain_is_not_complete_effective_limit(host: tuple[Path, Path, Path]) -> None:
     leaf = v2(host, root="/slurm", member="/slurm/job_17/step_batch")
     (leaf / "memory.max").write_text("4096")
     result = collect(host)["memory"]
@@ -122,7 +127,7 @@ def test_hidden_ancestor_domain_is_not_complete_effective_limit(host):
     assert result["effective_hard_limit_bytes"] is None
 
 
-def test_v1_hierarchy_and_kernel_unlimited_sentinel(host):
+def test_v1_hierarchy_and_kernel_unlimited_sentinel(host: tuple[Path, Path, Path]) -> None:
     proc, cgroup, work = host
     leaf = cgroup / "slurm/job_17"
     leaf.mkdir(parents=True)
@@ -149,7 +154,7 @@ def test_v1_hierarchy_and_kernel_unlimited_sentinel(host):
     assert collect(host)["memory"]["visible_hierarchy_hard_limit_bytes"] == 16384
 
 
-def test_hybrid_inactive_v2_mount_does_not_hide_v1_memory_controller(host):
+def test_hybrid_inactive_v2_mount_does_not_hide_v1_memory_controller(host: tuple[Path, Path, Path]) -> None:
     proc, cgroup, work = host
     inactive = cgroup / "unified"
     active = cgroup / "memory"
@@ -178,7 +183,7 @@ def test_hybrid_inactive_v2_mount_does_not_hide_v1_memory_controller(host):
     )
 
 
-def test_no_matching_memory_mount_and_wrong_membership_never_guessed(host):
+def test_no_matching_memory_mount_and_wrong_membership_never_guessed(host: tuple[Path, Path, Path]) -> None:
     proc, cgroup, _ = host
     (proc / "mountinfo").write_text(
         f"1 0 0:30 /other {cgroup} rw - cgroup2 cgroup rw\n"
@@ -188,8 +193,8 @@ def test_no_matching_memory_mount_and_wrong_membership_never_guessed(host):
 
 
 def test_filesystem_available_is_not_quota_or_entitlement_and_env_is_scoped(
-    host, monkeypatch
-):
+    host: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     _, _, work = host
     v2(host)
     monkeypatch.setenv("TMPDIR", str(work / "temp"))
@@ -213,8 +218,8 @@ def test_filesystem_available_is_not_quota_or_entitlement_and_env_is_scoped(
 
 
 def test_runtime_roles_outside_root_and_symlink_escape_are_rejected_or_unknown(
-    host, tmp_path
-):
+    host: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
     _, _, work = host
     v2(host)
     with pytest.raises(ValueError, match="NATIVE_RUNTIME_ROLE_REJECTED"):
@@ -228,7 +233,7 @@ def test_runtime_roles_outside_root_and_symlink_escape_are_rejected_or_unknown(
     assert disk["status"] == "UNKNOWN_PATH_OUTSIDE_CONTROLLED_ROOT"
 
 
-def test_read_allowlist_and_single_file_read_bound(host):
+def test_read_allowlist_and_single_file_read_bound(host: tuple[Path, Path, Path]) -> None:
     proc, cgroup, work = host
     reader = observer._Reader(proc_root=proc, sys_root=cgroup)
     with pytest.raises(ValueError, match="NATIVE_READ_REJECTED"):
@@ -239,7 +244,7 @@ def test_read_allowlist_and_single_file_read_bound(host):
     assert reader.read(proc / "status") == (None, "UNKNOWN_READ_LIMIT")
 
 
-def test_deadline_is_static_and_limits_preserve_linux_meanings(host):
+def test_deadline_is_static_and_limits_preserve_linux_meanings(host: tuple[Path, Path, Path]) -> None:
     reader = observer._Reader(proc_root=host[0], sys_root=host[1])
     reader.started -= observer.MAX_SECONDS + 1
     with pytest.raises(observer.ObservationLimit, match="NATIVE_OBSERVATION_DEADLINE"):
@@ -252,7 +257,10 @@ def test_deadline_is_static_and_limits_preserve_linux_meanings(host):
     )
 
 
-def test_public_entry_requires_shared_goethe_guard(monkeypatch, host):
+def test_public_entry_requires_shared_goethe_guard(
+    monkeypatch: pytest.MonkeyPatch,
+    host: tuple[Path, Path, Path],
+) -> None:
     from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
 
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)

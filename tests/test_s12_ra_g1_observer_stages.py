@@ -4,6 +4,8 @@ No fixture grants kernel, service or protected-data authority. Original LinuxObs
 checks, reads, parser, digest and KERNEL lease remain the actual implementations.
 """
 
+from __future__ import annotations
+from typing import Any, Iterator
 import ast
 from contextlib import contextmanager
 from copy import deepcopy
@@ -16,6 +18,8 @@ from types import MethodType, SimpleNamespace
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations
+from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_scratch
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as d
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
@@ -26,7 +30,7 @@ from test_s12_ra_g1_monitor_shared_scratch import cleanup, make_writer
 
 
 @pytest.fixture
-def kernel(tmp_path, monkeypatch):
+def kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     value = KernelSession(tmp_path, monkeypatch)
     # Freeze one actual filesystem metadata sample as a controlled fixture input;
     # shared free space can otherwise change between the two matched runs.
@@ -36,32 +40,39 @@ def kernel(tmp_path, monkeypatch):
     value.cleanup()
 
 
-def owner():
+def owner() -> Any:
     return d.Failures(SimpleNamespace(now_ns=time.monotonic_ns), observer=True)
 
 
-def observer(kernel, *, failures=None, transcript=None, counter=None, clock=None):
+def observer(
+    kernel: Any,
+    *,
+    failures: Any=None,
+    transcript: Any=None,
+    counter: Any=None,
+    clock: Any=None,
+) -> Any:
     transcript = [] if transcript is None else transcript
 
-    def checked():
+    def checked() -> None:
         transcript.append(("CHECK",))
 
-    def charged(calls, size):
+    def charged(calls: Any, size: int) -> None:
         transcript.append(("READ_CHARGE", calls, size))
 
-    def admitted():
+    def admitted() -> tuple[Any]:
         transcript.append(("ADMITTED",))
         return (os.getpid(),)
 
-    def counters():
+    def counters() -> Any:
         transcript.append(("COUNTERS",))
         return {key: 0 for key in m.COUNTERS} if counter is None else counter()
 
-    def retain(original):
-        assert m.scratch._locks["KERNEL"]._is_owned()
+    def retain(original: Any) -> Any:
+        assert getattr(s12_wf_ap2_scratch._locks['KERNEL'], "_is_owned")()
         raw = c.canonical(original)
         transcript.append(("RETAIN", len(raw), hashlib.sha256(raw).hexdigest()))
-        return m.old.digest(original)
+        return s12_public_operations.digest(original)
 
     return m.LinuxObserver(
         pids=(os.getpid(),), cgroup_path=kernel.domain, root=kernel.output,
@@ -73,25 +84,25 @@ def observer(kernel, *, failures=None, transcript=None, counter=None, clock=None
     )
 
 
-def instrument_original_io(monkeypatch, transcript):
+def instrument_original_io(monkeypatch: pytest.MonkeyPatch, transcript: Any) -> None:
     # These are test observers of the actual I/O, not fake reader successes.
     opened, readv, stated, statvfs = os.open, os.readv, Path.stat, os.statvfs
 
-    def open_(path, flags, *args, **kwargs):
+    def open_(path: Path, flags: Any, *args: Any, **kwargs: Any) -> Any:
         transcript.append(("OPEN", os.fspath(path), flags))
         return opened(path, flags, *args, **kwargs)
 
-    def read_(fd, buffers):
+    def read_(fd: int, buffers: Any) -> Any:
         returned = readv(fd, buffers)
         raw = b"".join(bytes(part) for part in buffers)[:returned]
         transcript.append(("READV", returned, hashlib.sha256(raw).hexdigest()))
         return returned
 
-    def stat_(path, *args, **kwargs):
+    def stat_(path: Path, *args: Any, **kwargs: Any) -> Any:
         transcript.append(("STAT", os.fspath(path)))
         return stated(path, *args, **kwargs)
 
-    def filesystem_(path):
+    def filesystem_(path: Path) -> Any:
         transcript.append(("STATVFS", os.fspath(path)))
         return statvfs(path)
 
@@ -101,8 +112,12 @@ def instrument_original_io(monkeypatch, transcript):
     monkeypatch.setattr(os, "statvfs", filesystem_)
 
 
-def test_actual_original_transcript_results_and_clock_calls_match(kernel, monkeypatch, record_property):
-    calls = []
+def test_actual_original_transcript_results_and_clock_calls_match(
+    kernel: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    record_property: Any,
+) -> None:
+    calls: list[Any] = []
     failures = owner()
     plain = observer(kernel, transcript=calls)
     baseline_call = MethodType(original_observer_body(), plain)
@@ -138,10 +153,13 @@ def test_actual_original_transcript_results_and_clock_calls_match(kernel, monkey
     }, sort_keys=True))
 
 
-def test_default_off_does_not_read_any_instrumentation_clock(kernel, monkeypatch):
+def test_default_off_does_not_read_any_instrumentation_clock(
+    kernel: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     current = observer(kernel, failures=d.Failures(SimpleNamespace(now_ns=lambda: 999)))
 
-    def forbidden(_owner):
+    def forbidden(_owner: Any) -> None:
         raise AssertionError("instrumentation clock invoked while disabled")
 
     monkeypatch.setattr(d, "_observer_sample", forbidden)
@@ -149,10 +167,10 @@ def test_default_off_does_not_read_any_instrumentation_clock(kernel, monkeypatch
     assert "observer_stages" not in d.Failures(SimpleNamespace(now_ns=lambda: 999)).snapshot()
 
 
-def test_original_enforcing_clock_callback_count_is_unchanged(kernel):
+def test_original_enforcing_clock_callback_count_is_unchanged(kernel: Any) -> None:
     counts = [0]
 
-    def clock():
+    def clock() -> int:
         counts[0] += 1
         return 123
 
@@ -166,20 +184,20 @@ def test_original_enforcing_clock_callback_count_is_unchanged(kernel):
             assert counts[0] == baseline > 0
 
 
-def test_actual_lease_and_stage_latency_are_separate(kernel, monkeypatch):
+def test_actual_lease_and_stage_latency_are_separate(kernel: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     failures = owner()
-    lease = m.scratch.lease
+    lease = s12_wf_ap2_scratch.lease
 
     @contextmanager
-    def delayed(key):
+    def delayed(key: str) -> Iterator[Any]:
         time.sleep(0.012)  # Controlled entry latency; genuine lease still acquired.
         with lease(key) as size:
             yield size
 
-    monkeypatch.setattr(m.scratch, "lease", delayed)
+    monkeypatch.setattr(s12_wf_ap2_scratch, "lease", delayed)
 
-    def counters():
-        assert m.scratch._locks["KERNEL"]._is_owned()
+    def counters() -> dict[Any, Any]:
+        assert getattr(s12_wf_ap2_scratch._locks['KERNEL'], "_is_owned")()
         time.sleep(0.008)
         return {key: 0 for key in m.COUNTERS}
 
@@ -193,10 +211,10 @@ def test_actual_lease_and_stage_latency_are_separate(kernel, monkeypatch):
     # The wall/CPU difference is measured, with no descheduling/I/O-cause inference.
 
 
-def test_real_lease_reentrancy_failure_is_retained_before_cleanup(kernel):
+def test_real_lease_reentrancy_failure_is_retained_before_cleanup(kernel: Any) -> None:
     failures = owner()
     current = observer(kernel, failures=failures)
-    with m.scratch.lease("KERNEL"):
+    with s12_wf_ap2_scratch.lease("KERNEL"):
         with pytest.raises(c.Stage12Error, match="WF_AP2_SCRATCH_REENTRANT"):
             current("START")
         first = failures.snapshot()["observer_stages"]["first_failed_acquisition"]
@@ -206,24 +224,27 @@ def test_real_lease_reentrancy_failure_is_retained_before_cleanup(kernel):
         assert first["observed_end_wall_ns"] >= first["start_wall_ns"]
 
 
-def test_primary_stage_failure_is_not_replaced_by_lease_cleanup(kernel, monkeypatch):
+def test_primary_stage_failure_is_not_replaced_by_lease_cleanup(
+    kernel: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     failures = owner()
     primary = OSError(28, "PRIVATE_PAYLOAD_NEVER_RETAIN")
     cleanup_error = RuntimeError("PRIVATE_CLEANUP_NEVER_RETAIN")
-    real_lease = m.scratch.lease
+    real_lease = s12_wf_ap2_scratch.lease
 
     @contextmanager
-    def lease(key):
+    def lease(key: str) -> Iterator[Any]:
         with real_lease(key):
             try:
                 yield
             finally:
                 raise cleanup_error
 
-    def counters():
+    def counters() -> None:
         raise primary
 
-    monkeypatch.setattr(m.scratch, "lease", lease)
+    monkeypatch.setattr(s12_wf_ap2_scratch, "lease", lease)
     with pytest.raises(RuntimeError) as caught:
         observer(kernel, failures=failures, counter=counters)("START")
     assert caught.value is cleanup_error  # Preserve actual context-manager semantics.
@@ -235,11 +256,14 @@ def test_primary_stage_failure_is_not_replaced_by_lease_cleanup(kernel, monkeypa
     assert "PRIVATE" not in json.dumps(snapshot)
 
 
-def test_observer_recording_fault_cannot_change_original_return(kernel, monkeypatch):
+def test_observer_recording_fault_cannot_change_original_return(
+    kernel: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     failures = owner()
     plain = observer(kernel)("START")
 
-    def broken(*args, **kwargs):
+    def broken(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("PRIVATE_INSTRUMENTATION_PAYLOAD")
 
     monkeypatch.setattr(d._ObserverCall, "stage_complete", broken)
@@ -249,10 +273,10 @@ def test_observer_recording_fault_cannot_change_original_return(kernel, monkeypa
     assert "PRIVATE" not in json.dumps(snapshot)
 
 
-def test_slow_observer_return_is_retained_before_real_coverage_failure(kernel, tmp_path):
+def test_slow_observer_return_is_retained_before_real_coverage_failure(kernel: Any, tmp_path: Path) -> None:
     failures = owner()
 
-    def counters():
+    def counters() -> dict[Any, Any]:
         time.sleep(1.025)
         return {key: 0 for key in m.COUNTERS}
 
@@ -270,10 +294,10 @@ def test_slow_observer_return_is_retained_before_real_coverage_failure(kernel, t
         first = failures.snapshot()["observer_stages"]["first_slow_acquisition"]
         assert first["returned"] and first["wall_ns"] > 1_000_000_000
         assert first["stages"]["COUNTERS"]["wall_ns"] >= 1_000_000_000
-        assert resource.first_primary["stage"] == "COVERAGE"
+        assert resource.first_primary is not None and resource.first_primary["stage"] == "COVERAGE"
         assert resource.failure == "RA_G1_MONITOR_GAP"
         # A later actual error does not replace the first slow return.
-        def rejected():
+        def rejected() -> None:
             raise OSError(5, "UNSAFE_SECONDARY")
         with pytest.raises(OSError):
             observer(kernel, failures=failures, counter=rejected)("PERIODIC")
@@ -282,17 +306,20 @@ def test_slow_observer_return_is_retained_before_real_coverage_failure(kernel, t
         cleanup(writer, resource)
 
 
-def test_thread_cpu_unavailable_is_unknown_and_does_not_change_original(kernel, monkeypatch):
+def test_thread_cpu_unavailable_is_unknown_and_does_not_change_original(
+    kernel: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     failures = owner()
     plain = observer(kernel)("START")
-    monkeypatch.delattr(d.time, "thread_time_ns")
+    monkeypatch.delattr(time, "thread_time_ns")
     assert observer(kernel, failures=failures)("START") == plain
     snapshot = failures.snapshot()["observer_stages"]
     assert not snapshot["thread_cpu_clock_complete"]
     assert snapshot["retention_uncertain"]
 
 
-def test_maximum_fixed_snapshot_fits_declared_16384_and_has_no_history(kernel):
+def test_maximum_fixed_snapshot_fits_declared_16384_and_has_no_history(kernel: Any) -> None:
     failures = owner()
     observer(kernel, failures=failures)("START")
     episode = deepcopy(failures.observer_last)
@@ -306,7 +333,7 @@ def test_maximum_fixed_snapshot_fits_declared_16384_and_has_no_history(kernel):
     failures.observer_first_failed = deepcopy(episode)
     failures.observer_first_slow = deepcopy(episode)
 
-    def largest(value):
+    def largest(value: Any) -> Any:
         if type(value) is dict:
             return {key: largest(item) for key, item in value.items()}
         return 2**64 - 1 if type(value) is int else value
@@ -318,7 +345,7 @@ def test_maximum_fixed_snapshot_fits_declared_16384_and_has_no_history(kernel):
     assert snapshot["scope"] == "SUPPLEMENTARY_COARSE_TIMING_NOT_COVERAGE_OR_CAUSE_PROOF"
 
 
-def original_observer_body():
+def original_observer_body() -> Any:
     baseline = Path(__file__).resolve().parents[1] / "src/safe_geocoding_pipeline/preprocessing/stages/s12_ra_g1_monitor.py"
     current = ast.parse(baseline.read_text())
     # Freeze the accepted source-owned body before this delta, not a lookalike observer.
@@ -327,7 +354,7 @@ def original_observer_body():
     method = next(node for node in target.body if isinstance(node, ast.FunctionDef) and node.name == "__call__")
 
     class Strip(ast.NodeTransformer):
-        def visit_With(self, node):
+        def visit_With(self, node: Any) -> Any:
             node = self.generic_visit(node)
             call = node.items[0].context_expr
             if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and (
@@ -337,7 +364,7 @@ def original_observer_body():
                 return node.body
             return node
 
-        def visit_Expr(self, node):
+        def visit_Expr(self, node: Any) -> Any:
             value = node.value
             if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and isinstance(value.func.value, ast.Name) and value.func.value.id == "lease_wait" and value.func.attr == "complete":
                 return None
@@ -352,11 +379,11 @@ def original_observer_body():
     return namespace["__call__"]
 
 
-def test_strip_supplementary_contexts_preserves_exact_original_operation_ast():
+def test_strip_supplementary_contexts_preserves_exact_original_operation_ast() -> None:
     assert original_observer_body().__name__ == "__call__"
 
 
-def test_actual_session_entrypoint_records_start_before_durable_ack_original_read(kernel):
+def test_actual_session_entrypoint_records_start_before_durable_ack_original_read(kernel: Any) -> None:
     failures = owner()
     arguments = kernel.arguments("REPRESENTATIVE_NO_SERVICE", phase=1,
                                  native_roots=(kernel.output,))
@@ -369,7 +396,7 @@ def test_actual_session_entrypoint_records_start_before_durable_ack_original_rea
     assert receipt["row"]["seq"] == 1 and session.writer.acked >= 1
     original = session.original_reader(receipt["row"]["visible_identity_inventory_sha256"])
     m.validate_original_observation(original)
-    assert m.old.digest(original) == receipt["row"]["visible_identity_inventory_sha256"]
+    assert s12_public_operations.digest(original) == receipt["row"]["visible_identity_inventory_sha256"]
     episode = failures.snapshot()["observer_stages"]["last_acquisition"]
     assert episode["kind"] == "START" and episode["phase_id"] == 1
     assert episode["observer_call_ordinal"] == 1 and episode["returned"]
@@ -377,7 +404,7 @@ def test_actual_session_entrypoint_records_start_before_durable_ack_original_rea
     # Test abort in KernelSession teardown is not monitor FINAL or qualification.
 
 
-def test_representative_command_opt_in_is_explicit_and_default_off():
+def test_representative_command_opt_in_is_explicit_and_default_off() -> None:
     path = Path(__file__).resolve().parents[1] / "scripts/stage12_ra_g1_diagnostic.py"
     tree = ast.parse(path.read_text())
     options = [node for node in ast.walk(tree) if isinstance(node, ast.Call)

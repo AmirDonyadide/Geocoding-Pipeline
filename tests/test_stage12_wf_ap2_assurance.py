@@ -1,5 +1,8 @@
 """Synthetic M2/AP2 gates and mocked kernel interfaces; never live evidence."""
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator
+from pathlib import Path
 from copy import deepcopy
 import io
 from pathlib import PurePosixPath
@@ -9,6 +12,8 @@ import threading
 
 import pytest
 
+import os
+import sys
 from test_stage12_public_operations_v2 import FakeClock, H, offline  # noqa: F401
 from test_stage12_public_sampling_contract import ap_inputs
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -20,11 +25,11 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_contract as 
 from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_scratch as scratch
 
 
-def evidence(label):
+def evidence(label: str) -> Any:
     return c.sha(("SYNTHETIC TEST ONLY: " + label).encode()).hex()
 
 
-def m2_inputs():
+def m2_inputs() -> tuple[Any, Any, Any, dict[str, Any], Any]:
     profile, plan, start, rows, runtime, strict = ap_inputs()
     values = [65536, 8 * 2**20, 4096 * 512, 65536, 32768, 16384, 0]
     record = dict(
@@ -95,13 +100,13 @@ def m2_inputs():
     return profile, plan, start, record, strict
 
 
-def repin(profile, plan, start, record):
+def repin(profile: dict[str, Any], plan: dict[str, Any], start: Any, record: Any) -> None:
     profile["sampling_runtime_bound_sha256"] = a.digest(record)
     plan["operations_profile_sha256"] = a.digest(profile)
     start["profile_sha256"], start["plan_sha256"] = a.digest(profile), a.digest(plan)
 
 
-def facts(record):
+def facts(record: dict[str, Any]) -> dict[str, Any]:
     return {
         **deepcopy(record["domain"]),
         "membership_matches": True,
@@ -120,12 +125,18 @@ class SyntheticAuthority:
     test_only = True
     configuration_scope_sha256 = H
 
-    def __init__(self, profile, plan, start, record):
+    def __init__(
+        self,
+        profile: dict[str, Any],
+        plan: dict[str, Any],
+        start: Any,
+        record: dict[str, Any],
+    ) -> None:
         self.profile, self.plan, self.start = deepcopy((profile, plan, start))
         self.record = deepcopy(record)
         self.clock = FakeClock()
         self.observed = facts(record)
-        self.calls = []
+        self.calls: list[Any] = []
         self.enforcement_checks = 0
         self.runtime_inventory_checks = 0
         context = dict(profile=self.profile, plan=self.plan, start=self.start)
@@ -169,17 +180,17 @@ class SyntheticAuthority:
                 profile["resources"],
             )
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: Any, start: Any) -> Any:
         c.require(
             profile == self.profile and start == self.start, "SYNTHETIC_BINDING_DENIED"
         )
         return deepcopy(self.record)
 
-    def enforcement_facts(self, record):
+    def enforcement_facts(self, record: Any) -> Any:
         c.require(record == self.record, "SYNTHETIC_BINDING_DENIED")
         return deepcopy(self.observed)
 
-    def charge_enforcement_check(self, record):
+    def charge_enforcement_check(self, record: dict[str, Any]) -> None:
         c.require(record == self.record, "SYNTHETIC_BINDING_DENIED")
         self.enforcement_checks += 1
         c.require(
@@ -187,7 +198,7 @@ class SyntheticAuthority:
             "SYNTHETIC_ENFORCEMENT_LIMIT",
         )
 
-    def charge_runtime_inventory_check(self, record):
+    def charge_runtime_inventory_check(self, record: dict[str, Any]) -> None:
         c.require(record == self.record, "SYNTHETIC_BINDING_DENIED")
         self.runtime_inventory_checks += 1
         c.require(
@@ -195,7 +206,7 @@ class SyntheticAuthority:
             "SYNTHETIC_RUNTIME_INVENTORY_LIMIT",
         )
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: Any, context: Any) -> None:
         c.require(
             self.record["evidence_origin"] == "SYNTHETIC_TEST_ONLY",
             "SYNTHETIC_LIVE_GRANT_DENIED",
@@ -214,7 +225,7 @@ class SyntheticAuthority:
         self.calls.append(purpose)
 
 
-def test_public_successor_requires_actual_closed_record_and_review_contexts():
+def test_public_successor_requires_actual_closed_record_and_review_contexts() -> None:
     profile, plan, start, record, _ = m2_inputs()
     authority = SyntheticAuthority(profile, plan, start, record)
     a.verify_authorities(profile, plan, start, authority)
@@ -244,7 +255,7 @@ def test_public_successor_requires_actual_closed_record_and_review_contexts():
         "high_only",
     ],
 )
-def test_closed_record_types_unknowns_and_incompatible_assurance_reject(mutation):
+def test_closed_record_types_unknowns_and_incompatible_assurance_reject(mutation: str) -> None:
     profile, plan, start, record, strict = m2_inputs()
     if mutation == "missing":
         record.pop("domain_coverage_evidence_sha256")
@@ -280,7 +291,7 @@ def test_closed_record_types_unknowns_and_incompatible_assurance_reject(mutation
         ("sampling_policy_sha256", "f" * 64),
     ],
 )
-def test_actual_source_runtime_scope_and_policy_bindings_reject(key, value):
+def test_actual_source_runtime_scope_and_policy_bindings_reject(key: str, value: str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     record[key] = value
     repin(profile, plan, start, record)
@@ -288,7 +299,7 @@ def test_actual_source_runtime_scope_and_policy_bindings_reject(key, value):
         a.validate_bound(record, profile, start)
 
 
-def test_configuration_scope_and_actual_record_digest_are_required():
+def test_configuration_scope_and_actual_record_digest_are_required() -> None:
     profile, plan, start, record, _ = m2_inputs()
     m.validate_record(record, profile, start, a, H)
     with pytest.raises(c.Stage12Error):
@@ -307,7 +318,7 @@ def test_configuration_scope_and_actual_record_digest_are_required():
         ("path", "/sys/fs/cgroup/../escape"),
     ],
 )
-def test_domain_envelope_is_actual_finite_and_non_escaping(key, value):
+def test_domain_envelope_is_actual_finite_and_non_escaping(key: str, value: int | str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     record["domain"][key] = value
     repin(profile, plan, start, record)
@@ -315,7 +326,7 @@ def test_domain_envelope_is_actual_finite_and_non_escaping(key, value):
         a.validate_bound(record, profile, start)
 
 
-def test_logical_16mib_and_64kib_exact_boundaries_and_inventory():
+def test_logical_16mib_and_64kib_exact_boundaries_and_inventory() -> None:
     profile, plan, start, record, _ = m2_inputs()
     record["logical_allocations"][-1]["bytes"] = (
         m.LOGICAL_BYTES - record["total_logical_bytes"]
@@ -365,7 +376,7 @@ def test_logical_16mib_and_64kib_exact_boundaries_and_inventory():
         "no_new_privileges",
     ],
 )
-def test_fresh_domain_facts_require_every_enforcement_term(key):
+def test_fresh_domain_facts_require_every_enforcement_term(key: str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     authority = SyntheticAuthority(profile, plan, start, record)
     authority.observed[key] = False
@@ -374,7 +385,7 @@ def test_fresh_domain_facts_require_every_enforcement_term(key):
 
 
 @pytest.mark.parametrize("key", list(m.DOMAIN))
-def test_every_recorded_domain_identity_and_limit_matches_fresh_facts(key):
+def test_every_recorded_domain_identity_and_limit_matches_fresh_facts(key: str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     authority = SyntheticAuthority(profile, plan, start, record)
     value = authority.observed[key]
@@ -403,7 +414,7 @@ def test_every_recorded_domain_identity_and_limit_matches_fresh_facts(key):
         "live",
     ],
 )
-def test_facts_and_runtime_evidence_are_closed_current_and_test_separated(mutation):
+def test_facts_and_runtime_evidence_are_closed_current_and_test_separated(mutation: str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     authority = SyntheticAuthority(profile, plan, start, record)
     if mutation == "missing":
@@ -432,7 +443,7 @@ def test_facts_and_runtime_evidence_are_closed_current_and_test_separated(mutati
         )
 
 
-def test_old_strict_and_new_method_versions_cannot_adopt_each_other():
+def test_old_strict_and_new_method_versions_cannot_adopt_each_other() -> None:
     profile, plan, start, record, strict = m2_inputs()
     old_profile, _, old_start, *_ = ap_inputs()
     old_profile["sampling_runtime_bound_sha256"] = old.digest(record)
@@ -448,9 +459,9 @@ def test_old_strict_and_new_method_versions_cannot_adopt_each_other():
     assert "incremental_component_memory_bytes" not in a.POLICY
 
 
-def test_public_acyclic_configuration_binding_keeps_work_and_resource_content():
+def test_public_acyclic_configuration_binding_keeps_work_and_resource_content() -> None:
     profile, plan, start, record, _ = m2_inputs()
-    config = dict(
+    config: dict[str, Any] = dict(
         campaigns=[dict(profile=profile, plan=plan, work=[dict(synthetic_work=1)])],
         resources=dict(allocated_disk_bytes=2**30),
     )
@@ -468,7 +479,7 @@ def test_public_acyclic_configuration_binding_keeps_work_and_resource_content():
 class Kernel:
     """Only invented kernel paths; unsupported access is an assertion failure."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.mount, self.parent, self.root = (
             "/sys/fs/cgroup",
             "/sys/fs/cgroup/synthetic",
@@ -505,44 +516,44 @@ class Kernel:
             ],
             self.root + "/cgroup.procs": ["4242"],
         }
-        self.writable = set()
-        self.on_read = lambda path: None
-        self.on_stat = lambda path: None
+        self.writable: set[Any] = set()
+        self.on_read: Callable[[str], None] = lambda path: None
+        self.on_stat: Callable[[str], None] = lambda path: None
 
-    def install(self, monkeypatch):
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> Any:
         kernel = self
 
         class FakePath:
-            def __init__(self, value):
+            def __init__(self, value: Any) -> None:
                 self.value = PurePosixPath(str(value))
 
-            def __str__(self):
+            def __str__(self) -> str:
                 return str(self.value)
 
-            def __truediv__(self, other):
+            def __truediv__(self, other: Any) -> Any:
                 return FakePath(self.value / other)
 
-            def __eq__(self, other):
+            def __eq__(self, other: Any) -> Any:
                 return isinstance(other, FakePath) and self.value == other.value
 
             @property
-            def parent(self):
+            def parent(self) -> Any:
                 return FakePath(self.value.parent)
 
-            def relative_to(self, other):
+            def relative_to(self, other: Any) -> Any:
                 return self.value.relative_to(other.value)
 
-            def resolve(self, *, strict):
+            def resolve(self, *, strict: Any) -> Any:
                 assert strict is True
                 return self
 
-            def stat(self, **_):
+            def stat(self, **_: Any) -> Any:
                 path = str(self)
                 kernel.on_stat(path)
                 assert path in kernel.nodes, "UNEXPECTED_KERNEL_STAT"
                 return deepcopy(kernel.nodes[path])
 
-        def read(path, maximum=2048):
+        def read(path: Path | str, maximum: int=2048) -> Any:
             path = str(path)
             kernel.on_read(path)
             if path not in kernel.reads:
@@ -551,17 +562,17 @@ class Kernel:
             assert len(raw) <= maximum
             return raw
 
-        def lines(path):
+        def lines(path: Path | str) -> Iterator[Any]:
             path = str(path)
             assert path in kernel.lines, "UNEXPECTED_KERNEL_LINES"
             yield from kernel.lines[path]
 
         monkeypatch.setattr(m, "Path", FakePath)
-        monkeypatch.setattr(m.sys, "platform", "linux")
-        monkeypatch.setattr(m.os, "geteuid", lambda: 1000)
-        monkeypatch.setattr(m.os, "getpid", lambda: 4242)
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(os, "geteuid", lambda: 1000)
+        monkeypatch.setattr(os, "getpid", lambda: 4242)
         monkeypatch.setattr(
-            m.os, "access", lambda path, flag: str(path) in kernel.writable
+            os, "access", lambda path, flag: str(path) in kernel.writable
         )
         monkeypatch.setattr(m, "_kernel_read", read)
         monkeypatch.setattr(m, "_kernel_lines", lines)
@@ -569,18 +580,18 @@ class Kernel:
 
 
 @pytest.fixture
-def kernel(monkeypatch):
+def kernel(monkeypatch: pytest.MonkeyPatch) -> Any:
     return Kernel().install(monkeypatch)
 
 
-def test_mocked_kernel_root_knob_absence_is_allowed_with_finite_ancestors(kernel):
+def test_mocked_kernel_root_knob_absence_is_allowed_with_finite_ancestors(kernel: Any) -> None:
     *_, record, strict = m2_inputs()
     observed = m.observe_linux_domain(record["domain"])
     assert observed == facts(record)
 
 
 @pytest.mark.parametrize("name", ["memory.max", "memory.swap.max", "pids.max"])
-def test_nonroot_missing_limit_never_becomes_an_unbounded_default(kernel, name):
+def test_nonroot_missing_limit_never_becomes_an_unbounded_default(kernel: Any, name: str) -> None:
     *_, record, strict = m2_inputs()
     kernel.reads.pop(kernel.parent + "/" + name)
     with pytest.raises(c.Stage12Error):
@@ -605,8 +616,8 @@ def test_nonroot_missing_limit_never_becomes_an_unbounded_default(kernel, name):
     ],
 )
 def test_mocked_kernel_rejects_incomplete_or_escape_capable_enforcement(
-    kernel, mutation
-):
+    kernel: Any, mutation: str
+) -> None:
     *_, record, strict = m2_inputs()
     if mutation == "subtree_mount":
         kernel.lines["/proc/self/mountinfo"][0] = kernel.lines["/proc/self/mountinfo"][
@@ -647,11 +658,11 @@ def test_mocked_kernel_rejects_incomplete_or_escape_capable_enforcement(
 
 @pytest.mark.parametrize("target", ["root", "ancestor"])
 def test_kernel_domain_and_ancestor_replacement_during_acquisition_reject(
-    kernel, target
-):
+    kernel: Any, target: str
+) -> None:
     *_, record, strict = m2_inputs()
 
-    def mutate(path):
+    def mutate(path: Path | str) -> None:
         if path == "/proc/self/status":
             changed = kernel.root if target == "root" else kernel.parent
             kernel.nodes[changed].st_ino += 100
@@ -661,7 +672,7 @@ def test_kernel_domain_and_ancestor_replacement_during_acquisition_reject(
         m.observe_linux_domain(record["domain"])
 
 
-def test_kernel_ancestor_scan_has_a_finite_depth_bound(kernel):
+def test_kernel_ancestor_scan_has_a_finite_depth_bound(kernel: Any) -> None:
     *_, record, strict = m2_inputs()
     path = kernel.mount
     for index in range(34):
@@ -688,8 +699,8 @@ def test_kernel_ancestor_scan_has_a_finite_depth_bound(kernel):
     ],
 )
 def test_kernel_status_malformed_caps_and_privilege_fields_are_static_rejections(
-    kernel, bad_status
-):
+    kernel: Any, bad_status: str
+) -> None:
     *_, record, strict = m2_inputs()
     kernel.reads["/proc/self/status"] = bad_status
     with pytest.raises(c.Stage12Error):
@@ -697,23 +708,23 @@ def test_kernel_status_malformed_caps_and_privilege_fields_are_static_rejections
 
 
 def test_original_kernel_reader_handles_short_reads_and_rejects_one_extra_byte(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     payload = bytearray(b"64\n")
-    closed = []
-    monkeypatch.setattr(m.os, "open", lambda path, flags: 77)
+    closed: list[int] = []
+    monkeypatch.setattr(os, "open", lambda path, flags: 77)
     info = NS(st_mode=stat.S_IFREG | 0o444, st_uid=0, st_gid=0, st_dev=71, st_ino=99)
-    monkeypatch.setattr(m.os, "fstat", lambda fd: deepcopy(info))
+    monkeypatch.setattr(os, "fstat", lambda fd: deepcopy(info))
     monkeypatch.setattr(m, "Path", lambda path: NS(stat=lambda **kw: deepcopy(info)))
-    monkeypatch.setattr(m.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(m.os, "close", closed.append)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(os, "close", closed.append)
 
-    def read(fd, maximum):
+    def read(fd: int, maximum: int) -> bytes:
         part = bytes(payload[: min(1, maximum)])
         del payload[: len(part)]
         return part
 
-    monkeypatch.setattr(m.os, "read", read)
+    monkeypatch.setattr(os, "read", read)
     assert m._kernel_read("/synthetic/kernel", 64) == "64"
     payload[:] = b"x" * 65
     with pytest.raises(c.Stage12Error):
@@ -721,7 +732,7 @@ def test_original_kernel_reader_handles_short_reads_and_rejects_one_extra_byte(
     assert closed == [77, 77]
 
 
-def test_scratch_partitions_are_finite_exclusive_and_do_not_claim_native_bounds():
+def test_scratch_partitions_are_finite_exclusive_and_do_not_claim_native_bounds() -> None:
     assert sum(scratch.CAPS.values()) == 63616 <= 65536
     with scratch.lease("TIMING", requested=38912):
         with scratch.lease("EVENT", requested=8256):
@@ -734,12 +745,12 @@ def test_scratch_partitions_are_finite_exclusive_and_do_not_claim_native_bounds(
                 pass
     entered, release, other = threading.Event(), threading.Event(), threading.Event()
 
-    def holder():
+    def holder() -> None:
         with scratch.lease("TIMING"):
             entered.set()
             assert release.wait(2)
 
-    def contender():
+    def contender() -> None:
         with scratch.lease("TIMING"):
             other.set()
 
@@ -756,7 +767,7 @@ def test_scratch_partitions_are_finite_exclusive_and_do_not_claim_native_bounds(
     assert other.is_set() and not first.is_alive() and not second.is_alive()
 
 
-def test_enforcement_check_budget_is_cumulative_and_failed_observation_keeps_charge():
+def test_enforcement_check_budget_is_cumulative_and_failed_observation_keeps_charge() -> None:
     profile, plan, start, record, _ = m2_inputs()
     record["maximum_enforcement_checks"] = 1
     repin(profile, plan, start, record)
@@ -767,17 +778,21 @@ def test_enforcement_check_budget_is_cumulative_and_failed_observation_keeps_cha
     assert authority.enforcement_checks == 1
     authority.observed["no_capabilities"] = True
     calls = []
-    authority.enforcement_facts = lambda rec: calls.append(rec) or facts(rec)
+    def record_facts(rec: Any) -> Any:
+        calls.append(rec)
+        return facts(rec)
+
+    setattr(authority, "enforcement_facts", record_facts)
     with pytest.raises(c.Stage12Error):
         m.verify_current_facts(record, authority)
     assert authority.enforcement_checks == 2 and not calls
 
 
 @pytest.mark.parametrize("namespace", ["/proc/self/ns/cgroup", "/proc/self/ns/mnt"])
-def test_kernel_namespace_switch_during_observation_is_rejected(kernel, namespace):
+def test_kernel_namespace_switch_during_observation_is_rejected(kernel: Any, namespace: str) -> None:
     *_, record, strict = m2_inputs()
 
-    def mutate(path):
+    def mutate(path: Path | str) -> None:
         if path == "/proc/self/status":
             kernel.nodes[namespace].st_ino += 10
 
@@ -790,10 +805,10 @@ def test_kernel_namespace_switch_during_observation_is_rejected(kernel, namespac
     "knob,value",
     [("memory.max", str(12 * 2**30)), ("memory.swap.max", "1"), ("pids.max", "128")],
 )
-def test_changed_effective_ancestor_limit_is_freshly_rejected(kernel, knob, value):
+def test_changed_effective_ancestor_limit_is_freshly_rejected(kernel: Any, knob: str, value: str) -> None:
     *_, record, strict = m2_inputs()
 
-    def mutate(path):
+    def mutate(path: Path | str) -> None:
         if path == kernel.root + "/pids.current":
             for ancestor in (kernel.root, kernel.parent):
                 kernel.reads[ancestor + "/" + knob] = value
@@ -816,7 +831,7 @@ def test_changed_effective_ancestor_limit_is_freshly_rejected(kernel, knob, valu
         "domain_coverage_evidence_sha256",
     ],
 )
-def test_no_zero_identity_or_evidence_hash_can_issue_a_record(field):
+def test_no_zero_identity_or_evidence_hash_can_issue_a_record(field: str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     record[field] = "0" * len(record[field])
     repin(profile, plan, start, record)
@@ -824,7 +839,7 @@ def test_no_zero_identity_or_evidence_hash_can_issue_a_record(field):
         a.validate_bound(record, profile, start)
 
 
-def test_public_profile_start_and_plan_keep_closed_method_and_history_contracts():
+def test_public_profile_start_and_plan_keep_closed_method_and_history_contracts() -> None:
     profile, plan, start, record, _ = m2_inputs()
     a.validate_profile(profile)
     a.validate_plan(plan, profile)
@@ -863,7 +878,7 @@ def test_public_profile_start_and_plan_keep_closed_method_and_history_contracts(
 
 
 @pytest.mark.parametrize("mutation", ["empty", "duplicate", "unsorted", "too_many"])
-def test_method_evidence_is_finite_unique_and_canonical(mutation):
+def test_method_evidence_is_finite_unique_and_canonical(mutation: str) -> None:
     profile, plan, start, record, _ = m2_inputs()
     if mutation == "empty":
         selected = []
@@ -884,8 +899,8 @@ def test_method_evidence_is_finite_unique_and_canonical(mutation):
 )
 @pytest.mark.parametrize("mutation", ["zero", "missing"])
 def test_finite_precharged_check_counters_are_mandatory_positive_fields(
-    field, mutation
-):
+    field: str, mutation: str
+) -> None:
     profile, plan, start, record, _ = m2_inputs()
     if mutation == "zero":
         record[field] = 0
@@ -900,15 +915,15 @@ def test_finite_precharged_check_counters_are_mandatory_positive_fields(
     "payload", [b"x" * 2048 + b"\n", b"unterminated", b"x\n" * 4097]
 )
 def test_original_kernel_line_reader_rejects_oversized_unterminated_or_excess_rows(
-    monkeypatch, payload
-):
+    monkeypatch: pytest.MonkeyPatch, payload: bytes
+) -> None:
     info = NS(st_mode=stat.S_IFREG | 0o444, st_uid=0, st_gid=0, st_dev=71, st_ino=99)
-    closed = []
-    monkeypatch.setattr(m.os, "open", lambda path, flags: 77)
-    monkeypatch.setattr(m.os, "fstat", lambda fd: deepcopy(info))
-    monkeypatch.setattr(m.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(m.os, "close", closed.append)
-    monkeypatch.setattr(m.os, "fdopen", lambda *args, **kwargs: io.BytesIO(payload))
+    closed: list[int] = []
+    monkeypatch.setattr(os, "open", lambda path, flags: 77)
+    monkeypatch.setattr(os, "fstat", lambda fd: deepcopy(info))
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(os, "close", closed.append)
+    monkeypatch.setattr(os, "fdopen", lambda *args, **kwargs: io.BytesIO(payload))
     monkeypatch.setattr(m, "Path", lambda path: NS(stat=lambda **kw: deepcopy(info)))
     with pytest.raises(c.Stage12Error):
         list(m._kernel_lines("/synthetic/kernel"))
@@ -917,7 +932,7 @@ def test_original_kernel_line_reader_rejects_oversized_unterminated_or_excess_ro
 
 @pytest.mark.parametrize("field", ["CapEff", "CapPrm", "CapInh", "CapAmb"])
 @pytest.mark.parametrize("mutation", ["nonzero", "missing"])
-def test_kernel_capability_sets_cannot_be_restored_after_nnp(kernel, field, mutation):
+def test_kernel_capability_sets_cannot_be_restored_after_nnp(kernel: Any, field: str, mutation: str) -> None:
     *_, record, strict = m2_inputs()
     status = kernel.reads["/proc/self/status"]
     if mutation == "nonzero":
@@ -933,7 +948,7 @@ def test_kernel_capability_sets_cannot_be_restored_after_nnp(kernel, field, muta
         m.observe_linux_domain(record["domain"])
 
 
-def test_nonzero_capability_bounding_ceiling_alone_is_not_effective_authority(kernel):
+def test_nonzero_capability_bounding_ceiling_alone_is_not_effective_authority(kernel: Any) -> None:
     *_, record, strict = m2_inputs()
     assert "CapBnd:\t000001ffffffffff" in kernel.reads["/proc/self/status"]
     observed = m.observe_linux_domain(record["domain"])
@@ -941,16 +956,16 @@ def test_nonzero_capability_bounding_ceiling_alone_is_not_effective_authority(ke
 
 
 def test_original_kernel_line_reader_rechecks_identity_when_consumer_closes_early(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     info = NS(st_mode=stat.S_IFREG | 0o444, st_uid=0, st_gid=0, st_dev=71, st_ino=99)
-    closed = []
-    monkeypatch.setattr(m.os, "open", lambda path, flags: 77)
-    monkeypatch.setattr(m.os, "fstat", lambda fd: deepcopy(info))
-    monkeypatch.setattr(m.os, "geteuid", lambda: 1000)
-    monkeypatch.setattr(m.os, "close", closed.append)
+    closed: list[int] = []
+    monkeypatch.setattr(os, "open", lambda path, flags: 77)
+    monkeypatch.setattr(os, "fstat", lambda fd: deepcopy(info))
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(os, "close", closed.append)
     monkeypatch.setattr(
-        m.os, "fdopen", lambda *args, **kwargs: io.BytesIO(b"one\ntwo\n")
+        os, "fdopen", lambda *args, **kwargs: io.BytesIO(b"one\ntwo\n")
     )
     monkeypatch.setattr(m, "Path", lambda path: NS(stat=lambda **kw: deepcopy(info)))
     stream = m._kernel_lines("/synthetic/kernel")

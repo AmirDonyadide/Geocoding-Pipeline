@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from ..preprocessing.stages import s11_semantic_contract as semantic
 from ..preprocessing.stages import s12_campaign as campaign
@@ -149,8 +149,24 @@ def expected_full_text_echo(
     }
 
 
+class ResponseRules(Protocol):
+    """Validation fields shared by immutable and observational captures."""
+
+    @property
+    def operations(self) -> ops.Operations: ...
+
+    @property
+    def result_limit(self) -> int: ...
+
+    @property
+    def layers(self) -> frozenset[str]: ...
+
+    @property
+    def sources(self) -> frozenset[str]: ...
+
+
 def extract(
-    raw: bytes, capture: Row, work: Work, profile: Profile
+    raw: bytes, capture: Row, work: Work, profile: ResponseRules
 ) -> response.Projection:
     c.require(
         work.target_sha is not None
@@ -218,7 +234,7 @@ class Outcome:
 
 
 class IndeterminateDelivery(Exception):
-    def __init__(self, capture: transport.Capture):
+    def __init__(self, capture: transport.Capture) -> None:
         self.audit = {
             "reason": capture.reason,
             "http_status": capture.status,
@@ -226,7 +242,7 @@ class IndeterminateDelivery(Exception):
         }
 
 
-def _checked_capture(capture: transport.Capture, profile: Profile) -> transport.Capture:
+def _checked_capture(capture: transport.Capture, profile: ResponseRules) -> transport.Capture:
     if capture.outcome == "TECHNICAL_FAILURE_RETRYABLE" and (
         capture.status is None or ops.classify(capture.status)[0] != capture.outcome
     ):

@@ -1,5 +1,7 @@
 """Independent checkpoint, inventory, registration and publication observations."""
 
+from __future__ import annotations
+from typing import Any, Callable, TYPE_CHECKING
 import hashlib
 import json
 import os
@@ -9,11 +11,15 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-import oracle as o
-from reconcile import rows, scalar
+if TYPE_CHECKING:
+    from review.stage11_independent import oracle as o
+    from review.stage11_independent.reconcile import rows, scalar
+else:
+    import oracle as o
+    from reconcile import rows, scalar
 
 
-def file_sha(path):
+def file_sha(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
@@ -21,8 +27,8 @@ def file_sha(path):
     return digest.hexdigest()
 
 
-def read_json(path):
-    def unique(pairs):
+def read_json(path: Path) -> Any:
+    def unique(pairs: Any) -> dict[str, Any]:
         result = {}
         for k, v in pairs:
             if k in result:
@@ -37,7 +43,7 @@ def read_json(path):
     return value
 
 
-def private(path, directory=False):
+def private(path: Path, directory: bool=False) -> Any:
     st = path.lstat()
     return (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)) and (
         stat.S_IMODE(st.st_mode) == (0o700 if directory else 0o600)
@@ -46,7 +52,7 @@ def private(path, directory=False):
     )
 
 
-def tree_inventory(root, check, label):
+def tree_inventory(root: Path, check: Callable[..., Any], label: str) -> dict[str, Any]:
     result = {}
     check(label + "_root_private", private(root, True))
     for parent, dirs, files in os.walk(root, followlinks=False):
@@ -65,7 +71,7 @@ def tree_inventory(root, check, label):
     return result
 
 
-def files(root, records, check, label):
+def files(root: Path, records: Any, check: Callable[..., Any], label: str) -> list[Any]:
     paths = []
     for item in records:
         relative = item["relative_path"]
@@ -87,7 +93,7 @@ def files(root, records, check, label):
     return paths
 
 
-def parquet_sql(paths):
+def parquet_sql(paths: Any) -> str:
     return (
         "read_parquet(["
         + ",".join("'" + str(p).replace("'", "''") + "'" for p in paths)
@@ -95,7 +101,7 @@ def parquet_sql(paths):
     )
 
 
-def registration(root, manifest, manifest_sha, check):
+def registration(root: Path, manifest: dict[str, Any], manifest_sha: Any, check: Callable[..., Any]) -> dict[str, Any]:
     inventory = sorted(
         [
             {"path": x["relative_path"], "bytes": x["bytes"], "sha256": x["sha256"]}
@@ -143,12 +149,12 @@ def registration(root, manifest, manifest_sha, check):
     return expected
 
 
-def checkpoints(root, manifest, db, check):
+def checkpoints(root: Path, manifest: dict[str, Any], db: Any, check: Callable[..., Any]) -> dict[str, Any]:
     binding = manifest["operational_provenance"]["checkpoint_binding"]
     metrics = manifest["operational_provenance"]["checkpoints"]
     input_count = manifest["relations"][1]["row_count"]
     request_count = manifest["relations"][0]["row_count"]
-    all_paths = {"input": [], "reduction": []}
+    all_paths: dict[str, Any] = {"input": [], "reduction": []}
     coverage = {}
     unit_names = []
     spool_schema = pa.schema(
@@ -265,6 +271,8 @@ def checkpoints(root, manifest, db, check):
                 "Q_payload_hash_count",
                 (n, payload.hexdigest()) == (record["rows"], record["payload_sha256"]),
             )
+            if first is None or last is None:
+                raise ValueError("MISSING_CHECKPOINT_BOUNDS")
             cv = entry["coverage"]
             if kind == "input":
                 check(

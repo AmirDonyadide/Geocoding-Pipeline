@@ -9,10 +9,23 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 
+from typing import Any, Callable, Iterable, Iterator, Protocol, TYPE_CHECKING
+from types import ModuleType
+from pathlib import Path
+
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable, Iterator
+    from pathlib import Path
+
 from . import s12_b2_contract as b
 from . import s12_b2_operations as old
 from . import s12_public_sampling_contract as ap1
 from . import s12_retrieval_contract as c
+
+class SnapshotObserver(Protocol):
+    def snapshot(self) -> dict[str, Any]:
+        """Return the checked timing observation."""
+
 
 AP_ENABLED = True
 M2_ENABLED = False
@@ -52,7 +65,7 @@ interval, rate_le, manifest_digest = old.interval, old.rate_le, old.manifest_dig
 ASYNC_FIELDS = ap1.ASYNC_FIELDS
 
 
-def _successor():
+def _successor() -> ModuleType:
     from . import s12_ra_g1_contract
 
     return s12_ra_g1_contract
@@ -75,7 +88,7 @@ BUNDLE = {
 }
 RULE_BUNDLE = digest(BUNDLE)
 POLICY_SHA = digest(POLICY)
-TYPES = deepcopy(old.TYPES)
+TYPES: dict[str, Any] = deepcopy(old.TYPES)
 TYPES["Resources"] = deepcopy(_successor().TYPES["Resources"])
 for name in (
     "HardState",
@@ -109,7 +122,7 @@ TYPES["ProtectedTimingEvidence"] = {
     "binding": "ProtectedTimingBinding",
     "checkpoint": "ProtectedTimingCheckpoint",
 }
-SCHEMAS = {}
+SCHEMAS: dict[str, Any] = {}
 for new, prior in (
     (PROFILE, old.PROFILE),
     (PLAN, old.PLAN),
@@ -171,7 +184,7 @@ SCHEMAS[POLICY_VERSION] = {
 }
 
 
-def validate_type(value, spec):
+def validate_type(value: Any, spec: Any) -> None:
     if spec == "ProtectedResourceModel":
         from . import s12_b2_ra_g1_resources as resources
 
@@ -202,7 +215,7 @@ def validate_type(value, spec):
         b.validate_type(value, spec)
 
 
-def validate(value, version=None):
+def validate(value: dict[str, Any], version: str | None = None) -> Any:
     version = version or value.get("schema_version")
     if version == BOUND:
         from . import s12_ra_g1_assurance as assurance
@@ -212,6 +225,8 @@ def validate(value, version=None):
     if version in (CONTROL_BEGIN, CONTROL_FINISH):
         return old.validate(value, version)
     require(version in SCHEMAS)
+    assert SCHEMAS is not None
+    assert version is not None
     validate_type(value, SCHEMAS[version])
     if version == OBSERVATION:
         times = [
@@ -235,20 +250,21 @@ def validate(value, version=None):
         require(len(c.canonical(value)) <= 4096)
 
 
-def parse(raw, version=None):
+def parse(raw: bytes, version: str | None = None) -> dict[str, Any]:
     from . import s12_storage as io
 
-    value = json.loads(raw, object_pairs_hook=io.pairs)
+    value: dict[str, Any] = json.loads(raw, object_pairs_hook=io.pairs)
     require(c.canonical(value) == raw)
     validate(value, version)
     return value
 
 
-def resources_view(profile):
-    return _successor().resources_view(profile)
+def resources_view(profile: dict[str, Any]) -> dict[str, Any]:
+    validated_result: dict[str, Any] = (_successor().resources_view(profile))
+    return validated_result
 
 
-def validate_profile(profile):
+def validate_profile(profile: dict[str, Any]) -> None:
     from . import s12_assets as assets, s12_operations as v1, s12_response as response
 
     validate(profile, PROFILE)
@@ -319,7 +335,7 @@ def validate_profile(profile):
     )
 
 
-def validate_plan(plan, profile):
+def validate_plan(plan: dict[str, Any], profile: dict[str, Any]) -> None:
     from . import s12_b2_ra_g1_resources as resources
     from . import s12_b2_ra_g1_graph as graph
     from . import s12_paged_history as history
@@ -425,15 +441,15 @@ def validate_plan(plan, profile):
     require(plan["history_limits"]["maximum_entries"] >= amounts["event_count"])
 
 
-def work_rows(rows, plan):
+def work_rows(rows: Iterable[dict[str, Any]], plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
     yield from old.work_rows(rows, plan)
 
 
-def verify_work_manifest(factory, plan):
+def verify_work_manifest(factory: Callable[[], Iterable[dict[str, Any]]], plan: dict[str, Any]) -> None:
     require(manifest_digest(work_rows(factory(), plan)) == plan["work_manifest_sha256"])
 
 
-def validate_bound(record, profile, start, **kwargs):
+def validate_bound(record: dict[str, Any], profile: dict[str, Any], start: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     from . import s12_ra_g1_assurance as assurance
     import sys
 
@@ -447,7 +463,7 @@ def validate_bound(record, profile, start, **kwargs):
     return record
 
 
-def verify_authorities(profile, plan, start, authority):
+def verify_authorities(profile: dict[str, Any], plan: dict[str, Any], start: dict[str, Any], authority: old.Authority) -> None:
     validate_plan(plan, profile)
     validate(start, START)
     b.verify_executable_science(start)
@@ -481,7 +497,9 @@ def verify_authorities(profile, plan, start, authority):
         bound_authority is not None
         and callable(getattr(bound_authority, "sampling_bound", None))
     )
-    record = bound_authority.sampling_bound(profile, start)
+    assert bound_authority is not None
+    read_bound: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] = getattr(bound_authority, "sampling_bound")
+    record = read_bound(profile, start)
     validate_bound(record, profile, start)
     from . import s12_ra_g1_assurance as assurance
 
@@ -521,15 +539,16 @@ def verify_authorities(profile, plan, start, authority):
         authority.require("control_recipe", row["implementation_contract_sha256"], row)
 
 
-def extra_binding_fields():
+def extra_binding_fields() -> dict[str, str]:
     return {"sampling_assurance_method": ASSURANCE_METHOD}
 
 
-def validate_timing(value):
-    return ap1.validate_timing(value)
+def validate_timing(value: dict[str, Any]) -> Any:
+    ap1.validate_timing(value)
+    return None
 
 
-def timing_evidence(observer):
+def timing_evidence(observer: SnapshotObserver) -> dict[str, Any]:
     summary = observer.snapshot()
     require(
         summary["observer_failure_count"]
@@ -550,7 +569,7 @@ def timing_evidence(observer):
     return value
 
 
-def verify_timing(root, value):
+def verify_timing(root: Path, value: dict[str, Any]) -> dict[str, Any]:
     from . import s12_public_checkpoints as checkpoints
     from . import s12_public_timing as timing
     from . import s12_paged_history as history
@@ -561,11 +580,11 @@ def verify_timing(root, value):
     last = {"HARD_SYNC": 0, "PERIODIC_ASYNC": 0}
     counts = dict.fromkeys(last, 0)
 
-    def original(seq):
+    def original(seq: int) -> dict[str, Any]:
         uint(seq, True)
         return parse(io.read(root / "events" / f"{seq:020d}.json", limit=4096), EVENT)
 
-    def joined(_ordinal, row):
+    def joined(_ordinal: int, row: Any) -> None:
         kind = row["row_kind"]
         if kind == "HARD_SYNC":
             require(row["legacy_row"][2] == "COMPLETE", "B2_TIMING_INCOMPLETE")
@@ -596,7 +615,9 @@ def verify_timing(root, value):
     require(result["incomplete"] is False, "B2_TIMING_INCOMPLETE")
     expected = dict.fromkeys(last, 0)
     require(history.current() is not None, "S12_PUBLIC_HISTORY_LIMIT")
-    for path in history.event_paths(root / "events", history.current()):
+    history_limits = history.current()
+    assert history_limits is not None
+    for path in history.event_paths(root / "events", history_limits):
         event = parse(io.read(path, limit=4096), EVENT)
         expected["PERIODIC_ASYNC"] += event["kind"] == "RESOURCE_SAMPLE"
         expected["HARD_SYNC"] += (
@@ -606,7 +627,7 @@ def verify_timing(root, value):
     return result
 
 
-def descriptors():
+def descriptors() -> dict[str, dict[str, Any]]:
     from . import s12_b2_ra_g1_graph as graph
     from . import s12_b2_ra_g1_resources as resources
 
@@ -641,7 +662,7 @@ def descriptors():
     }
 
 
-def verify_descriptors(repository=None):
+def verify_descriptors(repository: Path | None = None) -> None:
     from pathlib import Path
 
     root = (
@@ -666,7 +687,7 @@ PUBLICATION_RESOURCE_SCHEMA = {
 }
 
 
-def publication_resource_summary(profile):
+def publication_resource_summary(profile: dict[str, Any]) -> dict[str, Any]:
     validate_profile(profile)
     return {
         "method": ASSURANCE_METHOD,
@@ -712,14 +733,15 @@ RESOURCE_PATHS_SCHEMA = {
 FIXTURE_HANDOFF_CONFIG = "synthetic_stage12_ra_g1_handoff_configuration_proposed_v1"
 
 
-def validate_runtime_configuration(config):
+def validate_runtime_configuration(config: dict[str, Any]) -> None:
     from . import s12a_handoff_v1 as handoff
 
     from . import s12b_verify_contract as verify
 
     from . import s12b_integrated_plan as integrated
     if integrated.selected(config):
-        return integrated.configuration(config)
+        integrated.configuration(config)
+        return
     if verify.selected(config):
         verify.configuration(config)
         return
@@ -738,7 +760,7 @@ def validate_runtime_configuration(config):
         validate_configuration(config)
 
 
-def validate_configuration(config):
+def validate_configuration(config: dict[str, Any]) -> dict[str, Any]:
     from pathlib import Path
 
     require(

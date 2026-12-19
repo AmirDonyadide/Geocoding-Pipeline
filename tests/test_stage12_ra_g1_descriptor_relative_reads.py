@@ -1,5 +1,7 @@
 """Explicit RA descriptor-relative originals; no proc-fd permission is granted."""
 
+from __future__ import annotations
+from typing import Any, Callable
 import hashlib
 import importlib.util
 import os
@@ -24,23 +26,27 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "descriptor_relative_diagnostic_under_test", ROOT / "scripts/stage12_ra_g1_diagnostic.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 diagnostic = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(diagnostic)
 
 
-def private_tree(tmp_path):
+def private_tree(tmp_path: Path) -> Path:
     root = tmp_path / "root"
     storage.reserve(root)
     storage.write(root / "original", b"SYNTHETIC_ONLY")
     return root
 
 
-def test_explicit_open_keeps_legacy_default_and_original_flags(tmp_path, monkeypatch):
+def test_explicit_open_keeps_legacy_default_and_original_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = private_tree(tmp_path)
     actual_open = os.open
     calls = []
 
-    def opened(path, flags, *args, **kwargs):
+    def opened(path: Path, flags: Any, *args: Any, **kwargs: Any) -> Any:
         calls.append((os.fspath(path), flags, kwargs.get("dir_fd")))
         return actual_open(path, flags, *args, **kwargs)
 
@@ -63,7 +69,7 @@ def test_explicit_open_keeps_legacy_default_and_original_flags(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("value", [1, None, "true"])
-def test_opt_in_is_an_exact_bool(tmp_path, value):
+def test_opt_in_is_an_exact_bool(tmp_path: Path, value: Any) -> None:
     root = private_tree(tmp_path)
     with pytest.raises(contract.Stage12Error):
         reader.PublicReader(root, descriptor_relative=value)
@@ -74,7 +80,7 @@ def test_opt_in_is_an_exact_bool(tmp_path, value):
 
 
 @pytest.mark.parametrize("change", ["symlink", "hardlink", "mode", "replace", "root_mode", "ancestor"])
-def test_relative_open_rechecks_current_paths_and_private_files(tmp_path, change):
+def test_relative_open_rechecks_current_paths_and_private_files(tmp_path: Path, change: str) -> None:
     parent = tmp_path / "parent"
     parent.mkdir(mode=0o700)
     root = private_tree(parent)
@@ -103,12 +109,15 @@ def test_relative_open_rechecks_current_paths_and_private_files(tmp_path, change
         assert original.closed and not original.files and not original.dirs
 
 
-def test_relative_open_rejects_wrong_fd_and_still_observes_deadline(tmp_path, monkeypatch):
+def test_relative_open_rejects_wrong_fd_and_still_observes_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = private_tree(tmp_path)
     storage.write(root / "other", b"OTHER")
     actual_open = os.open
 
-    def replaced(path, flags, *args, **kwargs):
+    def replaced(path: Path | str, flags: Any, *args: Any, **kwargs: Any) -> Any:
         if path == "original" and kwargs.get("dir_fd") is not None:
             path = "other"
         return actual_open(path, flags, *args, **kwargs)
@@ -122,7 +131,7 @@ def test_relative_open_rejects_wrong_fd_and_still_observes_deadline(tmp_path, mo
 
     state = {"expired": False}
 
-    def check():
+    def check() -> None:
         if state["expired"]:
             raise RuntimeError("SYNTHETIC_DEADLINE")
 
@@ -134,18 +143,24 @@ def test_relative_open_rejects_wrong_fd_and_still_observes_deadline(tmp_path, mo
 
 @pytest.mark.parametrize("kind", ["ordinary", "history", "paged"])
 @pytest.mark.parametrize("selected", [False, True])
-def test_fresh_original_stages_propagate_only_explicit_opt_in(tmp_path, monkeypatch, kind, selected):
+def test_fresh_original_stages_propagate_only_explicit_opt_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    selected: bool,
+) -> None:
     root = private_tree(tmp_path)
     actual = reader.PublicReader
     options = []
 
-    def create(root, *, check, **kwargs):
+    def create(root: Path, *, check: Any, **kwargs: Any) -> Any:
         options.append(kwargs.copy())
         return actual(root, check=check, **kwargs)
 
     monkeypatch.setattr(reader, "PublicReader", create)
     monkeypatch.setattr(history, "_reader_type", create)
-    kwargs = {"descriptor_relative": True} if selected else {}
+    kwargs: dict[str, Any] = {"descriptor_relative": True} if selected else {}
+    stage: fresh.FreshReads | history.Fresh | paged.Fresh
     if kind == "ordinary":
         stage = fresh.FreshReads(root, **kwargs)
     elif kind == "history":
@@ -161,7 +176,10 @@ def test_fresh_original_stages_propagate_only_explicit_opt_in(tmp_path, monkeypa
     assert not storage.has_read_view() and storage.public_original_reader() is None
 
 
-def test_real_installed_audit_and_writer_allow_relative_originals_without_proc_grant(tmp_path, monkeypatch):
+def test_real_installed_audit_and_writer_allow_relative_originals_without_proc_grant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Actual audit/reader/writer; native Linux denial is explicitly simulated.
 
     Linux proc-fd spelling is selected only on the legacy-reader branch. The
@@ -194,27 +212,30 @@ def test_real_installed_audit_and_writer_allow_relative_originals_without_proc_g
     real_hook = sys.addaudithook
     real_spec = importlib.util.spec_from_file_location
 
-    def register(callback):
-        def audit(event, values):
+    def register(callback: Callable[..., Any]) -> None:
+        def audit(event: Any, values: Any) -> None:
             if armed["value"]:
                 armed["events"] += 1
                 callback(event, values)
         real_hook(audit)
 
-    def specification(name, location, *args, **kwargs):
+    def specification(name: str, location: Any, *args: Any, **kwargs: Any) -> Any:
         selected_spec = real_spec(name, location, *args, **kwargs)
         if name == "ap2_existing_guard":
+            assert selected_spec is not None and selected_spec.loader is not None
             loader = selected_spec.loader
 
             class NativeSimulation:
-                def create_module(self, spec):
+                def create_module(self, spec: Any) -> Any:
+                    assert loader is not None
                     return loader.create_module(spec)
 
-                def exec_module(self, loaded):
+                def exec_module(self, loaded: Any) -> None:
+                    assert loader is not None
                     loader.exec_module(loaded)
                     loaded.deny_linux_network = lambda: "TEST_ONLY_NATIVE_LINUX_NOT_EXECUTED"
 
-            selected_spec.loader = NativeSimulation()
+            setattr(selected_spec, "loader", NativeSimulation())
         return selected_spec
 
     for target, names in (
@@ -234,7 +255,7 @@ def test_real_installed_audit_and_writer_allow_relative_originals_without_proc_g
     try:
         armed["value"] = True
 
-        def action():
+        def action() -> Any:
             assert threading.current_thread() is owner.thread
             observed = fresh.work_manifest_digest(work, 1, descriptor_relative=True)
             assert observed == hashlib.sha256(contract.canonical([value])).hexdigest()

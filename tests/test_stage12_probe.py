@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from typing import Any
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_assets
+import resource
+import subprocess
+import time
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import s12_operations as ops
 from safe_geocoding_pipeline.preprocessing.stages import s12_probe as probe
@@ -14,7 +19,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_transport as t
 from stage12_synthetic import HASH, NOW, body, feature
 
 
-def config(tmp_path, deeper=None):
+def config(tmp_path: Path, deeper: Any=None) -> dict[str, Any]:
     return dict(
         scope="PUBLIC_SYNTHETIC_ONLY",
         origin="https://synthetic.invalid",
@@ -33,7 +38,7 @@ def config(tmp_path, deeper=None):
     )
 
 
-def harness(monkeypatch, tmp_path, dispatch):
+def harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dispatch: Any) -> dict[str, Any]:
     # All external boundaries are replaced; production offers no test bypass.
     import socket
 
@@ -44,30 +49,30 @@ def harness(monkeypatch, tmp_path, dispatch):
     )
     monkeypatch.setattr(cli, "IMPLEMENTATION_CLEARED_FOR_PROBE", True)
     monkeypatch.setattr(cli, "require_goethe_nhr_slurm", lambda _: None)
-    monkeypatch.setattr(cli.resource, "setrlimit", lambda *_: None)
-    monkeypatch.setattr(cli.assets, "verify", lambda _: {})
+    monkeypatch.setattr(resource, "setrlimit", lambda *_: None)
+    monkeypatch.setattr(s12_assets, "verify", lambda _: {})
     monkeypatch.setattr(
-        cli.subprocess,
+        subprocess,
         "check_output",
         lambda args, **_: "1" * 40 if args[1] == "rev-parse" else "",
     )
     monkeypatch.setattr(cli, "validate_output_scope", lambda _: None)
     monkeypatch.setattr(
-        cli.transport.Secret, "runtime", lambda: t.Secret.checked(b"synthetic-canary")
+        t.Secret, "runtime", lambda: t.Secret.checked(b"synthetic-canary")
     )
     monkeypatch.setenv("SLURM_JOB_ID", "1")
-    monkeypatch.setattr(cli.transport, "send", dispatch)
+    monkeypatch.setattr(t, "send", dispatch)
     clock = [0]
-    monkeypatch.setattr(cli.time, "monotonic_ns", lambda: clock[0])
+    monkeypatch.setattr(time, "monotonic_ns", lambda: clock[0])
     monkeypatch.setattr(
-        cli.time,
+        time,
         "sleep",
         lambda seconds: clock.__setitem__(0, clock[0] + int(seconds * 1_000_000_000)),
     )
     return config(tmp_path)
 
 
-def successful(*_):
+def successful(*_: Any) -> Any:
     return t.Capture(
         "VALIDATION_REQUIRED",
         "OK",
@@ -81,7 +86,7 @@ def successful(*_):
     )
 
 
-def test_frozen_public_workload_and_owner_base_only_clarification(tmp_path):
+def test_frozen_public_workload_and_owner_base_only_clarification(tmp_path: Path) -> None:
     _, plan = cli.validate_config(config(tmp_path))
     calls = probe.planned_calls(plan)
     assert len(calls) == 512 and plan["maximum_attempts"] == 2560
@@ -104,7 +109,10 @@ def test_frozen_public_workload_and_owner_base_only_clarification(tmp_path):
         cli.validate_config(bad)
 
 
-def test_full_mock_probe_replay_prefix_summary_and_no_secret(monkeypatch, tmp_path):
+def test_full_mock_probe_replay_prefix_summary_and_no_secret(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     cfg = harness(monkeypatch, tmp_path, successful)
     report = cli.run(cfg, "1" * 40, Path("."))
     assert report["status"] == "COMPLETED", report
@@ -118,13 +126,16 @@ def test_full_mock_probe_replay_prefix_summary_and_no_secret(monkeypatch, tmp_pa
     assert all(value == 0 for value in report["privacy"].values())
 
 
-def test_retry_clock_durable_and_client_retry_bounded(monkeypatch, tmp_path):
+def test_retry_clock_durable_and_client_retry_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     count = [0]
     decision = ops.retry_after_decision(
         "Thu, 01 Jan 2026 00:00:00 GMT", "bad Date", NOW
     )
 
-    def dispatch(*args):
+    def dispatch(*args: Any) -> Any:
         count[0] += 1
         if count[0] == 1:
             return t.Capture(
@@ -160,10 +171,15 @@ def test_retry_clock_durable_and_client_retry_bounded(monkeypatch, tmp_path):
         ("harness", "PUBLIC_PROBE_HARNESS_FAILURE"),
     ],
 )
-def test_failure_never_continues_or_leaks(monkeypatch, tmp_path, kind, expected):
+def test_failure_never_continues_or_leaks(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    kind: str,
+    expected: str,
+) -> None:
     calls = []
 
-    def dispatch(*_):
+    def dispatch(*_: Any) -> Any:
         calls.append(1)
         if kind == "auth":
             return t.Capture(
@@ -189,7 +205,10 @@ def test_failure_never_continues_or_leaks(monkeypatch, tmp_path, kind, expected)
     assert not list(Path(cfg["output_directory"]).glob("call_0002*"))
 
 
-def test_primary_failure_survives_report_write_fault(monkeypatch, tmp_path):
+def test_primary_failure_survives_report_write_fault(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     cfg = harness(
         monkeypatch,
         tmp_path,
@@ -207,7 +226,7 @@ def test_primary_failure_survives_report_write_fault(monkeypatch, tmp_path):
     )
     write = io.write
 
-    def fail_report(path, raw):
+    def fail_report(path: Path, raw: bytes) -> None:
         if path.name == "sanitized_report.json":
             raise OSError("invented reporting error")
         write(path, raw)
@@ -218,18 +237,21 @@ def test_primary_failure_survives_report_write_fault(monkeypatch, tmp_path):
     assert report["evidence_write_status"] == "FAILED"
 
 
-def test_duplicate_looking_features_preserved_in_probe():
+def test_duplicate_looking_features_preserved_in_probe() -> None:
     assert len(cli.public_shapes(body([feature(), feature()]))) == 2
 
 
-def test_unapproved_auth_mechanism_stops_before_secret_or_dispatch(tmp_path):
+def test_unapproved_auth_mechanism_stops_before_secret_or_dispatch(tmp_path: Path) -> None:
     cfg = config(tmp_path)
     cfg["authentication_mechanism"] = "guessed-header"
     with pytest.raises(c.Stage12Error, match="AUTH_SOURCE_UNVERIFIED"):
         cli.validate_config(cfg)
 
 
-def test_public_harness_records_file_provider_without_value(monkeypatch, tmp_path):
+def test_public_harness_records_file_provider_without_value(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     cfg = harness(monkeypatch, tmp_path, successful)
     cfg["secret_source_category"] = "APPROVED_PRIVATE_FILE"
     monkeypatch.setenv(
@@ -244,8 +266,8 @@ def test_public_harness_records_file_provider_without_value(monkeypatch, tmp_pat
 
 
 def test_startup_provider_failure_has_sanitized_specific_code(
-    monkeypatch, capsys, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
     import sys
 
     monkeypatch.setattr(
@@ -260,9 +282,9 @@ def test_startup_provider_failure_has_sanitized_specific_code(
         ],
     )
     monkeypatch.setattr(cli, "require_goethe_nhr_slurm", lambda _: None)
-    monkeypatch.setattr(cli.io, "read", lambda _: b"{}\n")
+    monkeypatch.setattr(io, "read", lambda _: b"{}\n")
 
-    def fail(*_):
+    def fail(*_: Any) -> None:
         raise c.Stage12Error("ENVIRONMENT_AUTH_FILE_INVALID")
 
     monkeypatch.setattr(cli, "run", fail)

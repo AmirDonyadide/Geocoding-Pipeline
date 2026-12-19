@@ -5,6 +5,11 @@ import os
 import stat
 import sys
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable
+    from . import s12_public_operations as public
+
 from . import s11_semantic_contract as s11
 from . import s12_b2_allocation_limits as limits
 from . import s12_b2_contract as b
@@ -58,15 +63,15 @@ def file_identity(info: os.stat_result) -> list[int]:
 
 
 class Budget:
-    def __init__(self):
+    def __init__(self) -> None:
         self.hashes = self.metadata_calls = self.metadata_bytes = self.opens = 0
 
 
 class RegisteredOriginal:
     """One exact original. The generated namespace and counters stay in force."""
 
-    def __init__(self, path, registration_id, registration, authority, *, fixture, invocation=None,
-                 reuse_hashes=False):
+    def __init__(self, path: 'Path', registration_id: 'str', registration: 'dict[str, Any]', authority: 'public.Authority', *, fixture: 'bool', invocation: 'Any'=None,
+                 reuse_hashes: bool=False) -> None:
         self.path = path
         self.identity = registration["identity"]
         self.size = self.identity[2]
@@ -76,7 +81,7 @@ class RegisteredOriginal:
         self.original_read = getattr(self.port, "charge_ra_original_read", None)
         self.invocation = invocation
         self.byte_verified = False
-        self.envelope_check = None
+        self.envelope_check: 'Callable[[], None] | None' = None
         self.reuse_hashes = reuse_hashes
         if self.resource is None:
             b.require(invocation is None, "S12A_ORIGINAL_REGISTRATION")
@@ -87,6 +92,7 @@ class RegisteredOriginal:
             return
         b.require(invocation is not None or fixture, "S12A_RESOURCE_MONITOR_ROLE_UNISSUED")
         b.require(self.controls is not None, "S12A_ORIGINAL_CONTROLS_REQUIRED")
+        assert self.controls is not None
         b.validate_type(self.resource, RESOURCE_SCHEMA)
         roots = [Path(value) for value in self.resource["generated_roots"]]
         b.require(
@@ -123,7 +129,7 @@ class RegisteredOriginal:
             self.budget = ledger.setdefault(registration_id, Budget())
 
     @property
-    def separate_main(self):
+    def separate_main(self) -> bool:
         return self.resource is not None
 
     def check_monitor(self) -> None:
@@ -133,6 +139,8 @@ class RegisteredOriginal:
             b.require(session is not None and monitor is not None
                       and session.monitor is monitor and session.original_role is self.invocation.role
                       and self.invocation.claimed, "S12A_ORIGINAL_MONITOR_REQUIRED")
+            assert session is not None
+            assert monitor is not None
             monitor.barrier()
 
     def check_identity(self) -> None:
@@ -166,7 +174,7 @@ class RegisteredOriginal:
         if self.original_read is not None:
             self.original_read(1, size)
 
-    def charge_hash(self):
+    def charge_hash(self) -> None:
         if self.invocation is not None:
             self.invocation.debit(hashes=1)
         elif self.separate_main:
@@ -185,24 +193,26 @@ class RegisteredOriginal:
         self.charge_metadata(8)
         return kernel_immutable(self.path, self.identity)
 
-    def hash_file(self):
+    def hash_file(self) -> 'str':
         if self.invocation is None:
             return s11.sha256_file(self.path, expected_bytes=self.size)
 
         from .s12_wf_ap2_scratch import ra_g1_lease
 
-        def verify_fd(info):
+        def verify_fd(info: 'os.stat_result') -> None:
             b.require(file_identity(info) == self.identity, "S12A_ORIGINAL_IDENTITY")
 
+        assert self.port is not None
         with ra_g1_lease("HASH"):
             return s11.sha256_file(
                 self.path, expected_bytes=self.size, check=self.port.check_resource_deadline,
                 buffer=bytearray(RA_HASH_BLOCK), verify_fd=verify_fd,
             )
 
-    def before_open(self, path, read_only):
+    def before_open(self, path: 'Path', read_only: 'bool') -> None:
         b.require(path == self.path and read_only is True and self.byte_verified
                   and self.envelope_check is not None, "S12A_ORIGINAL_READ_ONLY")
+        assert self.envelope_check is not None
         self.envelope_check()
         self.check_identity()
         if self.separate_main:
@@ -213,13 +223,14 @@ class RegisteredOriginal:
                 self._fixture_open()
             self.controls.claim("SQLITE")
 
-    def _fixture_open(self):
+    def _fixture_open(self) -> None:
         with self.controls.lock:
             self.budget.opens += 1
             b.require(self.budget.opens <= self.resource["maximum_native_opens"],
                       "S12A_ORIGINAL_OPEN_BUDGET")
 
-    def verify_pages(self, db, schema):
+    def verify_pages(self, db: 'Any', schema: 'Any') -> None:
+        assert self.envelope_check is not None
         self.envelope_check()
         self.check_identity()
         if self.separate_main:
@@ -230,7 +241,7 @@ class RegisteredOriginal:
             b.require(page_count * page_size == self.size, "S12A_ORIGINAL_GEOMETRY")
 
 
-def visible_accounting(original, generated, *, generated_stop_bytes):
+def visible_accounting(original: 'tuple[int, int, int]', generated: 'Iterable[tuple[int, int, int]]', *, generated_stop_bytes: 'int') -> 'dict[str, Any]':
     """Prospective accounting for two disjoint roles, from visible originals.
 
     Entries are (device, inode, allocated bytes). This pure check never

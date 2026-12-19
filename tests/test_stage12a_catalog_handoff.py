@@ -1,5 +1,8 @@
 """Invented publications and exact fixture grants through real consumer paths."""
 
+from __future__ import annotations
+from typing import Any, Iterator
+from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_contract
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 import shutil
@@ -34,7 +37,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 
 class FixtureWorld(World):
-    def __init__(self, root, built):
+    def __init__(self, root: Path, built: Any) -> None:
         self.built = built
         self.lineage_digest = post.provenance_from_originals(
             {"population_scope": b.SYNTHETIC, "input_binding": built.binding},
@@ -42,22 +45,26 @@ class FixtureWorld(World):
         )["lineage_projection_sha256"]
         super().__init__(root, count=built.binding["semantic_count"], lineage_hash=self.lineage_digest)
 
-    def build_catalog(self, count):
+    def build_catalog(self, count: int) -> Any:
         return self.built
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path: Path) -> Iterator[FixtureWorld]:
     tmp_path.chmod(0o700)
     original, runtime = tmp_path / "initial", tmp_path / "runtime"
     original.mkdir(mode=0o700)
     runtime.mkdir(mode=0o700)
-    with contextmanager(population.__wrapped__)(original) as (built, _, _):
+    with contextmanager(getattr(population, "__wrapped__"))(original) as (built, _, _):
         built.binding["manifest_sha256"] = b.sha(fictional_manifests()[1]).hex()
         yield FixtureWorld(runtime, built)
 
 
-def stage_fixture(world, case="valid", resources=None):
+def stage_fixture(
+    world: FixtureWorld,
+    case: str="valid",
+    resources: Any=None,
+) -> tuple[Any, dict[str, Any], Any]:
     producer_root = world.root / "fixture-producer"
     io.reserve(producer_root)
     run = producer_root / "fixture-run"
@@ -114,9 +121,14 @@ def stage_fixture(world, case="valid", resources=None):
     return path, result, approvals
 
 
-def approved_lp1(world, case, phase="plan-calibration", resources=None):
+def approved_lp1(
+    world: FixtureWorld,
+    case: str,
+    phase: str="plan-calibration",
+    resources: Any=None,
+) -> tuple[Any, Any, Any, Any]:
     path, fields, grants = stage_fixture(world, case, resources)
-    def configure(cfg):
+    def configure(cfg: dict[str, Any]) -> None:
         cfg.update(fields | ({"catalog_path": str(path)} if case == "wrong_path" else {}))
         if phase == "offline-preflight" and case == "wrong_selected_lineage":
             core = world.records.get(cfg["calibration_plan_sha256"], "calibration_plan")
@@ -142,7 +154,7 @@ def approved_lp1(world, case, phase="plan-calibration", resources=None):
     return path, config, out, scratch
 
 
-def snapshot(root):
+def snapshot(root: Path) -> dict[Any, Any]:
     return {
         path.name: (b.sha(path.read_bytes()), path.stat().st_ino, path.stat().st_mode,
                     path.stat().st_size, path.stat().st_mtime_ns, path.stat().st_ctime_ns)
@@ -150,23 +162,28 @@ def snapshot(root):
     }
 
 
-def observe_hashes(monkeypatch, path):
-    originals = catalog.s11.sha256_file
+def observe_hashes(monkeypatch: pytest.MonkeyPatch, path: Path) -> list[Any]:
+    originals = s11_semantic_contract.sha256_file
     passes = []
 
-    def sha256_file(target, **kwargs):
+    def sha256_file(target: Any, **kwargs: Any) -> Any:
         if target == path:
             passes.append(target)
         return originals(target, **kwargs)
 
-    monkeypatch.setattr(catalog.s11, "sha256_file", sha256_file)
+    monkeypatch.setattr(s11_semantic_contract, "sha256_file", sha256_file)
     return passes
 
 
 @pytest.mark.parametrize(("phase", "expected_passes"), [
     ("plan-calibration", 4), ("offline-preflight", 6),
 ])
-def test_valid_lp1(world, monkeypatch, phase, expected_passes):
+def test_valid_lp1(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    expected_passes: int,
+) -> None:
     path, config, out, scratch = approved_lp1(world, "valid", phase)
     before = snapshot(path.parent)
     hashes = observe_hashes(monkeypatch, path)
@@ -212,13 +229,18 @@ def test_valid_lp1(world, monkeypatch, phase, expected_passes):
     ("wal_header", "S12A_CATALOG_JOURNAL_MODE"),
     ("sidecar", "S12A_ARTIFACT_MEMBERSHIP"),
 ])
-def test_lp1_rejects_before_open_or_selection(world, monkeypatch, case, reason):
+def test_lp1_rejects_before_open_or_selection(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    reason: str,
+) -> None:
     path, config, out, scratch = approved_lp1(world, case)
     before = snapshot(path.parent)
     hashes = observe_hashes(monkeypatch, Path(config["catalog_path"]))
     original_connect = catalog.connect
 
-    def observe_connect(target, **kwargs):
+    def observe_connect(target: Any, **kwargs: Any) -> Any:
         if target.name == "catalog.sqlite":
             pytest.fail("invalid catalog opened")
         return original_connect(target, **kwargs)
@@ -230,7 +252,7 @@ def test_lp1_rejects_before_open_or_selection(world, monkeypatch, case, reason):
     assert snapshot(path.parent) == before
 
 
-def proposed_limits(world, **overrides):
+def proposed_limits(world: FixtureWorld, **overrides: Any) -> Any:
     role = {
         "schema_version": "stage12a_registered_immutable_sqlite_input_v1",
         "generated_roots": [str(world.root / "output_plan-calibration"),
@@ -244,7 +266,11 @@ def proposed_limits(world, **overrides):
 
 
 @pytest.mark.parametrize("prospective", [False, True])
-def test_read_only_main_and_attachment_and_mapback(world, monkeypatch, prospective):
+def test_read_only_main_and_attachment_and_mapback(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    prospective: bool,
+) -> None:
     role = proposed_limits(world) if prospective else None
     path, config, out, scratch = approved_lp1(world, "valid", resources=role)
     controls = ra_limits.Controls(ra_selection(49152)) if prospective else None
@@ -254,7 +280,7 @@ def test_read_only_main_and_attachment_and_mapback(world, monkeypatch, prospecti
     writes_denied = []
 
     class ProbedConnection(sqlite3.Connection):
-        def execute(self, sql, parameters=()):
+        def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
             cursor = super().execute(sql, parameters)
             if sql.lower().startswith("attach database"):
                 with pytest.raises(sqlite3.OperationalError, match="readonly"):
@@ -262,7 +288,7 @@ def test_read_only_main_and_attachment_and_mapback(world, monkeypatch, prospecti
                 writes_denied.append("attach")
             return cursor
 
-    def connect_with_probe(database, **kwargs):
+    def connect_with_probe(database: Any, **kwargs: Any) -> Any:
         db = connect(database, factory=ProbedConnection, **kwargs)
         if str(database).startswith(path.as_uri() + "?"):
             with pytest.raises(sqlite3.OperationalError, match="readonly"):
@@ -276,8 +302,9 @@ def test_read_only_main_and_attachment_and_mapback(world, monkeypatch, prospecti
         cli.execute("plan-calibration", cli.Session(runtime, config, out, scratch, H))
     assert len(hashes) == 4 and writes_denied == ["main", "attach"]
     if prospective:
+        assert controls is not None
         assert path.stat().st_size > controls.value["sqlite_main_bytes"]
-        budget, = controls._stage12a_originals.values()
+        budget, = getattr(controls, "_stage12a_originals").values()
         assert (budget.hashes, budget.opens, controls.counts["SQLITE"]) == (4, 2, 3)
     with closing(catalog.Catalog(path, world.catalog.binding,
                                 expected_file_sha256=world.catalog.file_sha256,
@@ -290,7 +317,7 @@ def test_read_only_main_and_attachment_and_mapback(world, monkeypatch, prospecti
     assert scratch.exists()
 
 
-def test_absent_legacy_read_does_not_create(world):
+def test_absent_legacy_read_does_not_create(world: FixtureWorld) -> None:
     path = world.root / "absent.sqlite"
     cfg = {"catalog_path": str(path), "catalog_file_sha256": H,
            "input_binding_sha256": world.put(world.catalog.binding)}
@@ -300,7 +327,7 @@ def test_absent_legacy_read_does_not_create(world):
     assert not path.exists()
 
 
-def test_production_publication_cannot_use_fixture_authority(world):
+def test_production_publication_cannot_use_fixture_authority(world: FixtureWorld) -> None:
     _, fields, _ = stage_fixture(world)
     config = fields | {"runtime": {"population_scope": b.DEVELOPMENT}, "catalog_file_sha256": H}
     with pytest.raises(contract.Stage12Error, match="S12A_ADMISSION_POLICY_UNISSUED"):
@@ -311,7 +338,7 @@ def test_production_publication_cannot_use_fixture_authority(world):
 
 
 @pytest.mark.parametrize("scope", [b.DEVELOPMENT, b.SYNTHETIC])
-def test_known_production_catalog_digest_cannot_fall_back_as_legacy(world, scope):
+def test_known_production_catalog_digest_cannot_fall_back_as_legacy(world: FixtureWorld, scope: str) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12a_reconciliation
 
     config = {
@@ -329,8 +356,8 @@ def test_known_production_catalog_digest_cannot_fall_back_as_legacy(world, scope
 
 @pytest.mark.parametrize("remove_provenance", [False, True])
 def test_relocated_envelope_without_selector_cannot_use_legacy_reader(
-    world, monkeypatch, remove_provenance,
-):
+    world: FixtureWorld, monkeypatch: pytest.MonkeyPatch, remove_provenance: bool,
+) -> None:
     path, _, _ = stage_fixture(world)
     copy = world.root / "loose-copy"
     shutil.copytree(path.parent, copy)
@@ -348,7 +375,10 @@ def test_relocated_envelope_without_selector_cannot_use_legacy_reader(
     assert not hashes
 
 
-def test_development_constructor_keeps_site_guard(world, monkeypatch):
+def test_development_constructor_keeps_site_guard(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, config, _, _ = approved_lp1(world, "valid")
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
@@ -357,7 +387,7 @@ def test_development_constructor_keeps_site_guard(world, monkeypatch):
         runtime_module.RuntimePort(config)
 
 
-def ra_selection(byte_limit):
+def ra_selection(byte_limit: Any) -> Any:
     value = selection(sqlite_main_bytes=byte_limit)
     del value["native_bound_evidence_sha256"]
     return value | {
@@ -367,7 +397,7 @@ def ra_selection(byte_limit):
     }
 
 
-def test_ra_g1_native_main_boundary_uses_size_only(tmp_path):
+def test_ra_g1_native_main_boundary_uses_size_only(tmp_path: Path) -> None:
     cap = 256 * 2**20
     controls = ra_limits.Controls(ra_selection(cap))
     with pytest.raises(contract.Stage12Error, match="B2_RA_LIMIT_VALUE"):
@@ -382,7 +412,10 @@ def test_ra_g1_native_main_boundary_uses_size_only(tmp_path):
     assert path.stat().st_blocks * 512 < 2**20
 
 
-def test_sealed_original_above_active_cap_stops_before_hash(world, monkeypatch):
+def test_sealed_original_above_active_cap_stops_before_hash(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, config, out, scratch = approved_lp1(world, "valid")
     controls = ra_limits.Controls(ra_selection(16384))
     hashes = observe_hashes(monkeypatch, path)
@@ -396,7 +429,10 @@ def test_sealed_original_above_active_cap_stops_before_hash(world, monkeypatch):
     assert controls.counts["SQLITE"] == 1
 
 
-def test_legacy_reader_applies_active_main_cap_before_hashing(world, monkeypatch):
+def test_legacy_reader_applies_active_main_cap_before_hashing(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     cfg = {
         "catalog_path": str(world.catalog.path),
         "catalog_file_sha256": world.catalog.file_sha256,
@@ -420,7 +456,13 @@ def test_legacy_reader_applies_active_main_cap_before_hashing(world, monkeypatch
     ("missing_provenance", "S12A_ARTIFACT_MEMBERSHIP"),
     ("wrong_run", "S12A_ARTIFACT_SEAL"),
 ])
-def test_real_graph_member_opener(world, ra_g1, case, reason, monkeypatch):
+def test_real_graph_member_opener(
+    world: FixtureWorld,
+    ra_g1: bool,
+    case: str,
+    reason: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_b2_sampling_composition import ap_inputs
     from test_stage12_b2_ra_g1 import ra_pipeline_inputs
 
@@ -456,7 +498,7 @@ def test_real_graph_member_opener(world, ra_g1, case, reason, monkeypatch):
     hashes = observe_hashes(monkeypatch, path)
     originals = graph.RuntimeOriginals(runtime, world.root / "no-prior-graph")
     if reason is not None:
-        def unexpected_work_read(*args, **kwargs):
+        def unexpected_work_read(*args: Any, **kwargs: Any) -> None:
             pytest.fail("invalid publication reached the work file")
 
         monkeypatch.setattr(runtime_module.WorkFile, "__init__", unexpected_work_read)
@@ -470,7 +512,7 @@ def test_real_graph_member_opener(world, ra_g1, case, reason, monkeypatch):
             assert not hashes
 
     if controls is not None:
-        budget, = controls._stage12a_originals.values()
+        budget, = getattr(controls, "_stage12a_originals").values()
         assert (budget.hashes, budget.opens, controls.counts["SQLITE"]) == (1, 1, 1)
 
 
@@ -480,7 +522,12 @@ def test_real_graph_member_opener(world, ra_g1, case, reason, monkeypatch):
     ("maximum_metadata_bytes", 1, "S12A_ORIGINAL_METADATA_BUDGET"),
     ("occupied_bytes_limit", 1, "S12A_ORIGINAL_OCCUPANCY"),
 ])
-def test_proposed_original_budget_fails_closed(world, resource_field, quota, reason):
+def test_proposed_original_budget_fails_closed(
+    world: FixtureWorld,
+    resource_field: str,
+    quota: int,
+    reason: str,
+) -> None:
     role = proposed_limits(world, **{resource_field: quota})
     path, config, out, scratch = approved_lp1(world, "valid", resources=role)
     before = snapshot(path.parent)
@@ -490,7 +537,10 @@ def test_proposed_original_budget_fails_closed(world, resource_field, quota, rea
     assert snapshot(path.parent) == before
 
 
-def test_proposed_original_replays_actual_phase_opener(world, monkeypatch):
+def test_proposed_original_replays_actual_phase_opener(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     role = proposed_limits(world)
     path, config, out, scratch = approved_lp1(world, "valid", resources=role)
     before = snapshot(path.parent)
@@ -503,13 +553,17 @@ def test_proposed_original_replays_actual_phase_opener(world, monkeypatch):
         assert len(hashes) == 4
         ra_resources.actual_phase_opener("plan-calibration", session, result)
         assert len(hashes) == 8
-    budget, = controls._stage12a_originals.values()
+    budget, = getattr(controls, "_stage12a_originals").values()
     assert (budget.hashes, budget.opens) == (8, 3)
     assert snapshot(path.parent) == before
 
 
 @pytest.mark.parametrize("change", ["late_sidecar", "late_identity", "late_capture"])
-def test_open_original_rejects_late_changes(world, monkeypatch, change):
+def test_open_original_rejects_late_changes(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
     path, config, out, scratch = approved_lp1(
         world, "valid", resources=proposed_limits(world)
     )
@@ -543,7 +597,7 @@ def test_open_original_rejects_late_changes(world, monkeypatch, change):
     assert len(hashes) == 2
 
 
-def test_unregistered_writer_and_oversized_generated_stay_blocked(world):
+def test_unregistered_writer_and_oversized_generated_stay_blocked(world: FixtureWorld) -> None:
     role = proposed_limits(world)
     path, config, out, scratch = approved_lp1(world, "valid", resources=role)
     controls = ra_limits.Controls(ra_selection(49152))
@@ -561,7 +615,7 @@ def test_unregistered_writer_and_oversized_generated_stay_blocked(world):
             catalog.connect(scratch)
 
 
-def test_native_visible_partition_counts_occupied_bytes_once():
+def test_native_visible_partition_counts_occupied_bytes_once() -> None:
     original = (2, 17, 96 * 1024)
     generated = [(2, 18, 4096), (2, 19, 8192)]
     assert registered.visible_accounting(original, generated, generated_stop_bytes=16384) == {
@@ -574,7 +628,10 @@ def test_native_visible_partition_counts_occupied_bytes_once():
         registered.visible_accounting(original, iter(generated), generated_stop_bytes=12287)
 
 
-def test_stripped_copy_does_not_inherit_historical_builder_grant(world, monkeypatch):
+def test_stripped_copy_does_not_inherit_historical_builder_grant(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, _, _ = stage_fixture(world)
     renamed = world.root / "stripped-copy.sqlite"
     io.write(renamed, path.read_bytes())
@@ -588,7 +645,10 @@ def test_stripped_copy_does_not_inherit_historical_builder_grant(world, monkeypa
 
 
 
-def test_preflight_selected_core_lineage_rejected_before_hash(world, monkeypatch):
+def test_preflight_selected_core_lineage_rejected_before_hash(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, config, out, scratch = approved_lp1(world, "wrong_selected_lineage", "offline-preflight")
     hashes = observe_hashes(monkeypatch, path)
     with pytest.raises(contract.Stage12Error, match="S12A_LINEAGE_BINDING"):
@@ -601,8 +661,13 @@ def test_preflight_selected_core_lineage_rejected_before_hash(world, monkeypatch
     ("wal", "S12A_CATALOG_JOURNAL_MODE"),
     ("origin_record", "B2_EVIDENCE_CHANGED"),
 ])
-def test_historical_reader_rejects_mismatched_metadata(world, monkeypatch, damage, reason):
-    def configure(cfg):
+def test_historical_reader_rejects_mismatched_metadata(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+    reason: str,
+) -> None:
+    def configure(cfg: dict[str, Any]) -> None:
         if damage == "lineage":
             cfg["lineage_binding_sha256"] = "b" * 64
 
@@ -628,8 +693,8 @@ def test_historical_reader_rejects_mismatched_metadata(world, monkeypatch, damag
 
 
 @pytest.mark.parametrize("size", [2, 4])
-def test_registered_hash_byte_bound_rejects_short_or_growing_original(tmp_path, size):
+def test_registered_hash_byte_bound_rejects_short_or_growing_original(tmp_path: Path, size: int) -> None:
     path = tmp_path / "invented-sqlite-bytes"
     path.write_bytes(b"abc")
-    with pytest.raises(catalog.s11.Stage11Error, match="S11_LENGTH_INVALID"):
-        catalog.s11.sha256_file(path, expected_bytes=size)
+    with pytest.raises(s11_semantic_contract.Stage11Error, match="S11_LENGTH_INVALID"):
+        s11_semantic_contract.sha256_file(path, expected_bytes=size)

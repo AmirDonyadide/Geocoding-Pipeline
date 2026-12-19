@@ -1,18 +1,22 @@
 """Validated on-disk report joins; unknown receipts never become exact successes."""
 
 from __future__ import annotations
+from . import s12_b2_catalog as catalog
 
 import json
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Sequence, Any, Iterable, Generator
 
 from . import s12_b2_contract as b
 from . import s12_b2_operations as o
-from . import s12_b2_catalog as catalog
 from . import s12_b2_allocation_limits as limits
-from . import s12_public_reporting as statistics
+from . import s12_public_reporting as _export_statistics
 from . import s12_retrieval_contract as c
 from . import s12_storage as io
+statistics = _export_statistics
 
 
 class Index:
@@ -21,12 +25,12 @@ class Index:
     def __init__(
         self,
         path: Path,
-        events: Callable,
-        works: Callable,
-        verify_receipt: Callable,
+        events: Callable[..., Any],
+        works: Callable[..., Any],
+        verify_receipt: Callable[..., Any],
         *,
         max_bytes: int,
-    ):
+    ) -> None:
         b.require(not path.exists(), "B2_REPORT_INDEX_EXISTS")
         self.path, self.events, self.works, self.verify = (
             path,
@@ -51,7 +55,7 @@ class Index:
                 )
             self.work_hash = o.manifest_digest(works())
 
-            def indexed_events():
+            def indexed_events() -> Generator[Any, None, None]:
                 for event in events():
                     io._checkpoint()
                     self.db.execute(
@@ -137,31 +141,31 @@ class Index:
                 pass
             raise
 
-    def rows(self):
+    def rows(self) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute("select body from work order by id"):
             io._checkpoint()
             yield json.loads(raw)
 
-    def all(self):
+    def all(self) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute("select body from event order by seq"):
             io._checkpoint()
             yield json.loads(raw)
 
-    def for_work(self, work_id):
+    def for_work(self, work_id: int) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute(
             "select body from event where work=? order by seq", (work_id,)
         ):
             io._checkpoint()
             yield json.loads(raw)
 
-    def verified(self, work_id, attempt):
+    def verified(self, work_id: int, attempt: int) -> Any:
         row = self.db.execute(
             "select valid,terminal from verified where work=? and attempt=?",
             (work_id, attempt),
         ).fetchone()
         return json.loads(row[1]) if row and row[0] else None
 
-    def ledger(self):
+    def ledger(self) -> Generator[Any, None, None]:
         for work in self.rows():
             begins = []
             final = {}
@@ -233,7 +237,7 @@ class Index:
             b.validate_type(row, "WorkLedgerRow")
             yield row
 
-    def exact_statistics(self, values, names):
+    def exact_statistics(self, values: Callable[..., Iterable[Any]], names: Sequence[str]) -> dict[str, Any]:
         """Exact uint64 nearest ranks in the already bounded stage index.
 
         At most four metrics for each of five attempts/work. BLOB big-endian
@@ -280,7 +284,7 @@ class Index:
             result[name] = metric
         return result
 
-    def prefix(self, last_seq):
+    def prefix(self, last_seq: int) -> Prefix:
         b.uint(last_seq, True)
         b.require(
             self.db.execute("select 1 from event where seq=?", (last_seq,)).fetchone(),
@@ -291,7 +295,7 @@ class Index:
         view.event_hash = o.manifest_digest(view.all())
         return view
 
-    def verify_sources(self):
+    def verify_sources(self) -> None:
         b.require(
             o.manifest_digest(self.events()) == self.event_hash
             and o.manifest_digest(self.works()) == self.work_hash
@@ -311,7 +315,7 @@ class Index:
                             "B2_REPORT_SOURCE_CHANGED",
                         )
 
-    def close(self):
+    def close(self) -> None:
         try:
             self.verify_sources()
         finally:
@@ -319,16 +323,18 @@ class Index:
 
 
 class Prefix(Index):
+    last_seq: int
+
     """Same-stage validated projection; later events/receipts are invisible."""
 
-    def all(self):
+    def all(self) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute(
             "select body from event where seq<=? order by seq", (self.last_seq,)
         ):
             io._checkpoint()
             yield json.loads(raw)
 
-    def for_work(self, work_id):
+    def for_work(self, work_id: int) -> Generator[Any, None, None]:
         for (raw,) in self.db.execute(
             "select body from event where work=? and seq<=? order by seq",
             (work_id, self.last_seq),
@@ -336,7 +342,7 @@ class Prefix(Index):
             io._checkpoint()
             yield json.loads(raw)
 
-    def verified(self, work_id, attempt):
+    def verified(self, work_id: int, attempt: int) -> Any:
         if not self.db.execute(
             "select 1 from event where work=? and attempt=? and kind='ATTEMPT_FINALIZED' and seq<=?",
             (work_id, attempt, self.last_seq),
@@ -347,16 +353,16 @@ class Prefix(Index):
 
 def measurement(
     index: Index,
-    profile,
-    plan,
-    start,
+    profile: dict[str, Any],
+    plan: dict[str, Any],
+    start: dict[str, Any],
     *,
     attempt_inventory: str,
-    administrative_spent: dict,
+    administrative_spent: dict[str, Any],
     disposition: str,
     defer_source_validation: bool = False,
-    timing_evidence=None,
-):
+    timing_evidence: dict[str, Any] | None=None,
+) -> dict[str, Any]:
     from . import s12_b2_operations as operations
 
     o = operations.for_profile(profile)
@@ -369,7 +375,7 @@ def measurement(
         reserved_controls=0,
         administrative_operations=administrative_spent["operations"],
     )
-    unknown = set()
+    unknown: set[Any] = set()
     resources = True
     periodic = False
     last_observed = None
@@ -378,7 +384,7 @@ def measurement(
     state_sample_epochs = set()
     first = last = None
     tail = None
-    mutations = {}
+    mutations: dict[str, Any] = {}
     finals = network = timings = 0
     for event in index.all():
         tail = event
@@ -551,7 +557,7 @@ def measurement(
         else None
     )
 
-    def values():
+    def values() -> Generator[Any, None, None]:
         for work in index.rows():
             started = {}
             done = {}
@@ -609,7 +615,7 @@ def measurement(
             for k in ("p50_ms", "p95_ms", "p99_ms", "max_ms"):
                 metric[k] = None
 
-    def rate(name):
+    def rate(name: str) -> Any:
         return statistics.ratio(
             None if name in unknown else counts[name], duration, per_second=True
         )
@@ -633,6 +639,7 @@ def measurement(
         reasons.append("UNKNOWN_DELIVERY")
     if not complete:
         reasons.append("INCOMPLETE_WORK")
+    assert tail is not None
     report = {
         "schema_version": "stage12_development_measurement_report_b2_v1",
         "scope": "DEVELOPMENT_ONLY",

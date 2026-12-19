@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Iterator, cast
+from pathlib import Path
 import io
 from contextlib import contextmanager
 
@@ -15,15 +17,15 @@ from safe_geocoding_pipeline.preprocessing.stages import s09_reference_questions
 
 
 @pytest.fixture
-def reference_view():
+def reference_view() -> Iterator[Any]:
     with invented_reference() as view:
         yield view
 
 
 @contextmanager
-def invented_reference():
+def invented_reference() -> Iterator[Any]:
     countries = ["DE", "US", "JP", "CA", "BR", "CN", "BH", "GB", "AF"]
-    registry = []
+    registry: list[dict[str, Any]] = []
     for i, family in enumerate(c.FAMILIES):
         assets = (
             [
@@ -176,7 +178,7 @@ def invented_reference():
         )
 
 
-def candidate(country="us", component_count=0):
+def candidate(country: str | None = "us", component_count: int=0) -> dict[str, Any]:
     return {
         "stage06_exact_candidate_id": b"c" * 32,
         "stage07_trusted_country_iso_code": country,
@@ -188,8 +190,8 @@ def candidate(country="us", component_count=0):
 
 
 def source(
-    country="us", postcode="00123", locality="Exampletown", admin="Example State"
-):
+    country: str="us", postcode: str="00123", locality: str="Exampletown", admin: str="Example State"
+) -> dict[str, Any]:
     return {
         "stable_source_row_id_v1": b"s" * 32,
         "stage06_standard_exact_candidate_id": b"c" * 32,
@@ -201,7 +203,7 @@ def source(
     }
 
 
-def evaluate(view, question, family, **values):
+def evaluate(view: Any, question: Any, family: Any, **values: Any) -> tuple[Any, list[Any]]:
     prepared = view.prepare(
         next(
             x
@@ -336,8 +338,8 @@ def evaluate(view, question, family, **values):
     ],
 )
 def test_frozen_scoped_semantics(
-    reference_view, question, family, values, state, reason
-):
+    reference_view: Any, question: str, family: Any, values: dict[str, Any], state: str, reason: str
+) -> None:
     row, members = evaluate(reference_view, question, family, **values)
     assert (row["result_state"], row["reason_code"]) == (state, reason)
     assert not members
@@ -355,7 +357,7 @@ def test_frozen_scoped_semantics(
         (None, "00123", "COUNTRY_CONTEXT_UNRESOLVED"),
     ],
 )
-def test_geonames_coverage_gate(reference_view, country, postcode, reason):
+def test_geonames_coverage_gate(reference_view: Any, country: str, postcode: str, reason: str) -> None:
     question = next(
         x
         for x in q.source_questions(
@@ -381,18 +383,18 @@ def test_geonames_coverage_gate(reference_view, country, postcode, reason):
         "(?P<x>1)(?P=x)",
     ],
 )
-def test_regex_grammar_rejects_unsupported_semantics(pattern):
+def test_regex_grammar_rejects_unsupported_semantics(pattern: str) -> None:
     assert not p.safe_pattern(pattern)
 
 
 @pytest.mark.parametrize(
     "pattern", [r"\d{5}", "9[0-5]|96[01]", "[A-Z] ?[0-9]", "^(?:00|99)[0-9]{3}$"]
 )
-def test_regex_grammar_allows_frozen_subset(pattern):
+def test_regex_grammar_allows_frozen_subset(pattern: str) -> None:
     assert p.safe_pattern(pattern)
 
 
-def components(labels):
+def components(labels: Any) -> Iterator[dict[str, Any]]:
     for ordinal, (label, value) in enumerate(labels):
         yield {
             "stage06_exact_candidate_id": b"c" * 32,
@@ -402,7 +404,7 @@ def components(labels):
         }
 
 
-def test_duplicate_parser_ordinals_are_not_coalesced_or_cross_producted(reference_view):
+def test_duplicate_parser_ordinals_are_not_coalesced_or_cross_producted(reference_view: Any) -> None:
     labels = [
         ("PARSER_POSTCODE", "00123"),
         ("PARSER_POSTCODE", "00123"),
@@ -421,7 +423,7 @@ def test_duplicate_parser_ordinals_are_not_coalesced_or_cross_producted(referenc
     )
 
 
-def test_parser_country_and_source_country_remain_separate(reference_view):
+def test_parser_country_and_source_country_remain_separate(reference_view: Any) -> None:
     questions = list(
         q.parser_questions(candidate(None, 1), components([("PARSER_COUNTRY", "de")]))
     )
@@ -446,8 +448,8 @@ def test_parser_country_and_source_country_remain_separate(reference_view):
 
 
 def test_identity_and_complete_witnesses_are_reference_order_independent(
-    reference_view,
-):
+    reference_view: Any,
+) -> None:
     first, members1 = evaluate(
         reference_view, "Q10", c.LIA, country="ca", admin="Exemple"
     )
@@ -467,7 +469,7 @@ def test_identity_and_complete_witnesses_are_reference_order_independent(
     )
 
 
-def test_geonames_projection_excludes_coordinate_and_accuracy_fields():
+def test_geonames_projection_excludes_coordinate_and_accuracy_fields() -> None:
     registry = {"countries": ["US"], "reference_version_id": b"v" * 32}
     asset = {"asset_id": b"a" * 32, "member_path": "allCountries.txt"}
     raw = "US\t00123\tExampletown\tExample State\tEX\tExample County\tE1\t\t\t12.345\t67.890\t4\n"
@@ -480,8 +482,8 @@ def test_geonames_projection_excludes_coordinate_and_accuracy_fields():
 
 
 def test_postal_batch_join_four_states_mismatch_reuse_and_complete_members(
-    reference_view, tmp_path
-):
+    reference_view: Any, tmp_path: Path
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io as rio
     from safe_geocoding_pipeline.preprocessing.stages import (
         s09_reference_postal as postal,
@@ -557,7 +559,7 @@ def test_postal_batch_join_four_states_mismatch_reuse_and_complete_members(
 
 
 @pytest.fixture
-def synthetic_stage08_db(reference_view, tmp_path):
+def synthetic_stage08_db(reference_view: Any, tmp_path: Path) -> Iterator[Any]:
     import pyarrow as pa
     from safe_geocoding_pipeline.preprocessing.stages import s08_address_evidence as s08
     from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io as rio
@@ -591,8 +593,8 @@ def synthetic_stage08_db(reference_view, tmp_path):
 
 
 def test_shard_checkpoint_resume_and_coverage_preserve_stage08_grain(
-    reference_view, synthetic_stage08_db, tmp_path
-):
+    reference_view: Any, synthetic_stage08_db: Any, tmp_path: Path
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io as rio
     from safe_geocoding_pipeline.preprocessing.stages import (
         s09_reference_execution as run,
@@ -713,8 +715,8 @@ def test_shard_checkpoint_resume_and_coverage_preserve_stage08_grain(
 
 
 def test_complete_synthetic_candidate_publication_and_reopen(
-    reference_view, synthetic_stage08_db, tmp_path, monkeypatch
-):
+    reference_view: Any, synthetic_stage08_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Full coordinator uses invented tables; the protected entry point is not bypassed."""
     import copy
     from types import SimpleNamespace
@@ -778,13 +780,14 @@ def test_complete_synthetic_candidate_publication_and_reopen(
         for obj in reference_view.objects.values()
         if obj["object_kind"].startswith("FORMAT_")
     ]
-    raw = SimpleNamespace(
+    # Supply the fixture readers without accessing production reference files.
+    raw = cast(p.PublicInputs, SimpleNamespace(
         root=tmp_path / "invented-raw",
         registry=registry,
         lock={"compatibility_audit": {"geonames": {"rows": 1}}},
         small_objects=lambda: (iso, metadata),
         postal_objects=lambda: iter([postal_object]),
-    )
+    ))
     matrix = [
         row
         for row in reference_view.capabilities.values()
@@ -849,12 +852,12 @@ def test_complete_synthetic_candidate_publication_and_reopen(
     work = tmp_path / "work"
     work.mkdir(mode=0o700)
 
-    def build(root):
+    def build(root: Any) -> Any:
         return materializer._build_candidate(
             root, work, config, accepted, raw, public.manifest, public.manifest_sha256
         )
 
-    def validate(root, digest, published):
+    def validate(root: Any, digest: Any, published: Any) -> Any:
         return materializer.validate_candidate(
             root,
             digest,

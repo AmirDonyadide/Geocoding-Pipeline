@@ -3,6 +3,12 @@
 from __future__ import annotations
 import os
 from itertools import zip_longest
+from typing import TYPE_CHECKING, Protocol
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable, Generator
+    from pathlib import Path
+    from . import s12_b2_pipeline as pipeline
+
 from . import s12_b2_contract as b
 from . import s12_b2_allocation_limits as limits
 from . import s12_b2_inventory as metadata
@@ -17,10 +23,20 @@ from . import s12_storage as io
 from . import s11_semantic_contract as s11
 
 
+class ReceiptView(Protocol):
+    segment: Path
+    plan: dict[str, Any]
+    rules: pipeline.ResponseRules
+    control_adapters: dict[int, Any]
+
+    def locate(self, work: int, ordinal: int) -> Path:
+        """Find the retained original attempt."""
+
+
 class PhaseOutput:
     """Single bounded writer; failed output is preserved and cannot be reused."""
 
-    def __init__(self, root, *, writer_guard_ms, max_bytes, max_rows, secret_guard):
+    def __init__(self, root: Path, *, writer_guard_ms: int, max_bytes: int, max_rows: int, secret_guard: Callable[[bytes], None]) -> None:
         for x in (writer_guard_ms, max_bytes, max_rows):
             b.uint(x, True)
         self.root, self.maximum, self.rows_max, self.guard = (
@@ -32,10 +48,10 @@ class PhaseOutput:
         self.writer = journal.Writer(root, 1, writer_guard_ms, lambda: None)
         self.rows = 0
         self.bytes = 0
-        self.fd = None
+        self.fd: int | None = None
         self.writer.call(self._open)
 
-    def _open(self):
+    def _open(self) -> None:
         limits.claim("COMPARISON_FILE")
         self.fd = os.open(
             self.root / "comparisons.json",
@@ -44,8 +60,9 @@ class PhaseOutput:
         )
         self._write(b"[")
 
-    def _write(self, raw):
+    def _write(self, raw: bytes) -> None:
         self.writer.assert_owner()
+        assert self.fd is not None
         self.guard(raw)
         b.require(self.bytes + len(raw) <= self.maximum, "B2_PHASE_STORAGE_BUDGET")
         io.charge_write(self.root / "comparisons.json", len(raw))
@@ -56,7 +73,7 @@ class PhaseOutput:
             view = view[n:]
         self.bytes += len(raw)
 
-    def append(self, row):
+    def append(self, row: Any) -> None:
         raw = b.canonical(row)[:-1]
         b.require(
             len(raw) <= b.MAX_METADATA and self.rows < self.rows_max,
@@ -65,11 +82,12 @@ class PhaseOutput:
         self.writer.call(lambda: self._write((b"," if self.rows else b"") + raw))
         self.rows += 1
 
-    def finish(self, result, *, inputs):
+    def finish(self, result: dict[str, Any], *, inputs: Iterable[Any]) -> Any:
         b.validate(result, "stage12_calibration_result_b2_v1")
 
-        def finish():
+        def finish() -> Any:
             self._write(b"]\n")
+            assert self.fd is not None
             os.fsync(self.fd)
             os.close(self.fd)
             self.fd = None
@@ -110,7 +128,7 @@ class PhaseOutput:
         self.writer.release({"manifest_sha256": h}, segment_seal=False)
         return reopen_phase(self.root, h)
 
-    def abort(self):
+    def abort(self) -> None:
         if self.writer.closed:
             return
         self.writer.abort()
@@ -120,7 +138,7 @@ class PhaseOutput:
             self.fd = None
 
 
-def reopen_phase(root, expected_hash):
+def reopen_phase(root: Path, expected_hash: str) -> Any:
     raw = io.read(root / "manifest.json")
     b.require(b.sha(raw).hex() == expected_hash, "B2_PHASE_HASH")
     m = io.metadata(raw)
@@ -179,8 +197,8 @@ class CampaignReader:
     """Exact local terminal receipt joins; no user-supplied observation algorithm."""
 
     def __init__(
-        self, segment, *, catalog, rules, gate, closure_hash, scratch, control_adapters
-    ):
+        self, segment: Any, *, catalog: catalog_module.Catalog, rules: pipeline.ResponseRules, gate: Any, closure_hash: str, scratch: Path, control_adapters: Any
+    ) -> None:
         self.segment, self.catalog, self.rules, self.gate = (
             segment,
             catalog,
@@ -214,6 +232,8 @@ class CampaignReader:
                 and ledger["state"] == "DURABLE_SUCCESS",
                 "B2_WORK_TOTALITY",
             )
+            assert work is not None
+            assert ledger is not None
             if work["kind"] == "DATA":
                 ordinal = ledger["charged_ordinals"][-1]
                 unit = self.locate(work["work_id"], ordinal)
@@ -243,11 +263,11 @@ class CampaignReader:
             self.validate,
         )
 
-    def works(self):
+    def works(self) -> Any:
         return metadata.read_role(self.segment, "work.json", self.plan)
 
-    def locate(self, work, ordinal):
-        node = self.segment
+    def locate(self: ReceiptView, work: int, ordinal: int) -> Path:
+        node: Path | None = self.segment
         found = None
         while node is not None:
             unit = node / "attempts" / f"{work:020d}_{ordinal:02d}"
@@ -256,9 +276,10 @@ class CampaignReader:
                 found = unit
             node = journal.predecessor_root(node)
         b.require(found is not None, "B2_RECEIPT_MISSING")
+        assert found is not None
         return found
 
-    def receipt(self, work, event):
+    def receipt(self: ReceiptView, work: dict[str, Any], event: dict[str, Any]) -> Any:
         unit = self.locate(work["work_id"], event["attempt"])
         b.require(
             b.sha(io.read(unit / "receipt.json")).hex()
@@ -276,7 +297,7 @@ class CampaignReader:
             unit, recipe, self.control_adapters[work["recipe_id"]]
         )
 
-    def validate(self):
+    def validate(self) -> Any:
         self.counter += 1
         self.catalog.verify()
         result = recovery.reopen(
@@ -292,7 +313,7 @@ class CampaignReader:
         b.require(
             result["snapshot"]["disposition"] == "COMPLETED", "B2_CAMPAIGN_INCOMPLETE"
         )
-        node = self.segment
+        node: Path | None = self.segment
         closures = []
         while node is not None:
             closures.append(
@@ -312,15 +333,16 @@ class CampaignReader:
         )
         return result
 
-    def ids(self):
+    def ids(self) -> Generator[Any, None, None]:
         for (q,) in self.db.execute("select q from selected order by q"):
             yield q
 
-    def read(self, q):
+    def read(self, q: Any) -> tuple[Any, ...]:
         row = self.db.execute(
             "select work,ordinal,receipt from selected where q=?", (q,)
         ).fetchone()
         b.require(row is not None, "B2_CALIBRATION_TOTALITY")
+        assert row is not None
         unit = self.locate(row[0], row[1])
         b.require(
             b.sha(io.read(unit / "receipt.json")).hex() == row[2], "B2_RECEIPT_HASH"
@@ -334,7 +356,8 @@ class CampaignReader:
             and receipt["outcome"] in b.SUCCESS,
             "B2_RECEIPT_BINDING",
         )
+        assert projection is not None
         return projection, raw
 
-    def close(self):
+    def close(self) -> None:
         self.db.close()

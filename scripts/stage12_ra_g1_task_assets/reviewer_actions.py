@@ -1,21 +1,25 @@
 """Pure fixed reviewer actions; no production-module imports or child launches."""
+from __future__ import annotations
 import hashlib
 import importlib.util
 from pathlib import Path
-OPS_SHA256 = "2e9ba6e05127c59a8157ce034343805b7ea76a92cf8e474a0b5475513b2526bb"
+from typing import Any
+
+OPS_SHA256 = "58efcc5dfc10a93fbfeaea5177d8258cd4343570277f45c0ee2441a48018057c"
 path=Path(__file__).with_name("prearmed_handoff.py")
 if hashlib.sha256(path.read_bytes()).hexdigest()!=OPS_SHA256:
     raise RuntimeError("FROZEN_REVIEW_ACTION_SOURCE_CHANGED")
 spec=importlib.util.spec_from_file_location("frozen_prearmed_review_actions",path)
+assert spec is not None and spec.loader is not None
 ops=importlib.util.module_from_spec(spec);spec.loader.exec_module(ops)
 
-def claim(config_path, role):
+def claim(config_path: Path, role: Any) -> Any:
     return ops.claim_independent(config_path,role)
 
-def completed(config_path, role, *, actual_returncode):
+def completed(config_path: Path, role: Any, *, actual_returncode: int) -> Any:
     return ops.complete_independent(config_path,role,returncode=actual_returncode)
 
-def decide(config_path, role, *, verdict, examined):
+def decide(config_path: Path, role: Any, *, verdict: Any, examined: Any) -> Any:
     """The explicit nonauthor verdict is supplied, never defaulted or inferred."""
     ops.need(role in ("FACTUAL_SEAL","EXACT_SEAL"),"PREARMED_REVIEW_ROLE")
     ops.need(verdict in ("PASS_ALL_REQUIRED","REFUSE"),"PREARMED_REVIEW_VERDICT")
@@ -39,17 +43,17 @@ def decide(config_path, role, *, verdict, examined):
         and completion["returncode"]==0 and completion["report_sha256"]==ops.sha(report_raw)
         and completion["request_sha256"]==ops.sha(ops.read_original(state/(checker_role+"_REQUEST.record"),8192)),
         "PREARMED_REVIEW_BINDING")
-    common=dict(disposition=verdict,checker_input_sha256=report["checker_input_sha256"],
+    common: dict[str, Any]=dict(disposition=verdict,checker_input_sha256=report["checker_input_sha256"],
         source_sha=cfg["source_sha"],job_id=cfg["job_id"],selection_sha256=cfg["selection"]["sha256"],
         resource_selection_sha256=cfg["resource_selection"]["sha256"],reviewed_utc=ops.z(ops.now_utc()))
     if role=="FACTUAL_SEAL":
         ready_raw=ops.read_original(state/"COLLECTOR_READY.record",2**20)
-        decision=dict(common,schema_version="stage12_independent_factual_decision_v1",
+        decision: dict[str, Any]=dict(common,schema_version="stage12_independent_factual_decision_v1",
             checker_report_sha256=ops.sha(report_raw),collector_ready_sha256=ops.sha(ready_raw),
             originals_tar_sha256=report["originals_tar_sha256"],
             originals_inventory_sha256=report["originals_inventory_sha256"])
     else:
-        decision=dict(common,schema_version="stage12_independent_exact_input_decision_v1",
+        decision = dict(common,schema_version="stage12_independent_exact_input_decision_v1",
             findings_sha256=ops.sha(report_raw),input_sha256=report["input_sha256"],
             review_binding_sha256=report["review_binding_sha256"],
             factual_review_sha256=report["factual_review_sha256"])

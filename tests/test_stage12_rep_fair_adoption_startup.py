@@ -3,6 +3,8 @@
 All kernel, scheduler, clock-window and approvals in the connected case are
 explicit synthetic fixtures. This is neither a native nor workload qualification.
 """
+from __future__ import annotations
+from typing import Any, Iterator
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,18 +21,18 @@ from test_stage12_ra_g1_native_root_sessions import KernelSession
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as public,s12_ra_g1_execution as execution,s12_ra_g1_assurance as assurance,s12_ra_g1_monitor as monitor,s12_ra_g1_windows as windows,s12_retrieval_contract as c
 
 
-def put(path,raw):
+def put(path: Path,raw: bytes) -> None:
  path=Path(path);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
  fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
  with os.fdopen(fd,'wb')as f:f.write(raw);f.flush();os.fsync(f.fileno())
 
 
 class FixtureWindowClock:
- def utc(self):return windows.SIMPLE_WINDOW_START
+ def utc(self) -> Any:return windows.SIMPLE_WINDOW_START
 
 
 @pytest.fixture
-def connected(production,monkeypatch):
+def connected(production: SimpleNamespace,monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
  case=production;case.allocation=fair_upgrade(case.allocation)
  case.bootstrap['created_utc']=windows.SIMPLE_WINDOW_START
  data,objects=case.preparer.build(case.allocation,case.bootstrap,**case.kwargs)
@@ -64,13 +66,13 @@ def connected(production,monkeypatch):
  kernel.cleanup()
 
 
-def actual_authority(case):
+def actual_authority(case: Any) -> Any:
  return public.Authority(case.data['configuration'],case.bundle,case.objects['integration_review'],
   c.sha(c.canonical(case.objects['integration_review'])).hex(),case.source,case.allocation['source_sha'],
   FixtureWindowClock(),diagnostic=True)
 
 
-def start(case,authority):
+def start(case: Any,authority: Any) -> Any:
  entered=time.monotonic_ns()
  return case.diagnostic.start_phase_resource(execution,source_entry_ns=entered,input_version=case.diagnostic.REP_FAIR_VERSION,
   phase_id=1,clock_ns=time.monotonic_ns,authority=authority,config=case.data['configuration'],binding=case.objects['binding'],
@@ -79,7 +81,7 @@ def start(case,authority):
   native_paths=(case.native,),native_roots=(case.output,),scope_start_ns=entered)
 
 
-def test_actual_builder_authority_session_start_ack_and_original_reopening(connected):
+def test_actual_builder_authority_session_start_ack_and_original_reopening(connected: SimpleNamespace) -> None:
  case=connected;selected=case.objects['resource_selection'];identity=selected['rep_fair_policy_adoption_sha256']
  expected=case.allocation['rep_fair_policy_adoption'];raw=(case.bundle/'resource_evidence'/(identity+'.record')).read_bytes()
  assert identity in case.objects['integration_review']['resource_evidence']['adoptions']
@@ -112,7 +114,10 @@ def test_actual_builder_authority_session_start_ack_and_original_reopening(conne
  put(case.private/'OBSERVED_START.record',c.canonical(observed))
 
 
-def test_produced_FAIR_original_read_through_installed_audit(connected,monkeypatch):
+def test_produced_FAIR_original_read_through_installed_audit(
+    connected: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  case=connected
  # The Linux kernel fixture and native syscall-denial simulator have separate
  # host assumptions. Keep the real host for this exact control/source-read
@@ -130,7 +135,10 @@ def test_produced_FAIR_original_read_through_installed_audit(connected,monkeypat
 
 
 @pytest.mark.parametrize('damage',['missing_membership','missing_file','changed_original','wrong_identity','mixed_family','stale_window'])
-def test_actual_adoption_reader_refuses_missing_changed_stale_or_mixed(connected,damage):
+def test_actual_adoption_reader_refuses_missing_changed_stale_or_mixed(
+    connected: SimpleNamespace,
+    damage: str,
+) -> None:
  case=connected;identity=case.objects['resource_selection']['rep_fair_policy_adoption_sha256'];path=case.bundle/'resource_evidence'/(identity+'.record')
  authority=actual_authority(case)
  if damage=='missing_membership':authority.review=deepcopy(authority.review);authority.review['resource_evidence']['adoptions'].remove(identity)
@@ -152,7 +160,7 @@ def test_actual_adoption_reader_refuses_missing_changed_stale_or_mixed(connected
 
 
 
-def test_FAIR_all_adoption_originals_exact_and_existing_read_precharge(connected):
+def test_FAIR_all_adoption_originals_exact_and_existing_read_precharge(connected: SimpleNamespace) -> None:
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
  case=connected;values=case.objects['resource_evidence']['adoptions']
  originals=[case.kwargs['adoption'],case.allocation['bootstrap_prefix_adoption'],

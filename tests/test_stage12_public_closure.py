@@ -1,11 +1,16 @@
 """Staged public closure: invented observations, real validators, no service."""
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator
+from concurrent.futures import Future
+from pathlib import Path
 import json
 import shutil
 import threading
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_reporting
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_public_journal as j,
@@ -26,7 +31,13 @@ from test_stage12_public_operations_v2 import (
 from test_stage12_public_scheduler import repair_common, synthetic_dispatch
 
 
-def campaign(tmp_path, *, clock=None, count=2, diagnostics=None):
+def campaign(
+    tmp_path: Path,
+    *,
+    clock: Any=None,
+    count: int=2,
+    diagnostics: Any=None,
+) -> tuple[Path, Any, tuple[Any, Any, Any]]:
     p, plan, start, rows, inv = inputs(count)
     p["resources"]["writer_guard_ms"] = 5000
     rebind(p, plan, start, rows)
@@ -47,7 +58,7 @@ def campaign(tmp_path, *, clock=None, count=2, diagnostics=None):
     return root, result, (p, plan, start)
 
 
-def reopen(root, data):
+def reopen(root: Any, data: Any) -> Any:
     return runtime.reopen_completed(
         root,
         *data,
@@ -56,8 +67,8 @@ def reopen(root, data):
 
 
 def test_staged_closure_runs_expensive_validation_and_scan_off_writer(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     validations, scans, stages = [], [], []
     original_evidence = rec.snapshot_evidence
     original_tree = j.tree_bytes
@@ -65,24 +76,24 @@ def test_staged_closure_runs_expensive_validation_and_scan_off_writer(
     original_write = io.write
     writer = None
 
-    def freeze(self):
+    def freeze(self: Any) -> Any:
         nonlocal writer
         result = original_freeze(self)
         writer = self
         return result
 
-    def evidence(*a, **kw):
+    def evidence(*a: Any, **kw: Any) -> Any:
         validations.append(threading.current_thread().name)
         assert writer is not None and threading.current_thread() is not writer.thread
         return original_evidence(*a, **kw)
 
-    def tree(root, *a, **kw):
+    def tree(root: Any, *a: Any, **kw: Any) -> Any:
         if writer is not None and root == writer.root:
             scans.append(1)
             assert threading.current_thread() is not writer.thread
         return original_tree(root, *a, **kw)
 
-    def write(path, raw):
+    def write(path: Path, raw: bytes) -> Any:
         if path.name in (
             "snapshot.json",
             "_SEGMENT_SEALED",
@@ -90,6 +101,7 @@ def test_staged_closure_runs_expensive_validation_and_scan_off_writer(
             "_WRITER_RELEASED.json",
         ):
             stages.append(path.name)
+            assert writer is not None
             assert threading.current_thread() is writer.thread
         return original_write(path, raw)
 
@@ -107,11 +119,12 @@ def test_staged_closure_runs_expensive_validation_and_scan_off_writer(
         "_WRITER_RELEASED.json",
     ]
     assert reopen(root, data) == report["blocks"][0]
+    assert writer is not None
     assert writer.closed and not writer.thread.is_alive() and not writer.failed.is_set()
     assert writer.guard_ms == 5000 and data[0]["resource_sample_period_ms"] == 100
 
 
-def mutate(root, kind):
+def mutate(root: Any, kind: str) -> None:
     if kind in ("event_change", "event_add", "event_drop", "event_reorder"):
         events = sorted((root / "events").iterdir())
         if kind == "event_add":
@@ -177,11 +190,15 @@ def mutate(root, kind):
         "root",
     ],
 )
-def test_mutation_after_prepare_or_persist_never_commits(tmp_path, monkeypatch, kind):
+def test_mutation_after_prepare_or_persist_never_commits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
     write = io.write
     changed = False
 
-    def tamper(path, raw):
+    def tamper(path: Path, raw: bytes) -> None:
         nonlocal changed
         write(path, raw)
         if path.name == "snapshot.json" and not changed:
@@ -199,16 +216,20 @@ def test_mutation_after_prepare_or_persist_never_commits(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("kind", ["epoch", "head", "state", "fence"])
-def test_stale_prepared_bindings_cannot_seal(tmp_path, monkeypatch, kind):
+def test_stale_prepared_bindings_cannot_seal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
     snapshot = rec.write_snapshot
     write = io.write
-    context = {}
+    context: dict[str, Any] = {}
 
-    def capture(writer, value, **kw):
+    def capture(writer: Any, value: Any, **kw: Any) -> Any:
         context.update(writer=writer, value=value, **kw)
         return snapshot(writer, value, **kw)
 
-    def stale(path, raw):
+    def stale(path: Path, raw: bytes) -> None:
         write(path, raw)
         if path.name != "snapshot.json":
             return
@@ -231,14 +252,14 @@ def test_stale_prepared_bindings_cannot_seal(tmp_path, monkeypatch, kind):
 
 @pytest.mark.parametrize("stage", ["prepare", "persisted", "commit"])
 def test_cumulative_expiry_between_snapshot_stages_stops_publication(
-    tmp_path, monkeypatch, stage
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
     clock = FakeClock()
     evidence = rec.snapshot_evidence
     read = io.read
     calls = 0
 
-    def expire_evidence(*a, **kw):
+    def expire_evidence(*a: Any, **kw: Any) -> Any:
         nonlocal calls
         result = evidence(*a, **kw)
         calls += 1
@@ -246,7 +267,7 @@ def test_cumulative_expiry_between_snapshot_stages_stops_publication(
             clock.advance(700 * 10**9)
         return result
 
-    def expire_read(path, **kw):
+    def expire_read(path: Path, **kw: Any) -> Any:
         result = read(path, **kw)
         if stage == "commit" and path.name == "snapshot.json" and calls == 2:
             clock.advance(700 * 10**9)
@@ -262,14 +283,14 @@ def test_cumulative_expiry_between_snapshot_stages_stops_publication(
 
 @pytest.mark.parametrize("stage", ["persist", "seal", "campaign", "release"])
 def test_uncertain_persist_timeout_poison_prevents_later_seal_or_cleanup(
-    tmp_path, monkeypatch, stage
-):
-    submit, result, read, write = j.Writer.submit, j.Future.result, io.read, io.write
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    submit, result, read, write = j.Writer.submit, Future.result, io.read, io.write
     reached, allow = threading.Event(), threading.Event()
     captured = []
 
-    def marked(self, action, **kw):
-        future = submit(self, action, **kw)
+    def marked(self: Any, action: Callable[[], Any], **kw: Any) -> Any:
+        future: Future[Any] = submit(self, action, **kw)
         selected = {
             "persist": "write_snapshot.<locals>.persist",
             "seal": "write_snapshot.<locals>.commit",
@@ -278,11 +299,11 @@ def test_uncertain_persist_timeout_poison_prevents_later_seal_or_cleanup(
         if action.__qualname__ == selected or (
             stage == "campaign" and "campaign_report.json" in action.__code__.co_consts
         ):
-            future.snapshot_persist = True
+            setattr(future, "snapshot_persist", True)
             captured.append(self)
         return future
 
-    def controlled_result(self, timeout=None):
+    def controlled_result(self: Any, timeout: Any=None) -> Any:
         if getattr(self, "snapshot_persist", False):
             assert timeout == 5.0
             assert reached.wait(2)
@@ -292,7 +313,7 @@ def test_uncertain_persist_timeout_poison_prevents_later_seal_or_cleanup(
             raise TimeoutError("INVENTED_TIMEOUT")
         return result(self, timeout=timeout)
 
-    def delayed_read(path, **kw):
+    def delayed_read(path: Path, **kw: Any) -> Any:
         if (
             stage == "persist"
             and path.name == "snapshot.json"
@@ -302,7 +323,7 @@ def test_uncertain_persist_timeout_poison_prevents_later_seal_or_cleanup(
             assert allow.wait(2)
         return read(path, **kw)
 
-    def delayed_write(path, raw):
+    def delayed_write(path: Path, raw: bytes) -> Any:
         name = {
             "seal": "_SEGMENT_SEALED",
             "campaign": "campaign_report.json",
@@ -315,7 +336,7 @@ def test_uncertain_persist_timeout_poison_prevents_later_seal_or_cleanup(
 
     monkeypatch.setattr(io, "write", delayed_write)
     monkeypatch.setattr(j.Writer, "submit", marked)
-    monkeypatch.setattr(j.Future, "result", controlled_result)
+    monkeypatch.setattr(Future, "result", controlled_result)
     monkeypatch.setattr(io, "read", delayed_read)
     root, report, data = campaign(tmp_path)
     assert report["disposition"] == "RECOVERY_BLOCKED" and not report["report_complete"]
@@ -327,12 +348,12 @@ def test_uncertain_persist_timeout_poison_prevents_later_seal_or_cleanup(
         reopen(root, data)
 
 
-def test_closure_fence_rejects_other_producer_without_waiting_for_disk(tmp_path):
+def test_closure_fence_rejects_other_producer_without_waiting_for_disk(tmp_path: Path) -> None:
     writer = j.Writer(tmp_path / "writer", 1, 5000, lambda: None)
     writer.freeze_closure()
     errors = []
 
-    def other():
+    def other() -> None:
         try:
             writer.call(lambda: pytest.fail("another producer executed"))
         except c.Stage12Error:
@@ -355,7 +376,7 @@ def test_closure_fence_rejects_other_producer_without_waiting_for_disk(tmp_path)
         "snapshot.json",
     ],
 )
-def test_real_opener_rejects_changed_publication_artifact(tmp_path, name):
+def test_real_opener_rejects_changed_publication_artifact(tmp_path: Path, name: str) -> None:
     root, report, data = campaign(tmp_path)
     assert report["disposition"] == "COMPLETED"
     assert reopen(root, data) == report["blocks"][0]
@@ -364,7 +385,7 @@ def test_real_opener_rejects_changed_publication_artifact(tmp_path, name):
         reopen(root, data)
 
 
-def test_actual_reopening_keeps_cumulative_deadline(tmp_path, monkeypatch):
+def test_actual_reopening_keeps_cumulative_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, report, data = campaign(tmp_path)
     assert report["report_complete"]
     clock = FakeClock()
@@ -372,7 +393,7 @@ def test_actual_reopening_keeps_cumulative_deadline(tmp_path, monkeypatch):
     read = io.read
     calls = 0
 
-    def expire(path, **kw):
+    def expire(path: Path, **kw: Any) -> Any:
         nonlocal calls
         raw = read(path, **kw)
         calls += 1
@@ -386,10 +407,13 @@ def test_actual_reopening_keeps_cumulative_deadline(tmp_path, monkeypatch):
     assert calls < 10
 
 
-def test_mutation_before_unsealed_snapshot_write_is_detected(tmp_path, monkeypatch):
+def test_mutation_before_unsealed_snapshot_write_is_detected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     write = io.write
 
-    def change(path, raw):
+    def change(path: Path, raw: bytes) -> Any:
         if path.name == "snapshot.json":
             mutate(path.parent, "ledger")
         return write(path, raw)
@@ -400,7 +424,10 @@ def test_mutation_before_unsealed_snapshot_write_is_detected(tmp_path, monkeypat
     assert not (root / "_SEGMENT_SEALED").exists()
 
 
-def test_storage_scan_rejects_changed_accounting_binding(tmp_path, monkeypatch):
+def test_storage_scan_rejects_changed_accounting_binding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tree = j.tree_bytes
     freeze = j.Writer.freeze_closure
     writer = None
@@ -408,22 +435,23 @@ def test_storage_scan_rejects_changed_accounting_binding(tmp_path, monkeypatch):
     enable = j.Journal.enable_accounting
     changed = False
 
-    def capture(self):
+    def capture(self: Any) -> None:
         nonlocal log
         enable(self)
         log = self
 
-    def frozen(self):
+    def frozen(self: Any) -> Any:
         nonlocal writer
         fence = freeze(self)
         writer = self
         return fence
 
-    def stale(root, *a, **kw):
+    def stale(root: Any, *a: Any, **kw: Any) -> Any:
         nonlocal changed
         size = tree(root, *a, **kw)
         if writer is not None and root == writer.root and not changed:
             changed = True
+            assert log is not None
             log.accounted_bytes += 1
         return size
 
@@ -436,12 +464,12 @@ def test_storage_scan_rejects_changed_accounting_binding(tmp_path, monkeypatch):
 
 
 def test_closure_derives_original_ledger_once_and_reopens_it_exactly(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ledger = rec.work_ledger
     calls = []
 
-    def counted(*args, **kwargs):
+    def counted(*args: Any, **kwargs: Any) -> Iterator[Any]:
         calls.append(1)
         yield from ledger(*args, **kwargs)
 
@@ -459,8 +487,8 @@ def test_closure_derives_original_ledger_once_and_reopens_it_exactly(
 
 @pytest.mark.parametrize("stage", ["totality", "remaining", "during_totality"])
 def test_reused_ledger_content_is_validated_at_every_consumer(
-    tmp_path, monkeypatch, stage
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
     totality, stream, read = (
         rec.required_work_complete,
         j.Journal.stream_array,
@@ -469,7 +497,7 @@ def test_reused_ledger_content_is_validated_at_every_consumer(
     changed = False
     ledger_root = None
 
-    def corrupt(root):
+    def corrupt(root: Any) -> None:
         nonlocal changed
         path = root / "work_ledger.json"
         value = json.loads(path.read_bytes())
@@ -479,21 +507,21 @@ def test_reused_ledger_content_is_validated_at_every_consumer(
         path.write_bytes(c.canonical(value))
         changed = True
 
-    def capture(self, name, rows):
+    def capture(self: Any, name: str, rows: Any) -> Any:
         nonlocal ledger_root
         ledger_root = self.writer.root
         if stage == "remaining" and name == "remaining_work_ledger.json":
             corrupt(ledger_root)
         return stream(self, name, rows)
 
-    def check(*args, **kwargs):
+    def check(*args: Any, **kwargs: Any) -> Any:
         if stage == "totality":
             corrupt(ledger_root)
         return totality(*args, **kwargs)
 
     ledger_reads = 0
 
-    def altered(path, **kwargs):
+    def altered(path: Path, **kwargs: Any) -> Iterator[Any]:
         nonlocal ledger_reads, changed
         if path.name == "work_ledger.json":
             ledger_reads += 1
@@ -522,8 +550,8 @@ def test_reused_ledger_content_is_validated_at_every_consumer(
 
 @pytest.mark.parametrize("count", [2, 5, 6, 35, 131])
 def test_reopening_comparison_join_is_bounded_and_revalidates_each_body(
-    tmp_path, monkeypatch, count
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
     root, report, data = campaign(tmp_path, count=count)
     assert report["report_complete"]
     from safe_geocoding_pipeline.preprocessing.stages import s12_response as response
@@ -531,24 +559,24 @@ def test_reopening_comparison_join_is_bounded_and_revalidates_each_body(
     events, shapes = j.MeasurementPrefix.events, validation.shapes
     in_comparison = False
     passes, bodies = [], []
-    original_ledger, original_report = rec.work_ledger, runtime.reporting.block_report
+    original_ledger, original_report = rec.work_ledger, s12_public_reporting.block_report
 
-    def after_ledger(*args, **kwargs):
+    def after_ledger(*args: Any, **kwargs: Any) -> Iterator[Any]:
         nonlocal in_comparison
         yield from original_ledger(*args, **kwargs)
         in_comparison = True
 
-    def before_report(*args, **kwargs):
+    def before_report(*args: Any, **kwargs: Any) -> Any:
         nonlocal in_comparison
         in_comparison = False
         return original_report(*args, **kwargs)
 
-    def counted(self, *args, **kwargs):
+    def counted(self: Any, *args: Any, **kwargs: Any) -> Iterator[Any]:
         if in_comparison:
             passes.append(1)
         yield from events(self, *args, **kwargs)
 
-    def checked(raw, work, **kwargs):
+    def checked(raw: bytes, work: Any, **kwargs: Any) -> Any:
         if in_comparison:
             bodies.append(work["work_id"])
         return shapes(raw, work, **kwargs)
@@ -558,13 +586,13 @@ def test_reopening_comparison_join_is_bounded_and_revalidates_each_body(
     decompress = response.decompress
     decompressions = []
 
-    def decoded(*args, **kwargs):
+    def decoded(*args: Any, **kwargs: Any) -> Any:
         if in_comparison:
             decompressions.append(1)
         return decompress(*args, **kwargs)
 
     monkeypatch.setattr(rec, "work_ledger", after_ledger)
-    monkeypatch.setattr(runtime.reporting, "block_report", before_report)
+    monkeypatch.setattr(s12_public_reporting, "block_report", before_report)
     monkeypatch.setattr(j.MeasurementPrefix, "events", counted)
     monkeypatch.setattr(validation, "shapes", checked)
     monkeypatch.setattr(response, "decompress", decoded)
@@ -576,8 +604,8 @@ def test_reopening_comparison_join_is_bounded_and_revalidates_each_body(
 
 @pytest.mark.parametrize("stage", ["prepare", "fresh_finish", "persist", "revalidate", "seal", "campaign", "release"])
 def test_closure_first_static_substage_is_retained_before_defensive_poison(
-    tmp_path, monkeypatch, stage
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import Failures
 
     clock = FakeClock()
@@ -586,23 +614,23 @@ def test_closure_first_static_substage_is_retained_before_defensive_poison(
     calls = 0
     initiating = rec.FinalizationExpired("INVENTED_PRIVATE_DETAILS")
 
-    def fail_evidence(*args, **kwargs):
+    def fail_evidence(*args: Any, **kwargs: Any) -> Any:
         nonlocal calls
         calls += 1
         if (stage == "prepare" and calls == 1) or (stage == "revalidate" and calls == 2):
             raise initiating
         return evidence(*args, **kwargs)
 
-    def fail_write(path, raw):
+    def fail_write(path: Path, raw: bytes) -> Any:
         selected = {"persist": "snapshot.json", "seal": "_SEGMENT_SEALED",
                     "campaign": "campaign_report.json", "release": "_WRITER_RELEASED.json"}.get(stage)
         if path.name == selected:
             raise initiating
         return write(path, raw)
 
-    def fail_finish(writer, value, **kwargs):
+    def fail_finish(writer: Any, value: Any, **kwargs: Any) -> Any:
         if stage == "fresh_finish":
-            def fail():
+            def fail() -> None:
                 raise initiating
             kwargs["read_stage"].finish = fail
         return snapshot(writer, value, **kwargs)
@@ -630,17 +658,17 @@ def test_closure_first_static_substage_is_retained_before_defensive_poison(
 
 
 def test_closure_supplementary_boundary_failure_preserves_original_publication_error(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import Failures
 
     owner = Failures(FakeClock(), closure=True)
     initiating = rec.FinalizationExpired("INVENTED_PRIVATE_DETAILS")
 
-    def broken(*args, **kwargs):
+    def broken(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("INVENTED_SUPPLEMENTARY_DETAILS")
 
-    def fail_evidence(*args, **kwargs):
+    def fail_evidence(*args: Any, **kwargs: Any) -> None:
         raise initiating
 
     monkeypatch.setattr(owner, "closure_boundary", broken)
@@ -652,7 +680,7 @@ def test_closure_supplementary_boundary_failure_preserves_original_publication_e
     assert not (root / "_SEGMENT_SEALED").exists()
 
 
-def test_opt_in_closure_completes_original_reopening_without_acceptance_changes(tmp_path):
+def test_opt_in_closure_completes_original_reopening_without_acceptance_changes(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import Failures
 
     clock = FakeClock()
@@ -665,21 +693,24 @@ def test_opt_in_closure_completes_original_reopening_without_acceptance_changes(
     assert state["last_entered"]["stage"] == state["last_completed"]["stage"] == "WRITER_RELEASE"
 
 
-def test_new_prepoison_record_failure_does_not_mask_original_exception(tmp_path, monkeypatch):
+def test_new_prepoison_record_failure_does_not_mask_original_exception(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import Failures
 
     clock = FakeClock()
     owner = Failures(clock, closure=True)
     record = owner.record
-    failed_new_record = []
+    failed_new_record: list[Any] = []
 
-    def one_shot(tag, error, **kwargs):
+    def one_shot(tag: Any, error: Any, **kwargs: Any) -> Any:
         if tag == "CLOSURE" and not failed_new_record:
             failed_new_record.append(True)
             raise RuntimeError("INVENTED_SUPPLEMENTARY_DETAILS")
         return record(tag, error, **kwargs)
 
-    def fail_evidence(*args, **kwargs):
+    def fail_evidence(*args: Any, **kwargs: Any) -> None:
         raise rec.FinalizationExpired("INVENTED_ORIGINAL_DETAILS")
 
     monkeypatch.setattr(owner, "record", one_shot)

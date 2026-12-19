@@ -6,7 +6,12 @@ from pathlib import Path
 import json
 import hashlib
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any, Iterable
+    from . import s12_b2_catalog as catalog_module
+    from . import s12_public_operations as public
 
 from . import s12_b2_contract as b
 from . import s12_b2_catalog as catalogs
@@ -33,22 +38,22 @@ K_FIELDS = tuple(
 )
 
 
-def order(domain, q):
+def order(domain: str, q: Any) -> Any:
     return c.identity(
         domain, [("protocol_version", PROTOCOL), ("query_semantic_id", q)]
     )
 
 
 def select(
-    catalog,
+    catalog: catalog_module.Catalog,
     scratch: Path,
     *,
     C: int,
     T: int,
     supported: int,
-    authority,
+    authority: public.Authority,
     decision_hash: str,
-):
+) -> dict[str, Any]:
     """Pre-outcome greedy quota coverage and deterministic stratum round-robin."""
     catalog.verify()
     for n in (C, T, supported):
@@ -82,7 +87,7 @@ def select(
         )
     selected = 0
 
-    def missing():
+    def missing() -> Any:
         return db.execute(
             "select count(*) from quota z where (select count(*) from covered c where c.cell=z.cell)<z.n"
         ).fetchone()[0]
@@ -200,7 +205,7 @@ def select(
     }
 
 
-def opaque(feature):
+def opaque(feature: Any) -> Any:
     result = {
         k: v
         for k, v in feature.items()
@@ -221,10 +226,10 @@ def opaque(feature):
     return response.structural(result) if result else None
 
 
-def tokens(candidate, feature, context):
+def tokens(candidate: Any, feature: Any, context: dict[str, Any]) -> Any:
     """Exact conservative information tokens; no score or point usability gate."""
     K = c.framed([candidate[k] for k in K_FIELDS])
-    result = set()
+    result: set[tuple[Any, ...]] = set()
     compatible = False
     uncertain = False
     channels = context["channels"]
@@ -343,10 +348,10 @@ def tokens(candidate, feature, context):
     return result
 
 
-def witness(projection, raw, context, limit):
+def witness(projection: response.Projection, raw: bytes, context: dict[str, Any], limit: int) -> Any:
     parsed = response.Parser(raw).parse()
     features = parsed.value["features"]
-    result = set()
+    result: set[tuple[Any, ...]] = set()
     for candidate, feature in zip(
         projection.candidates[:limit], features[:limit], strict=True
     ):
@@ -368,21 +373,21 @@ class Observation:
     publication_sha256: str
     campaign_closure_sha256: str
     workload_sha256: str
-    read: Callable  # q bytes -> (Projection, exact raw bytes)
-    semantic_ids: Callable  # ordered complete q bytes
-    validate: Callable  # full publication reopen, mandatory before/after comparisons
+    read: Callable[..., Any]  # q bytes -> (Projection, exact raw bytes)
+    semantic_ids: Callable[..., Any]  # ordered complete q bytes
+    validate: Callable[..., Any]  # full publication reopen, mandatory before/after comparisons
 
 
 def evaluate(
-    catalog,
-    selection,
-    observations,
+    catalog: catalog_module.Catalog,
+    selection: dict[str, Any],
+    observations: Iterable[Observation],
     *,
-    window_hash,
-    selection_hash,
-    authority,
-    comparison_writer: Callable,
-):
+    window_hash: str,
+    selection_hash: str,
+    authority: public.Authority,
+    comparison_writer: Callable[..., Any],
+) -> Any:
     """Return eligible limits only; every linked context must preserve evidence."""
     catalog.verify()
     b.require(
@@ -406,7 +411,7 @@ def evaluate(
     comparison_count = 0
     original_writer = comparison_writer
 
-    def write_comparison(row):
+    def write_comparison(row: Any) -> None:
         nonlocal comparison_count
         if comparison_count:
             comparison_hash.update(b",")
@@ -445,6 +450,7 @@ def evaluate(
         count = 0
         for left, right in zip_longest(actual, wanted):
             b.require(left is not None and left == right, "B2_CALIBRATION_TOTALITY")
+            assert left is not None
             count += 1
         b.require(
             count == obs.semantic_count == intent["count"], "B2_CALIBRATION_TOTALITY"
@@ -464,7 +470,7 @@ def evaluate(
         # cache to one semantic request. All before/after reopens still run.
         repeated = {}
 
-        def read_repeat(key):
+        def read_repeat(key: Any) -> Any:
             if selection["population_scope"] != b.SYNTHETIC:
                 return table[key].read(q)
             if key not in repeated:
@@ -634,15 +640,15 @@ def evaluate(
 
 
 def direct_n(
-    catalog,
+    catalog: catalog_module.Catalog,
     full: Observation,
     direct: Observation,
     *,
-    N,
-    decision,
-    authority,
-    comparison_writer,
-):
+    N: int,
+    decision: dict[str, Any],
+    authority: public.Authority,
+    comparison_writer: Callable[..., Any],
+) -> Any:
     catalog.verify()
     b.validate(decision, "stage12_n_decision_b2_v1")
     authority.require("N_selection", b.digest(decision), decision)

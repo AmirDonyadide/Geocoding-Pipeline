@@ -1,5 +1,8 @@
 """Real protected pipeline with invented inputs, test authority and transport."""
 
+from __future__ import annotations
+from typing import Any, Callable
+from pathlib import Path
 from copy import deepcopy
 
 import pytest
@@ -21,7 +24,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def selected_model(world, plan):
+def selected_model(world: World, plan: dict[str, Any]) -> Any:
     value, _ = envelope(world)
     member = rs.member_workload(plan)
     value["member_envelopes"] = [
@@ -63,7 +66,7 @@ def selected_model(world, plan):
     return value
 
 
-def ap_inputs(world):
+def ap_inputs(world: World) -> tuple[Any, Any, Any, Any, Any, Any]:
     world.runtime = {
         "version": "SYNTHETIC_TEST_ONLY_AP_RUNTIME",
         "scope": b.SYNTHETIC,
@@ -216,18 +219,19 @@ def ap_inputs(world):
     return profile, plan, start, science, admission, rows
 
 
-def test_exact_opt_in_and_strict_protected_contract(tmp_path):
+def test_exact_opt_in_and_strict_protected_contract(tmp_path: Path) -> None:
     world = World(tmp_path, count=1)
     profile, plan, start, *_ = ap_inputs(world)
     assert operations.for_profile(profile) is a
     assert operations.for_start(start) is a
     operations.validate_plan(plan, profile)
     a.verify_authorities(profile, plan, start, world.gate)
-    for change in (
+    mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
         lambda p: p["monitoring"].update(mode="PUBLIC_GAPS_ONLY"),
         lambda p: p.update(sampling_policy_sha256=H),
         lambda p: p.update(sampling_assurance_method="CLOSED_ALLOCATION_INVENTORY"),
-    ):
+    )
+    for change in mutations:
         changed = deepcopy(profile)
         change(changed)
         with pytest.raises(c.Stage12Error):
@@ -237,7 +241,10 @@ def test_exact_opt_in_and_strict_protected_contract(tmp_path):
         a.verify_authorities(profile, plan, start, world.gate)
 
 
-def test_tiny_true_protected_synthetic_phase_closes_and_reopens(tmp_path, monkeypatch):
+def test_tiny_true_protected_synthetic_phase_closes_and_reopens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_history
 
     world = World(tmp_path, count=1)
@@ -285,8 +292,8 @@ def test_tiny_true_protected_synthetic_phase_closes_and_reopens(tmp_path, monkey
 
 
 def test_actual_ap_calibration_publication_and_full_scientific_reopen(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import test_stage12_b2_publication as fixture
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_b2_publication as publication,
@@ -312,7 +319,7 @@ def test_actual_ap_calibration_publication_and_full_scientific_reopen(
 
 
 @pytest.mark.parametrize("failure", ["strict_warning", "unknown_delivery"])
-def test_ap_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failure):
+def test_ap_protected_failures_preserve_evidence_and_cannot_seal(tmp_path: Path, failure: str) -> None:
     import json
     from stage12_synthetic import body
 
@@ -320,7 +327,7 @@ def test_ap_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     inputs = ap_inputs(world)
     calls = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(work["work_id"])
         if failure == "unknown_delivery":
             hooks.started(world.clock.now_ns())
@@ -340,7 +347,7 @@ def test_ap_protected_failures_preserve_evidence_and_cannot_seal(tmp_path, failu
     assert (world.root / "segment_telemetry").exists()
 
 
-def test_canonical_new_protected_assets_and_historical_opt_in(tmp_path):
+def test_canonical_new_protected_assets_and_historical_opt_in(tmp_path: Path) -> None:
     from pathlib import Path
 
     for name, descriptor in a.descriptors().items():
@@ -354,7 +361,7 @@ def test_canonical_new_protected_assets_and_historical_opt_in(tmp_path):
     assert a.POLICY["monitoring_mode"] == "OBSERVED_PREPOST_WINDOW"
 
 
-def test_runtime_descriptor_guard_rejects_changed_original_asset(tmp_path):
+def test_runtime_descriptor_guard_rejects_changed_original_asset(tmp_path: Path) -> None:
     root = tmp_path / "invented_repository"
     assets = root / "docs" / "scientific_assets"
     assets.mkdir(parents=True)
@@ -366,7 +373,7 @@ def test_runtime_descriptor_guard_rejects_changed_original_asset(tmp_path):
         a.verify_descriptors(root)
 
 
-def test_successor_preserves_frozen_types_and_base_count_rate_semantics():
+def test_successor_preserves_frozen_types_and_base_count_rate_semantics() -> None:
     assert b.TYPES == b.registry()["named_types"]
     with pytest.raises(c.Stage12Error, match="B2_COUNT_INVALID"):
         a.validate_type({"value": 1, "confirmed_min": 0}, "Count")

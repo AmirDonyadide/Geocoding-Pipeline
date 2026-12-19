@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import ctypes
 import errno
 import os
@@ -9,12 +10,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io
 from safe_geocoding_pipeline.preprocessing import (
     stage09_exclusive_create_diagnostic as d,
 )
 
 
-def test_full_local_probe_all_required_cases_and_process_barriers(tmp_path):
+def test_full_local_probe_all_required_cases_and_process_barriers(tmp_path: Path) -> None:
     root = tmp_path / "new"
     report = d.collect_synthetic(root, "f" * 40, "SYNTHETIC")
     assert report["required_semantics_passed"]
@@ -33,20 +36,20 @@ def test_full_local_probe_all_required_cases_and_process_barriers(tmp_path):
     assert not (root / "_SUCCESS.json").exists()
     assert not (root / "_COMMITTED").exists()
     before = (root / d.REPORT).read_bytes()
-    with pytest.raises(d.c.Stage09Error, match="TARGET_EXISTS"):
+    with pytest.raises(s09_reference_contract.Stage09Error, match="TARGET_EXISTS"):
         d.collect_synthetic(root, "f" * 40, "SYNTHETIC")
     assert (root / d.REPORT).read_bytes() == before
 
 
 @pytest.mark.parametrize("operation", ["OPEN", "MKDIR"])
 def test_native_signature_flags_modes_and_immediate_errno(
-    monkeypatch, tmp_path, operation
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, operation: str
+) -> None:
     class Function:
         argtypes = None
         restype = None
 
-        def __call__(self, *args):
+        def __call__(self, *args: Any) -> int:
             assert args[0] == os.fsencode(tmp_path / "target")
             assert (args[-1].value if operation == "OPEN" else args[-1]) == (
                 0o600 if operation == "OPEN" else 0o700
@@ -59,7 +62,7 @@ def test_native_signature_flags_modes_and_immediate_errno(
 
     function = Function()
     monkeypatch.setattr(
-        d.ctypes,
+        ctypes,
         "CDLL",
         lambda *a, **k: SimpleNamespace(**{operation.lower(): function}),
     )
@@ -75,7 +78,7 @@ def test_native_signature_flags_modes_and_immediate_errno(
     )
 
 
-def test_errno_success_resets_stale_error(tmp_path):
+def test_errno_success_resets_stale_error(tmp_path: Path) -> None:
     ctypes.set_errno(errno.EACCES)
     result = d.attempt(tmp_path / "record", "OPEN", d.SENTINEL)
     assert result["won"] and result["errno"] == 0
@@ -84,8 +87,8 @@ def test_errno_success_resets_stale_error(tmp_path):
 
 @pytest.mark.parametrize("number", [errno.EINVAL, errno.EOPNOTSUPP, errno.EACCES])
 def test_failed_primitive_cannot_confirm_sequential_capability(
-    tmp_path, monkeypatch, number
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: Any
+) -> None:
     monkeypatch.setattr(
         d,
         "native_create",
@@ -101,10 +104,10 @@ def test_failed_primitive_cannot_confirm_sequential_capability(
 
 
 def test_unexpected_collision_success_never_writes_sequential_sentinel(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "record"
-    d.io.write_exclusive(path, d.SENTINEL)
+    s09_reference_io.write_exclusive(path, d.SENTINEL)
     fd = os.open(path, os.O_WRONLY)
     monkeypatch.setattr(d, "native_create", lambda *a: {"return_code": fd, "errno": 0})
     result = d.attempt(path, "OPEN", None)
@@ -114,15 +117,18 @@ def test_unexpected_collision_success_never_writes_sequential_sentinel(
 
 @pytest.mark.parametrize("operation", ["OPEN", "MKDIR"])
 @pytest.mark.parametrize("dangling", [False, True])
-def test_symlink_rejected_and_referent_unchanged(tmp_path, operation, dangling):
+def test_symlink_rejected_and_referent_unchanged(tmp_path: Path, operation: str, dangling: bool) -> None:
     row = d.symlink_case(tmp_path, operation, dangling)
     assert row["passed"]
     assert row["operation"]["errno"] == errno.EEXIST
 
 
-def test_fsync_error_record_has_errno_without_exception_text(tmp_path, monkeypatch):
+def test_fsync_error_record_has_errno_without_exception_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
-        d.io,
+        s09_reference_io,
         "fsync_directory",
         lambda p: (_ for _ in ()).throw(OSError(errno.EIO, "invented private detail")),
     )
@@ -130,7 +136,11 @@ def test_fsync_error_record_has_errno_without_exception_text(tmp_path, monkeypat
     assert row == {"ok": False, "errno": errno.EIO, "errno_symbol": "EIO"}
 
 
-def test_guard_precedes_any_creation_or_logging_values(tmp_path, monkeypatch, capsys):
+def test_guard_precedes_any_creation_or_logging_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.setattr(d, "collect_synthetic", lambda *a: pytest.fail("guard bypass"))
@@ -148,14 +158,14 @@ def test_guard_precedes_any_creation_or_logging_values(tmp_path, monkeypatch, ca
     assert "private-canary" not in capsys.readouterr().err
 
 
-def test_missing_symbol_records_unavailability(tmp_path, monkeypatch):
-    monkeypatch.setattr(d.ctypes, "CDLL", lambda *a, **k: object())
+def test_missing_symbol_records_unavailability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: object())
     result = d.native_create(tmp_path / "target", "OPEN")
     assert result["return_code"] is None and result["errno"] is None
     assert result["errno_symbol"] == "SYMBOL_UNAVAILABLE"
 
 
-def test_nonregular_or_wrong_mode_is_never_valid_reopen(tmp_path):
+def test_nonregular_or_wrong_mode_is_never_valid_reopen(tmp_path: Path) -> None:
     path = tmp_path / "target"
     path.mkdir()
     assert not d.verify_file(path, b"")["ok"]
@@ -165,15 +175,15 @@ def test_nonregular_or_wrong_mode_is_never_valid_reopen(tmp_path):
     assert not d.verify_file(file, d.SENTINEL)["ok"]
 
 
-def test_only_exact_synthetic_links_permitted(tmp_path):
+def test_only_exact_synthetic_links_permitted(tmp_path: Path) -> None:
     root = tmp_path / "new"
     root.mkdir(mode=0o700)
     (root / "unplanned").symlink_to("missing")
-    with pytest.raises(d.c.Stage09Error, match="UNEXPECTED_SYMLINK"):
+    with pytest.raises(s09_reference_contract.Stage09Error, match="UNEXPECTED_SYMLINK"):
         d.private_topology(root)
 
 
-def test_launcher_is_bounded_and_synthetic_only():
+def test_launcher_is_bounded_and_synthetic_only() -> None:
     path = (
         Path(__file__).resolve().parents[1]
         / "cluster/goethe_nhr/stage09_exclusive_create_diagnostic.sbatch"

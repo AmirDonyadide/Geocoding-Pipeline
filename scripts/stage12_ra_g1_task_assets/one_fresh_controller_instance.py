@@ -1,9 +1,13 @@
+from __future__ import annotations
 import contextlib,io,os,sys,time
 from pathlib import Path
+from typing import Any
+from collections.abc import Callable
+
 VERSION="stage12_task_one_fresh_controller_instance_r9"
 LAYOUT_VERSION="stage12_task_layout_collection_controller_r1"
 
-def _selected_instance_scope(key):
+def _selected_instance_scope(key: str) -> None | tuple[str, Any, Any] | tuple[str, str, Any]:
  if type(key)is not str:return None
  if key in ("fresh_controller","new_B_collection_controller"):
   return ("catalog_controller_task_slots",key,VERSION)
@@ -12,7 +16,7 @@ def _selected_instance_scope(key):
  return None
 
 OPS=frozenset(("LOCAL_SETUP","LOAD_SELECTED_EXECUTOR","EXECUTE_SELECTED_DRIVER","CAPTURE_CLOSE"))
-def capture_eligible(row, *, instance_grant_key):
+def capture_eligible(row: dict[str, Any], *, instance_grant_key: Any) -> bool:
  scope=_selected_instance_scope(instance_grant_key)
  if scope is None or type(row)is not dict or row.get("version")!=scope[2] or row.get("instance_grant_key")!=instance_grant_key:return False
  if "first_state" not in row or row["first_state"]is not None:return False
@@ -28,27 +32,29 @@ def capture_eligible(row, *, instance_grant_key):
  if type(failures)is not dict or set(failures)!=required:return False
  return (failures["version"]=="stage12_public_failure_diagnostics_v1" and failures["scope"]=="SUPPLEMENTARY_NOT_CLOSURE_EVIDENCE" and failures["first_initiating_failure"]is None and failures["first_secondary_failure"]is None and type(failures["secondary_observations"])is int and failures["secondary_observations"]==0 and failures["earlier_response_rejection"]is None)
 
-def run(*,root,ledger,charge,saveledger,selected_executor,expected_executor_sha,load_actual,preflight,tc,rec,fsha,executor_kwargs,failure_owner=None,instance_grant_key="fresh_controller"):
+def run(*,root: Path,ledger: dict[str, Any],charge: Callable[[int], None],saveledger: Callable[..., Any],selected_executor: Any,expected_executor_sha: str,load_actual: Callable[..., Any],preflight: Any,tc: Any,rec: Callable[..., Any],fsha: Callable[..., Any],executor_kwargs: Any,failure_owner: Any=None,instance_grant_key: str="fresh_controller") -> Any:
  root=Path(root);q=root/"followon"
  selected_scope=_selected_instance_scope(instance_grant_key)
  selected_version=VERSION if selected_scope is None else selected_scope[2]
  sys.path.insert(0,str(Path(executor_kwargs["reviewed_source"])/"src"))
  from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics as diagnostics
  class Clock:
-  def now_ns(self):return time.monotonic_ns()
+  def now_ns(self) -> int:return time.monotonic_ns()
  owner=diagnostics.Failures(Clock()) if failure_owner is None else failure_owner;state={"operation":"LOCAL_SETUP","role":"ROOT"};handles=[];native_result=None;primary=None
- def safe_state():
+ def safe_state() -> dict[str, Any]:
   ops=("ROOT_IDENTITY","ROLE_PREPARE","FINAL_ROLE_VERIFY","FINAL_ROOT_VERIFY","FINAL_ROOT_OBSERVATION","PROTOCOL_OWNERSHIP")
   roles=("ROOT",)+preflight.ROLES
   return dict(operation=state.get("operation") if state.get("operation") in ops or state.get("operation") in OPS else "UNKNOWN",role=state.get("role") if state.get("role") in roles else "UNKNOWN")
  class CapturePoisoned(RuntimeError):pass
  class Capture(io.TextIOBase):
-  def __init__(self,path,console):
+  fd: int | None
+  propagating_error: Any
+  def __init__(self,path: Path,console: Any) -> None:
    self.fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);self.n=0;self.console=console;self.failed=False;self.propagating_error=None;self.rejected_writes=0;self.rejected_flushes=0;handles.append(self)
-  def fail(self,error,tag):
+  def fail(self,error: BaseException,tag: str) -> None:
    if not self.failed:
-    self.failed=True;self.propagating_error=error;owner.record(tag,error)
-  def write(self,value):
+    setattr(self, 'failed', True);self.propagating_error=error;owner.record(tag,error)
+  def write(self,value: Any) -> int:
    if self.failed:
     self.rejected_writes=min(2**32-1,self.rejected_writes+1);raise CapturePoisoned()
    try:
@@ -59,6 +65,7 @@ def run(*,root,ledger,charge,saveledger,selected_executor,expected_executor_sha,
      if self.n+len(raw)>65536:raise OverflowError()
      off=0
      while off<len(raw):
+      assert self.fd is not None
       n=os.write(self.fd,raw[off:])
       if n<=0:raise OSError()
       off+=n;self.n+=n
@@ -66,13 +73,13 @@ def run(*,root,ledger,charge,saveledger,selected_executor,expected_executor_sha,
     return len(value)
    except BaseException as error:
     self.fail(error,"WRITER_ACTION");raise
-  def flush(self):
+  def flush(self) -> None:
    if self.fd is None:return
    if self.failed:
     self.rejected_flushes=min(2**32-1,self.rejected_flushes+1);raise CapturePoisoned()
    try:os.fsync(self.fd)
    except BaseException as error:self.fail(error,"WRITER_ACTION");raise
-  def close_owned(self):
+  def close_owned(self) -> None:
    if self.fd is None:return
    if not self.failed:
     try:os.fsync(self.fd)

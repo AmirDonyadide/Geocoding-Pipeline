@@ -5,6 +5,7 @@ the actual script export/receive entry points on one emitted tiny fixture.
 """
 from __future__ import annotations
 
+from typing import Any, Never
 import hashlib
 import importlib.util
 import io
@@ -20,12 +21,13 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/stage12_ra_g1_terminal_collect.py"
 SPEC = importlib.util.spec_from_file_location("stage12_terminal_collect_tested", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
 tc = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = tc
 SPEC.loader.exec_module(tc)
 
 
-def put(path, raw):
+def put(path: Path, raw: bytes) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         view = memoryview(raw)
@@ -37,7 +39,7 @@ def put(path, raw):
         os.close(fd)
 
 
-def make_case(root, changes=None):
+def make_case(root: Path, changes: Any=None) -> tuple[Path, Path, str, dict[str, Any]]:
     root = Path(root).absolute()
     root.mkdir(mode=0o700)
     alloc, records = root/"allocation", root/"records"
@@ -69,27 +71,27 @@ def make_case(root, changes=None):
     return root, config, hashlib.sha256(raw).hexdigest(), value
 
 
-def args(case, action, output):
+def args(case: Any, action: str, output: Any) -> list[Any]:
     root, config, digest, _ = case
     return [action, "--selection", str(config), "--selection-sha256", digest,
             "--output", str(output), "--offline-invented", "--test-root", str(root)]
 
 
-def exported(case, suffix="sender", sink=None):
+def exported(case: Any, suffix: str="sender", sink: Any=None) -> tuple[Any, Any, Any]:
     sink = io.BytesIO() if sink is None else sink
     stderr = io.StringIO()
     code = tc.main(args(case, "export", case[0]/suffix), stdout=sink, stderr=stderr)
     return code, sink.getvalue(), stderr.getvalue()
 
 
-def received(case, raw, suffix="receiver"):
+def received(case: Any, raw: bytes, suffix: str="receiver") -> tuple[Any, Any]:
     stderr = io.StringIO()
     code = tc.main(args(case, "receive", case[0]/suffix),
                    stdin=io.BytesIO(raw), stdout=io.BytesIO(), stderr=stderr)
     return code, stderr.getvalue()
 
 
-def decode_wire(raw):
+def decode_wire(raw: bytes) -> Any:
     """Bounded tiny test fixture decoder, never used by production code."""
     assert len(raw) <= 1048576
     assert raw.startswith(tc.MAGIC)
@@ -113,7 +115,7 @@ def decode_wire(raw):
     return result
 
 
-def encode_wire(frames):
+def encode_wire(frames: Any) -> bytes:
     result = bytearray(tc.MAGIC)
     for frame, payload in frames:
         raw = tc.canonical(frame)
@@ -123,7 +125,10 @@ def encode_wire(frames):
     return bytes(result)
 
 
-def test_round_trip_actual_entry_and_retained_merge_generations(tmp_path, monkeypatch):
+def test_round_trip_actual_entry_and_retained_merge_generations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     monkeypatch.setattr(os, "listdir", lambda *_: pytest.fail("unbounded listdir"))
     code, wire, _ = exported(case)
@@ -145,7 +150,7 @@ def test_round_trip_actual_entry_and_retained_merge_generations(tmp_path, monkey
     assert stat.S_IMODE((root/"receiver/originals/allocation/one.bin").stat().st_mode) == 0o600
 
 
-def test_many_small_files_cross_multiple_merge_generations(tmp_path):
+def test_many_small_files_cross_multiple_merge_generations(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     for i in range(40):
         put(case[0]/"allocation"/f"extra_{i:03d}.bin", bytes([i])*2048)
@@ -156,7 +161,7 @@ def test_many_small_files_cross_multiple_merge_generations(tmp_path):
 
 
 @pytest.mark.parametrize("cut", [1, 12, -1])
-def test_truncation_retains_prefix_and_never_completes(tmp_path, cut):
+def test_truncation_retains_prefix_and_never_completes(tmp_path: Path, cut: int) -> None:
     case = make_case(tmp_path/"case")
     code, raw, _ = exported(case)
     assert code == 0
@@ -169,7 +174,7 @@ def test_truncation_retains_prefix_and_never_completes(tmp_path, cut):
 
 
 @pytest.mark.parametrize("change", ["duplicate", "traversal", "absolute", "link", "after_identity"])
-def test_closed_membership_path_type_and_identity_rejections(tmp_path, change):
+def test_closed_membership_path_type_and_identity_rejections(tmp_path: Path, change: str) -> None:
     case = make_case(tmp_path/"case")
     code, raw, _ = exported(case)
     assert code == 0
@@ -191,7 +196,7 @@ def test_closed_membership_path_type_and_identity_rejections(tmp_path, change):
     assert not (case[0]/"escaped").exists()
 
 
-def test_payload_corruption_and_trailing_bytes_rejected(tmp_path):
+def test_payload_corruption_and_trailing_bytes_rejected(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     code, raw, _ = exported(case)
     assert code == 0
@@ -204,7 +209,7 @@ def test_payload_corruption_and_trailing_bytes_rejected(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo"])
-def test_source_links_and_specials_rejected_without_opening_them(tmp_path, kind):
+def test_source_links_and_specials_rejected_without_opening_them(tmp_path: Path, kind: str) -> None:
     case = make_case(tmp_path/"case")
     target = case[0]/"allocation/bad"
     if kind == "symlink":
@@ -223,7 +228,7 @@ def test_source_links_and_specials_rejected_without_opening_them(tmp_path, kind)
     {"creations": 5}, {"read_bytes": 64}, {"write_bytes": 65536},
     {"scanned_entries": 1}, {"operations": 1},
 ])
-def test_budgets_stop_with_preserved_partial_outputs(tmp_path, changes):
+def test_budgets_stop_with_preserved_partial_outputs(tmp_path: Path, changes: dict[str, Any]) -> None:
     case = make_case(tmp_path/"case", changes)
     if "write_bytes" in changes:
         (case[0]/"allocation/one.bin").write_bytes(b"W"*32768)
@@ -234,20 +239,20 @@ def test_budgets_stop_with_preserved_partial_outputs(tmp_path, changes):
     assert (case[0]/"allocation/one.bin").read_bytes() == expected
 
 
-def test_required_external_log_not_omitted(tmp_path):
+def test_required_external_log_not_omitted(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     (case[0]/"external.log").unlink()
     code, _, stderr = exported(case)
     assert code == 2 and "INCOMPLETE" in stderr
 
 
-def test_source_mutation_between_before_and_data_rejected(tmp_path):
+def test_source_mutation_between_before_and_data_rejected(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
 
     class Mutating(io.BytesIO):
         changed = False
 
-        def write(self, raw):
+        def write(self, raw: Any, /) -> int:
             if not self.changed and b'"kind":"DATA"' in bytes(raw):
                 self.changed = True
                 path = case[0]/"allocation/one.bin"
@@ -259,11 +264,15 @@ def test_source_mutation_between_before_and_data_rejected(tmp_path):
 
 
 @pytest.mark.parametrize("mutation", ["bytes", "membership"])
-def test_source_mutation_after_payload_before_after_pass_rejected(tmp_path, monkeypatch, mutation):
+def test_source_mutation_after_payload_before_after_pass_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
     case = make_case(tmp_path/"case")
     original = tc.make_manifest
 
-    def changed(root, phase, source, selected, budget, project=False):
+    def changed(root: Path, phase: str, source: Any, selected: Any, budget: Any, project: bool=False) -> Any:
         if phase == "after":
             if mutation == "bytes":
                 path = case[0]/"allocation/one.bin"
@@ -277,13 +286,16 @@ def test_source_mutation_after_payload_before_after_pass_rejected(tmp_path, monk
     assert code == 2 and "SOURCE_CHANGED" in stderr
 
 
-def test_independent_receiver_membership_rehash_detects_unexpected_file(tmp_path, monkeypatch):
+def test_independent_receiver_membership_rehash_detects_unexpected_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     code, raw, _ = exported(case)
     assert code == 0
     original = tc.make_manifest
 
-    def changed(root, phase, source, selected, budget, project=False):
+    def changed(root: Path, phase: str, source: Any, selected: Any, budget: Any, project: bool=False) -> Any:
         if phase == "verify":
             put(case[0]/"receiver/originals/allocation/rogue", b"UNEXPECTED")
         return original(root, phase, source, selected, budget, project)
@@ -295,7 +307,7 @@ def test_independent_receiver_membership_rehash_detects_unexpected_file(tmp_path
     assert not (case[0]/"receiver/COLLECTION_COMPLETE.record").exists()
 
 
-def test_existing_output_not_modified_and_selection_hash_is_required(tmp_path):
+def test_existing_output_not_modified_and_selection_hash_is_required(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     existing = case[0]/"existing"
     existing.mkdir(mode=0o700)
@@ -309,7 +321,10 @@ def test_existing_output_not_modified_and_selection_hash_is_required(tmp_path):
     assert not (case[0]/"wrong").exists()
 
 
-def test_expired_original_cumulative_window_and_native_guard(tmp_path, monkeypatch):
+def test_expired_original_cumulative_window_and_native_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     value = case[3]
     value["valid_until_epoch_ns"] = 1
@@ -320,7 +335,7 @@ def test_expired_original_cumulative_window_and_native_guard(tmp_path, monkeypat
     assert exported(expired)[0] == 2
     called = []
 
-    def should_not_read(*_):
+    def should_not_read(*_: Any) -> None:
         called.append(True)
         pytest.fail("native guard must precede selection input")
 
@@ -334,7 +349,7 @@ def test_expired_original_cumulative_window_and_native_guard(tmp_path, monkeypat
     assert not called
 
 
-def test_plan_accounts_all_retained_generations_and_no_children(tmp_path):
+def test_plan_accounts_all_retained_generations_and_no_children(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     selected = tc.Selection(case[3], True, case[0])
     plan = tc.plan(selected)
@@ -347,7 +362,7 @@ def test_plan_accounts_all_retained_generations_and_no_children(tmp_path):
     assert plan["placement_or_pool_approval"] is False
 
 
-def test_duplicate_json_keys_and_unicode_names(tmp_path):
+def test_duplicate_json_keys_and_unicode_names(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     put(case[0]/"allocation"/"\u03b1.bin", b"INVENTED UNICODE NAME")
     code, raw, _ = exported(case)
@@ -359,7 +374,11 @@ def test_duplicate_json_keys_and_unicode_names(tmp_path):
 
 
 @pytest.mark.parametrize("operation", ["rows", "member", "output_parent"])
-def test_ancestor_rejection_closes_newly_opened_descriptors(tmp_path, monkeypatch, operation):
+def test_ancestor_rejection_closes_newly_opened_descriptors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
     case = make_case(tmp_path/"case")
     selected = tc.Selection(case[3], True, case[0])
     budget = tc.Budget(selected, time.monotonic_ns())
@@ -370,16 +389,16 @@ def test_ancestor_rejection_closes_newly_opened_descriptors(tmp_path, monkeypatc
     real_open, real_close = os.open, os.close
     opened = set()
 
-    def tracked_open(*a, **kw):
+    def tracked_open(*a: Any, **kw: Any) -> Any:
         fd = real_open(*a, **kw)
         opened.add(fd)
         return fd
 
-    def tracked_close(fd):
+    def tracked_close(fd: int) -> None:
         real_close(fd)
         opened.discard(fd)
 
-    def changed_ancestor(_):
+    def changed_ancestor(_: Any) -> None:
         raise tc.Stop("ANCESTOR_CHANGED")
 
     monkeypatch.setattr(tc.os, "open", tracked_open)
@@ -395,15 +414,18 @@ def test_ancestor_rejection_closes_newly_opened_descriptors(tmp_path, monkeypatc
     assert not opened
 
 
-def test_short_wire_and_storage_writes_preserve_exact_stream(tmp_path, monkeypatch):
+def test_short_wire_and_storage_writes_preserve_exact_stream(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     real_write = os.write
 
-    def short_file(fd, raw):
+    def short_file(fd: int, raw: bytes) -> Any:
         return real_write(fd, raw[:64])
 
     class ShortWire(io.BytesIO):
-        def write(self, raw):
+        def write(self, raw: Any, /) -> int:
             return super().write(raw[:7])
 
     monkeypatch.setattr(tc.os, "write", short_file)
@@ -413,13 +435,16 @@ def test_short_wire_and_storage_writes_preserve_exact_stream(tmp_path, monkeypat
         case[0]/"allocation/one.bin").read_bytes()
 
 
-def test_uncertain_storage_write_preserves_partial_and_original(tmp_path, monkeypatch):
+def test_uncertain_storage_write_preserves_partial_and_original(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     expected = (case[0]/"allocation/one.bin").read_bytes()
     real_write = os.write
     calls = 0
 
-    def uncertain(fd, raw):
+    def uncertain(fd: int, raw: bytes) -> Any:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -435,11 +460,14 @@ def test_uncertain_storage_write_preserves_partial_and_original(tmp_path, monkey
     assert (case[0]/"allocation/one.bin").read_bytes() == expected
 
 
-def test_completion_crossing_deadline_cannot_return_success(tmp_path, monkeypatch):
+def test_completion_crossing_deadline_cannot_return_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     original = tc.status_write
 
-    def crossing(output, value, budget, success):
+    def crossing(output: Any, value: Any, budget: Any, success: Any) -> None:
         original(output, value, budget, success)
         if success:
             budget.end = 0
@@ -452,12 +480,12 @@ def test_completion_crossing_deadline_cannot_return_success(tmp_path, monkeypatc
     assert "incomplete_record_uncertain" in stderr
 
 
-def test_callback_stop_message_is_not_disclosed(tmp_path):
+def test_callback_stop_message_is_not_disclosed(tmp_path: Path) -> None:
     case = make_case(tmp_path/"case")
     private_message = "TEST_ONLY unreviewed callback text"
 
     class FailedWire(io.BytesIO):
-        def write(self, _):
+        def write(self, _: Any, /) -> Never:
             raise tc.Stop(private_message)
 
     code, _, stderr = exported(case, sink=FailedWire())
@@ -466,7 +494,10 @@ def test_callback_stop_message_is_not_disclosed(tmp_path):
     assert private_message not in stderr and private_message not in status
 
 
-def test_close_failure_attempts_all_descriptors_and_preserves_primary(tmp_path, monkeypatch):
+def test_close_failure_attempts_all_descriptors_and_preserves_primary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     selected = tc.Selection(case[3], True, case[0])
     budget = tc.Budget(selected, time.monotonic_ns())
@@ -474,7 +505,7 @@ def test_close_failure_attempts_all_descriptors_and_preserves_primary(tmp_path, 
     real_close = os.close
     attempted = []
 
-    def uncertain_close(fd):
+    def uncertain_close(fd: int) -> None:
         attempted.append(fd)
         real_close(fd)
         if len(attempted) == 1:
@@ -492,7 +523,10 @@ def test_close_failure_attempts_all_descriptors_and_preserves_primary(tmp_path, 
 
 
 
-def test_create_file_parent_close_uncertainty_keeps_child_owned(tmp_path, monkeypatch):
+def test_create_file_parent_close_uncertainty_keeps_child_owned(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = make_case(tmp_path/"case")
     selected = tc.Selection(case[3], True, case[0])
     budget = tc.Budget(selected, time.monotonic_ns())
@@ -502,12 +536,12 @@ def test_create_file_parent_close_uncertainty_keeps_child_owned(tmp_path, monkey
     real_open, real_close = os.open, os.close
     opened, attempted = [], []
 
-    def tracked_open(*a, **kw):
+    def tracked_open(*a: Any, **kw: Any) -> Any:
         fd = real_open(*a, **kw)
         opened.append(fd)
         return fd
 
-    def uncertain_parent_close(fd):
+    def uncertain_parent_close(fd: int) -> None:
         is_directory = stat.S_ISDIR(os.fstat(fd).st_mode)
         attempted.append(fd)
         real_close(fd)
@@ -529,7 +563,7 @@ if __name__ == "__main__":
                       "sha256": case[2], "test_root": str(case[0])}, sort_keys=True))
 
 
-def fifo_case(root):
+def fifo_case(root: Path) -> tuple[tuple[Any, Any, str, Any], Any]:
     case = make_case(root)
     fifo = case[0]/"allocation/supervisor_wait.fifo"
     os.mkfifo(fifo, 0o600)
@@ -543,10 +577,13 @@ def fifo_case(root):
     return (case[0], selected, hashlib.sha256(raw).hexdigest(), value), fifo
 
 
-def test_v2_exact_fifo_metadata_roundtrip_never_opens_or_creates_fifo(tmp_path, monkeypatch):
+def test_v2_exact_fifo_metadata_roundtrip_never_opens_or_creates_fifo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case, fifo = fifo_case(tmp_path/"case")
     original_open = os.open
-    def deny_fifo(path, *a, **kw):
+    def deny_fifo(path: Path, *a: Any, **kw: Any) -> Any:
         assert Path(path).name != fifo.name, "FIFO must never be opened"
         return original_open(path, *a, **kw)
     monkeypatch.setattr(os, "open", deny_fifo)
@@ -563,7 +600,7 @@ def test_v2_exact_fifo_metadata_roundtrip_never_opens_or_creates_fifo(tmp_path, 
 
 
 @pytest.mark.parametrize("change", ["undeclared", "wrong_identity", "missing", "wrong_type"])
-def test_v2_fifo_closed_allowlist_and_identity_rejected(tmp_path, change):
+def test_v2_fifo_closed_allowlist_and_identity_rejected(tmp_path: Path, change: str) -> None:
     case, fifo = fifo_case(tmp_path/"case")
     value = case[3]
     if change == "undeclared":
@@ -582,7 +619,7 @@ def test_v2_fifo_closed_allowlist_and_identity_rejected(tmp_path, change):
     assert exported(changed)[0] == 2
 
 
-def test_v2_fifo_requires_new_schema_and_rejects_v1_mixed_fields(tmp_path):
+def test_v2_fifo_requires_new_schema_and_rejects_v1_mixed_fields(tmp_path: Path) -> None:
     case, _ = fifo_case(tmp_path/"case")
     mixed = dict(case[3], version=tc.VERSION)
     with pytest.raises(tc.Stop):
@@ -594,7 +631,11 @@ def test_v2_fifo_requires_new_schema_and_rejects_v1_mixed_fields(tmp_path):
 
 
 @pytest.mark.parametrize("replacement", ["regular", "directory"])
-def test_v2_declared_fifo_wrong_kind_rejected_before_any_open(tmp_path, monkeypatch, replacement):
+def test_v2_declared_fifo_wrong_kind_rejected_before_any_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    replacement: str,
+) -> None:
     case, fifo = fifo_case(tmp_path/"case")
     fifo.unlink()
     if replacement == "regular":
@@ -603,7 +644,7 @@ def test_v2_declared_fifo_wrong_kind_rejected_before_any_open(tmp_path, monkeypa
         fifo.mkdir(mode=0o700)
     original_open = os.open
     calls = []
-    def spy(path, *args, **kwargs):
+    def spy(path: Path, *args: Any, **kwargs: Any) -> Any:
         if Path(path).name == fifo.name:
             calls.append(str(path))
             pytest.fail("declared FIFO path opened after kind substitution")

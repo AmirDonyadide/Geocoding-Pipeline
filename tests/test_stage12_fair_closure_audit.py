@@ -1,5 +1,7 @@
 """Small real closure/audit regression; invented workload, no native eligibility."""
 
+from __future__ import annotations
+from typing import Any, Callable
 import importlib.util
 import hashlib
 import json
@@ -32,11 +34,17 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "fair_closure_selected_diagnostic", ROOT / "scripts/stage12_ra_g1_diagnostic.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 diagnostic = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(diagnostic)
 
 
-def installed_audit(monkeypatch, output, input_path, evidence):
+def installed_audit(
+    monkeypatch: pytest.MonkeyPatch,
+    output: Any,
+    input_path: Path,
+    evidence: Any,
+) -> dict[str, Any]:
     """Install the real callback; disable only its post-test lifetime.
 
     Kernel seccomp is explicitly TEST_ONLY on this Mac. PublicReader's Linux
@@ -46,27 +54,30 @@ def installed_audit(monkeypatch, output, input_path, evidence):
     armed = {"value": False, "opens": 0}
     hook, specification = sys.addaudithook, importlib.util.spec_from_file_location
 
-    def register(callback):
-        def audit(event, values):
+    def register(callback: Callable[..., Any]) -> None:
+        def audit(event: str, values: Any) -> None:
             if armed["value"]:
                 armed["opens"] += event == "open"
                 callback(event, values)
         hook(audit)
 
-    def spec(name, location, *args, **kwargs):
+    def spec(name: str, location: Any, *args: Any, **kwargs: Any) -> Any:
         result = specification(name, location, *args, **kwargs)
         if name == "ap2_existing_guard":
+            assert result is not None
             actual = result.loader
 
             class HostKernelFixture:
-                def create_module(self, selected):
+                def create_module(self, selected: Any) -> Any:
+                    assert actual is not None
                     return actual.create_module(selected)
 
-                def exec_module(self, loaded):
+                def exec_module(self, loaded: Any) -> None:
+                    assert actual is not None
                     actual.exec_module(loaded)
                     loaded.deny_linux_network = lambda: "TEST_ONLY_KERNEL_NOT_QUALIFIED"
 
-            result.loader = HostKernelFixture()
+            setattr(result, "loader", HostKernelFixture())
         return result
 
     for target, names in (
@@ -89,8 +100,8 @@ def installed_audit(monkeypatch, output, input_path, evidence):
 
 @pytest.mark.parametrize("wire", [ack, fair], ids=["ACK", "fair_service"])
 def test_actual_second_snapshot_reopening_uses_selected_relative_work_reader(
-    offline, tmp_path, monkeypatch, wire
-):
+    offline: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wire: Any
+) -> None:
     """Actual ACK caller, writer, staged snapshot, audit and full reopening.
 
     The tiny source-owned two-row authority/kernel/transport inputs are labelled
@@ -145,13 +156,13 @@ def test_actual_second_snapshot_reopening_uses_selected_relative_work_reader(
     captured, stages, calls = [], [], []
     actual_snapshot = recovery.write_snapshot
 
-    def snapshot(writer, value, **kwargs):
+    def snapshot(writer: Any, value: Any, **kwargs: Any) -> Any:
         captured.append(writer)
         return actual_snapshot(writer, value, **kwargs)
 
     actual_boundary = failure.closure_boundary
 
-    def boundary(stage, **kwargs):
+    def boundary(stage: str, **kwargs: Any) -> Any:
         stages.append((stage, kwargs.get("completed", False)))
         return actual_boundary(stage, **kwargs)
 
@@ -160,7 +171,7 @@ def test_actual_second_snapshot_reopening_uses_selected_relative_work_reader(
     monkeypatch.setattr(reader, "sys", SimpleNamespace(platform="linux"))
     armed = installed_audit(monkeypatch, output, selected_input, evidence)
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
         hooks.emit(lambda: None, lambda: None)
         calls.append(work["work_id"])

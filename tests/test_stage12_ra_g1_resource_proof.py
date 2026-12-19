@@ -1,29 +1,37 @@
 """No site, controller, transport, workload, or production authority."""
 
+from __future__ import annotations
+import os
+import stage12_ra_g1_direct_recovery
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_sampling
+import stage12_ra_g1_diagnostic
+from pathlib import Path
+from typing import Any, Iterator
 from copy import deepcopy
 from types import SimpleNamespace
 import threading
 import pytest
 
-from test_stage12_ra_g1_native import (  # noqa: F401
-    matched,
-    production,
-    private_source,
-    offline,
+from test_stage12_ra_g1_native import (
     ROOT,
+    matched as matched,
+    offline as offline,
     package,
-    n,
-    allocation,
-    accounting,
-    coverage,
+    private_source as private_source,
+    production as production,
 )
+import stage12_ra_g1_allocation as allocation
+import stage12_ra_g1_native as n
+from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as accounting
+from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as coverage
 from test_stage12_public_sampling import component
 import stage12_ra_g1_resource_proof as r5
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
 
 @pytest.fixture(scope="module")
-def projection(tmp_path_factory):
+def projection(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Any]:
     path = tmp_path_factory.mktemp("proposed").resolve()
     rows = package(ROOT, path / "projection")
     pin = n.check_layout(path / "projection", rows)
@@ -31,7 +39,7 @@ def projection(tmp_path_factory):
 
 
 @pytest.fixture
-def counters(matched, projection):
+def counters(matched: Any, projection: tuple[Any, Any]) -> SimpleNamespace:
     rows, sha = projection
     inv, _ = accounting.compile_inventory(
         rows,
@@ -59,7 +67,7 @@ def counters(matched, projection):
     )
 
 
-def test_all_phases(counters):
+def test_all_phases(counters: SimpleNamespace) -> None:
     ctrl = counters.ctrl
     print("SOURCE", counters.kwargs["source_digest"], counters.kwargs["operations_digest"])
     values = []
@@ -97,7 +105,7 @@ def test_all_phases(counters):
         n.require_native_release()
 
 
-def test_stale_bindings(counters):
+def test_stale_bindings(counters: SimpleNamespace) -> None:
     kwargs = counters.kwargs
     for name in ("source_digest", "operations_digest"):
         with pytest.raises(RuntimeError, match="R5_SOURCE"):
@@ -108,7 +116,7 @@ def test_stale_bindings(counters):
         r5.compile_phases(**dict(kwargs, data=data))
     with pytest.raises(RuntimeError, match="DIAGNOSTIC_RESOURCE_FAMILY"):
         r5.compile_phases(
-            **dict(kwargs, data=dict(kwargs["data"], version=r5.diagnostic.REP_FAIR_VERSION))
+            **dict(kwargs, data=dict(kwargs["data"], version=stage12_ra_g1_diagnostic.REP_FAIR_VERSION))
         )
     stale = deepcopy(kwargs["inventory"])
     prior = stale["backends"][0]["sha256"]
@@ -122,7 +130,7 @@ def test_stale_bindings(counters):
 
 
 @pytest.fixture
-def writer(counters, tmp_path):
+def writer(counters: SimpleNamespace, tmp_path: Path) -> Iterator[SimpleNamespace]:
     # Narrow component fixture, deterministic acquisition without a background sampler.
     ctrl, data = counters.ctrl, counters.data
     _, co, _, clock = component()
@@ -130,9 +138,9 @@ def writer(counters, tmp_path):
     campaign = data["configuration"]["campaigns"][0]
     plan = campaign["plan"]
     with io.allocation_controls(ctrl):
-        owner = r5.journal.Writer(tmp_path.resolve() / campaign["label"], 2, 5000, lambda: None)
+        owner = s12_public_journal.Writer(tmp_path.resolve() / campaign["label"], 2, 5000, lambda: None)
     try:
-        log = r5.journal.Journal(
+        log = s12_public_journal.Journal(
             owner,
             task["start"],
             clock,
@@ -149,14 +157,14 @@ def writer(counters, tmp_path):
             coverage,
             campaign["profile"],
         )
-        ap = r5.sampling.Sampler(co)
+        ap = s12_public_sampling.Sampler(co)
         log.segment, log.epoch, log.segment_closed = 1, task["epoch_id"], False
         ap.owner_ident = threading.get_ident()
         ap.head = ap.association = "a" * 64
         ap.anchor = ap.last_observed = clock.now_ns()
         owner.sampling = ap
 
-        def pair():
+        def pair() -> Any:
             ap.opened = True
             try:
                 return owner.sampling_pair()
@@ -172,11 +180,11 @@ def writer(counters, tmp_path):
     "cut",
     ["complete", "before", "after_sample", "ack_open", "sample_open", "reused", "epoch", "ordinal"],
 )
-def test_real_pair(writer, cut, monkeypatch):
+def test_real_pair(writer: SimpleNamespace, cut: str, monkeypatch: pytest.MonkeyPatch) -> None:
     x = writer
     root = x.owner.root / "events"
 
-    def charged():
+    def charged() -> Any:
         return x.ctrl.snapshot()["invocations"]["EVENT_FILE"]
 
     assert charged() == 0
@@ -190,7 +198,7 @@ def test_real_pair(writer, cut, monkeypatch):
         path.chmod(0o600)
     if cut == "after_sample":
 
-        def interrupt():
+        def interrupt() -> None:
             if x.log.seq == 1:
                 raise RuntimeError("INTERRUPTED")
 
@@ -224,7 +232,7 @@ def test_real_pair(writer, cut, monkeypatch):
             assert path.read_bytes() == b"preserved"
 
 
-def test_identical_external_writer_cannot_spend_pair(writer):
+def test_identical_external_writer_cannot_spend_pair(writer: SimpleNamespace) -> None:
     x = writer
     assert x.ap.acquire() and x.run()
     path = x.owner.root / "events" / "00000000000000000001.json"
@@ -235,7 +243,7 @@ def test_identical_external_writer_cannot_spend_pair(writer):
     assert path.read_bytes() == before
 
 
-def test_spoof_ordinary_body_and_cross_phase(counters, writer):
+def test_spoof_ordinary_body_and_cross_phase(counters: SimpleNamespace, writer: SimpleNamespace) -> None:
     x = writer
     phase = x.ctrl.phases[0]
     assert x.log.start_hash == phase.start
@@ -249,7 +257,7 @@ def test_spoof_ordinary_body_and_cross_phase(counters, writer):
     assert r5.union_quote(counters.ctrl)["realized"] == 2
 
 
-def test_closed_source_inventory(projection):
+def test_closed_source_inventory(projection: tuple[Any, Any]) -> None:
     rows, sha = projection
     src = r5.direct_sources(rows, sha)
     assert src["two_byte"] > 131072
@@ -273,7 +281,10 @@ def test_closed_source_inventory(projection):
     )
 
 
-def test_growth_after_stat_keeps_full_returned_bytes(tmp_path, monkeypatch):
+def test_growth_after_stat_keeps_full_returned_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from os import read
 
     path = tmp_path.resolve() / "full"
@@ -281,18 +292,18 @@ def test_growth_after_stat_keeps_full_returned_bytes(tmp_path, monkeypatch):
     path.chmod(0o600)
     usage = [0, 0]
 
-    def growth(fd, n):
+    def growth(fd: int, n: int) -> Any:
         raw = read(fd, n)
         if len(raw) == 4096:
             with path.open("ab") as stream:
                 stream.write(b"x")
         return raw
 
-    def charge(calls, size):
+    def charge(calls: Any, size: int) -> None:
         usage[0] += calls
         usage[1] += size
 
-    monkeypatch.setattr(allocation.os, "read", growth)
+    monkeypatch.setattr(os, "read", growth)
     with pytest.raises(RuntimeError, match="READ_LIMIT"):
         allocation.read(path, limit=4096, read_charge=charge)
     assert usage == [2, 4097]
@@ -303,7 +314,11 @@ def test_growth_after_stat_keeps_full_returned_bytes(tmp_path, monkeypatch):
         r5.native_record(r5.M + 1, r5.M)
 
 
-def test_conditional_only_receipt_and_twin_decisions(tmp_path, matched, monkeypatch):
+def test_conditional_only_receipt_and_twin_decisions(
+    tmp_path: Path,
+    matched: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_ra_g1_native import selected, delivery
     import hashlib
     import time
@@ -313,7 +328,7 @@ def test_conditional_only_receipt_and_twin_decisions(tmp_path, matched, monkeypa
     original = selected(root)
     raw = n.receipt_bytes(original, **delivery(original))
     # Independent objects model separate charges. Neither establishes authority.
-    client = r5.post.direct.parent.Control(time.monotonic_ns(), time.time_ns() + 10**10, 10)
+    client = stage12_ra_g1_direct_recovery.parent.Control(time.monotonic_ns(), time.time_ns() + 10**10, 10)
     intent = delivery(original)["intent"]
     client.record(root / "fictional-client", intent)
     assert client.creations == 2 and client.write_bytes == len(n.can(intent))
@@ -349,12 +364,15 @@ def test_conditional_only_receipt_and_twin_decisions(tmp_path, matched, monkeypa
         run.close()
 
 
-def test_closure_debit_and_uncertain_readback(writer, monkeypatch):
+def test_closure_debit_and_uncertain_readback(
+    writer: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     x = writer
     assert x.ap.acquire() and x.run()
     original = io.read
 
-    def substitute(path, **kwargs):
+    def substitute(path: Path, **kwargs: Any) -> Any:
         if path.name == "00000000000000000003.json":
             with path.open("ab") as out:
                 out.write(b"!")
@@ -380,11 +398,11 @@ def test_closure_debit_and_uncertain_readback(writer, monkeypatch):
         x.ctrl.counts[0][0] = 0
 
 
-def test_manual_service_cannot_reuse_prepared_acquisition(writer):
+def test_manual_service_cannot_reuse_prepared_acquisition(writer: SimpleNamespace) -> None:
     x = writer
     assert x.ap.acquire()
 
-    def substituted():
+    def substituted() -> Any:
         x.ap.opened = True
         try:
             prepared = x.ap._prepare_service()

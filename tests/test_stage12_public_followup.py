@@ -1,7 +1,10 @@
 """Prospective warning-family and cumulative-finalization regressions; no network."""
 
+from __future__ import annotations
+from typing import Any
 from pathlib import Path
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_probe
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_response as v
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as r
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery as recovery
@@ -26,7 +29,7 @@ from test_stage12_public_operational_audit import capture
 
 
 @pytest.mark.parametrize("size", v.FAMILY_SIZES)
-def test_family_exact_prospective_capture_and_reopen(tmp_path, size):
+def test_family_exact_prospective_capture_and_reopen(tmp_path: Path, size: int) -> None:
     p, plan, start, rows, runtime = inputs(1)
     row = berlin_work()
     row.update(result_limit=size, retry_spacing_key=row["fixture_id"])
@@ -103,7 +106,7 @@ def test_family_exact_prospective_capture_and_reopen(tmp_path, size):
         "empty_layers",
     ],
 )
-def test_family_near_misses_fail(mutation):
+def test_family_near_misses_fail(mutation: str) -> None:
     row = berlin_work()
     row["result_limit"] = 3
     obj = warning_body()
@@ -114,7 +117,7 @@ def test_family_near_misses_fail(mutation):
     if mutation in ("structured", "other_fixture"):
         row["fixture_id"] = next(
             f["fixture_id"]
-            for f in v.probe.fixtures()
+            for f in s12_probe.fixtures()
             if f["core"]["search_mode"]
             == ("STRUCTURED" if mutation == "structured" else "FULL_TEXT")
             and f["fixture_id"] != row["fixture_id"]
@@ -168,7 +171,7 @@ def test_family_near_misses_fail(mutation):
         v.shapes(raw, row, version=v.FAMILY_VERSION)
 
 
-def test_versioned_descriptor_binding_and_no_feature_pin():
+def test_versioned_descriptor_binding_and_no_feature_pin() -> None:
     cfg = config_test_only()
     cfg["public_validation_sha256"] = c.sha(
         c.canonical(v.descriptor(v.FAMILY_VERSION))
@@ -199,7 +202,7 @@ def test_versioned_descriptor_binding_and_no_feature_pin():
     assert len(v.shapes(c.canonical(obj), row, version=v.FAMILY_VERSION)) == 1
 
 
-def test_deadline_exception_not_receipt_or_contract_error():
+def test_deadline_exception_not_receipt_or_contract_error() -> None:
     clock = FakeClock()
     d = recovery.Deadline(clock, 100)
     d.check()
@@ -213,11 +216,15 @@ def test_deadline_exception_not_receipt_or_contract_error():
 @pytest.mark.parametrize(
     "phase", ["comparison", "report", "totality", "ledger", "inventory", "snapshot"]
 )
-def test_cumulative_finalization_expiry_never_completes(monkeypatch, tmp_path, phase):
+def test_cumulative_finalization_expiry_never_completes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    phase: str,
+) -> None:
     clock = FakeClock()
     monkeypatch.setattr("test_stage12_public_runtime.FakeClock", lambda: clock)
 
-    def expire():
+    def expire() -> None:
         clock.advance(700 * 10**9)
 
     if phase in ("comparison", "ledger", "inventory"):
@@ -228,39 +235,39 @@ def test_cumulative_finalization_expiry_never_completes(monkeypatch, tmp_path, p
             "inventory": "event_inventory.json",
         }[phase]
 
-        def stream(self, n, rows):
+        def stream(self: Any, n: str, rows: Any) -> Any:
             if n == name:
                 expire()
             return old(self, n, rows)
 
         monkeypatch.setattr(journal.Journal, "stream_array", stream)
     elif phase == "report":
-        old = reporting.block_report
+        old_report = reporting.block_report
 
-        def report(*a, **kw):
+        def report(*a: Any, **kw: Any) -> Any:
             expire()
-            return old(*a, **kw)
+            return old_report(*a, **kw)
 
         monkeypatch.setattr(reporting, "block_report", report)
     elif phase == "totality":
-        old = recovery.required_work_complete
+        old_total = recovery.required_work_complete
 
-        def total(*a, **kw):
+        def total(*a: Any, **kw: Any) -> Any:
             expire()
-            return old(*a, **kw)
+            return old_total(*a, **kw)
 
         monkeypatch.setattr(recovery, "required_work_complete", total)
     else:
-        old = recovery.write_snapshot
+        old_snapshot = recovery.write_snapshot
 
-        def snapshot(*a, **kw):
+        def snapshot(*a: Any, **kw: Any) -> Any:
             expire()
-            return old(*a, **kw)
+            return old_snapshot(*a, **kw)
 
         monkeypatch.setattr(recovery, "write_snapshot", snapshot)
 
     # Fallback must not continue filesystem traversal after selected budget.
-    def forbidden(*a, **kw):
+    def forbidden(*a: Any, **kw: Any) -> None:
         raise AssertionError("unbounded reconciliation after deadline")
 
     monkeypatch.setattr(recovery, "unclean_reconciliation", forbidden)
@@ -274,7 +281,7 @@ def test_cumulative_finalization_expiry_never_completes(monkeypatch, tmp_path, p
 
 
 @pytest.mark.parametrize("secret", [False, True])
-def test_successor_capture_rejects_secret_and_binds_exact_bytes(tmp_path, secret):
+def test_successor_capture_rejects_secret_and_binds_exact_bytes(tmp_path: Path, secret: bool) -> None:
     p, plan, start, rows, runtime = inputs(1)
     row = berlin_work()
     row.update(result_limit=40, retry_spacing_key=row["fixture_id"])
@@ -321,8 +328,8 @@ def test_successor_capture_rejects_secret_and_binds_exact_bytes(tmp_path, secret
 
 
 def test_successor_full_six_size_pairs_complete_without_feature_pin(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from test_stage12_public_scheduler import repair_common
 
@@ -340,7 +347,7 @@ def test_successor_full_six_size_pairs_complete_without_feature_pin(
     clock = FakeClock()
     calls = []
 
-    def send(row, target, hooks):
+    def send(row: dict[str, Any], target: Any, hooks: Any) -> Any:
         calls.append(row["work_id"])
         hooks.started(clock.now_ns())
         hooks.emit(lambda: None, lambda: None)

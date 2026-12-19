@@ -3,6 +3,8 @@
 Retained originals supply historical facts only. These tests issue no live record,
 allocate no job, and do not qualify the current source or release a workload.
 """
+from __future__ import annotations
+from typing import Any, Callable
 from copy import deepcopy
 import hashlib
 import json
@@ -13,8 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from test_stage12_ra_g1_allocation_controller import world
-from test_stage12_public_operations_v2 import offline
+from test_stage12_ra_g1_allocation_controller import world as world
+from test_stage12_public_operations_v2 import offline as offline
 from test_stage12_remote_directory_environment_gate import selected_case
 from test_stage12_ra_g1_environment_launch import original, attach
 from test_stage12_ra_g1_rep_first64_512 import upgrade
@@ -26,13 +28,13 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as wi
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
 
 
-def retained_bytes(variable, expected_hash, maximum):
-    path = os.environ.get(variable)
-    if path is None:
+def retained_bytes(variable: Any, expected_hash: Any, maximum: int) -> bytes:
+    retained = os.environ.get(variable)
+    if retained is None:
         pytest.skip("requires the explicitly selected retained original; no invented replacement")
-    path = Path(path)
+    path = Path(retained)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    identity = lambda s: (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+    identity: Callable[[os.stat_result], tuple[int, ...]] = lambda s: (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
     try:
         import stat
         before = os.fstat(fd)
@@ -53,7 +55,7 @@ def retained_bytes(variable, expected_hash, maximum):
 
 
 @pytest.fixture(scope="module")
-def genuine_q2():
+def genuine_q2() -> Any:
     raw = retained_bytes("STAGE12_HANDOFF_RETAINED_Q2", windows.Q2_BUNDLE, 65536)
     value = allocation.parse(raw)
     assert value["review"]["collection_source_git_sha"] == windows.Q2_SOURCE
@@ -61,14 +63,14 @@ def genuine_q2():
     return value
 
 
-def r2_window(scope="REPRESENTATIVE_NO_SERVICE"):
+def r2_window(scope: str="REPRESENTATIVE_NO_SERVICE") -> dict[str, Any]:
     return dict(version=windows.HANDOFF_WINDOW_VERSION, scope=scope,
         valid_from=windows.HANDOFF_WINDOW_START,valid_until=windows.HANDOFF_WINDOW_END,
         policy_sha256=windows.digest(windows.handoff_descriptor()),
         owner_authority_sha256="1"*64,grant_nonce="2"*64)
 
 
-def r2_adoption(prior):
+def r2_adoption(prior: Any) -> dict[str, Any]:
     original = prior["original_adoption"] if windows.is_window_adoption(prior) else prior
     return dict(schema_version=windows.HANDOFF_WINDOW_ADOPTION,scope="REPRESENTATIVE_NO_SERVICE",
         window=r2_window(),original_adoption=original,original_adoption_sha256=windows.digest(original),
@@ -77,7 +79,7 @@ def r2_adoption(prior):
         historical_grant_consumed=True,original_budget_terms_unchanged=True)
 
 
-def handoff_case(world, genuine_q2):
+def handoff_case(world: Any, genuine_q2: Any) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any]:
     gate, selected, binding, value, _, _ = selected_case(world)
     # Actual source files and validators, with TEST_ONLY source/review/grant identities.
     for name, expected in gate.Q2_UNCHANGED_CONSUMERS:
@@ -121,7 +123,7 @@ def handoff_case(world, genuine_q2):
     return gate,selected,binding,value,identity
 
 
-def test_r1_defaults_and_r2_inclusive_windows_are_separate():
+def test_r1_defaults_and_r2_inclusive_windows_are_separate() -> None:
     assert windows.WINDOW_END == "2026-11-12T19:13:21.620987Z"
     assert windows.PUBLIC_WINDOW_END == "2026-11-11T19:13:21.620987Z"
     assert windows.descriptor()["initial_collection_required"] is True
@@ -140,7 +142,7 @@ def test_r1_defaults_and_r2_inclusive_windows_are_separate():
     assert parent.family_end(dict(version=parent.SUCCESSOR_VERSION,window=old)) == windows.epoch_ns(windows.WINDOW_END)
 
 
-def test_genuine_historical_q2_and_current_gate_are_distinct(world,genuine_q2):
+def test_genuine_historical_q2_and_current_gate_are_distinct(world: Any,genuine_q2: Any) -> None:
     gate,selected,binding,value,_=handoff_case(world,genuine_q2)
     historical=deepcopy(genuine_q2)
     proof=gate.validate_gate(value,selected,binding,
@@ -153,7 +155,7 @@ def test_genuine_historical_q2_and_current_gate_are_distinct(world,genuine_q2):
 
 
 @pytest.mark.parametrize("change", ["gate_family","window","window_policy","adoption","qhash","qsource","consumer","collect_consumer","unknown","old_expiry"])
-def test_current_gate_rejects_mixed_or_changed_bindings(world,genuine_q2,change):
+def test_current_gate_rejects_mixed_or_changed_bindings(world: Any,genuine_q2: Any,change: str) -> None:
     gate,selected,binding,value,_=handoff_case(world,genuine_q2)
     bundle=deepcopy(genuine_q2)
     if change == "gate_family":value["version"]=gate.REMOTE_COLLECTION_VERSION
@@ -173,7 +175,11 @@ def test_current_gate_rejects_mixed_or_changed_bindings(world,genuine_q2,change)
         qualification=bundle,qualification_validator=verifier.validate_qualification)
 
 
-def test_actual_current_precheck_and_fresh_verifier_mutation(world,genuine_q2,monkeypatch):
+def test_actual_current_precheck_and_fresh_verifier_mutation(
+    world: Any,
+    genuine_q2: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     gate,selected,_,_,identity=handoff_case(world,genuine_q2)
     monkeypatch.setattr(world.m,"now",lambda:windows.HANDOFF_WINDOW_START)
     monkeypatch.setattr(gate.time,"time_ns",lambda:windows.epoch_ns(windows.HANDOFF_WINDOW_START)+2000)
@@ -188,7 +194,7 @@ def test_actual_current_precheck_and_fresh_verifier_mutation(world,genuine_q2,mo
     finally:run.close()
 
 
-def test_genuine_allocation_resource_compiler_accepts_only_bound_r2(genuine_q2):
+def test_genuine_allocation_resource_compiler_accepts_only_bound_r2(genuine_q2: Any) -> None:
     raw=retained_bytes("STAGE12_HANDOFF_RETAINED_SELECTION","34b34846a2db9f4c16eaadeece96cce611cd2f6b22edc2a6e0d3eca549c4be92",2**20)
     old=allocation.parse(raw)
     assert allocation.validate_selection(old) is old
@@ -212,7 +218,7 @@ def test_genuine_allocation_resource_compiler_accepts_only_bound_r2(genuine_q2):
         with pytest.raises(RuntimeError):allocation.validate_selection(bad)
 
 
-def test_parent_bootstrap_cli_requires_exact_window_opt_in():
+def test_parent_bootstrap_cli_requires_exact_window_opt_in() -> None:
     assert parent.bootstrap_family_end(same_domain_successor=False) == parent.WINDOW_END_NS
     assert parent.bootstrap_family_end(same_domain_successor=True) == windows.epoch_ns(windows.WINDOW_END)
     assert parent.bootstrap_family_end(same_domain_successor=True,handoff_window_successor=True) == windows.epoch_ns(windows.HANDOFF_WINDOW_END)

@@ -11,6 +11,7 @@ from . import s12_public_operations as old
 from . import s12_retrieval_contract as c
 from . import s12_wf_ap2_assurance as assurance
 import sys
+from typing import Any, Protocol
 
 AP_ENABLED = True
 M2_ENABLED = True
@@ -125,7 +126,7 @@ TYPES["SamplingSummary"] = fields(
 )
 TYPES["BlockReport"] = {**TYPES["BlockReport"], "sampling": "SamplingSummary"}
 TYPES["ReportReason"]["enum"].append("SAMPLING_INCOMPLETE")
-SCHEMAS = {}
+SCHEMAS: dict[str, dict[str, Any]] = {}
 for new, prior in [
     (PROFILE, old.PROFILE),
     (PLAN, old.PLAN),
@@ -204,11 +205,11 @@ for _version in (PROFILE, START, REPORT, SNAPSHOT):
     SCHEMAS[_version]["sampling_assurance_method"] = "=" + assurance.METHOD
 
 
-def assurance_fields():
+def assurance_fields() -> dict[str, Any]:
     return {"sampling_assurance_method": assurance.METHOD}
 
 
-def validate_type(value, spec):
+def validate_type(value: Any, spec: Any) -> None:
     if isinstance(spec, str):
         if spec.endswith("?"):
             if value is not None:
@@ -238,7 +239,7 @@ def validate_type(value, spec):
         require(value["value"] is None or value["value"] == value["confirmed_min"])
 
 
-def validate(value, version):
+def validate(value: dict[str, Any], version: str) -> None:
     if version == BOUND:
         assurance.shape(value, assurance.SCHEMA)
         return
@@ -282,13 +283,13 @@ def validate(value, version):
         require(len(c.canonical(value)) <= 4096)
 
 
-def parse(raw, version):
-    def pairs(items):
+def parse(raw: bytes, version: str) -> dict[str, Any]:
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         require(len({k for k, _ in items}) == len(items))
         return dict(items)
 
     try:
-        value = json.loads(raw, object_pairs_hook=pairs)
+        value: dict[str, Any] = json.loads(raw, object_pairs_hook=pairs)
         require(c.canonical(value) == raw)
         validate(value, version)
         return value
@@ -296,7 +297,7 @@ def parse(raw, version):
         raise c.Stage12Error("S12_PUBLIC_OPERATIONS_INVALID") from None
 
 
-def legacy_profile(profile):
+def legacy_profile(profile: dict[str, Any]) -> dict[str, Any]:
     value = deepcopy(profile)
     for k in ("sampling_policy_sha256", "sampling_runtime_bound_sha256"):
         value.pop(k)
@@ -309,7 +310,7 @@ def legacy_profile(profile):
     return value
 
 
-def legacy_plan(plan, profile):
+def legacy_plan(plan: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     value = deepcopy(plan)
     value.pop("sampling_budget")
     value.pop("history_limits")
@@ -320,7 +321,7 @@ def legacy_plan(plan, profile):
     return value
 
 
-def validate_profile(profile):
+def validate_profile(profile: dict[str, Any]) -> None:
     validate(profile, PROFILE)
     require(
         profile["rule_bundle_sha256"] == RULE_BUNDLE
@@ -334,7 +335,7 @@ def validate_profile(profile):
     old.validate_profile(legacy_profile(profile))
 
 
-def validate_plan(plan, profile):
+def validate_plan(plan: dict[str, Any], profile: dict[str, Any]) -> None:
     validate_profile(profile)
     validate(plan, PLAN)
     from .s12_paged_history import validate_limits
@@ -362,11 +363,19 @@ def validate_plan(plan, profile):
     require(b["additional_file_entries"] >= checked(f + i))
 
 
-def validate_bound(record, profile, start):
+def validate_bound(record: dict[str, Any], profile: dict[str, Any], start: dict[str, Any]) -> None:
     assurance.validate_record(record, profile, start, sys.modules[__name__])
 
 
-def verify_authorities(profile, plan, start, authority):
+class SamplingAuthority(old.Authority, Protocol):
+    def charge_enforcement_check(self, record: dict[str, Any]) -> None: ...
+    def enforcement_facts(self, record: dict[str, Any]) -> dict[str, Any]: ...
+    def sampling_bound(
+        self, profile: dict[str, Any], start: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+
+def verify_authorities(profile: dict[str, Any], plan: dict[str, Any], start: dict[str, Any], authority: SamplingAuthority) -> None:
     validate_plan(plan, profile)
     validate(start, START)
     require(
@@ -425,8 +434,8 @@ def verify_authorities(profile, plan, start, authority):
         )
 
 
-def descriptors():
-    result = {
+def descriptors() -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {
         name: {
             "descriptor_version": name,
             "scope": SCOPE,
@@ -548,7 +557,7 @@ TIMING_SCHEMA = {
 }
 
 
-def validate_timing(value):
+def validate_timing(value: dict[str, Any]) -> None:
     if type(value) is dict and value.get("row_kind") == "HARD_SYNC":
         require(set(value) == {"row_kind", "legacy_row"})
         from .s12_public_checkpoints import _public_row

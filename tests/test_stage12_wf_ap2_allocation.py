@@ -1,5 +1,7 @@
 """Bounded synthetic bootstrap/binder tests; never live evidence or a job."""
 
+from __future__ import annotations
+from typing import Any
 import importlib.util
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "allocation_test", ROOT / "scripts/stage12_wf_ap2_allocation.py"
 )
+assert SPEC is not None and SPEC.loader is not None
 allocation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(allocation)
 NOW = "2026-11-08T12:00:00.000000Z"
@@ -24,10 +27,10 @@ H = "a" * 64
 
 
 @pytest.fixture(autouse=True)
-def offline_denial(monkeypatch, request):
+def offline_denial(monkeypatch: pytest.MonkeyPatch, request: Any) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport
 
-    def denied(*args, **kwargs):
+    def denied(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("allocation test attempted prohibited access")
 
     for name in ("create_connection", "getaddrinfo", "gethostbyname"):
@@ -45,7 +48,7 @@ def offline_denial(monkeypatch, request):
     if request.node.name in permitted:
         original_run = subprocess.run
 
-        def bounded_local_test_process(args, **kwargs):
+        def bounded_local_test_process(args: Any, **kwargs: Any) -> Any:
             assert args[:2] == ["bash", "-c"] or args[:3] == [
                 sys.executable,
                 "-B",
@@ -68,13 +71,13 @@ def offline_denial(monkeypatch, request):
             monkeypatch.setattr(subprocess, name, denied)
 
 
-def private(path):
+def private(path: Path) -> Path:
     path.mkdir(parents=True, mode=0o700)
     path.chmod(0o700)
     return path
 
 
-def write(path, value, raw=False):
+def write(path: Path, value: Any, raw: bool=False) -> Any:
     data = value if raw else allocation.canonical(value)
     path.write_bytes(data)
     path.chmod(0o600)
@@ -82,7 +85,7 @@ def write(path, value, raw=False):
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Any, Any, Any]:
     project = private(tmp_path / "project")
     parent = private(project / "controlled")
     private(project / "integration_stage12")
@@ -140,7 +143,7 @@ def setup(tmp_path, monkeypatch):
     source_rows.append(selection["source_files"][0])
     selection["source_files"] = sorted(source_rows, key=lambda row: row["path"])
 
-    def put(value, raw=False):
+    def put(value: Any, raw: bool=False) -> Any:
         data = value if raw else allocation.canonical(value)
         token = allocation.sha(data)
         write(records / (token + (".evidence" if raw else ".json")), data, raw=True)
@@ -222,7 +225,7 @@ def setup(tmp_path, monkeypatch):
         )
     )
 
-    def issue_owner():
+    def issue_owner() -> None:
         selection["anchors"]["owner"] = put(
             dict(
                 version="stage12_wf_ap2_allocation_owner_v1",
@@ -242,7 +245,7 @@ def setup(tmp_path, monkeypatch):
     return selection, allocation.Records(records), put, issue_owner
 
 
-def kernel():
+def kernel() -> dict[str, Any]:
     return dict(
         version="stage12_wf_ap2_kernel_observation_v1",
         origin="ACTUAL_READ_ONLY_KERNEL_OBSERVATION",
@@ -275,7 +278,11 @@ def kernel():
     )
 
 
-def bootstrap_and_review(selection, records, monkeypatch):
+def bootstrap_and_review(
+    selection: dict[str, Any],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     monkeypatch.setenv("SLURM_JOB_ID", "SYNTHETIC_JOB_NOT_EXECUTED")
     b = allocation.Budget(
         selection["paths"]["bootstrap"],
@@ -317,7 +324,7 @@ def bootstrap_and_review(selection, records, monkeypatch):
     return facts, review
 
 
-def test_ready_requires_real_separately_bound_capacity(setup):
+def test_ready_requires_real_separately_bound_capacity(setup: tuple[dict[str, Any], Any, Any, Any]) -> None:
     selection, records, _, issue = setup
     assert allocation.ready(selection, records, NOW)["A_ready"]
     selection["anchors"]["a_capacity"] = None
@@ -326,7 +333,9 @@ def test_ready_requires_real_separately_bound_capacity(setup):
         allocation.ready(selection, records, NOW)
 
 
-def test_owner_offline_authority_does_not_replace_capacity(setup):
+def test_owner_offline_authority_does_not_replace_capacity(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+) -> None:
     selection, records, put, issue = setup
     row = records.get(selection["anchors"]["a_capacity"])
     row["capacity_entitlement_verified"] = False
@@ -336,7 +345,9 @@ def test_owner_offline_authority_does_not_replace_capacity(setup):
         allocation.ready(selection, records, NOW)
 
 
-def test_A_capacity_covers_review_binding_final_and_logs(setup):
+def test_A_capacity_covers_review_binding_final_and_logs(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+) -> None:
     selection, records, put, issue = setup
     row = records.get(selection["anchors"]["a_capacity"])
     row.update(
@@ -351,14 +362,14 @@ def test_A_capacity_covers_review_binding_final_and_logs(setup):
         allocation.ready(selection, records, NOW)
 
 
-def test_source_and_owner_scope_changes_rejected(setup):
+def test_source_and_owner_scope_changes_rejected(setup: tuple[dict[str, Any], Any, Any, Any]) -> None:
     selection, records, _, _ = setup
     selection["limits"]["native_threads"] -= 1
     with pytest.raises(allocation.AllocationError):
         allocation.ready(selection, records, NOW)
 
 
-def test_expiry_and_underbudgeted_whole_graph_rejected(setup):
+def test_expiry_and_underbudgeted_whole_graph_rejected(setup: tuple[dict[str, Any], Any, Any, Any]) -> None:
     selection, records, _, _ = setup
     with pytest.raises(allocation.AllocationError, match="EXPIRED"):
         allocation.ready(selection, records, AFTER)
@@ -370,7 +381,10 @@ def test_expiry_and_underbudgeted_whole_graph_rejected(setup):
 @pytest.mark.parametrize(
     "field", ["whole_seconds", "review_seconds", "native_threads", "whole_creations"]
 )
-def test_lower_unhonored_selection_is_rejected(setup, field):
+def test_lower_unhonored_selection_is_rejected(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+    field: str,
+) -> None:
     selection, _, _, _ = setup
     if field == "review_seconds":
         selection["limits"]["stages"]["review"]["seconds"] -= 1
@@ -383,7 +397,7 @@ def test_lower_unhonored_selection_is_rejected(setup, field):
 @pytest.mark.parametrize(
     "mutation", ["unknown", "swap", "delegated", "membership", "capabilities"]
 )
-def test_kernel_unknowns_and_escape_conditions_fail_closed(mutation):
+def test_kernel_unknowns_and_escape_conditions_fail_closed(mutation: str) -> None:
     value = kernel()
     if mutation == "unknown":
         value["ancestors"][0]["memory.max"] = None
@@ -401,7 +415,7 @@ def test_kernel_unknowns_and_escape_conditions_fail_closed(mutation):
         allocation.domain_from_kernel(value)
 
 
-def test_exact_stage_reopening_and_aggregate_nested_budget(tmp_path):
+def test_exact_stage_reopening_and_aggregate_nested_budget(tmp_path: Path) -> None:
     root = private(tmp_path / "private")
     budget = allocation.Budget(
         root / "stage", max_bytes=4096, max_creations=8, deadline=10**30
@@ -418,7 +432,10 @@ def test_exact_stage_reopening_and_aggregate_nested_budget(tmp_path):
         allocation.verify_stage(budget.root)
 
 
-def test_no_budget_refund_and_no_commit_after_partial_write(tmp_path, monkeypatch):
+def test_no_budget_refund_and_no_commit_after_partial_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = private(tmp_path / "private")
     budget = allocation.Budget(
         root / "stage", max_bytes=128, max_creations=8, deadline=10**30
@@ -435,7 +452,7 @@ def test_no_budget_refund_and_no_commit_after_partial_write(tmp_path, monkeypatc
         budget.close("FALSE_SUCCESS")
 
 
-def test_budget_boundary_and_deadline_prevent_late_write(tmp_path):
+def test_budget_boundary_and_deadline_prevent_late_write(tmp_path: Path) -> None:
     root = private(tmp_path / "private")
     budget = allocation.Budget(
         root / "stage", max_bytes=3, max_creations=8, deadline=5, clock=lambda: 1
@@ -451,7 +468,11 @@ def test_budget_boundary_and_deadline_prevent_late_write(tmp_path):
 @pytest.mark.parametrize(
     "mutation", ["stale", "source", "reviewer", "bootstrap", "domain"]
 )
-def test_release_rejects_stale_or_changed_bindings(setup, monkeypatch, mutation):
+def test_release_rejects_stale_or_changed_bindings(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
     selection, records, _, _ = setup
     _, review = bootstrap_and_review(selection, records, monkeypatch)
     current = kernel()
@@ -476,7 +497,10 @@ def test_release_rejects_stale_or_changed_bindings(setup, monkeypatch, mutation)
         )
 
 
-def test_fresh_review_cannot_promote_incomplete_bootstrap(setup, monkeypatch):
+def test_fresh_review_cannot_promote_incomplete_bootstrap(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     selection, records, _, _ = setup
     _, review = bootstrap_and_review(selection, records, monkeypatch)
     path = Path(selection["paths"]["bootstrap"], "manifest.json")
@@ -496,7 +520,10 @@ def test_fresh_review_cannot_promote_incomplete_bootstrap(setup, monkeypatch):
         )
 
 
-def test_all_release_conditions_then_actual_materializer_parsers(setup, monkeypatch):
+def test_all_release_conditions_then_actual_materializer_parsers(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     selection, records, _, _ = setup
     facts, review = bootstrap_and_review(selection, records, monkeypatch)
     facts, domain, _, logical = allocation.verify_release(
@@ -583,7 +610,10 @@ def test_all_release_conditions_then_actual_materializer_parsers(setup, monkeypa
     assert all(row["authority"] == "TEST_ONLY_NO_SERVICE" for row in roles.values())
 
 
-def prepare_complete_binding(setup, monkeypatch):
+def prepare_complete_binding(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any]:
     """Actual collector/binder with explicitly fake observations and guards.
 
     This is process-local orchestration coverage, not authority issuance or a
@@ -661,8 +691,8 @@ def prepare_complete_binding(setup, monkeypatch):
 
 
 def test_actual_collector_and_binder_complete_exclusive_publications(
-    setup, monkeypatch
-):
+    setup: tuple[dict[str, Any], Any, Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     selection, selected_hash = prepare_complete_binding(setup, monkeypatch)
     result = allocation.bind(selection, selected_hash, kernel_reader=kernel)
     final = allocation.verify_stage(selection["paths"]["binding"])
@@ -679,11 +709,14 @@ def test_actual_collector_and_binder_complete_exclusive_publications(
     assert facts["resource_watermarks"]["maximum_observed_rss_bytes"] > 0
 
 
-def test_failure_between_binding_steps_never_publishes_input(setup, monkeypatch):
+def test_failure_between_binding_steps_never_publishes_input(
+    setup: tuple[dict[str, Any], Any, Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     selection, selected_hash = prepare_complete_binding(setup, monkeypatch)
     original_write = allocation.Budget.write
 
-    def failed_write(self, name, value):
+    def failed_write(self: Any, name: str, value: Any) -> Any:
         if name == "evidence/diagnostic_resources.record":
             self.poisoned = True
             raise OSError(28, "synthetic failure not retained")
@@ -698,8 +731,8 @@ def test_failure_between_binding_steps_never_publishes_input(setup, monkeypatch)
 
 
 def test_derived_configuration_must_match_independently_reviewed_bytes(
-    setup, monkeypatch
-):
+    setup: tuple[dict[str, Any], Any, Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     selection, selected_hash = prepare_complete_binding(setup, monkeypatch)
     path = Path(selection["paths"]["review"])
     review = allocation.parse(path.read_bytes())
@@ -711,7 +744,7 @@ def test_derived_configuration_must_match_independently_reviewed_bytes(
     assert not Path(selection["paths"]["evidence"]).exists()
 
 
-def test_supervisor_parent_capture_accounting_and_failed_utility():
+def test_supervisor_parent_capture_accounting_and_failed_utility() -> None:
     script = ROOT / "cluster/goethe_nhr/stage12_wf_ap2_allocation.sbatch"
     command = f'''source "{script}"
 stage12_check() {{ :; }}
@@ -727,7 +760,7 @@ if stage12_capture failed bash -c 'exit 7'; then exit 99; else [[ $? == 7 ]]; fi
     assert result.returncode == 0, result.stderr
 
 
-def test_supervisor_keeps_original_epoch_and_rejects_future_or_changed_boot():
+def test_supervisor_keeps_original_epoch_and_rejects_future_or_changed_boot() -> None:
     script = ROOT / "cluster/goethe_nhr/stage12_wf_ap2_allocation.sbatch"
     command = f'''source "{script}"
 STAGE12_NOW=200
@@ -748,7 +781,7 @@ if (stage12_apply_epoch); then exit 91; fi
     assert result.returncode == 0, result.stderr
 
 
-def test_source_git_checks_cannot_refresh_index_or_run_fsmonitor():
+def test_source_git_checks_cannot_refresh_index_or_run_fsmonitor() -> None:
     script = (ROOT / "cluster/goethe_nhr/stage12_wf_ap2_allocation.sbatch").read_text()
     assert "export GIT_OPTIONAL_LOCKS=0" in script
     assert (
@@ -762,7 +795,7 @@ def test_source_git_checks_cannot_refresh_index_or_run_fsmonitor():
     )
 
 
-def test_actual_guard_parent_fsync_denies_near_miss(tmp_path):
+def test_actual_guard_parent_fsync_denies_near_miss(tmp_path: Path) -> None:
     # Child process contains the irreversible real audit hook. Local simulated
     # Linux process identity is NOT actual Goethe/Linux execution evidence.
     root = private(tmp_path / "private")
@@ -792,7 +825,7 @@ for action in (lambda: pathlib.Path({str(root / "near-miss")!r}).read_bytes(),la
     assert result.returncode == 0, result.stderr
 
 
-def test_installed_extra_metadata_scope_denies_escape_sensitive_and_fd(tmp_path):
+def test_installed_extra_metadata_scope_denies_escape_sensitive_and_fd(tmp_path: Path) -> None:
     root = private(tmp_path / "private")
     output = root / "binding"
     records = private(root / "records")

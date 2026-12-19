@@ -1,5 +1,8 @@
 """Current12A exact decode/member/body path; invented bounded conformance only."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Callable, Iterator
 from copy import deepcopy
 import json
 import struct
@@ -9,6 +12,10 @@ from unittest.mock import patch
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_contract
+from safe_geocoding_pipeline.preprocessing.stages import s10_query_operations
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+import os
 from test_stage09_reference_evaluator import reference_view as reference_view
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage12_b2_lineage import project
@@ -28,7 +35,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def prepare(synthetic_inputs, tmp_path, *, enabled=True, fanout=64):
+def prepare(synthetic_inputs: Any, tmp_path: Path, *, enabled: bool=True, fanout: int=64) -> tuple[Any, Any]:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     add_country_shape(p)
     match, _, _ = add_fanout(p, fanout)
@@ -40,14 +47,14 @@ def prepare(synthetic_inputs, tmp_path, *, enabled=True, fanout=64):
     return p, match
 
 
-def outcome(fn):
+def outcome(fn: Callable[..., Any]) -> tuple[str, Any] | tuple[Any, Any]:
     try:
         return ("VALUE", fn())
     except Exception as error:
         return (type(error), error.args)
 
 
-def test_named_hot_scope_requires_both_options_and_rejects_frozen_work_v1(tmp_path):
+def test_named_hot_scope_requires_both_options_and_rejects_frozen_work_v1(tmp_path: Path) -> None:
     cfg = configuration(tmp_path)
     cfg.update(
         catalog_layout=local.CATALOG_LAYOUT,
@@ -59,7 +66,7 @@ def test_named_hot_scope_requires_both_options_and_rejects_frozen_work_v1(tmp_pa
         changed = {k: v for k, v in cfg.items() if k != field}
         with pytest.raises(Exception, match="S12A_LOCAL_IMPLEMENTATION"):
             local.validate_config(changed)
-    for invalid in (None, True, "UNKNOWN", {}):
+    for invalid in (None, True, "UNKNOWN", dict[str, object]()):
         with pytest.raises(Exception, match="S12A_LOCAL_IMPLEMENTATION"):
             local.validate_config({**cfg, "hot_path": invalid})
     outer = control(tmp_path)
@@ -75,24 +82,26 @@ def test_named_hot_scope_requires_both_options_and_rejects_frozen_work_v1(tmp_pa
 
 
 @pytest.mark.parametrize("invalid", [None, 1, "UNKNOWN", {}])
-def test_accepted_build_rejects_non_boolean_body_policy_before_input(invalid):
+def test_accepted_build_rejects_non_boolean_body_policy_before_input(invalid: Any) -> None:
+    # Deliberately omit the other inputs to check the order of validation.
+    missing: Any = None
     with pytest.raises(Exception, match="B2_CATALOG_BODY_POLICY"):
         catalog.build_accepted(
-            None,
-            None,
-            None,
-            repository=None,
-            lineage=None,
-            authority=None,
-            scratch=None,
-            memory_bytes=None,
+            missing,
+            missing,
+            missing,
+            repository=missing,
+            lineage=missing,
+            authority=missing,
+            scratch=missing,
+            memory_bytes=missing,
             reuse_channel_body=invalid,
         )
 
 
 def test_all_material_and_malformed_decoding_are_the_original_result(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p, match = prepare(synthetic_inputs, tmp_path)
     try:
         item = p.access.object_lookup
@@ -100,7 +109,7 @@ def test_all_material_and_malformed_decoding_are_the_original_result(
         for i in range(item.count):
             row, payload = item.material(i)
             assert decode(payload) == store.decode(payload, item.schema) == row
-            assert cx.encoded(cx.c.ordered_values(row, item.schema)) == payload
+            assert cx.encoded(s10_query_contract.ordered_values(row, item.schema)) == payload
         payload = item.material(0)[1]
         cases = [payload[:i] for i in range(len(payload))]
         cases += [
@@ -123,7 +132,7 @@ def test_all_material_and_malformed_decoding_are_the_original_result(
             (b"x" * 32,),
         ):
             # Wrong primitive/list kinds retain the old decoder's exact behavior.
-            values = [None] * len(item.schema)
+            values: list[Any] = [None] * len(item.schema)
             values[0] = value
             raw = cx.encoded(values)
             assert outcome(lambda: decode(raw)) == outcome(
@@ -134,17 +143,17 @@ def test_all_material_and_malformed_decoding_are_the_original_result(
 
 
 def test_hot_material_does_not_convert_io_or_identity_failures_to_decode_fallback(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p, _ = prepare(synthetic_inputs, tmp_path)
     primary = OSError("TEST_ONLY_IO")
     item = p.access.object_lookup
     try:
 
-        def failed(*a):
+        def failed(*a: Any) -> None:
             raise primary
 
-        with patch.object(store.os, "pread", failed):
+        with patch.object(os, "pread", failed):
             with pytest.raises(OSError) as actual:
                 item.material(0)
         assert actual.value is primary
@@ -159,8 +168,8 @@ def test_hot_material_does_not_convert_io_or_identity_failures_to_decode_fallbac
 
 @pytest.mark.parametrize("fanout", [2, 64, 768])
 def test_typed_member_values_payloads_order_and_caches_match_original(
-    synthetic_inputs, tmp_path, fanout
-):
+    synthetic_inputs: Any, tmp_path: Path, fanout: int
+) -> None:
     p, match = prepare(synthetic_inputs, tmp_path, fanout=fanout)
     baseline = lineage._PointReferenceAccess(p.db)
     try:
@@ -169,8 +178,8 @@ def test_typed_member_values_payloads_order_and_caches_match_original(
         assert actual == expected and len(actual) == fanout
         for a, b in zip(actual, expected, strict=True):
             schema = cx.reference_schema("reference_match_member")
-            assert cx.encoded(cx.c.ordered_values(a, schema)) == cx.encoded(
-                cx.c.ordered_values(b, schema)
+            assert cx.encoded(s10_query_contract.ordered_values(a, schema)) == cx.encoded(
+                s10_query_contract.ordered_values(b, schema)
             )
         assert p.access.member_cache.limit == baseline.member_cache.limit == 4 * 2**20
         assert (
@@ -183,8 +192,8 @@ def test_typed_member_values_payloads_order_and_caches_match_original(
 
 
 def test_pre_fetch_bound_and_post_fetch_weight_are_both_within_original_page_budget(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         add_country_shape(p)
@@ -205,14 +214,14 @@ def test_pre_fetch_bound_and_post_fetch_weight_are_both_within_original_page_bud
         )
         p.freeze_reference_inputs(tmp_path / "projection", 64 * 2**20)
         count = hot.batch_size(p.db, match)
-        assert 1 <= count < 32
+        assert count is not None and 1 <= count < 32
         pre = p.db.execute(hot.BOUND_QUERY, [match]).fetchone()[0]
-        assert pre * count <= cx.ops.PAGE_BYTES
+        assert pre * count <= s10_query_operations.PAGE_BYTES
         rows = list(hot.typed_members(p.db, match, count))
         assert len(rows) == 32
         assert all(hot.row_weight(row) <= pre for row in rows)
         assert all(
-            sum(hot.row_weight(x) for x in rows[i : i + count]) <= cx.ops.PAGE_BYTES
+            sum(hot.row_weight(x) for x in rows[i : i + count]) <= s10_query_operations.PAGE_BYTES
             for i in range(0, len(rows), count)
         )
     finally:
@@ -221,8 +230,8 @@ def test_pre_fetch_bound_and_post_fetch_weight_are_both_within_original_page_bud
 
 @pytest.mark.parametrize("case", ["ordinal", "count", "duplicate"])
 def test_witness_failures_keep_the_same_original_guard(
-    synthetic_inputs, tmp_path, case
-):
+    synthetic_inputs: Any, tmp_path: Path, case: str
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         add_country_shape(p)
@@ -238,7 +247,7 @@ def test_witness_failures_keep_the_same_original_guard(
                 [match, 0 if case == "ordinal" else count - 1],
             )
 
-        def consume():
+        def consume() -> None:
             stream = p.rows()
             try:
                 for row in stream:
@@ -256,8 +265,8 @@ def test_witness_failures_keep_the_same_original_guard(
 
 @pytest.mark.parametrize("shape", ["null", "oversize"])
 def test_unsafe_pre_fetch_extent_uses_the_unchanged_original_member_stream(
-    synthetic_inputs, tmp_path, monkeypatch, shape
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         add_country_shape(p)
@@ -291,8 +300,8 @@ def test_unsafe_pre_fetch_extent_uses_the_unchanged_original_member_stream(
     "mode", ["early", "fetch_error", "close_error", "too_many", "too_heavy"]
 )
 def test_typed_stream_closes_and_preserves_primary_and_post_fetch_guards(
-    synthetic_inputs, tmp_path, mode
-):
+    synthetic_inputs: Any, tmp_path: Path, mode: str
+) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     add_country_shape(p)
     match, _, _ = add_fanout(p, 64)
@@ -300,18 +309,18 @@ def test_typed_stream_closes_and_preserves_primary_and_post_fetch_guards(
     primary, secondary = OSError("TEST_ONLY_FETCH"), OSError("TEST_ONLY_CLOSE")
 
     class Cursor:
-        def __init__(self):
+        def __init__(self) -> None:
             self.raw = p.db.cursor()
 
         @property
-        def description(self):
+        def description(self) -> Any:
             return self.raw.description
 
-        def execute(self, *args):
+        def execute(self, *args: Any) -> Any:
             self.raw.execute(*args)
             return self
 
-        def fetchmany(self, count):
+        def fetchmany(self, count: int) -> Any:
             counts.append(count)
             if mode == "fetch_error":
                 raise primary
@@ -322,7 +331,7 @@ def test_typed_stream_closes_and_preserves_primary_and_post_fetch_guards(
                 values[0][2]["fields"][0]["field_name"] = "X" * (2**21 + 1)
             return values
 
-        def close(self):
+        def close(self) -> None:
             closed.append(True)
             self.raw.close()
             if mode in ("early", "fetch_error", "close_error"):
@@ -347,19 +356,19 @@ def test_typed_stream_closes_and_preserves_primary_and_post_fetch_guards(
 
 
 def test_positive_lineage_callback_mutation_retains_the_original_second_encoding(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p, _ = prepare(synthetic_inputs, tmp_path, fanout=2)
     original_rows, require = p.rows, Authority.require
     observed = []
 
-    def rows():
+    def rows() -> Iterator[dict[str, Any]]:
         for row in original_rows():
             channels = list(row["channels"])
             channels[0]["dependence_class"] = "PROVEN_DISJOINT"
             yield {**row, "channels": channels}
 
-    def authority(self, purpose, digest, context):
+    def authority(self: Any, purpose: str, digest: Any, context: Any) -> None:
         require(self, purpose, digest, context)
         if purpose == "positive_importer_lineage":
             context["TEST_ONLY_CALLBACK_VALUE"] = "00123 München 東京都"
@@ -367,12 +376,12 @@ def test_positive_lineage_callback_mutation_retains_the_original_second_encoding
 
     monkeypatch.setattr(p, "rows", rows)
     monkeypatch.setattr(Authority, "require", authority)
-    build = catalog.Catalog.build.__func__
+    build = getattr(catalog.Catalog.build, "__func__")
     try:
         expected = build_invented_catalog(p, tmp_path / "callback_original.sqlite")
         first = len(observed)
 
-        def selected(cls, *args, **kwargs):
+        def selected(cls: Any, *args: Any, **kwargs: Any) -> Any:
             return build(cls, *args, reuse_channel_body=True, **kwargs)
 
         with patch.object(catalog.Catalog, "build", classmethod(selected)):
@@ -386,8 +395,8 @@ def test_positive_lineage_callback_mutation_retains_the_original_second_encoding
 
 @pytest.mark.parametrize("fanout", [384, 768])
 def test_connected_production_selected_hot_path_scaling_matches_complete_digest(
-    synthetic_inputs, tmp_path, fanout
-):
+    synthetic_inputs: Any, tmp_path: Path, fanout: int
+) -> None:
     measurements, expected = [], None
     for enabled in (False, True):
         root = tmp_path / ("selected" if enabled else "original")
@@ -426,9 +435,9 @@ def test_connected_production_selected_hot_path_scaling_matches_complete_digest(
             )
             p.freeze_reference_inputs(root / "projection", 64 * 2**20)
             p.index_reference_objects(root / "projection", hot_path=enabled)
-            build = catalog.Catalog.build.__func__
+            build = getattr(catalog.Catalog.build, "__func__")
 
-            def selected(cls, *args, **kwargs):
+            def selected(cls: Any, *args: Any, **kwargs: Any) -> Any:
                 return build(
                     cls, *args, new_page_size=8192, reuse_channel_body=enabled, **kwargs
                 )
@@ -454,14 +463,14 @@ def test_connected_production_selected_hot_path_scaling_matches_complete_digest(
 
 
 def test_complete_catalog_digest_and_single_row_body_are_identical(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p, _ = prepare(synthetic_inputs, tmp_path, fanout=64)
-    build = catalog.Catalog.build.__func__
-    real = catalog.b.canonical
+    build = getattr(catalog.Catalog.build, "__func__")
+    real = s12_b2_contract.canonical
     calls = []
 
-    def canonical(value):
+    def canonical(value: Any) -> Any:
         if (
             type(value) is dict
             and "origin_claim_key" in value
@@ -470,12 +479,12 @@ def test_complete_catalog_digest_and_single_row_body_are_identical(
             calls.append(id(value))
         return real(value)
 
-    monkeypatch.setattr(catalog.b, "canonical", canonical)
+    monkeypatch.setattr(s12_b2_contract, "canonical", canonical)
     try:
         expected = build_invented_catalog(p, tmp_path / "original.sqlite")
         before = len(calls)
 
-        def selected(cls, *args, **kwargs):
+        def selected(cls: Any, *args: Any, **kwargs: Any) -> Any:
             return build(
                 cls, *args, new_page_size=8192, reuse_channel_body=True, **kwargs
             )

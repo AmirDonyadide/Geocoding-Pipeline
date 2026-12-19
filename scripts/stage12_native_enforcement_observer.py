@@ -21,6 +21,9 @@ import sys
 import time
 
 
+from typing import Any
+from collections.abc import Callable
+
 MAX_OUTPUT_BYTES = 2**20
 MAX_READ_BYTES = 2**16
 MAX_TOTAL_READ_BYTES = 2**21
@@ -88,7 +91,7 @@ def _canonical(path: str | Path) -> Path:
     return value
 
 
-def _below(path: Path, roots: tuple[Path, ...]) -> bool:
+def _below(path: Any, roots: tuple[Path, ...]) -> bool:
     return any(path == root or path.is_relative_to(root) for root in roots)
 
 
@@ -96,7 +99,7 @@ def _decode_mount(value: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), value)
 
 
-def _mounts(raw: str) -> list[dict]:
+def _mounts(raw: Any) -> list[dict[str, Any]]:
     result = []
     for line in raw.splitlines():
         left, separator, right = line.partition(" - ")
@@ -119,7 +122,7 @@ def _mounts(raw: str) -> list[dict]:
     return result
 
 
-def _memberships(raw: str) -> list[dict]:
+def _memberships(raw: Any) -> list[dict[str, Any]]:
     result = []
     for line in raw.splitlines():
         fields = line.split(":", 2)
@@ -141,13 +144,13 @@ def _memberships(raw: str) -> list[dict]:
 
 class _Reader:
     def __init__(
-        self, *, proc_root=Path("/proc/self"), sys_root=Path("/sys/fs/cgroup")
-    ):
+        self, *, proc_root: Any=Path("/proc/self"), sys_root: Any=Path("/sys/fs/cgroup")
+    ) -> None:
         self.proc_root, self.sys_root = Path(proc_root), Path(sys_root)
         self.total = 0
         self.started = time.monotonic()
 
-    def check(self):
+    def check(self) -> None:
         if time.monotonic() - self.started >= MAX_SECONDS:
             raise ObservationLimit("NATIVE_OBSERVATION_DEADLINE")
 
@@ -175,7 +178,7 @@ class _Reader:
             return None, "UNKNOWN_UNAVAILABLE"
 
 
-def _number(raw: str | None, status: str, *, v1_hard=False) -> dict:
+def _number(raw: str | None, status: str, *, v1_hard: bool=False) -> dict[str, Any]:
     if raw is None:
         return {"status": status, "value": None}
     value = raw.strip()
@@ -189,7 +192,7 @@ def _number(raw: str | None, status: str, *, v1_hard=False) -> dict:
     return {"status": "OBSERVED", "value": amount}
 
 
-def _pairs(raw: str | None, status: str, allowed: set[str]) -> dict:
+def _pairs(raw: str | None, status: str, allowed: set[str]) -> dict[str, Any]:
     if raw is None:
         return {"status": status, "values": {}}
     values = {}
@@ -201,8 +204,8 @@ def _pairs(raw: str | None, status: str, allowed: set[str]) -> dict:
 
 
 def _memory(
-    reader: _Reader, mounts: list[dict], memberships: list[dict], pid: int
-) -> dict:
+    reader: Any, mounts: list[dict[str, Any]], memberships: list[dict[str, Any]], pid: int
+) -> dict[str, Any]:
     matches = []
     for member in memberships:
         for mount in mounts:
@@ -259,7 +262,7 @@ def _memory(
         matches = [selected]
     version, mount, member, leaf = matches[0]
     boundary = Path(mount["mount"])
-    chain = []
+    chain: list[Any] = []
     node = leaf
     complete = True
     while True:
@@ -347,8 +350,8 @@ def _memory(
     }
 
 
-def _limits(raw: str | None, status: str) -> dict:
-    result = {"status": status, "values": {}}
+def _limits(raw: str | None, status: str) -> dict[str, Any]:
+    result: dict[str, Any] = {"status": status, "values": {}}
     if raw is None:
         return result
     for line in raw.splitlines():
@@ -359,7 +362,7 @@ def _limits(raw: str | None, status: str) -> dict:
             if len(fields) < 2:
                 continue
 
-            def value(text):
+            def value(text: Any) -> Any:
                 return (
                     int(text)
                     if text.isdigit()
@@ -382,8 +385,8 @@ def _limits(raw: str | None, status: str) -> dict:
 
 
 def _filesystem(
-    path: Path, mounts: list[dict], allowed: tuple[Path, ...], reader: _Reader, statvfs
-) -> dict:
+    path: Path, mounts: list[dict[str, Any]], allowed: tuple[Path, ...], reader: Any, statvfs: Callable[..., Any]
+) -> dict[str, Any]:
     reader.check()
     resolved = path.resolve(strict=False)
     if not _below(resolved, allowed):
@@ -434,14 +437,14 @@ def _filesystem(
 
 def _collect(
     *,
-    reader,
-    workspace_root,
-    runtime_paths,
-    requested_slurm_memory_bytes,
-    allowed_roots,
-    pid,
-    statvfs=os.statvfs,
-):
+    reader: Any,
+    workspace_root: Any,
+    runtime_paths: Any,
+    requested_slurm_memory_bytes: int,
+    allowed_roots: Any,
+    pid: int,
+    statvfs: Any=os.statvfs,
+) -> Any:
     root = _canonical(workspace_root)
     allowed = tuple(_canonical(p).resolve(strict=False) for p in allowed_roots)
     if not _below(root.resolve(strict=False), allowed):
@@ -496,7 +499,7 @@ def _collect(
         filesystem[name] = _filesystem(path, mounts, allowed, reader, statvfs)
         filesystem[name]["path_binding"] = "CALLER_DECLARED_NOT_ENGINE_VERIFIED"
     usage = resource.getrusage(resource.RUSAGE_SELF)
-    report = {
+    report: dict[str, Any] = {
         "schema_version": "stage12_native_enforcement_observation_v1",
         "scope": "READ_ONLY_METADATA_NO_SERVICE_NO_PROTECTED_INPUT",
         "observation_is_atomic": False,
@@ -574,7 +577,7 @@ def collect_native_enforcement(
     workspace_root: Path,
     runtime_paths: dict[str, Path] | None = None,
     requested_slurm_memory_bytes: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Observe this scheduled process; writes/opens no workload/native files.
 
     Runtime roles describe intended paths only. They must be independently
@@ -596,7 +599,7 @@ def collect_native_enforcement(
     )
 
 
-def _encode(report: dict) -> bytes:
+def _encode(report: dict[str, Any]) -> bytes:
     return (json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n").encode(
         "utf-8"
     )

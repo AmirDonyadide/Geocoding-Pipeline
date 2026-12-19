@@ -32,6 +32,8 @@ def fixture(
 ) -> source.Inputs:
     root.mkdir(mode=0o700)
     args = tuple(s10.identity("synthetic-stage11:v1", i) for i in range(3))
+    assert len(args) == 3
+    ds: list[dict[str, Any]]
     hs, ds = [], []
     for i in range(contexts):
         role = "STANDARD" if i % 2 == 0 else "NATIVE"
@@ -80,19 +82,19 @@ def fixture(
             )
             members.append(hid)
         for family in s10.FAMILIES:
-            hid, membership = None, "NONE"
+            family_hid, membership = None, "NONE"
             if members and family in (("Q1" if role == "STANDARD" else "Q2"), "Q3"):
-                hid = members[0]
+                family_hid = members[0]
                 membership = "CONVERGENT_MEMBER" if family == "Q3" else "FIRST_MEMBER"
             if family == "Q4" and len(members) == 2:
-                hid, membership = members[1], "FIRST_MEMBER"
+                family_hid, membership = members[1], "FIRST_MEMBER"
             ds.append(
                 {
                     "query_context_id": context,
-                    "hypothesis_id": hid,
+                    "hypothesis_id": family_hid,
                     "family": family,
                     "eligibility_state": "ELIGIBLE"
-                    if hid is not None
+                    if family_hid is not None
                     else "INELIGIBLE",
                     "membership_state": membership,
                     "stable_source_row_id_v1": source_id,

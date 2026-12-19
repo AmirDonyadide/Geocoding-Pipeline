@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any, Never
 import json
 import socket
 from dataclasses import replace
@@ -21,8 +22,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 @pytest.fixture(autouse=True)
-def prohibit_external_io(monkeypatch):
-    def forbidden(*args, **kwargs):
+def prohibit_external_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("fixture touched the real transport, credentials or socket")
 
     monkeypatch.setattr(transport, "send", forbidden)
@@ -30,7 +31,11 @@ def prohibit_external_io(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", forbidden)
 
 
-def test_documented_example_and_reopen(tmp_path, capsys, monkeypatch):
+def test_documented_example_and_reopen(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Exercise the documented module's CLI parser and entry point, with
     # recording fixtures and an independent poison pill on all live ports.
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
@@ -88,7 +93,7 @@ def test_documented_example_and_reopen(tmp_path, capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("reason", ["missing", "mismatched"])
-def test_fixture_authority_stops_before_transport(tmp_path, reason):
+def test_fixture_authority_stops_before_transport(tmp_path: Path, reason: str) -> None:
     offline = tmp_path / "offline"
     run.execute(
         replace(example_plan(FIXTURES), response_mode=model.ResponseMode.NONE), offline
@@ -98,13 +103,13 @@ def test_fixture_authority_stops_before_transport(tmp_path, reason):
     approved = responses._plan(
         offline, manifest_sha, profile, 4, inputs.SYNTHETIC_SCOPE
     )
-    dispatches = []
+    dispatches: list[Any] = []
     driver = demo._fixture_driver(approved, dispatches)
     budget = 3
     expected_message = "SYNTHETIC_DEMO_WORKLOAD_MISMATCH"
     if reason == "missing":
 
-        def unavailable(_):
+        def unavailable(_: bytes) -> Never:
             raise inputs.DeliveryError("SYNTHETIC_DEMO_AUTHORIZATION_MISSING")
 
         driver = replace(
@@ -122,7 +127,7 @@ def test_fixture_authority_stops_before_transport(tmp_path, reason):
     assert not (output / "attempts").exists()
 
 
-def test_reviewed_runner_rejects_v01_production_scope(tmp_path):
+def test_reviewed_runner_rejects_v01_production_scope(tmp_path: Path) -> None:
     world = World(tmp_path)
     config, _, _ = configuration(
         world, phase="run-campaign", mode="EXACT_AUTHORIZED_DISPATCH"
@@ -132,12 +137,12 @@ def test_reviewed_runner_rejects_v01_production_scope(tmp_path):
         stage12_development_runtime_port.create_port(config)
 
 
-def test_reopen_after_initialization_interrupt(tmp_path, monkeypatch):
+def test_reopen_after_initialization_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "response-example"
     marker = root / ".synthetic-response-demo-v1"
     fsync_dir = run._fsync_dir
 
-    def stop_after_reservation(path):
+    def stop_after_reservation(path: Path) -> None:
         if path == root and marker.is_dir() and not (root / "offline").exists():
             raise OSError("invented initialization interruption")
         fsync_dir(path)

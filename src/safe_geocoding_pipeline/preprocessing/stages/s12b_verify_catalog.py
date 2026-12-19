@@ -9,6 +9,11 @@ import sys
 import time
 from types import SimpleNamespace
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+    from . import s12_public_scheduler as scheduler
+
 from .. import stage12_development_cli as cli
 from . import s12_b2_contract as b
 from . import s12_b2_ra_g1_local as local
@@ -22,9 +27,10 @@ from . import s12b_verify_contract as contract
 from . import s12b_integrated_plan as integrated
 
 
-def _wait(role, argv, deadline, context):
+def _wait(role: 'str', argv: 'list[str] | None', deadline: 'int', context: 'dict[str, Any]') -> 'tuple[Any, ...]':
     """Use one parent deadline through EOF and reap, including post-frame hangs."""
     executable = sys.executable
+    assert argv is not None
     command = [
         executable,
         "-I",
@@ -36,16 +42,19 @@ def _wait(role, argv, deadline, context):
     supervisor = role == "supervisor"
     clock = context["clock"]
 
-    def remaining():
+    def remaining() -> 'float':
         left = deadline - clock.now_ns()
         b.require(left > 0, "S12B_PROCESS_TIMEOUT")
-        return left / 1e9
+        validated_result: 'float' = (left / 1e9)
+        return validated_result
 
     remaining()
+    release: int | None = None
     parked = context.get("parked") if supervisor else None
     if parked is not None:
         control, release = os.pipe()
     reader, writer = os.pipe()
+    spawn_options: dict[str, Any] = {"setpgroup": 0} if supervisor else {}
     pid = None
     finished = reaped = False
     try:
@@ -57,13 +66,14 @@ def _wait(role, argv, deadline, context):
                 {"PATH": os.defpath},
                 file_actions=[(os.POSIX_SPAWN_DUP2, writer, 1)] + (
                     [(os.POSIX_SPAWN_DUP2, control, 0)] if parked is not None else []),
-                **({"setpgroup": 0} if supervisor else {}),
+                **spawn_options,
             )
         finally:
             os.close(writer)
             if parked is not None:
                 os.close(control)
         if parked is not None:
+            assert release is not None
             payload = b.canonical(parked(pid, deadline))
             remaining()
             b.require(len(payload) <= 4096 and os.write(release, payload) == len(payload),
@@ -72,7 +82,7 @@ def _wait(role, argv, deadline, context):
             release = None
         raw = bytearray()
         while True:
-            b.require(select.select([reader], [], [], remaining())[0], "S12B_PROCESS_TIMEOUT")
+            b.require(bool(select.select([reader], [], [], remaining())[0]), "S12B_PROCESS_TIMEOUT")
             chunk = os.read(reader, 4097 - len(raw))
             if not chunk:
                 break
@@ -86,7 +96,7 @@ def _wait(role, argv, deadline, context):
             time.sleep(min(0.005, remaining()))
         remaining()
         b.require(
-            actual == pid and os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0 and raw,
+            actual == pid and os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0 and bool(raw),
             "S12B_CHILD_INCOMPLETE",
         )
         result = io.metadata(bytes(raw))
@@ -108,18 +118,18 @@ def _wait(role, argv, deadline, context):
                 os.waitpid(pid, 0)
 
 
-def completion_path(config):
+def completion_path(config: 'dict[str, Any]') -> 'Path':
     r = config["runtime"]
     return ra.completion_root(r["output_parent"], r["resource_retention"]["model_sha256"])
 
 
-def _worker(args, config, context):
+def _worker(args: 'Any', config: 'dict[str, Any]', context: 'dict[str, Any]') -> 'dict[str, Any]':
     start = context["entry_ns"]
     if integrated.selected(config):
         # Pin the same installed loader and execute exactly its checked bytes.
         raw = args.runtime_port.read_bytes()
         b.require(b.sha(raw).hex() == args.runtime_port_sha256, "S12B_PRELAUNCH_CHANGED")
-        namespace = {}
+        namespace: dict[str, Any] = {}
         exec(compile(raw, str(args.runtime_port), "exec"), namespace)
         b.require(namespace["create_port"] is runtime.create_port, "S12B_PLAN_LOADER")
     port = runtime.RuntimePort(config, _test=context, resource_role_entry_ns=start)
@@ -167,7 +177,7 @@ class Tail:
 
     ra_enabled = True
 
-    def __init__(self, config, clock, worker, acquired, *, spent=None):
+    def __init__(self, config: 'dict[str, Any]', clock: 'scheduler.Clock', worker: 'dict[str, Any]', acquired: 'int', *, spent: 'dict[str, int] | None'=None) -> None:
         self.config, self.clock = config, clock
         self.settings = r = config["runtime"]
         b.require(r["population_scope"] == b.SYNTHETIC, "B2_POPULATION_SCOPE")
@@ -180,7 +190,7 @@ class Tail:
         self.root = Path(config["resource_paths"]["resource_evidence_root"])
         self.resource_binding = r["resource_retention"]
         self.completion = completion_path(config)
-        self.spent = spent or dict(calls=0, size=0, writes=0, files=0, checks=0)
+        self.spent: dict[str, int] = spent or dict(calls=0, size=0, writes=0, files=0, checks=0)
         self.records = runtime.RuntimeRecords(Path(r["records_root"]), self)
         self.selection = assurance.validate_selection(
             io.metadata(self.records.raw(r["phase_monitor_selection_sha256"]))
@@ -203,7 +213,7 @@ class Tail:
         )
         self.authority = runtime.Authority(self.records, r["authority_sha256"], config, clock)
 
-    def check_deadline(self):
+    def check_deadline(self) -> None:
         self.spent["checks"] += 1
         now = self.clock.utc()
         b.require(
@@ -217,13 +227,13 @@ class Tail:
 
     check_resource_deadline = check_deadline
 
-    def charge_ra_original_read(self, calls, size):
+    def charge_ra_original_read(self, calls: 'int', size: 'int') -> None:
         self.spent["calls"] += b.uint(calls)
         self.spent["size"] += b.uint(size)
         if hasattr(self, "binding"):
             self.require_room(0, 0, 0)
 
-    def require_room(self, calls, size, checks):
+    def require_room(self, calls: 'int', size: 'int', checks: 'int') -> None:
         for name, field, extra in (
             ("calls", "source_read_calls", calls),
             ("size", "source_read_bytes", size),
@@ -239,7 +249,7 @@ class Tail:
             self.spent["checks"] + checks <= self.stage["check_calls"], "S12B_TERMINAL_DEADLINE"
         )
 
-    def charge(self, size, files):
+    def charge(self, size: 'int', files: 'int') -> None:
         self.spent["writes"] += b.uint(size)
         self.spent["files"] += b.uint(files)
         counters = self.worker["counters"]
@@ -258,11 +268,11 @@ class Tail:
         )
         ra.current_capacity(self, next_write_bytes=size, next_creations=files)
 
-    def read(self, path):
+    def read(self, path: 'Path') -> 'Any':
         self.charge_ra_original_read(1, 8193)
         return io.metadata(io.read(path, limit=8192))
 
-    def retain(self, name, value):
+    def retain(self, name: 'str', value: 'Any') -> 'Any':
         self.charge(8192, 1)
         path = self.root / (name + ".record")
         raw = b.canonical(value)
@@ -271,7 +281,7 @@ class Tail:
         b.require(self.read(path) == value, "S12B_RETURN_CHANGED")
         return path
 
-    def recheck(self, args):
+    def recheck(self, args: 'Any') -> None:
         self.check_deadline()
         self.charge_ra_original_read(
             2,
@@ -338,7 +348,7 @@ class Tail:
         self.check_deadline()
 
 
-def _supervise(args, config, context, argv):
+def _supervise(args: 'Any', config: 'dict[str, Any]', context: 'dict[str, Any]', argv: 'list[str]') -> 'dict[str, Any]':
     clock = context["clock"]
     pid, status, worker = _wait(
         "worker",
@@ -367,7 +377,7 @@ def _supervise(args, config, context, argv):
     return dict(worker=worker, child=child, spent=tail.spent)
 
 
-def _configuration(args):
+def _configuration(args: 'Any') -> 'dict[str, Any]':
     for digest in (args.configuration_sha256, args.runtime_port_sha256, args.authorization_sha256):
         b.validate_type(digest, "D")
     config = runtime.object_at(args.configuration, args.configuration_sha256)
@@ -387,10 +397,11 @@ def _configuration(args):
         and b.sha(args.runtime_port.read_bytes()).hex() == args.runtime_port_sha256,
         "S12B_PRELAUNCH_CHANGED",
     )
-    return config
+    validated_result: 'dict[str, Any]' = (config)
+    return validated_result
 
 
-def arguments(argv):
+def arguments(argv: 'list[str] | None') -> 'Any':
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("phase", choices=(contract.PHASE, integrated.PHASE))
     for name in ("configuration", "runtime-port", "output", "scratch"):
@@ -400,7 +411,7 @@ def arguments(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None, *, _test=None):
+def main(argv: 'list[str] | None'=None, *, _test: 'Any'=None) -> 'Any':
     """Installed entry refuses before input. Only the isolated synthetic harness supplies _test."""
     entry = _test["clock"].now_ns() if _test is not None else None
     args = arguments(argv)
@@ -425,11 +436,11 @@ def main(argv=None, *, _test=None):
     return _finish(args, config, clock, deadline, pid, status, result)
 
 
-def rehearse_plan(*, clock, process_args, bind):
+def rehearse_plan(*, clock: 'Any', process_args: 'Callable[..., Any]', bind: 'Callable[..., Any]') -> 'Any':
     """Inactive process exercise. Only synthetic controls can enter _configuration."""
     entry = clock.now_ns()
     seen = set()
-    def fixture(role):
+    def fixture(role: 'str') -> 'Any':
         args = process_args(role)
         child = Path(__file__).resolve().parents[4] / "tests/stage12b_verify_process.py"
         b.require(role in ("collector", "binder", "supervisor") and role not in seen
@@ -437,10 +448,10 @@ def rehearse_plan(*, clock, process_args, bind):
                   "S12B_PLAN_PROCESS_SCOPE")
         seen.add(role)
         return args
-    context = dict(clock=clock, invocation_ns=entry, process_args=fixture)
-    pinned = []
+    context: 'Any' = dict(clock=clock, invocation_ns=entry, process_args=fixture)
+    pinned: list[Any] = []
 
-    def authorize(pid, deadline):
+    def authorize(pid: 'int', deadline: 'int') -> 'dict[str, Any]':
         collector, _, facts = _wait("collector", [str(pid)], deadline, context)
         b.require(facts["collector"] == collector and facts["supervisor"] == pid
                   and facts["parent"] == os.getpid(), "S12B_PLAN_PARENT")
@@ -466,7 +477,7 @@ def rehearse_plan(*, clock, process_args, bind):
     return _finish(args, config, clock, deadline, pid, status, result)
 
 
-def _finish(args, config, clock, deadline, pid, status, result):
+def _finish(args: 'Any', config: 'dict[str, Any]', clock: 'scheduler.Clock', deadline: 'int', pid: 'int', status: 'int', result: 'dict[str, Any]') -> 'dict[str, Any]':
     returned = clock.now_ns()
     child = result["child"]
     tail = Tail(config, clock, result["worker"], child["acquired_mono_ns"], spent=result["spent"])
@@ -514,7 +525,7 @@ def _finish(args, config, clock, deadline, pid, status, result):
             test_only=True,
         )
 
-    def before_success(size, files):
+    def before_success(size: 'int', files: 'int') -> None:
         tail.recheck(args)
         administrative = tail.read(setup / "binding.record")
         assurance.shape(administrative, execution.ADMIN_BINDING_SCHEMA)

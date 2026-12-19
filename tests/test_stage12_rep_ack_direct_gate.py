@@ -1,4 +1,6 @@
 """TEST_ONLY real direct-recovery child and matched gate; no live approval."""
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import json,sys
 from pathlib import Path
@@ -8,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 
 @pytest.fixture
-def genuine_q2():
+def genuine_q2() -> Any:
  from test_stage12_handoff_execution_window import retained_bytes
  import stage12_ra_g1_terminal_verify as verifier
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
@@ -21,7 +23,11 @@ def genuine_q2():
  return value
 
 
-def test_actual_direct_recovery_proof_and_closed_ACK_gate(genuine_q2,tmp_path,monkeypatch):
+def test_actual_direct_recovery_proof_and_closed_ACK_gate(
+    genuine_q2: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  # The actual exporter, transport, codec, archive/mirror readers and pure
  # validators run on invented TEST_ONLY controls. Retained Q2 stays historical.
  import stage12_ra_g1_environment_launch as gate

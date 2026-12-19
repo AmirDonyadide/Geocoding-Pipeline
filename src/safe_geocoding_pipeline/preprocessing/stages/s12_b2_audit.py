@@ -6,6 +6,10 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable
+
 from . import s12_b2_contract as b
 from . import s12_b2_allocation_limits as limits
 from . import s12_b2_operations as o
@@ -16,7 +20,7 @@ from . import s12_storage as io
 from . import s12_assets as assets
 
 
-def extract(raw, begin, record, work, *, layers, sources, expected_echo):
+def extract(raw: bytes, begin: dict[str, Any], record: dict[str, Any], work: dict[str, Any], *, layers: frozenset[str], sources: Any, expected_echo: Callable[[dict[str, Any]], Any]) -> Any:
     return response.extract(
         raw,
         bytes.fromhex(begin["request_execution_id"]),
@@ -32,8 +36,8 @@ def extract(raw, begin, record, work, *, layers, sources, expected_echo):
 
 
 def begin(
-    root: Path, work, ordinal, target, *, scientific_start, admission, epoch, now, core
-):
+    root: Path, work: dict[str, Any], ordinal: int, target: bytes, *, scientific_start: dict[str, Any], admission: dict[str, Any], epoch: dict[str, Any], now: str, core: dict[str, Any]
+) -> str:
     b.validate(scientific_start, "stage12_campaign_provenance_b2_v1")
     b.verify_executable_science(scientific_start)
     b.validate(admission, "stage12_segment_admission_b2_v1")
@@ -83,7 +87,7 @@ def begin(
     return b.digest(obj)
 
 
-def context(root):
+def context(root: Path) -> tuple[Any, ...]:
     begin = b.parse(io.read(root / "begin.json"), "stage12_data_begin_b2_v1")
     work = io.metadata(io.read(root / "work.json"))
     o.validate_type(work, "Work")
@@ -127,7 +131,7 @@ def context(root):
     return begin, work, start, admission
 
 
-def finish(root, record, raw, *, key: bytes, layers, sources, expected_echo, now):
+def finish(root: Path, record: dict[str, Any], raw: bytes | None, *, key: bytes, layers: frozenset[str], sources: Any, expected_echo: Callable[[dict[str, Any]], Any], now: str) -> tuple[Any, ...]:
     begin, work, start, _ = context(root)
     oa.validate_transport(record)
     b.require(
@@ -224,7 +228,7 @@ def finish(root, record, raw, *, key: bytes, layers, sources, expected_echo, now
     return receipt, b.sha(io.read(root / "receipt.json")).hex()
 
 
-def reopen(root, *, layers, sources, expected_echo, sealed=True):
+def reopen(root: Path, *, layers: frozenset[str], sources: Any, expected_echo: Callable[[dict[str, Any]], Any], sealed: bool=True) -> tuple[Any, ...]:
     begin, work, start, admission = context(root)
     inventory = io.metadata(io.read(root / "receipt.json"))
     b.require(
@@ -329,7 +333,7 @@ def reopen(root, *, layers, sources, expected_echo, sealed=True):
     return receipt, projection, raw
 
 
-def begin_control(root, value):
+def begin_control(root: Path, value: Any) -> Any:
     limits.claim("CONTROL_BEGIN")
     b.validate(value, o.CONTROL_BEGIN)
     io.reserve(root)
@@ -337,7 +341,7 @@ def begin_control(root, value):
     return b.digest(value)
 
 
-def control_timing(root, begin, recipe, record):
+def control_timing(root: Path, begin: dict[str, Any], recipe: dict[str, Any], record: dict[str, Any]) -> str:
     value = io.metadata(io.read(root / "control_timing.json"))
     b.require(
         set(value)
@@ -360,14 +364,13 @@ def control_timing(root, begin, recipe, record):
     b.require(
         value["completed_mono_ns"] >= value["started_mono_ns"], "B2_CONTROL_TIMING"
     )
-    return (
-        value["completed_mono_ns"] - value["started_mono_ns"]
+    validated_result: str = (value["completed_mono_ns"] - value["started_mono_ns"]
         > value["max_duration_ms"] * 1_000_000
-        or record["elapsed_ms"] > value["max_duration_ms"]
-    )
+        or record["elapsed_ms"] > value["max_duration_ms"])
+    return validated_result
 
 
-def finish_control(root, record, raw, recipe, adapter, *, key):
+def finish_control(root: Path, record: dict[str, Any], raw: bytes | None, recipe: dict[str, Any], adapter: Any, *, key: Any) -> tuple[Any, ...]:
     """Control validation cannot produce geocoding candidates or service closure."""
     limits.claim("CONTROL_FINISH")
     begin = b.parse(io.read(root / "begin.json"), o.CONTROL_BEGIN)
@@ -456,7 +459,7 @@ def finish_control(root, record, raw, recipe, adapter, *, key):
     return finish, b.sha(io.read(root / "receipt.json")).hex()
 
 
-def reopen_control(root, recipe, adapter):
+def reopen_control(root: Path, recipe: dict[str, Any], adapter: Any) -> Any:
     begin = b.parse(io.read(root / "begin.json"), o.CONTROL_BEGIN)
     finish = b.parse(io.read(root / "finish.json"), o.CONTROL_FINISH)
     io.verify_inventory(
@@ -541,7 +544,7 @@ def reopen_control(root, recipe, adapter):
     return finish
 
 
-def report_control(root, recipe, adapter):
+def report_control(root: Path, recipe: dict[str, Any], adapter: Any) -> dict[str, Any]:
     terminal = reopen_control(root, recipe, adapter)
     return {
         **terminal,

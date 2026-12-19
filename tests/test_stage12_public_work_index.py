@@ -1,5 +1,7 @@
 """Exact bounded public lookup; no service, protected catalog or trusted cache."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 import copy
 import pytest
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_work_index as index
@@ -9,11 +11,11 @@ from test_stage12_public_operations_v2 import inputs, offline  # noqa: F401
 
 
 @pytest.mark.parametrize("count", [1, 128, 256, 257])
-def test_source_bound_index_and_streaming_fallback(count):
+def test_source_bound_index_and_streaming_fallback(count: int) -> None:
     _, plan, _, rows, _ = inputs(count)
     reads = []
 
-    def read(key):
+    def read(key: int) -> Any:
         reads.append(key)
         return copy.deepcopy(rows[key - 1])
 
@@ -35,7 +37,7 @@ def test_source_bound_index_and_streaming_fallback(count):
     "mutation",
     ["edited", "swapped", "missing", "extra", "changed_manifest", "reader_only"],
 )
-def test_index_rejects_changed_original_work_or_reader(mutation):
+def test_index_rejects_changed_original_work_or_reader(mutation: str) -> None:
     _, plan, _, rows, _ = inputs(3)
     source = copy.deepcopy(rows)
     value = index.WorkIndex(lambda: iter(source), lambda key: source[key - 1], plan)
@@ -59,7 +61,7 @@ def test_index_rejects_changed_original_work_or_reader(mutation):
 
 
 @pytest.mark.parametrize("count", [1, 128, 129])
-def test_bounded_ledger_matches_default_with_controls_retry_and_unknown(count):
+def test_bounded_ledger_matches_default_with_controls_retry_and_unknown(count: int) -> None:
     works = [
         {"work_id": i, "kind": "DATA" if i % 2 else "SERVICE_CONTROL"}
         for i in range(1, count + 1)
@@ -95,7 +97,7 @@ def test_bounded_ledger_matches_default_with_controls_retry_and_unknown(count):
         )
     seen = []
 
-    def receipt(work, event):
+    def receipt(work: Any, event: Any) -> None:
         seen.append((work["work_id"], event["attempt"]))
 
     expected = list(
@@ -105,7 +107,7 @@ def test_bounded_ledger_matches_default_with_controls_retry_and_unknown(count):
     seen.clear()
     calls = 0
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from events
@@ -128,7 +130,7 @@ def test_bounded_ledger_matches_default_with_controls_retry_and_unknown(count):
         "oversized_batch",
     ],
 )
-def test_bounded_ledger_rejects_invalid_evidence(bad):
+def test_bounded_ledger_rejects_invalid_evidence(bad: str) -> None:
     works = [{"work_id": i, "kind": "DATA"} for i in range(1, 130)]
     begin = {"kind": "BEGIN_DURABLE", "body": {"work_id": 1, "attempt": 1}}
     final = {
@@ -148,14 +150,14 @@ def test_bounded_ledger_rejects_invalid_evidence(bad):
         events.reverse()
     calls = 0
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from events
         if bad == "changed_prefix" and calls > 1:
             yield {"kind": "TEST_ONLY_CHANGED", "body": {}}
 
-    def receipt(*_):
+    def receipt(*_: Any) -> None:
         if bad == "missing_receipt":
             raise c.Stage12Error("S12_CAPTURE_INCOMPLETE")
 

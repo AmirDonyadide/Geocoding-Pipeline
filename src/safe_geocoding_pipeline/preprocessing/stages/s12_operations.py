@@ -208,7 +208,7 @@ class Admission:
     No token accumulation/burst and no automatic breaker reset.
     """
 
-    def __init__(self, operations: Operations):
+    def __init__(self, operations: Operations) -> None:
         operations.validate()
         self.operations = operations
         self.next_admission_ms = 0

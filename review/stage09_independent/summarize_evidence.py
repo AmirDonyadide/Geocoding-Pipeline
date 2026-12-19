@@ -4,6 +4,8 @@ Usage: python summarize_evidence.py /private/path/1772139_complete.json
 Outputs global aggregates and the twelve largest country Q04 conflict totals.
 The full country/scope/rule cross-tab remains in the controlled job receipt.
 """
+from __future__ import annotations
+from typing import Any
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -13,7 +15,7 @@ import sys
 RECEIPT_SHA256 = "9ce865fbaf7c6b7acf769a9e9c5c7e76a112eb3dd8bf4b6630867fca0f736a4b"
 
 
-def main():
+def main() -> None:
     payload = Path(sys.argv[1]).read_bytes()
     assert hashlib.sha256(payload).hexdigest() == RECEIPT_SHA256
     receipt = json.loads(payload)
@@ -26,8 +28,8 @@ def main():
     diagnostics = receipt["diagnostics"]
     rows = diagnostics["q04_rule_representation"]
 
-    def state_counts(group):
-        states = Counter()
+    def state_counts(group: Any) -> dict[str, Any]:
+        states: Counter[str] = Counter()
         for row in group:
             states[row["state"]] += row["n"]
         evaluable = states["SUPPORTED"] + states["CONTRADICTED"]
@@ -40,20 +42,22 @@ def main():
             if evaluable else None,
         }
 
-    def grouped(field):
+    def grouped(field: str) -> dict[Any, Any]:
         values = sorted({row[field] for row in rows})
         return {value: state_counts([r for r in rows if r[field] == value])
                 for value in values}
 
     countries = grouped("country")
     top_countries = sorted(countries, key=lambda key: (-countries[key]["contradicted"], key))[:12]
+    shapes: Counter[tuple[Any, ...]]
+    counterfactuals: Counter[str]
     shapes, counterfactuals = Counter(), Counter()
     for row in diagnostics["q04_conflict_shapes"]:
         shapes[row["shape"]] += row["n"]
     for row in diagnostics["q04_counterfactual_diagnostics"]:
         counterfactuals[row["diagnostic"]] += row["n"]
     counterfactuals.setdefault("trim_whitespace", 0)
-    concentration = defaultdict(Counter)
+    concentration: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for row in diagnostics["q04_candidate_concentration"]:
         for field in ("evaluable_checks", "candidates", "conflicts", "conflict_candidates", "unique_candidate_values"):
             concentration[row["evidence_scope"]][field] += row[field]
@@ -61,7 +65,7 @@ def main():
         selected = [r for r in diagnostics["q04_largest_candidate_bins"] if r["evidence_scope"] == scope]
         for field in ("max_checks_per_candidate", "max_conflicts_per_candidate"):
             concentration[scope][field] = max(r[field] for r in selected)
-    q08 = Counter()
+    q08: Counter[tuple[Any, ...]] = Counter()
     for row in diagnostics["q08"]:
         q08[row["result_state"]] += row["n"]
     summary = {

@@ -49,8 +49,8 @@ def validate() -> dict[str, Any]:
             ROOT / "src/safe_geocoding_pipeline/preprocessing/stage11_cli.py",
         ]
     )
-    for path in files:
-        content = path.read_text()
+    for source_file in files:
+        content = source_file.read_text()
         c.require(
             not any(
                 re.search(pattern, content)

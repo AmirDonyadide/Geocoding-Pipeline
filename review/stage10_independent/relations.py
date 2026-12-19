@@ -2,26 +2,43 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
 import hashlib
 from collections import Counter
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from common import (
-    INTENT_FIELDS,
-    REASONS,
-    SELECTORS,
-    certificate,
-    framed,
-    full_intent,
-    identity,
-    ordered,
-    parquet_rows,
-    rows,
-    scalar,
-    step,
-)
+if TYPE_CHECKING:
+    from review.stage10_independent.common import (
+        INTENT_FIELDS,
+        REASONS,
+        SELECTORS,
+        certificate,
+        framed,
+        full_intent,
+        identity,
+        ordered,
+        parquet_rows,
+        rows,
+        scalar,
+        step,
+    )
+else:
+    from common import (
+        INTENT_FIELDS,
+        REASONS,
+        SELECTORS,
+        certificate,
+        framed,
+        full_intent,
+        identity,
+        ordered,
+        parquet_rows,
+        rows,
+        scalar,
+        step,
+    )
 
 EXPECTED_FAMILIES = {
     "Q1": (33977, 33977, 0, 35770),
@@ -33,7 +50,7 @@ EXPECTED_FAMILIES = {
 }
 
 
-def derive_contexts(db, upstream, check):
+def derive_contexts(db: Any, upstream: Any, check: Callable[..., Any]) -> dict[str, Any]:
     # Derive the accepted two scalar slots independently, retaining UNION ALL.
     db.execute("""CREATE TABLE review_occurrence_slots AS
       SELECT stable_source_row_id_v1,'STANDARD' stage08_representation,
@@ -53,9 +70,9 @@ def derive_contexts(db, upstream, check):
             pa.field("stage06_exact_candidate_id", pa.binary()),
         ]
     )
-    buffer = []
+    buffer: list[Any] = []
 
-    def flush():
+    def flush() -> None:
         if buffer:
             db.register(
                 "review_context_batch", pa.Table.from_pylist(buffer, schema=schema)
@@ -177,7 +194,7 @@ def derive_contexts(db, upstream, check):
     }
 
 
-def logical_and_identifiers(root, manifest, upstream, check):
+def logical_and_identifiers(root: Any, manifest: dict[str, Any], upstream: Any, check: Callable[..., Any]) -> dict[str, Any]:
     # Shared Arrow schema is only a byte-format adapter; IDs and E are independent.
     from safe_geocoding_pipeline.preprocessing.stages import s10_query_io as io
 
@@ -190,7 +207,7 @@ def logical_and_identifiers(root, manifest, upstream, check):
         is_h = name == "query_hypothesis"
         schema = io.output_schema(name)
         paths = [root / f["relative_path"] for f in record["files"]]
-        bad = Counter()
+        bad: Counter[str] = Counter()
         digest = hashlib.sha256(b"SAFE:stage10-relation:v1\0")
         for chunk in framed(
             (bytes.fromhex(record["schema_sha256"]), record["row_count"])
@@ -354,7 +371,7 @@ def logical_and_identifiers(root, manifest, upstream, check):
     return result
 
 
-def relational(db, check):
+def relational(db: Any, check: Callable[..., Any]) -> dict[str, Any]:
     queries = {
         "hypothesis_pk": "SELECT count(*)-count(DISTINCT hypothesis_id) FROM query_hypothesis",
         "decision_pk": "SELECT count(*)-count(DISTINCT family_decision_id) FROM query_family_decision",
@@ -467,8 +484,8 @@ def relational(db, check):
     }
 
 
-def baselines_and_boundaries(db, check):
-    bad = Counter()
+def baselines_and_boundaries(db: Any, check: Callable[..., Any]) -> dict[str, Any]:
+    bad: Counter[str] = Counter()
     reviewed = 0
     for role in ("STANDARD", "NATIVE"):
         prefix = role.lower()

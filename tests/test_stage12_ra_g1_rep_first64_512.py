@@ -1,10 +1,14 @@
 """Exact representative512 successor; every record here is synthetic, never live authority."""
+from __future__ import annotations
+from typing import Any, Callable, Never
+from types import SimpleNamespace
 from copy import deepcopy
 from pathlib import Path
 import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as contract
@@ -24,7 +28,7 @@ from test_stage12_ra_g1_production_binding import (  # noqa: F401
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def synthetic_adoption():
+def synthetic_adoption() -> dict[str, Any]:
     # Known baseline references identify the adopted design; recommendation hash is invented.
     return dict(schema_version=a.REP512_ADOPTION, scope="REPRESENTATIVE_NO_SERVICE",
         policy_sha256=allocation.digest(a.rep512_policy_descriptor()),
@@ -38,7 +42,7 @@ def synthetic_adoption():
         public_protected_budgets_unchanged=True, workload_authority_issued=False)
 
 
-def upgrade(value):
+def upgrade(value: Any) -> Any:
     result = admin_upgrade(value)
     result["version"] = allocation.REP512_VERSION
     result["rep_first64_512_adoption"] = synthetic_adoption()
@@ -50,7 +54,7 @@ def upgrade(value):
     return result
 
 
-def selected():
+def selected() -> Any:
     sources, backends = inputs()
     _, prefix, _ = bootstrap_inputs()
     from test_stage12_ra_g1_rep_admin_budget import synthetic_adoption as old_adoption
@@ -67,7 +71,7 @@ def selected():
         descriptor_inventory_sha256=H, graph_sha256=H, paths_sha256=H, implementation_review_sha256=H)
 
 
-def test_exact_coupled_bounds_and_unchanged_other_stages():
+def test_exact_coupled_bounds_and_unchanged_other_stages() -> None:
     old, new = historical_selected(), selected()
     assert new["schema_version"] == a.REP512_SELECTION
     first = new["limits"]["stages"][0]
@@ -86,41 +90,41 @@ def test_exact_coupled_bounds_and_unchanged_other_stages():
         assert old["limits"][key] == new["limits"][key]
 
 
-def test_inclusive_512_and_legacy_boundary():
+def test_inclusive_512_and_legacy_boundary() -> None:
     new = selected()
     a.validate_selection(new)
     new["limits"]["stages"][0]["deadline_ms"] = 512001
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_selection(new)
     old = historical_selected()
     old["limits"]["stages"][0]["deadline_ms"] = 346001
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_selection(old)
 
 
 @pytest.mark.parametrize("field", ["administrator_attestation", "direct_owner_numerical_statement_claimed",
     "prospective_only", "historical_346_unchanged", "other_stage_caps_unchanged",
     "public_protected_budgets_unchanged", "workload_authority_issued"])
-def test_adoption_exact_boolean_scope_and_digest(field):
+def test_adoption_exact_boolean_scope_and_digest(field: str) -> None:
     chosen, value = selected(), synthetic_adoption()
     value[field] = not value[field]
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_rep512_adoption(value, chosen)
 
 
 @pytest.mark.parametrize("scope", ["PUBLIC_SYNTHETIC_ONLY", "DEVELOPMENT_ONLY", "DEVELOPMENT_LOCAL_PREPARATION"])
-def test_no_public_or_protected_successor(scope):
+def test_no_public_or_protected_successor(scope: str) -> None:
     sources, backends = inputs()
     with pytest.raises(ac.AccountingError):
         ac.compile_inventory(sources, backends, scope, bootstrap_successor=True,
             shared_lease_successor=True, rep_admin_successor=True, first64_512_successor=True)
     value = selected()
     value["scope"] = scope
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_selection(value)
 
 
-def test_accounting_original_recompilation_and_mixed_family_rejection():
+def test_accounting_original_recompilation_and_mixed_family_rejection() -> None:
     sources, backends = inputs()
     inv, _ = ac.compile_inventory(sources, backends, allocation.SCOPE,
         bootstrap_successor=True, shared_lease_successor=True, rep_admin_successor=True,
@@ -141,7 +145,7 @@ def test_accounting_original_recompilation_and_mixed_family_rejection():
             ac.validate_inventory(changed)
 
 
-def test_family_and_phase_descriptor_compatibility():
+def test_family_and_phase_descriptor_compatibility() -> None:
     new, old = selected(), historical_selected()
     diagnostic.validate_resource_family(diagnostic.REP512_VERSION, new)
     diagnostic.validate_resource_family(diagnostic.REP_ADMIN_VERSION, old)
@@ -152,10 +156,10 @@ def test_family_and_phase_descriptor_compatibility():
     assert diagnostic.descriptor(diagnostic.REP_ADMIN_VERSION)["phases"][0]["proposed_phase_ms"] == 346000
     assert diagnostic.phases_for(diagnostic.REP512_VERSION)[0][2] == 1817
     for name, value in contract.descriptors(rep_admin_successor=True).items():
-        assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == a.c.canonical(value)
+        assert (ROOT / "docs/scientific_assets" / (name + ".json")).read_bytes() == s12_retrieval_contract.canonical(value)
 
 
-def test_actual_builder_controller_audit_and_exact_validators(production, monkeypatch):  # noqa: F811 -- pytest fixture injection
+def test_actual_builder_controller_audit_and_exact_validators(production: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811 -- pytest fixture injection
     case = production
     case.allocation = upgrade(case.allocation)
     data, objects = case.preparer.build(case.allocation, case.bootstrap, **case.kwargs)
@@ -175,7 +179,10 @@ def test_actual_builder_controller_audit_and_exact_validators(production, monkey
             case.diagnostic.validate_workloads(actual)
             case.diagnostic.validate_resource_family(actual["version"], objects["resource_selection"])
             class Originals:
-                def read(self, path, *, limit, original):
+                def output(self, path: Path, digest: str) -> Never:
+                    raise AssertionError("Unexpected write to a read-only fixture")
+
+                def read(self, path: Path, *, limit: int, original: Callable[..., Any]) -> Any:
                     return run.original(path, limit=limit)
             with s12_storage.read_view(Originals()):
                 case.diagnostic.validate_grants(actual, bundle)
@@ -185,36 +192,36 @@ def test_actual_builder_controller_audit_and_exact_validators(production, monkey
 
 
 @pytest.mark.parametrize("field", ["events", "creations", "deadline_ms", "logical_write_bytes"])
-def test_new_family_rejects_underfunded_phase(field):
+def test_new_family_rejects_underfunded_phase(field: str) -> None:
     value = selected()
     value["limits"]["stages"][0][field] -= 1
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_selection(value)
 
 
 @pytest.mark.parametrize("field", ["EVENT_FILE", "EXCLUSIVE_FILE"])
-def test_new_family_rejects_underfunded_global_counter(field):
+def test_new_family_rejects_underfunded_global_counter(field: str) -> None:
     value = selected()
     value["limits"]["application_counters"][field] -= 1
-    with pytest.raises(a.c.Stage12Error):
+    with pytest.raises(s12_retrieval_contract.Stage12Error):
         a.validate_selection(value)
 
 
 @pytest.mark.parametrize("encoded", [False, True])
 @pytest.mark.parametrize("mutate", [False, True])
-def test_real_session_revalidates_original_512_adoption(tmp_path, encoded, mutate):
+def test_real_session_revalidates_original_512_adoption(tmp_path: Path, encoded: bool, mutate: bool) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as monitor
     from test_stage12_ra_g1_rep_admin_budget import synthetic_adoption as admin_adoption
     chosen = selected()
     authority = Authority(chosen)
     original, admin = synthetic_adoption(), admin_adoption()
     calls = []
-    def reader(identity):
+    def reader(identity: Any) -> Any:
         calls.append(identity)
         value = original if identity == chosen["rep_first64_512_adoption_sha256"] else admin
         return allocation.canonical(value) if encoded else deepcopy(value)
-    def factory(retain):
-        def observed(kind):
+    def factory(retain: Any) -> Any:
+        def observed(kind: str) -> dict[Any, Any]:
             row = observation(chosen, enter=time.monotonic_ns(), kind=kind)
             row["phase_id"] = 8
             row["visible_identity_inventory_sha256"] = retain(original_observation(row))
@@ -232,7 +239,7 @@ def test_real_session_revalidates_original_512_adoption(tmp_path, encoded, mutat
         assert calls == [chosen["rep_first64_512_adoption_sha256"], chosen["rep_admin_budget_adoption_sha256"]]
         if mutate:
             original["prospective_only"] = False
-            with pytest.raises(a.c.Stage12Error):
+            with pytest.raises(s12_retrieval_contract.Stage12Error):
                 value.freeze_and_open(frozen_data_inventory_sha256=H, actual_opener=lambda: True)
             assert not value.completed
         else:

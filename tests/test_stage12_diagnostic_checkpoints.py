@@ -1,5 +1,7 @@
 """Local, bounded supplementary-checkpoint tests; no service adapters or keys."""
 
+from __future__ import annotations
+from typing import Any
 import errno
 import importlib.util
 import json
@@ -16,11 +18,12 @@ MODULE = (
     Path(__file__).resolve().parents[1] / "scripts/stage12_diagnostic_checkpoints.py"
 )
 SPEC = importlib.util.spec_from_file_location("diagnostic_checkpoints", MODULE)
+assert SPEC is not None and SPEC.loader is not None
 cp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cp)
 
 
-def row(n=1):
+def row(n: int=1) -> list[Any]:
     return [
         "size40_deep",
         "COMPARISON_STORAGE_AND_SOURCE_SETUP",
@@ -34,8 +37,8 @@ def row(n=1):
     ]
 
 
-def test_private_canonical_chain_watermarks_and_final_marker(tmp_path):
-    charges = []
+def test_private_canonical_chain_watermarks_and_final_marker(tmp_path: Path) -> None:
+    charges: list[Any] = []
     writer = cp.Checkpoints(
         tmp_path / "checkpoints", budget_charge=charges.append, interval_seconds=60
     )
@@ -58,7 +61,7 @@ def test_private_canonical_chain_watermarks_and_final_marker(tmp_path):
         assert file.stat().st_mode & 0o777 == 0o600
 
 
-def test_ring_and_chunk_loss_explicit_and_bounded(tmp_path):
+def test_ring_and_chunk_loss_explicit_and_bounded(tmp_path: Path) -> None:
     writer = cp.Checkpoints(
         tmp_path / "checkpoints", ring_size=4, chunk_records=2, interval_seconds=60
     )
@@ -75,7 +78,7 @@ def test_ring_and_chunk_loss_explicit_and_bounded(tmp_path):
     assert writer.snapshot()["buffered_rows"] == 4
 
 
-def test_small_byte_limit_truncates_only_supplementary_rows(tmp_path):
+def test_small_byte_limit_truncates_only_supplementary_rows(tmp_path: Path) -> None:
     writer = cp.Checkpoints(
         tmp_path / "checkpoints", max_bytes=1024, interval_seconds=60
     )
@@ -90,7 +93,7 @@ def test_small_byte_limit_truncates_only_supplementary_rows(tmp_path):
     assert all(p.stat().st_size <= 1024 for p in writer.root.iterdir())
 
 
-def test_periodic_checkpoint_survives_without_finally(tmp_path):
+def test_periodic_checkpoint_survives_without_finally(tmp_path: Path) -> None:
     writer = cp.Checkpoints(tmp_path / "checkpoints", interval_seconds=0.02)
     writer.record(row())
     deadline = time.monotonic() + 2
@@ -103,8 +106,8 @@ def test_periodic_checkpoint_survives_without_finally(tmp_path):
 
 @pytest.mark.parametrize("termination", ["os._exit(23)", "raise KeyboardInterrupt"])
 def test_child_hard_exit_or_interruption_preserves_flushed_prefix(
-    tmp_path, termination
-):
+    tmp_path: Path, termination: str
+) -> None:
     root = tmp_path / "checkpoints"
     code = f"""
 import importlib.util, os, socket
@@ -128,8 +131,8 @@ writer.record({row(20)!r})
 
 @pytest.mark.parametrize("partial_next", [False, True])
 def test_real_hard_exit_preserves_periodic_prefix_and_marks_partial_tail(
-    tmp_path, partial_next
-):
+    tmp_path: Path, partial_next: bool
+) -> None:
     root = tmp_path / "checkpoints"
     code = f"""
 import importlib.util, os, socket, time
@@ -166,11 +169,14 @@ os._exit(23)
         assert prefix["reason"] == "NO_FINAL_CHECKPOINT"
 
 
-def test_record_does_not_wait_for_writer_io_or_serialization(tmp_path, monkeypatch):
+def test_record_does_not_wait_for_writer_io_or_serialization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     entered, release = threading.Event(), threading.Event()
     original = cp.Checkpoints._persist
 
-    def blocked(self, raw, index):
+    def blocked(self: Any, raw: bytes, index: int) -> Any:
         entered.set()
         assert release.wait(2)
         return original(self, raw, index)
@@ -187,8 +193,11 @@ def test_record_does_not_wait_for_writer_io_or_serialization(tmp_path, monkeypat
     assert cp.read_prefix(writer.root)["last_watermark"] == 2
 
 
-def test_partial_disk_full_preserved_and_no_refund_or_retry(tmp_path, monkeypatch):
-    charges = []
+def test_partial_disk_full_preserved_and_no_refund_or_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    charges: list[Any] = []
     writer = cp.Checkpoints(
         tmp_path / "checkpoints", budget_charge=charges.append, interval_seconds=60
     )
@@ -197,7 +206,7 @@ def test_partial_disk_full_preserved_and_no_refund_or_retry(tmp_path, monkeypatc
     original = cp.os.write
     count = 0
 
-    def disk_full(fd, raw):
+    def disk_full(fd: int, raw: bytes) -> Any:
         nonlocal count
         count += 1
         if count == 1:
@@ -220,8 +229,8 @@ def test_partial_disk_full_preserved_and_no_refund_or_retry(tmp_path, monkeypatc
     assert count == 2
 
 
-def test_budget_precharge_before_open_and_file_limit(tmp_path):
-    def exhausted(_):
+def test_budget_precharge_before_open_and_file_limit(tmp_path: Path) -> None:
+    def exhausted(_: Any) -> None:
         raise RuntimeError("private error must not appear")
 
     writer = cp.Checkpoints(
@@ -239,7 +248,7 @@ def test_budget_precharge_before_open_and_file_limit(tmp_path):
 
 
 @pytest.mark.parametrize("change", ["tamper", "extra", "missing", "symlink", "mode"])
-def test_reader_rejects_tampering_and_membership_changes(tmp_path, change):
+def test_reader_rejects_tampering_and_membership_changes(tmp_path: Path, change: str) -> None:
     writer = cp.Checkpoints(tmp_path / "checkpoints", interval_seconds=60)
     writer.record(row())
     writer.flush(timeout=2)
@@ -261,7 +270,7 @@ def test_reader_rejects_tampering_and_membership_changes(tmp_path, change):
     assert cp.read_prefix(writer.root)["incomplete"]
 
 
-def test_schema_rejects_unsafe_rows_and_unbounded_selections(tmp_path):
+def test_schema_rejects_unsafe_rows_and_unbounded_selections(tmp_path: Path) -> None:
     writer = cp.Checkpoints(tmp_path / "checkpoints", interval_seconds=60)
     for value in (
         ["query with spaces"] + row()[1:],
@@ -281,7 +290,7 @@ def test_schema_rejects_unsafe_rows_and_unbounded_selections(tmp_path):
             cp.Checkpoints(tmp_path / "invalid", **kwargs)
 
 
-def test_reader_bounds_and_within_chunk_missing_ordinal_rejected(tmp_path):
+def test_reader_bounds_and_within_chunk_missing_ordinal_rejected(tmp_path: Path) -> None:
     writer = cp.Checkpoints(tmp_path / "checkpoints", interval_seconds=60)
     for n in range(3):
         writer.record(row(n))
@@ -301,8 +310,8 @@ def test_reader_bounds_and_within_chunk_missing_ordinal_rejected(tmp_path):
     assert cp.read_prefix(writer.root)["reason"] == "CHECKPOINT_RECORD_ORDER_INVALID"
 
 
-def test_untrusted_exception_cannot_become_persisted_failure_code(tmp_path):
-    def exhausted(_):
+def test_untrusted_exception_cannot_become_persisted_failure_code(tmp_path: Path) -> None:
+    def exhausted(_: Any) -> None:
         raise cp.CheckpointError("PRIVATE_SECRET_EXCEPTION")
 
     writer = cp.Checkpoints(
@@ -313,11 +322,11 @@ def test_untrusted_exception_cannot_become_persisted_failure_code(tmp_path):
     assert "PRIVATE" not in repr(writer.snapshot())
 
 
-def test_serialization_is_also_outside_ring_lock(tmp_path, monkeypatch):
+def test_serialization_is_also_outside_ring_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entered, release = threading.Event(), threading.Event()
     original = cp._canonical
 
-    def blocked(payload):
+    def blocked(payload: Any) -> Any:
         entered.set()
         assert release.wait(2)
         return original(payload)
@@ -336,7 +345,7 @@ def test_serialization_is_also_outside_ring_lock(tmp_path, monkeypatch):
     assert cp.read_prefix(writer.root)["last_watermark"] == 2
 
 
-def test_public_lossless_checkpoint_survives_hard_exit_without_final_claim(tmp_path):
+def test_public_lossless_checkpoint_survives_hard_exit_without_final_claim(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_checkpoints as cp,
     )
@@ -369,7 +378,7 @@ os._exit(23)
     assert prefix["sampling_coverage_proof"] is False
 
 
-def test_legacy_standalone_import_before_src_is_available(tmp_path):
+def test_legacy_standalone_import_before_src_is_available(tmp_path: Path) -> None:
     root = tmp_path / "standalone"
     code = f"""
 import importlib.util, socket

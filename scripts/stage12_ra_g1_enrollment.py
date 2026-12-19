@@ -4,6 +4,7 @@ The current data-only record is part of the trusted runtime installation.
 It must be provisioned independently of the caller and the package. Replace
 atomically to attach the dependent plan. Remove to withdraw authorization.
 """
+from __future__ import annotations
 
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any, TypedDict, Unpack
 
 import stage12_ra_g1_native as n
 from stage12_ra_g1_native import allocation as a, digest, need
+
 
 DENIED = "RA_G1_NATIVE_RELEASE_UNISSUED"
 DOMAIN = "stage12_b_native_controlled_release_1"
@@ -136,7 +138,7 @@ def _installed() -> bytes:
     return _snapshot[2]
 
 
-def ledger(root):
+def ledger(root: str | Path) -> str:
     root = Path(root)
     st = root.lstat()
     need(
@@ -150,7 +152,7 @@ def ledger(root):
     return digest([str(root), st.st_dev, st.st_ino, st.st_uid])
 
 
-def selection_pins(s):
+def selection_pins(s: dict[str, Any]) -> dict[str, Any]:
     from stage12_ra_g1_direct_recovery import DIRECT_CONSUMER_PATHS, consumer_digest
 
     need(n.queued(s), DENIED)
@@ -171,7 +173,7 @@ def selection_pins(s):
     )
 
 
-def workload():
+def workload() -> str:
     return digest(
         dict(
             scope=a.SCOPE,
@@ -328,6 +330,7 @@ def verify(
             ],
             DENIED,
         )
+        assert child is not None
     # Outcome approval is necessarily later than the software approval.
     # A controller-supplied digest or reviewer label is never an endorsement.
     endorsed = head["endorsement"]
@@ -340,6 +343,7 @@ def verify(
             and a.h(endorsed["publication"]),
             DENIED,
         )
+        assert child is not None
     if publication is None:
         need(endorsed is None, DENIED)
     else:
@@ -349,10 +353,11 @@ def verify(
             and endorsed["publication"] == digest(publication),
             DENIED,
         )
+        assert plan is not None and endorsed is not None
     return digest(p)
 
 
-def publication_pins(plan, proof, reopened, review, report, manifest, outcome):
+def publication_pins(plan: dict[str, Any], proof: dict[str, Any], reopened: Any, review: dict[str, Any], report: Any, manifest: bytes, outcome: dict[str, Any]) -> dict[str, Any]:
     import hashlib
 
     need(
@@ -372,7 +377,7 @@ def publication_pins(plan, proof, reopened, review, report, manifest, outcome):
     )
 
 
-def charge(reader):
+def charge(reader: Any) -> None:
     """One bounded head read per role, including one growth byte, even on a cache hit."""
     if hasattr(reader, "budget"):
         budget = reader.budget

@@ -20,6 +20,8 @@ import sys
 import time
 from typing import Any
 
+from collections.abc import Iterator
+
 VERSION = "stage12_terminal_stream_v1"
 FIFO_VERSION = "stage12_terminal_stream_v2_inert_fifo"
 MAGIC = b"S12TC001\n"
@@ -109,12 +111,12 @@ class Stop(RuntimeError):
     """Static, non-data-bearing failure."""
 
 
-def need(value, code):
+def need(value: object, code: str) -> None:
     if not value:
         raise Stop(code)
 
 
-def close_owned(budget, descriptors):
+def close_owned(budget: Any, descriptors: Any) -> None:
     """Attempt every owned close; preserve an active failure and mark uncertainty."""
     primary = sys.exc_info()[1]
     uncertain = False
@@ -129,12 +131,12 @@ def close_owned(budget, descriptors):
         if budget is not None:
             budget.cleanup_uncertain = True
         if type(primary) is Stop:
-            primary.cleanup_uncertain = True
+            setattr(primary, 'cleanup_uncertain', True)
         if primary is None:
             raise Stop("CLOSE_UNCERTAIN")
 
 
-def uint(value, positive=False):
+def uint(value: Any, positive: bool=False) -> Any:
     need(type(value) is int and (0 < value if positive else 0 <= value) and value < 2**64,
          "INTEGER")
     return value
@@ -145,7 +147,7 @@ def canonical(value: Any) -> bytes:
                        ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 
 
-def pairs(items):
+def pairs(items: list[Any]) -> Any:
     result = {}
     for key, value in items:
         need(key not in result, "DUPLICATE_KEY")
@@ -153,7 +155,7 @@ def pairs(items):
     return result
 
 
-def parse(raw):
+def parse(raw: bytes) -> Any:
     try:
         value = json.loads(raw, object_pairs_hook=pairs,
                            parse_constant=lambda _: (_ for _ in ()).throw(Stop("JSON")))
@@ -165,12 +167,12 @@ def parse(raw):
         raise Stop("JSON") from None
 
 
-def ident(info):
+def ident(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
             info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def path_text(value):
+def path_text(value: Any) -> Any:
     need(type(value) is str and value and "\\" not in value
          and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value), "PATH")
     try:
@@ -181,7 +183,7 @@ def path_text(value):
     return value
 
 
-def absolute(value):
+def absolute(value: str | Path) -> Any:
     value = path_text(value)
     result = Path(value)
     need(result.is_absolute() and str(result) == os.path.normpath(value)
@@ -189,7 +191,7 @@ def absolute(value):
     return result
 
 
-def ancestors(path, links=True):
+def ancestors(path: Any, links: bool=True) -> Any:
     """Bounded lexical ancestors; never follow a symlink."""
     need(len(path.parts) <= 81 and len(os.fsencode(path)) <= 8192, "ANCESTOR")
     chain = []
@@ -201,12 +203,12 @@ def ancestors(path, links=True):
     return chain
 
 
-def check_ancestors(chain):
+def check_ancestors(chain: Any) -> None:
     for path, expected in chain:
         need(ident(path.lstat())[:len(expected)] == expected, "ANCESTOR_CHANGED")
 
 
-def private(info, kind, uid, gid=None):
+def private(info: os.stat_result, kind: str, uid: int, gid: int | None=None) -> None:
     wanted = stat.S_ISDIR if kind == "DIR" else stat.S_ISREG
     need(wanted(info.st_mode) and stat.S_IMODE(info.st_mode) == (0o700 if kind == "DIR" else 0o600)
          and info.st_uid == uid and (gid is None or info.st_gid == gid), "PRIVATE")
@@ -216,11 +218,11 @@ def private(info, kind, uid, gid=None):
         uint(value)
 
 
-def contained(path, root):
+def contained(path: Path, root: Path) -> bool:
     return path == root or path.is_relative_to(root)
 
 
-def selection_read(path, expected, entered):
+def selection_read(path: Path, expected: Any, entered: int) -> Any:
     need(type(expected) is str and HEX.fullmatch(expected), "SELECTION_HASH")
     chain = ancestors(path)
     before = path.lstat()
@@ -247,7 +249,10 @@ def selection_read(path, expected, entered):
 
 
 class Selection:
-    def __init__(self, value, offline, test_root):
+    inert: dict[str, Any]
+    roots: dict[str, Any]
+    external: dict[str, Any]
+    def __init__(self, value: Any, offline: bool, test_root: Path | None) -> None:
         need(type(value) is dict, "SELECTION")
         expected_keys = {
             "version", "scope", "state", "approval_sha256", "source_uid", "source_gid",
@@ -264,6 +269,7 @@ class Selection:
         if offline:
             need(value["scope"] == "TEST_ONLY_INVENTED" and value["state"] == "TEST_ONLY"
                  and value["approval_sha256"] is None and test_root is not None, "SCOPE")
+            assert test_root is not None
         else:
             need(value["scope"] == "NATIVE_TERMINAL_ORIGINALS" and value["state"] == "ISSUED"
                  and type(value["approval_sha256"]) is str
@@ -309,6 +315,7 @@ class Selection:
         physical = list(self.roots.values()) + list(self.external.values())
         for i, path in enumerate(physical):
             if offline:
+                assert test_root is not None
                 need(contained(path, test_root) and path != test_root, "OFFLINE_ROOT")
             for other in physical[:i]:
                 need(not contained(path, other) and not contained(other, path), "ROOT_OVERLAP")
@@ -339,7 +346,7 @@ class Selection:
                      "PRIVATE")
                 self.inert[logical] = list(identity)
 
-    def relative(self, value):
+    def relative(self, value: Any) -> Any:
         value = path_text(value)
         pieces = value.split("/")
         need(not value.startswith("/") and all(p not in ("", ".", "..") for p in pieces)
@@ -348,7 +355,7 @@ class Selection:
              and all(len(p.encode()) <= self.limits["name_bytes"] for p in pieces), "MEMBER_PATH")
         return value
 
-    def disjoint_output(self, output, test_root=None):
+    def disjoint_output(self, output: Path, test_root: Path | None=None) -> None:
         for source in list(self.roots.values()) + list(self.external.values()):
             need(not contained(output, source) and not contained(source, output), "OUTPUT_OVERLAP")
         if test_root is not None:
@@ -356,7 +363,13 @@ class Selection:
 
 
 class Budget:
-    def __init__(self, selected, entered):
+    counts: dict[str, int]
+    end: int
+    epoch_end: int
+    output_path: Any
+    output_static: Any
+    output_chain: Any
+    def __init__(self, selected: Any, entered: int) -> None:
         self.l = selected.limits
         self.end = entered + self.l["seconds"] * 10**9
         self.epoch_end = selected.end_epoch
@@ -367,24 +380,24 @@ class Budget:
                            scanned_entries=0, wire_bytes=0)
         self.check()
 
-    def check(self):
+    def check(self) -> None:
         self.counts["operations"] += 1
         need(self.counts["operations"] <= self.l["operations"], "OPERATIONS")
         need(time.monotonic_ns() < self.end and time.time_ns() < self.epoch_end, "DEADLINE")
 
-    def check_output(self):
+    def check_output(self) -> None:
         if self.output_path is not None:
             check_ancestors(self.output_chain)
             need(ident(self.output_path.lstat())[:5] == self.output_static, "OUTPUT_CHANGED")
 
-    def claim(self, key, amount):
+    def claim(self, key: Any, amount: int) -> None:
         self.check()
         uint(amount)
         reserve = 0 if self.final else (2 if key == "creations" else 32768 if key == "write_bytes" else 0)
         need(self.counts[key] + amount <= self.l[key] - reserve, key.upper())
         self.counts[key] += amount
 
-    def read(self, fd, amount):
+    def read(self, fd: int, amount: int) -> bytes:
         self.check()
         need(amount > 0 and self.counts["read_bytes"] + amount <= self.l["read_bytes"], "READ_BYTES")
         raw = os.read(fd, amount)
@@ -392,7 +405,7 @@ class Budget:
         self.check()
         return raw
 
-    def write(self, fd, raw):
+    def write(self, fd: int, raw: bytes) -> None:
         self.claim("write_bytes", len(raw))
         view = memoryview(raw)
         while view:
@@ -402,11 +415,11 @@ class Budget:
             view = view[n:]
         self.check()
 
-    def scan(self):
+    def scan(self) -> None:
         self.claim("scanned_entries", 1)
 
 
-def writable_parent(path, budget):
+def writable_parent(path: Path, budget: Any) -> tuple[Any, Any]:
     budget.check_output()
     chain = ancestors(path, links=False)
     info = path.parent.lstat()
@@ -421,7 +434,7 @@ def writable_parent(path, budget):
         raise
 
 
-def create_file(path, budget):
+def create_file(path: Path, budget: Any) -> Any:
     budget.claim("creations", 1)
     parent, chain = writable_parent(path, budget)
     fd = None
@@ -440,7 +453,7 @@ def create_file(path, budget):
         close_owned(budget, (fd, parent))
 
 
-def mkdir(path, budget):
+def mkdir(path: Path, budget: Any) -> None:
     budget.claim("creations", 1)
     parent, chain = writable_parent(path, budget)
     try:
@@ -458,7 +471,7 @@ def mkdir(path, budget):
         close_owned(budget, (parent,))
 
 
-def finish_file(fd, path, budget):
+def finish_file(fd: int, path: Path, budget: Any) -> None:
     os.fsync(fd)
     info = os.fstat(fd)
     private(info, "FILE", os.geteuid())
@@ -473,15 +486,17 @@ def finish_file(fd, path, budget):
 
 
 class Lines:
-    def __init__(self, path, budget, maximum):
+    fd: int | None
+    def __init__(self, path: Path, budget: Any, maximum: int) -> None:
         self.path, self.b, self.maximum = path, budget, maximum
         self.before = path.lstat()
         private(self.before, "FILE", os.geteuid())
         budget.check_output()
         chain = ancestors(path, links=False)
-        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        parent: int | None = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         fd = None
         try:
+            assert parent is not None
             need(ident(os.fstat(parent))[:5] == ident(path.parent.lstat())[:5], "SPILL_CHANGED")
             check_ancestors(chain)
             fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -494,7 +509,8 @@ class Lines:
         self.buf = bytearray()
         self.done = False
 
-    def next(self):
+    def next(self) -> Any:
+        assert self.fd is not None
         while True:
             at = self.buf.find(b"\n")
             if at >= 0:
@@ -512,21 +528,22 @@ class Lines:
                 return None
             self.buf.extend(raw)
 
-    def close(self):
+    def close(self) -> None:
         fd, self.fd = self.fd, None
         close_owned(self.b, (fd,))
 
 
 class Sorter:
     """Bounded runs and fixed fan-in; every immutable generation is retained."""
-    def __init__(self, root, phase, selected, budget):
+    rows: list[Any]
+    def __init__(self, root: Path, phase: str, selected: Any, budget: Any) -> None:
         self.root, self.phase, self.s, self.b = root, phase, selected, budget
         self.rows, self.held, self.total, self.count, self.runs = [], 0, 0, 0, 0
 
-    def name(self, generation, index):
+    def name(self, generation: Any, index: int) -> Any:
         return self.root / f"{self.phase}.g{generation:02d}.r{index:08d}.jsonl"
 
-    def add(self, row):
+    def add(self, row: dict[str, Any]) -> None:
         raw = canonical(row)
         key = row["path"].encode()
         need(len(raw) <= self.s.limits["record_bytes"] - 128, "RECORD")
@@ -540,7 +557,7 @@ class Sorter:
         if len(self.rows) == self.s.limits["sort_records"]:
             self.flush()
 
-    def flush(self):
+    def flush(self) -> None:
         if not self.rows:
             return
         self.rows.sort(key=lambda item: item[0])
@@ -559,7 +576,8 @@ class Sorter:
         self.rows.clear()
         self.held = 0
 
-    def finish(self):
+    def finish(self) -> Any:
+        heap: list[Any]
         self.flush()
         need(self.runs > 0, "EMPTY_MANIFEST")
         count, generation = self.runs, 0
@@ -595,12 +613,12 @@ class Sorter:
         return self.name(generation, 0)
 
 
-def row_for(path, kind, info, digest):
+def row_for(path: Path, kind: str, info: os.stat_result, digest: str | None) -> dict[str, Any]:
     return dict(path=path, kind=kind, size=info.st_size if kind == "FILE" else 0,
                 sha256=digest, identity=list(ident(info)))
 
 
-def validate_row(row, selected):
+def validate_row(row: dict[str, Any], selected: Any) -> Any:
     need(type(row) is dict and set(row) == {"path", "kind", "size", "sha256", "identity"}, "ROW")
     selected.relative(row["path"])
     need(row["kind"] in ("DIR", "FILE", "FIFO_INERT"), "SPECIAL")
@@ -625,7 +643,7 @@ def validate_row(row, selected):
     return row
 
 
-def hash_fd(fd, parent_fd, name, expected, budget):
+def hash_fd(fd: int, parent_fd: Any, name: str, expected: os.stat_result, budget: Any) -> str:
     digest, left = hashlib.sha256(), expected.st_size
     while left:
         raw = budget.read(fd, min(budget.l["chunk_bytes"], left))
@@ -639,7 +657,9 @@ def hash_fd(fd, parent_fd, name, expected, budget):
 
 
 class Source:
-    def __init__(self, selected, budget, roots=None, external=None, local=False, inert_root=None):
+    uid: int
+    gid: int | None
+    def __init__(self, selected: Any, budget: Any, roots: Any=None, external: Any=None, local: bool=False, inert_root: Any=None) -> None:
         self.s, self.b = selected, budget
         self.local, self.inert_root = local, inert_root
         self.roots = selected.roots if roots is None else roots
@@ -647,7 +667,7 @@ class Source:
         self.uid, self.gid = (os.geteuid(), None) if local else (selected.uid, selected.gid)
         self.payload = 0
 
-    def file(self, parent, name, logical, info):
+    def file(self, parent: Any, name: str, logical: Any, info: os.stat_result) -> Any:
         private(info, "FILE", self.uid, self.gid)
         self.payload += info.st_size
         need(self.payload <= self.s.limits["payload_bytes"], "PAYLOAD")
@@ -659,7 +679,7 @@ class Source:
             close_owned(self.b, (fd,))
         return row_for(logical, "FILE", info, digest)
 
-    def fifo(self, parent, name, logical, info):
+    def fifo(self, parent: Any, name: str, logical: Any, info: os.stat_result) -> Any:
         self.b.check()
         need(self.s.version == FIFO_VERSION and logical in self.s.inert
              and list(ident(info)) == self.s.inert[logical], "SPECIAL")
@@ -670,7 +690,7 @@ class Source:
              "SOURCE_CHANGED")
         return row_for(logical, "FIFO_INERT", info, None)
 
-    def directory(self, fd, parent, name, logical, expected, depth, device):
+    def directory(self, fd: int, parent: Any, name: str, logical: Any, expected: os.stat_result, depth: Any, device: Any) -> Iterator[Any]:
         self.b.check()
         need(depth <= self.s.limits["depth"], "DEPTH")
         private(expected, "DIR", self.uid, self.gid)
@@ -701,7 +721,7 @@ class Source:
         need(ident(os.fstat(fd)) == ident(os.stat(name, dir_fd=parent, follow_symlinks=False))
              == ident(expected), "SOURCE_CHANGED")
 
-    def rows(self):
+    def rows(self) -> Iterator[Any]:
         for label, path in sorted(self.roots.items()):
             chain = ancestors(path)
             info = path.lstat()
@@ -730,6 +750,7 @@ class Source:
 
         if self.local and self.s.inert:
             need(self.inert_root is not None, "SPECIAL")
+            assert self.inert_root is not None
             expected_names = {f"fifo{index:04d}.record" for index in range(len(self.s.inert))}
             with os.scandir(self.inert_root) as entries:
                 seen = set()
@@ -744,13 +765,14 @@ class Source:
                 try:
                     raw = reader.next()
                     need(raw is not None and reader.next() is None, "SPECIAL")
+                    assert raw is not None
                     row = validate_row(parse(raw), self.s)
                     need(row["kind"] == "FIFO_INERT" and row["path"] == logical, "SPECIAL")
                     yield row
                 finally:
                     reader.close()
 
-    def open_member(self, row):
+    def open_member(self, row: dict[str, Any]) -> tuple[None, Any, Any, Any, Any, Any] | tuple[Any, Any, Any, Any, Any, Any]:
         """Descriptor-relative lookup; return bounded chain held until payload EOF."""
         parts = row["path"].split("/")
         if parts[0] in self.external:
@@ -763,7 +785,7 @@ class Source:
             base, tail = path.parent, [path.name] + parts[1:]
         chain = ancestors(path)
         parent = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        held = [(parent, base, None)]
+        held: list[tuple[int, Path, tuple[int, ...] | None]] = [(parent, base, None)]
         target_fd = None
         try:
             opened = ident(os.fstat(parent))
@@ -794,7 +816,7 @@ class Source:
             raise
 
 
-def close_member(fd, held, chain, budget):
+def close_member(fd: int | None, held: Any, chain: Any, budget: Any) -> None:
     active_error = sys.exc_info()[0] is not None
     try:
         for opened, path, expected in ([] if active_error else held):
@@ -805,7 +827,7 @@ def close_member(fd, held, chain, budget):
         close_owned(budget, [fd] + [opened for opened, _, _ in reversed(held)])
 
 
-def summarize(path, selected, budget, validate=True):
+def summarize(path: Path, selected: Any, budget: Any, validate: bool=True) -> dict[str, Any]:
     reader = Lines(path, budget, selected.limits["record_bytes"])
     digest = hashlib.sha256()
     count = payload = length = 0
@@ -839,10 +861,10 @@ def summarize(path, selected, budget, validate=True):
 
 
 class WireOut:
-    def __init__(self, stream, selected, budget):
+    def __init__(self, stream: Any, selected: Any, budget: Any) -> None:
         self.stream, self.s, self.b = stream, selected, budget
 
-    def raw(self, raw):
+    def raw(self, raw: bytes) -> None:
         self.b.claim("wire_bytes", len(raw))
         self.b.claim("write_bytes", len(raw))
         view = memoryview(raw)
@@ -853,7 +875,7 @@ class WireOut:
             view = view[n:]
         self.b.check()
 
-    def frame(self, value):
+    def frame(self, value: Any) -> None:
         raw = canonical(value)
         need(len(raw) <= self.s.limits["record_bytes"], "FRAME")
         self.raw(struct.pack(">I", len(raw)))
@@ -861,11 +883,11 @@ class WireOut:
 
 
 class WireIn:
-    def __init__(self, stream, archive_fd, selected, budget):
+    def __init__(self, stream: Any, archive_fd: Any, selected: Any, budget: Any) -> None:
         self.stream, self.fd, self.s, self.b = stream, archive_fd, selected, budget
         self.sha = hashlib.sha256()
 
-    def read(self, n):
+    def read(self, n: int) -> Any:
         self.b.check()
         need(self.b.counts["read_bytes"] + n <= self.b.l["read_bytes"], "READ_BYTES")
         raw = self.stream.read(n)
@@ -877,7 +899,7 @@ class WireIn:
             self.sha.update(raw)
         return raw
 
-    def exact(self, n):
+    def exact(self, n: int) -> bytes:
         need(n <= self.s.limits["record_bytes"], "FRAME")
         result = bytearray()
         while len(result) < n:
@@ -886,17 +908,17 @@ class WireIn:
             result.extend(raw)
         return bytes(result)
 
-    def frame(self):
+    def frame(self) -> Any:
         n = struct.unpack(">I", self.exact(4))[0]
         need(0 < n <= self.s.limits["record_bytes"], "FRAME")
         return parse(self.exact(n))
 
 
-def frame_kind(value, kind, keys):
+def frame_kind(value: Any, kind: str, keys: Any) -> None:
     need(type(value) is dict and set(value) == {"kind", *keys} and value["kind"] == kind, "PROTOCOL")
 
 
-def make_manifest(root, phase, source, selected, budget, project=False):
+def make_manifest(root: Path, phase: str, source: Any, selected: Any, budget: Any, project: bool=False) -> Any:
     sorter = Sorter(root, phase, selected, budget)
     rows = source.rows()
     try:
@@ -907,11 +929,11 @@ def make_manifest(root, phase, source, selected, budget, project=False):
     return sorter.finish()
 
 
-def content(row):
+def content(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row[key] for key in ("path", "kind", "size", "sha256")}
 
 
-def export(selected, output, stream, budget):
+def export(selected: Any, output: Path, stream: Any, budget: Any) -> dict[str, Any]:
     before = make_manifest(output, "before", Source(selected, budget), selected, budget)
     summary = summarize(before, selected, budget)
     wire = WireOut(stream, selected, budget)
@@ -946,6 +968,7 @@ def export(selected, output, stream, budget):
                     need(ident(os.stat(name, dir_fd=parent, follow_symlinks=False)) == ident(info),
                          "SOURCE_CHANGED")
                 else:
+                    assert fd is not None
                     need(ident(os.fstat(fd)) == ident(os.stat(name, dir_fd=parent, follow_symlinks=False))
                          == ident(info), "SOURCE_CHANGED")
             finally:
@@ -971,7 +994,7 @@ def export(selected, output, stream, budget):
     return dict(summary=summary, wire_bytes=budget.counts["wire_bytes"])
 
 
-def receive_manifest(wire, path, summary, selected, budget, expected=None):
+def receive_manifest(wire: Any, path: Path, summary: dict[str, Any], selected: Any, budget: Any, expected: Any=None) -> None:
     need(type(summary) is dict and set(summary) == {
         "members", "payload_bytes", "manifest_bytes", "manifest_sha256"}, "SUMMARY")
     for key in ("members", "payload_bytes", "manifest_bytes"):
@@ -1016,12 +1039,12 @@ def receive_manifest(wire, path, summary, selected, budget, expected=None):
         close_owned(budget, (fd,))
 
 
-def output_parent(root, relative, budget):
+def output_parent(root: Path, relative: Any, budget: Any) -> tuple[Any, Any, Any]:
     parts = relative.split("/")
     budget.check_output()
     chain = ancestors(root/"__entry__", links=False)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    held = [(fd, root, None)]
+    held: list[tuple[int, Path, tuple[int, ...] | None]] = [(fd, root, None)]
     try:
         opened = ident(os.fstat(fd))[:5]
         held[0] = (fd, root, opened)
@@ -1041,7 +1064,7 @@ def output_parent(root, relative, budget):
         raise
 
 
-def receive(selected, output, stream, budget):
+def receive(selected: Any, output: Path, stream: Any, budget: Any) -> dict[str, Any]:
     archive_path = output / "terminal.s12c"
     archive_fd = create_file(archive_path, budget)
     wire = WireIn(stream, archive_fd, selected, budget)
@@ -1069,6 +1092,7 @@ def receive(selected, output, stream, budget):
             for _ in range(summary["members"]):
                 raw = expected.next()
                 need(raw is not None, "MANIFEST")
+                assert raw is not None
                 row = parse(raw)
                 frame = wire.frame()
                 frame_kind(frame, "ENTRY", {"entry"})
@@ -1156,31 +1180,31 @@ def receive(selected, output, stream, budget):
                                         inert_root=inert_root if selected.inert else None),
                                  selected, budget, project=True)
         actual = Lines(verified, budget, selected.limits["record_bytes"])
-        expected = None
+        expected_lines: Lines | None = None
         try:
-            expected = Lines(before, budget, selected.limits["record_bytes"])
-            while (raw := expected.next()) is not None:
+            expected_lines = Lines(before, budget, selected.limits["record_bytes"])
+            while (raw := expected_lines.next()) is not None:
                 need(actual.next() == canonical(content(parse(raw))), "OUTPUT_MEMBERSHIP")
             need(actual.next() is None, "OUTPUT_MEMBERSHIP")
         finally:
-            close_owned(budget, (actual.fd, expected.fd if expected is not None else None))
+            close_owned(budget, (actual.fd, expected_lines.fd if expected_lines is not None else None))
         # Fresh archive hash/EOF, no whole-file materialization.
         parent = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        fd = None
+        final_read_fd: int | None = None
         try:
-            fd = os.open(archive_path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-            info = os.fstat(fd)
+            final_read_fd = os.open(archive_path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            info = os.fstat(final_read_fd)
             private(info, "FILE", os.geteuid())
-            need(hash_fd(fd, parent, archive_path.name, info, budget) == expected_archive, "ARCHIVE_CHANGED")
+            need(hash_fd(final_read_fd, parent, archive_path.name, info, budget) == expected_archive, "ARCHIVE_CHANGED")
         finally:
-            close_owned(budget, (fd, parent))
+            close_owned(budget, (final_read_fd, parent))
         return dict(summary=summary, archive_sha256=expected_archive,
                     wire_bytes=budget.counts["wire_bytes"], independently_rehashed=True)
     finally:
         close_owned(budget, (archive_fd,))
 
 
-def status_write(output, value, budget, success):
+def status_write(output: Path, value: Any, budget: Any, success: Any) -> None:
     budget.final = True
     raw = canonical(value)
     need(len(raw) <= 16384, "STATUS")
@@ -1193,7 +1217,7 @@ def status_write(output, value, budget, success):
         close_owned(budget, (fd,))
 
 
-def plan(selected):
+def plan(selected: Any) -> dict[str, Any]:
     limits = selected.limits
     runs, files, generations = (limits["members"] + limits["sort_records"]-1)//limits["sort_records"], 0, 0
     while True:
@@ -1221,7 +1245,7 @@ def plan(selected):
                 spill_deletion_or_refund=False, placement_or_pool_approval=False)
 
 
-def main(argv=None, *, stdin=None, stdout=None, stderr=None):
+def main(argv: list[str] | None=None, *, stdin: Any=None, stdout: Any=None, stderr: Any=None) -> int:
     entered = time.monotonic_ns()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("export", "receive", "plan"))
@@ -1242,6 +1266,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
         test_root = None
         if args.offline_invented:
             need(args.test_root is not None, "OFFLINE_ROOT")
+            assert args.test_root is not None
             test_root = absolute(str(args.test_root))
             ancestors(test_root)
             private(test_root.lstat(), "DIR", os.geteuid())
@@ -1257,6 +1282,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
             stdout.flush()
             return 0
         need(args.output is not None, "OUTPUT")
+        assert args.output is not None
         output = absolute(str(args.output))
         selected.disjoint_output(output, test_root)
         ancestors(output)

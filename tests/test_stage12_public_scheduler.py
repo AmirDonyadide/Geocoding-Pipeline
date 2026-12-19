@@ -1,9 +1,14 @@
 """Controller races/resources/retries and the complete injected public path."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Callable
 from dataclasses import replace
 
 import pytest
 
+import threading
+import time
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import s12_operations as v1
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
@@ -16,7 +21,7 @@ from test_stage12_public_operations_v2 import (
     H,
     KEY,
     FakeAuthority,
-    FakeClock,
+    FakeClock as FakeClock,
     inputs,
     rebind,
     offline,  # noqa: F401 -- imported autouse network/credential denial fixture
@@ -25,7 +30,7 @@ from test_stage12_public_operational_audit import capture
 from stage12_synthetic import body
 
 
-def repair_common(rows, runtime, authority=None):
+def repair_common(rows: Any, runtime: Any, authority: Any=None) -> dict[str, Any]:
     """Explicit offline inputs shared by F01–F06 corrected-behavior tests."""
     return dict(
         work_factory=lambda: iter(rows),
@@ -43,22 +48,22 @@ def repair_common(rows, runtime, authority=None):
 
 
 class FakeMonitor:
-    def __init__(self, clock):
+    def __init__(self, clock: Any) -> None:
         self.clock = clock
         self.fail = False
 
-    def before_dispatch(self):
+    def before_dispatch(self) -> None:
         c.require(not self.fail, "IDENTITY_VERIFICATION_STALE")
 
-    def before_response(self, work, result):
+    def before_response(self, work: Any, result: Any) -> None:
         self.before_dispatch()
 
-    def accept(self, receipt_sha256, *, closure):
+    def accept(self, receipt_sha256: Any, *, closure: Any) -> Any:
         self.before_dispatch()
         return self.clock.now_ns()
 
 
-def controller(tmp_path, count=4, rate=20, monitored=False):
+def controller(tmp_path: Path, count: int=4, rate: int=20, monitored: bool=False) -> tuple[Any, Any]:
     profile, plan, start, rows, runtime = inputs(count, rate, monitored=monitored)
     clock = FakeClock()
     monitor = FakeMonitor(clock) if monitored else None
@@ -82,11 +87,11 @@ def controller(tmp_path, count=4, rate=20, monitored=False):
     return ctl, rows
 
 
-def start_slot(ctl, row, attempt=1):
+def start_slot(ctl: Any, row: dict[str, Any], attempt: int=1) -> Any:
     ctl.clock.wait_until(ctl.next_start_ns)
     ctl.queue(s.Pending(row, b"/synthetic-only", attempt, ctl.clock.now_ns()))
 
-    def begin(pending):
+    def begin(pending: Any) -> Any:
         raw = c.canonical(
             {
                 "work_id": row["work_id"],
@@ -103,7 +108,7 @@ def start_slot(ctl, row, attempt=1):
     return slot
 
 
-def complete_slot(ctl, slot, result=None):
+def complete_slot(ctl: Any, slot: Any, result: Any=None) -> None:
     result = result or capture(body([]))
     ctl.completed(
         slot,
@@ -116,14 +121,14 @@ def complete_slot(ctl, slot, result=None):
     )
 
 
-def finalize_slot(ctl, slot, outcome=c.SUCCESS[1]):
+def finalize_slot(ctl: Any, slot: Any, outcome: Any=c.SUCCESS[1]) -> Any:
     return ctl.finalize(
         slot, lambda: ({"outcome": outcome, "reason_code": slot.capture.reason}, H)
     )
 
 
 @pytest.mark.parametrize("rate", [20, 40, 60])
-def test_T02_actual_writes_paced_after_reverse_TLS_completion(tmp_path, rate):
+def test_T02_actual_writes_paced_after_reverse_TLS_completion(tmp_path: Path, rate: int) -> None:
     ctl, rows = controller(tmp_path, rate=rate)
     first, second = start_slot(ctl, rows[0]), start_slot(ctl, rows[1])
     writes = []
@@ -135,7 +140,7 @@ def test_T02_actual_writes_paced_after_reverse_TLS_completion(tmp_path, rate):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T03_stop_wins_and_committed_write_remains_inflight(tmp_path):
+def test_T03_stop_wins_and_committed_write_remains_inflight(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     slot = start_slot(ctl, rows[0])
     ctl.terminal("OPERATOR")
@@ -147,13 +152,13 @@ def test_T03_stop_wins_and_committed_write_remains_inflight(tmp_path):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T03_commit_wins_then_stop_can_precede_socket_write(tmp_path):
+def test_T03_commit_wins_then_stop_can_precede_socket_write(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     slot = start_slot(ctl, rows[0])
     writes = []
     original = ctl.journal.event
 
-    def record(kind, value, **kwargs):
+    def record(kind: str, value: Any, **kwargs: Any) -> Any:
         result = original(kind, value, **kwargs)
         if kind == "EMIT_COMMITTED":
             ctl.terminal("OPERATOR")
@@ -165,7 +170,7 @@ def test_T03_commit_wins_then_stop_can_precede_socket_write(tmp_path):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T04_T05_closed_socket_does_not_release_memory_and_ticket_order(tmp_path):
+def test_T04_T05_closed_socket_does_not_release_memory_and_ticket_order(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     first, second = start_slot(ctl, rows[0]), start_slot(ctl, rows[1])
     ctl.emit(second, lambda: None, lambda: None)
@@ -188,7 +193,7 @@ def test_T04_T05_closed_socket_does_not_release_memory_and_ticket_order(tmp_path
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T06_retry_delay_preserves_fixture_key_and_429_cooldown(tmp_path):
+def test_T06_retry_delay_preserves_fixture_key_and_429_cooldown(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     slot = start_slot(ctl, rows[0])
     ctl.emit(slot, lambda: None, lambda: None)
@@ -205,7 +210,7 @@ def test_T06_retry_delay_preserves_fixture_key_and_429_cooldown(tmp_path):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T08_consecutive_errors_break_before_fourth_and_no_reset(tmp_path):
+def test_T08_consecutive_errors_break_before_fourth_and_no_reset(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     for row in rows[:3]:
         slot = start_slot(ctl, row)
@@ -230,7 +235,7 @@ def test_T08_consecutive_errors_break_before_fourth_and_no_reset(tmp_path):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T09_monitor_slot_and_disjoint_completion_headroom(tmp_path):
+def test_T09_monitor_slot_and_disjoint_completion_headroom(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path, monitored=True)
     first = start_slot(ctl, rows[0])
     ctl.clock.wait_until(ctl.next_start_ns)
@@ -246,7 +251,7 @@ def test_T09_monitor_slot_and_disjoint_completion_headroom(tmp_path):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def test_T15_walltime_and_pending_bytes_stop_admission(tmp_path):
+def test_T15_walltime_and_pending_bytes_stop_admission(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     with pytest.raises(c.Stage12Error):
         ctl.queue(
@@ -261,8 +266,8 @@ def test_T15_walltime_and_pending_bytes_stop_admission(tmp_path):
     ctl.writer.release({"scope": "SYNTHETIC_TEST_ONLY"})
 
 
-def synthetic_dispatch(clock, result=None):
-    def dispatch(work, target, hooks):
+def synthetic_dispatch(clock: Any, result: Any=None) -> Any:
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
         hooks.emit(lambda: clock.advance(1_000_000), lambda: None)
         value = result or capture(body([]))
@@ -276,7 +281,12 @@ def synthetic_dispatch(clock, result=None):
     return dispatch
 
 
-def run_offline(tmp_path, *, count=2, result=None):
+def run_offline(
+    tmp_path: Path,
+    *,
+    count: int=2,
+    result: Any=None,
+) -> tuple[Any, Path, tuple[Any, Any, Any, Any, Any]]:
     profile, plan, start, rows, runtime = inputs(count)
     clock = FakeClock()
     output = tmp_path / "full"
@@ -303,7 +313,7 @@ def run_offline(tmp_path, *, count=2, result=None):
     return result, output, (profile, plan, start, rows, runtime)
 
 
-def test_T05_T10_T14_full_offline_path_keeps_science_blocked(tmp_path):
+def test_T05_T10_T14_full_offline_path_keeps_science_blocked(tmp_path: Path) -> None:
     report, output, data = run_offline(tmp_path)
     assert report["schema_version"] == o.REPORT
     assert report["disposition"] == "COMPLETED"
@@ -316,14 +326,14 @@ def test_T05_T10_T14_full_offline_path_keeps_science_blocked(tmp_path):
     assert io.metadata(io.read(output / "campaign_report.json")) == report
 
 
-def test_T09_T16_monitored_refresh_data_closure_share_limits(tmp_path):
+def test_T09_T16_monitored_refresh_data_closure_share_limits(tmp_path: Path) -> None:
     from test_stage12_public_operational_audit import Control
 
     profile, plan, start, rows, runtime = inputs(2, monitored=True)
     clock = FakeClock()
     order = []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         order.append(work["kind"])
         result = (
             capture(c.canonical({"synthetic_index": "test"}))
@@ -373,11 +383,11 @@ def test_T09_T16_monitored_refresh_data_closure_share_limits(tmp_path):
     )
 
 
-def test_T07_T12_unknown_dispatch_returns_exact_incomplete_schema(tmp_path):
+def test_T07_T12_unknown_dispatch_returns_exact_incomplete_schema(tmp_path: Path) -> None:
     profile, plan, start, rows, runtime = inputs(1)
     output = tmp_path / "unknown"
 
-    def broken(*_):
+    def broken(*_: Any) -> None:
         raise OSError("synthetic uncertain dispatch")
 
     result = cli.run_operations_block(
@@ -414,7 +424,7 @@ def test_T07_T12_unknown_dispatch_returns_exact_incomplete_schema(tmp_path):
     assert io.metadata(io.read(output / "incomplete_campaign_report.json")) == result
 
 
-def test_T08_inclusive_overload_boundary_latches_before_finalization(tmp_path):
+def test_T08_inclusive_overload_boundary_latches_before_finalization(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     first = start_slot(ctl, rows[0])
     ctl.signal(first, 429, "TECHNICAL_FAILURE_RETRYABLE", "RATE_LIMITED", None)
@@ -428,7 +438,7 @@ def test_T08_inclusive_overload_boundary_latches_before_finalization(tmp_path):
     ctl.writer.abort()
 
 
-def test_T06_fifth_retryable_stops_without_ordinal_six(tmp_path):
+def test_T06_fifth_retryable_stops_without_ordinal_six(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path, count=5)
     for ordinal in range(1, 6):
         slot = start_slot(ctl, rows[0], attempt=ordinal)
@@ -471,7 +481,7 @@ def test_T06_fifth_retryable_stops_without_ordinal_six(tmp_path):
     ctl.writer.abort()
 
 
-def test_T13_downshift_persists_frontiers_and_rejects_rebound(tmp_path):
+def test_T13_downshift_persists_frontiers_and_rejects_rebound(tmp_path: Path) -> None:
     profile, plan, start, rows, _ = inputs(2)
     profile["states"].append(
         {**profile["states"][0], "state_id": 2, "rate": {"num": 40, "den": 1}}
@@ -506,8 +516,8 @@ def test_T13_downshift_persists_frontiers_and_rejects_rebound(tmp_path):
 
 @pytest.mark.parametrize("slow_ms,stops", [(30_000, False), (30_001, True)])
 def test_T08_latency_window_uses_strict_predicate_and_all_twenty(
-    tmp_path, slow_ms, stops
-):
+    tmp_path: Path, slow_ms: int, stops: bool
+) -> None:
     ctl, rows = controller(tmp_path, count=20)
     for index, row in enumerate(rows):
         slot = start_slot(ctl, row)
@@ -524,7 +534,7 @@ def test_T08_latency_window_uses_strict_predicate_and_all_twenty(
     ctl.writer.abort()
 
 
-def test_T15_disk_and_event_reserve_stop_before_begin(tmp_path):
+def test_T15_disk_and_event_reserve_stop_before_begin(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     ctl.free_bytes = lambda: 0
     ctl.queue(s.Pending(rows[0], b"/synthetic", 1, 0))
@@ -548,11 +558,11 @@ def test_T15_disk_and_event_reserve_stop_before_begin(tmp_path):
     ],
 )
 def test_T07_each_new_DATA_transaction_fault_blocks_clean_recovery(
-    monkeypatch, tmp_path, suffix
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, suffix: str
+) -> None:
     original = io.write
 
-    def fail(path, raw):
+    def fail(path: Path, raw: bytes) -> None:
         if path.name == "call_0001_attempt_1" + suffix:
             raise OSError("synthetic transaction boundary failure")
         original(path, raw)
@@ -566,24 +576,27 @@ def test_T07_each_new_DATA_transaction_fault_blocks_clean_recovery(
 
 
 @pytest.mark.parametrize("status", [200, 429, 403])
-def test_T03_T06_real_transport_hooks_with_fake_socket_only(monkeypatch, status):
+def test_T03_T06_real_transport_hooks_with_fake_socket_only(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+) -> None:
     from email.message import Message
 
     clock = FakeClock()
-    calls = []
+    calls: list[tuple[Any, ...]] = []
     raw = body([])
 
     class Socket:
-        def settimeout(self, timeout):
+        def settimeout(self, timeout: Any) -> None:
             calls.append(("timeout", timeout))
 
-        def shutdown(self, *_):
+        def shutdown(self, *_: Any) -> None:
             calls.append(("shutdown",))
 
     class Reply:
         length = 0
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.status = status
             self.headers = Message()
             self.headers["Content-Type"] = "application/json"
@@ -591,10 +604,10 @@ def test_T03_T06_real_transport_hooks_with_fake_socket_only(monkeypatch, status)
             self.headers["Retry-After"] = "31"
             self.done = False
 
-        def getheader(self, key):
+        def getheader(self, key: str) -> Any:
             return self.headers.get(key)
 
-        def read1(self, maximum):
+        def read1(self, maximum: int) -> Any:
             assert status == 200
             if self.done:
                 return b""
@@ -604,56 +617,56 @@ def test_T03_T06_real_transport_hooks_with_fake_socket_only(monkeypatch, status)
     class Connection:
         sock = Socket()
 
-        def __init__(self, *_a):
+        def __init__(self, *_a: Any) -> None:
             pass
 
-        def connect(self):
+        def connect(self) -> None:
             calls.append(("connect",))
 
-        def putrequest(self, method, target, **kwargs):
+        def putrequest(self, method: Any, target: Any, **kwargs: Any) -> None:
             calls.append((method, target, kwargs))
 
-        def putheader(self, name, value):
+        def putheader(self, name: str, value: Any) -> None:
             calls.append((name, value))
 
-        def endheaders(self):
+        def endheaders(self) -> None:
             calls.append(("write",))
 
-        def getresponse(self):
+        def getresponse(self) -> Any:
             return Reply()
 
-        def close(self):
+        def close(self) -> None:
             calls.append(("close",))
 
     class Timer:
-        def __init__(self, timeout, callback):
+        def __init__(self, timeout: Any, callback: Any) -> None:
             assert timeout == 60
 
-        def start(self):
+        def start(self) -> None:
             pass
 
-        def cancel(self):
+        def cancel(self) -> None:
             pass
 
     class Hooks:
-        def started(self, ns):
+        def started(self, ns: int) -> None:
             calls.append(("started", ns))
 
-        def emit(self, write, check):
+        def emit(self, write: Callable[..., Any], check: Callable[..., Any]) -> None:
             calls.append(("commit",))
             check()
             write()
 
-        def signal(self, status, outcome, reason, retry):
-            calls.append(("signal", status, retry))
+        def signal(self, status: int, outcome: str, reason: str, retry_after: int | None) -> None:
+            calls.append(("signal", status, retry_after))
 
-        def completed(self, result):
+        def completed(self, result: Any) -> None:
             calls.append(("completed", result.status))
 
     monkeypatch.setattr(t, "require_goethe_nhr_slurm", lambda _: None)
     monkeypatch.setattr(t, "_Connection", Connection)
-    monkeypatch.setattr(t.threading, "Timer", Timer)
-    monkeypatch.setattr(t.time, "monotonic_ns", clock.now_ns)
+    monkeypatch.setattr(threading, "Timer", Timer)
+    monkeypatch.setattr(time, "monotonic_ns", clock.now_ns)
     profile = t.TransportProfile(
         "https://synthetic.invalid", "127.0.0.1", bytes.fromhex(H), 8192, 16384
     )
@@ -680,12 +693,12 @@ def test_T03_T06_real_transport_hooks_with_fake_socket_only(monkeypatch, status)
     assert result.payload == (raw if status == 200 else None)
 
 
-def test_T03_expiry_after_commit_does_not_invent_write_entry(tmp_path):
+def test_T03_expiry_after_commit_does_not_invent_write_entry(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     slot = start_slot(ctl, rows[0])
     checks, writes = [], []
 
-    def deadline():
+    def deadline() -> None:
         checks.append(1)
         if len(checks) == 2:
             raise c.Stage12Error("TIMEOUT")
@@ -700,7 +713,7 @@ def test_T03_expiry_after_commit_does_not_invent_write_entry(tmp_path):
     ctl.writer.abort()
 
 
-def test_T15_event_tail_remains_writable_when_admission_stops(tmp_path):
+def test_T15_event_tail_remains_writable_when_admission_stops(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path)
     ctl.journal.event_budget = ctl.journal.seq + ctl.journal.closure_events
     ctl.tick()
@@ -715,7 +728,7 @@ def test_T15_event_tail_remains_writable_when_admission_stops(tmp_path):
 
 
 @pytest.mark.parametrize("retry_first", [False, True])
-def test_F06_T04_queue_one_target_backpressures_without_loss(tmp_path, retry_first):
+def test_F06_T04_queue_one_target_backpressures_without_loss(tmp_path: Path, retry_first: bool) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_probe as probe
 
     p, plan, start, rows, runtime = inputs(3)
@@ -727,7 +740,7 @@ def test_F06_T04_queue_one_target_backpressures_without_loss(tmp_path, retry_fir
     rebind(p, plan, start)
     clock, calls = FakeClock(), []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(work["work_id"])
         result = (
             replace(
@@ -767,7 +780,7 @@ def test_F06_T04_queue_one_target_backpressures_without_loss(tmp_path, retry_fir
     ] == ([(1, 1), (1, 2), (2, 1), (3, 1)] if retry_first else [(1, 1), (2, 1), (3, 1)])
 
 
-def test_F06_T04_single_oversize_is_distinct_and_pre_dispatch(tmp_path):
+def test_F06_T04_single_oversize_is_distinct_and_pre_dispatch(tmp_path: Path) -> None:
     p, plan, start, rows, runtime = inputs(1)
     p["resources"]["pending_request_bytes"] = 1
     rebind(p, plan, start)
@@ -786,7 +799,7 @@ def test_F06_T04_single_oversize_is_distinct_and_pre_dispatch(tmp_path):
     assert not root.exists()
 
 
-def test_F06_T04_refill_reserves_lookahead_retry_and_monitor_bytes(tmp_path):
+def test_F06_T04_refill_reserves_lookahead_retry_and_monitor_bytes(tmp_path: Path) -> None:
     ctl, rows = controller(tmp_path, count=3)
     try:
         ctl.resources["pending_request_bytes"] = 40
@@ -810,8 +823,8 @@ def test_F06_T04_refill_reserves_lookahead_retry_and_monitor_bytes(tmp_path):
 @pytest.mark.parametrize("statuses", [(500, 502), (429, 503)])
 @pytest.mark.parametrize("blocked_kind", ["EARLY_SIGNAL", "COOLDOWN"])
 def test_F03_T05_T08_T11_concurrent_signals_replay_in_latch_order(
-    tmp_path, blocked_kind, statuses
-):
+    tmp_path: Path, blocked_kind: str, statuses: tuple[int, int]
+) -> None:
     import threading
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_recovery as recovery,
@@ -827,14 +840,14 @@ def test_F03_T05_T08_T11_concurrent_signals_replay_in_latch_order(
         ctl.emit(second, lambda: None, lambda: None)
         original, wake = ctl.journal.event, ctl.wake.set
 
-        def capture_latch():
+        def capture_latch() -> None:
             if second.key in ctl.signalled:
                 second_latched.set()
             wake()
 
         ctl.wake.set = capture_latch
 
-        def delayed(kind, value, **kw):
+        def delayed(kind: str, value: Any, **kw: Any) -> Any:
             identity = value.get("work_id", value.get("trigger_work_id"))
             if kind == blocked_kind and identity == 1:
                 blocked.set()
@@ -843,7 +856,7 @@ def test_F03_T05_T08_T11_concurrent_signals_replay_in_latch_order(
 
         ctl.journal.event = delayed
 
-        def signal(slot, status):
+        def signal(slot: Any, status: str) -> None:
             try:
                 ctl.signal(
                     slot,
@@ -892,7 +905,7 @@ def test_F03_T05_T08_T11_concurrent_signals_replay_in_latch_order(
         ctl.writer.abort()
 
 
-def test_F06_T04_T09_byte_backpressure_preserves_monitor_headroom(tmp_path):
+def test_F06_T04_T09_byte_backpressure_preserves_monitor_headroom(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_probe as probe
     from test_stage12_public_operational_audit import Control
 
@@ -907,7 +920,7 @@ def test_F06_T04_T09_byte_backpressure_preserves_monitor_headroom(tmp_path):
     rebind(p, plan, start)
     clock, calls = FakeClock(), []
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         calls.append(work["work_id"])
         raw = (
             c.canonical({"synthetic_index": "test"})
@@ -937,7 +950,12 @@ def test_F06_T04_T09_byte_backpressure_preserves_monitor_headroom(tmp_path):
     )
 
 
-def f06_role_case(count=1, refresh_bytes=512, closure_bytes=23, capacity=None):
+def f06_role_case(
+    count: int=1,
+    refresh_bytes: int=512,
+    closure_bytes: int=23,
+    capacity: Any=None,
+) -> tuple[Any, Any, Any, Any, Any, Any, dict[str, Any], int]:
     """Invented finite work; lengths are regression oracles, never live values."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_probe as probe
     from test_stage12_public_operational_audit import Control
@@ -954,10 +972,10 @@ def f06_role_case(count=1, refresh_bytes=512, closure_bytes=23, capacity=None):
     )
 
     class SizedControl(Control):
-        def __init__(self, size):
+        def __init__(self, size: int) -> None:
             self.size = size
 
-        def target(self, recipe):
+        def target(self, recipe: Any) -> bytes:
             return b"/" + b"m" * (self.size - 1)
 
     cap = (
@@ -979,8 +997,8 @@ def f06_role_case(count=1, refresh_bytes=512, closure_bytes=23, capacity=None):
     return p, plan, start, rows, runtime, clock, common, data_bytes
 
 
-def f06_role_dispatch(clock, calls, retry_first_data=False):
-    def dispatch(work, target, hooks):
+def f06_role_dispatch(clock: Any, calls: Any, retry_first_data: bool=False) -> Any:
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         previous = [w for w, _ in calls]
         calls.append((work["work_id"], len(target)))
         if work["kind"] == "SERVICE_CONTROL":
@@ -1002,14 +1020,15 @@ def f06_role_dispatch(clock, calls, retry_first_data=False):
 @pytest.mark.parametrize("refresh_bytes", [512, 206, 23])
 @pytest.mark.parametrize("closure_bytes", [23, 718, 1024])
 def test_F06_final_role_bounds_fit_exact_coexistence(
-    tmp_path, refresh_bytes, closure_bytes
-):
+    tmp_path: Path, refresh_bytes: int, closure_bytes: int
+) -> None:
     p, plan, start, rows, _, clock, common, data_bytes = f06_role_case(
         refresh_bytes=refresh_bytes, closure_bytes=closure_bytes
     )
     assert data_bytes == 206
     if refresh_bytes == 512 and closure_bytes == 23:
         assert p["resources"]["pending_request_bytes"] == 718
+    calls: list[Any]
     calls, root = [], tmp_path / "roles"
     report = cli.run_operations_block(
         p,
@@ -1037,8 +1056,9 @@ def test_F06_final_role_bounds_fit_exact_coexistence(
     assert report["campaign_counts"]["begins_charged"]["value"] == 3
 
 
-def test_F06_final_tight_monitored_retry_preserves_every_ordinal(tmp_path):
+def test_F06_final_tight_monitored_retry_preserves_every_ordinal(tmp_path: Path) -> None:
     p, plan, start, rows, _, clock, common, _ = f06_role_case(count=2)
+    calls: list[Any]
     calls, root = [], tmp_path / "retry"
     report = cli.run_operations_block(
         p,
@@ -1071,8 +1091,8 @@ def test_F06_final_tight_monitored_retry_preserves_every_ordinal(tmp_path):
     ],
 )
 def test_F06_final_impossible_capacity_rejects_without_dispatch(
-    tmp_path, refresh_bytes, closure_bytes, capacity, error
-):
+    tmp_path: Path, refresh_bytes: int, closure_bytes: int, capacity: int, error: str
+) -> None:
     p, plan, start, _, _, clock, common, _ = f06_role_case(
         refresh_bytes=refresh_bytes, closure_bytes=closure_bytes, capacity=capacity
     )
@@ -1091,10 +1111,10 @@ def test_F06_final_impossible_capacity_rejects_without_dispatch(
     assert not root.exists()
 
 
-def test_F06_final_monitor_only_has_no_ordinary_byte_reservation(tmp_path):
+def test_F06_final_monitor_only_has_no_ordinary_byte_reservation(tmp_path: Path) -> None:
     p, plan, start, _, _, clock, common, _ = f06_role_case(count=0)
     assert p["resources"]["pending_request_bytes"] == 512
-    calls = []
+    calls: list[Any] = []
     report = cli.run_operations_block(
         p,
         plan,
@@ -1111,8 +1131,8 @@ def test_F06_final_monitor_only_has_no_ordinary_byte_reservation(tmp_path):
 
 @pytest.mark.parametrize("retry_first", [False, True])
 def test_F06_final_large_closure_releases_only_request_caches_and_resumes(
-    tmp_path, retry_first
-):
+    tmp_path: Path, retry_first: bool
+) -> None:
     p, plan, start, rows, runtime, clock, common, _ = f06_role_case(
         count=3, refresh_bytes=23, closure_bytes=1024, capacity=1024
     )
@@ -1128,6 +1148,7 @@ def test_F06_final_large_closure_releases_only_request_caches_and_resumes(
             control_http_attempts=4,
         )
     rebind(p, plan, start, rows)
+    calls: list[Any]
     calls, first = [], tmp_path / "paused"
     report = cli.run_operations_block(
         p,
@@ -1161,6 +1182,7 @@ def test_F06_final_large_closure_releases_only_request_caches_and_resumes(
         for path in first.rglob("*")
         if path.is_file()
     }
+    second_calls: list[Any]
     clock2, second_calls = FakeClock(wall_offset_ns=1_000_000_000), []
     common["monitor"] = FakeMonitor(clock2)
     final = cli.run_operations_block(
@@ -1191,8 +1213,8 @@ def test_F06_final_large_closure_releases_only_request_caches_and_resumes(
 
 
 def test_F06_final_closure_releases_actual_pending_and_slot_targets(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import gc
     import weakref
     from test_stage12_public_operational_audit import Control
@@ -1200,22 +1222,23 @@ def test_F06_final_closure_releases_actual_pending_and_slot_targets(
     p, plan, start, rows, runtime, clock, common, _ = f06_role_case(
         count=3, refresh_bytes=23, closure_bytes=1024, capacity=1024
     )
+    calls: list[Any]
     refs, observations, calls = [], [], []
     original_queue, original_admit = s.Coordinator.queue, s.Coordinator.admit
 
-    def queue(self, pending):
+    def queue(self: Any, pending: Any) -> Any:
         if pending.work["kind"] == "DATA":
             refs.append(weakref.ref(pending))
         return original_queue(self, pending)
 
-    def admit(self, begin):
+    def admit(self: Any, begin: Any) -> Any:
         slot = original_admit(self, begin)
         if slot is not None and slot.pending.work["kind"] == "DATA":
             refs.append(weakref.ref(slot))
         return slot
 
     class Closure(Control):
-        def target(self, recipe):
+        def target(self, recipe: Any) -> bytes:
             raw = b"/" + b"c" * 1023
             if refs:
                 gc.collect()
@@ -1247,7 +1270,12 @@ def test_F06_final_closure_releases_actual_pending_and_slot_targets(
     assert ledger[1]["state"] == ledger[2]["state"] == "UNBEGUN"
 
 
-def sampling_controller(tmp_path, free_bytes, *, writer_guard_ms=1000):
+def sampling_controller(
+    tmp_path: Path,
+    free_bytes: Any,
+    *,
+    writer_guard_ms: int=1000,
+) -> tuple[Any, Any, Any]:
     p, plan, start, _, _ = inputs(1)
     p["resources"]["writer_guard_ms"] = writer_guard_ms
     rebind(p, plan, start)
@@ -1269,7 +1297,7 @@ def sampling_controller(tmp_path, free_bytes, *, writer_guard_ms=1000):
 
 
 @pytest.mark.parametrize("wait_kind", ["retry", "cooldown"])
-def test_T14_sampling_deadline_precedes_retry_and_cooldown_waits(tmp_path, wait_kind):
+def test_T14_sampling_deadline_precedes_retry_and_cooldown_waits(tmp_path: Path, wait_kind: str) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     if wait_kind == "cooldown":
         ctl.state, ctl.cooldown_until = "COOLDOWN", 30_000_000_000
@@ -1298,8 +1326,8 @@ def test_T14_sampling_deadline_precedes_retry_and_cooldown_waits(tmp_path, wait_
 
 @pytest.mark.parametrize("writer_delay_ns", [80_000_000, 200_000_000])
 def test_T05_T14_sampler_one_slot_observes_during_writer_transaction(
-    monkeypatch, tmp_path, writer_delay_ns
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, writer_delay_ns: int
+) -> None:
     import threading
 
     observed, occupied, release = (
@@ -1309,21 +1337,21 @@ def test_T05_T14_sampler_one_slot_observes_during_writer_transaction(
     )
     calls = []
 
-    def free():
+    def free() -> Any:
         calls.append(1)
         return 2**42
 
     ctl, clock, start = sampling_controller(tmp_path, free)
     original_event = ctl.journal.event
 
-    def record(kind, body, **kwargs):
+    def record(kind: str, body: Any, **kwargs: Any) -> Any:
         if kind == "RESOURCE" and body["cause"] == "PERIODIC":
             observed.set()  # The actual counter/time snapshot already exists.
         return original_event(kind, body, **kwargs)
 
     monkeypatch.setattr(ctl.journal, "event", record)
 
-    def slow():
+    def slow() -> None:
         occupied.set()
         assert release.wait(2)
 
@@ -1364,12 +1392,12 @@ def test_T05_T14_sampler_one_slot_observes_during_writer_transaction(
         ctl.writer.abort()
 
 
-def test_T14_slow_storage_observation_cancels_before_enqueue_on_shutdown(tmp_path):
+def test_T14_slow_storage_observation_cancels_before_enqueue_on_shutdown(tmp_path: Path) -> None:
     import threading
 
     entered, release = threading.Event(), threading.Event()
 
-    def free():
+    def free() -> Any:
         entered.set()
         assert release.wait(2)
         return 2**42
@@ -1399,7 +1427,7 @@ def test_T14_slow_storage_observation_cancels_before_enqueue_on_shutdown(tmp_pat
         ctl.writer.abort()
 
 
-def test_T14_sampler_event_budget_preserves_closure_tail(tmp_path):
+def test_T14_sampler_event_budget_preserves_closure_tail(tmp_path: Path) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     try:
         # Fault/boundary injection at the exact remaining-event frontier.
@@ -1419,14 +1447,17 @@ def test_T14_sampler_event_budget_preserves_closure_tail(tmp_path):
         ctl.writer.abort()
 
 
-def test_T07_T14_sampler_write_failure_closes_admission(monkeypatch, tmp_path):
+def test_T07_T14_sampler_write_failure_closes_admission(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import threading
 
     failed = threading.Event()
     ctl, clock, _ = sampling_controller(tmp_path, lambda: 2**42)
     original = ctl.journal.event
 
-    def event(kind, body, **kwargs):
+    def event(kind: str, body: Any, **kwargs: Any) -> Any:
         if kind == "RESOURCE" and body["cause"] == "PERIODIC":
             failed.set()
             raise OSError("SYNTHETIC_SAMPLE_WRITE_FAILURE")
@@ -1447,12 +1478,12 @@ def test_T07_T14_sampler_write_failure_closes_admission(monkeypatch, tmp_path):
 
 
 def test_T14_sampler_is_joined_before_final_prefix_and_writer_release(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     instances = []
     original = s.Coordinator.start_sampling
 
-    def start(ctl):
+    def start(ctl: Any) -> Any:
         instances.append(ctl)
         return original(ctl)
 
@@ -1473,7 +1504,10 @@ def test_T14_sampler_is_joined_before_final_prefix_and_writer_release(
     )
 
 
-def test_1804093_audit_safe_points_drain_only_one_periodic_slot(monkeypatch, tmp_path):
+def test_1804093_audit_safe_points_drain_only_one_periodic_slot(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import threading
 
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
@@ -1481,7 +1515,7 @@ def test_1804093_audit_safe_points_drain_only_one_periodic_slot(monkeypatch, tmp
     entered, release, queued, checkpoint, done = [threading.Event() for _ in range(5)]
     original_submit = ctl.writer.submit
 
-    def submit(action, *, periodic=False):
+    def submit(action: str, *, periodic: bool=False) -> Any:
         future = original_submit(action, periodic=periodic)
         if periodic:
             queued.set()
@@ -1490,7 +1524,7 @@ def test_1804093_audit_safe_points_drain_only_one_periodic_slot(monkeypatch, tmp
     monkeypatch.setattr(ctl.writer, "submit", submit)
     ordinary = []
 
-    def audit_transaction():
+    def audit_transaction() -> None:
         entered.set()
         for _ in range(3):
             assert checkpoint.wait(1)
@@ -1546,7 +1580,7 @@ def test_1804093_audit_safe_points_drain_only_one_periodic_slot(monkeypatch, tmp
         ctl.writer.abort()
 
 
-def test_1804093_terminal_drain_still_samples_and_preserves_primary(tmp_path):
+def test_1804093_terminal_drain_still_samples_and_preserves_primary(tmp_path: Path) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     try:
         ctl.terminal("TERMINAL", "TERMINAL_FAILURE")
@@ -1570,13 +1604,13 @@ def test_1804093_terminal_drain_still_samples_and_preserves_primary(tmp_path):
 
 @pytest.mark.parametrize("ack_ns", [80_000_000, 120_000_000])
 def test_scale120_sampler_does_not_idle_again_after_overdue_ack(
-    tmp_path, monkeypatch, ack_ns
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ack_ns: int
+) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     event = ctl.journal.event
     delayed = False
 
-    def persist(kind, body, **kw):
+    def persist(kind: str, body: Any, **kw: Any) -> Any:
         nonlocal delayed
         value = event(kind, body, **kw)
         if kind == "RESOURCE" and body["cause"] == "PERIODIC" and not delayed:
@@ -1613,10 +1647,11 @@ def test_scale120_sampler_does_not_idle_again_after_overdue_ack(
         ctl.writer.abort()
 
 
-def test_scale120_sampling_diagnostics_separate_actual_observation_and_ack(tmp_path):
+def test_scale120_sampling_diagnostics_separate_actual_observation_and_ack(tmp_path: Path) -> None:
     clock = None
 
-    def free():
+    def free() -> Any:
+        assert clock is not None
         clock.advance(13_000_000)
         return 2**42
 
@@ -1645,7 +1680,7 @@ def test_scale120_sampling_diagnostics_separate_actual_observation_and_ack(tmp_p
 
 
 @pytest.mark.parametrize("failure", [None, "deadline", "writer", "timeout"])
-def test_comparison_sample_wait_never_owns_or_releases_slot(tmp_path, failure):
+def test_comparison_sample_wait_never_owns_or_releases_slot(tmp_path: Path, failure: str | None) -> None:
     import threading
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_recovery import (
         FinalizationExpired,
@@ -1655,7 +1690,7 @@ def test_comparison_sample_wait_never_owns_or_releases_slot(tmp_path, failure):
     entered = threading.Event()
     release = threading.Event()
 
-    def sample_owner():
+    def sample_owner() -> None:
         with ctl.sample_condition:
             assert ctl.sample_slot.acquire(blocking=False)
             ctl.sample_busy = True
@@ -1671,7 +1706,7 @@ def test_comparison_sample_wait_never_owns_or_releases_slot(tmp_path, failure):
     assert entered.wait(1)
     error = FinalizationExpired()
 
-    def check():
+    def check() -> None:
         if failure == "deadline":
             raise error
         if failure == "writer":
@@ -1698,13 +1733,13 @@ def test_comparison_sample_wait_never_owns_or_releases_slot(tmp_path, failure):
         ctl.writer.abort()
 
 
-def test_comparison_sample_wait_rejects_wrong_thread_and_held_mutation(tmp_path):
+def test_comparison_sample_wait_rejects_wrong_thread_and_held_mutation(tmp_path: Path) -> None:
     import threading
 
     ctl, _ = controller(tmp_path)
     errors = []
 
-    def foreign():
+    def foreign() -> None:
         try:
             ctl.yield_to_sample(lambda: None)
         except c.Stage12Error:

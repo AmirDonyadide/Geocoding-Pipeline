@@ -1,4 +1,6 @@
 """TEST_ONLY r3 window/family propagation; no current native facts or approval."""
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import hashlib
 import os
@@ -21,14 +23,14 @@ from test_stage12_handoff_execution_window import world, offline, genuine_q2, ha
 from test_stage12_ra_g1_environment_launch import original, attach
 
 
-def new_window(scope=windows.SCOPES[0]):
+def new_window(scope: str=windows.SCOPES[0]) -> dict[str, Any]:
     return dict(version=windows.DISCRIMINATOR_WINDOW_VERSION,scope=scope,
         valid_from=windows.DISCRIMINATOR_WINDOW_START,valid_until=windows.DISCRIMINATOR_WINDOW_END,
         policy_sha256=windows.digest(windows.discriminator_descriptor()),
         owner_authority_sha256="1"*64,grant_nonce="2"*64)
 
 
-def new_case(world,genuine_q2):
+def new_case(world: Any,genuine_q2: Any) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any]:
     gate,selected,binding,value,_=handoff_case(world,genuine_q2)
     for _,name in diagnostics.FOREGROUND_MODULES:
         raw=(ROOT/name).read_bytes();path=world.source/name
@@ -65,7 +67,7 @@ def new_case(world,genuine_q2):
 
 
 @pytest.mark.parametrize("scope,remaining",[(windows.SCOPES[0],10920),(windows.SCOPES[1],1920)])
-def test_new_window_exact_reserve_and_unchanged_old_limits(scope,remaining):
+def test_new_window_exact_reserve_and_unchanged_old_limits(scope: str,remaining: int) -> None:
     value=new_window(scope);end=windows.epoch_ns(windows.DISCRIMINATOR_WINDOW_END)
     exact=end-remaining*10**9
     assert windows.validate_window(value,scope=scope,now_epoch_ns=exact,required_remaining_seconds=remaining) is value
@@ -77,7 +79,7 @@ def test_new_window_exact_reserve_and_unchanged_old_limits(scope,remaining):
 
 
 @pytest.mark.parametrize("change",["old_policy","old_start","old_end","old_version","invalid_authority"])
-def test_new_window_cannot_reinterpret_old_or_unbound_controls(change):
+def test_new_window_cannot_reinterpret_old_or_unbound_controls(change: str) -> None:
     value=new_window()
     if change=="old_policy":value["policy_sha256"]=windows.digest(windows.handoff_descriptor())
     elif change=="old_start":value["valid_from"]=windows.HANDOFF_WINDOW_START
@@ -87,7 +89,7 @@ def test_new_window_cannot_reinterpret_old_or_unbound_controls(change):
     with pytest.raises(RuntimeError):windows.validate_window(value,scope=windows.SCOPES[0],now_epoch_ns=windows.epoch_ns(windows.DISCRIMINATOR_WINDOW_START),required_remaining_seconds=10920)
 
 
-def test_parent_window_bootstrap_requires_exact_explicit_optin():
+def test_parent_window_bootstrap_requires_exact_explicit_optin() -> None:
     assert parent.bootstrap_family_end(same_domain_successor=False)==parent.WINDOW_END_NS
     assert parent.bootstrap_family_end(same_domain_successor=True)==windows.epoch_ns(windows.WINDOW_END)
     assert parent.bootstrap_family_end(same_domain_successor=True,handoff_window_successor=True)==windows.epoch_ns(windows.HANDOFF_WINDOW_END)
@@ -101,7 +103,11 @@ def test_parent_window_bootstrap_requires_exact_explicit_optin():
     with pytest.raises(RuntimeError):parent.validate_cli_window(control,handoff_window_successor=True)
 
 
-def test_actual_new_gate_Q2_reuse_and_ready_boundary(world,genuine_q2,monkeypatch):
+def test_actual_new_gate_Q2_reuse_and_ready_boundary(
+    world: Any,
+    genuine_q2: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     gate,selected,binding,value,identity=new_case(world,genuine_q2)
     historical=deepcopy(genuine_q2)
     now=windows.epoch_ns(windows.DISCRIMINATOR_WINDOW_START)+1000
@@ -121,7 +127,7 @@ def test_actual_new_gate_Q2_reuse_and_ready_boundary(world,genuine_q2,monkeypatc
 
 
 @pytest.mark.parametrize("change",["old_binding","old_allocation","old_window","old_budget","source_change"])
-def test_new_gate_rejects_mixed_bindings(world,genuine_q2,change):
+def test_new_gate_rejects_mixed_bindings(world: Any,genuine_q2: Any,change: str) -> None:
     gate,selected,binding,value,_=new_case(world,genuine_q2)
     if change=="old_binding":binding["version"]=gate.HANDOFF_COLLECTION_BINDING
     elif change=="old_allocation":selected["version"]=allocation.REP512_VERSION
@@ -134,7 +140,7 @@ def test_new_gate_rejects_mixed_bindings(world,genuine_q2,change):
 
 
 @pytest.mark.parametrize("flags,expected",[(dict(STAGE12_TC_SAME_DOMAIN_SUCCESSOR="1",STAGE12_TC_DISCRIMINATOR_WINDOW_SUCCESSOR="1"),0),(dict(STAGE12_TC_DISCRIMINATOR_WINDOW_SUCCESSOR="1"),2),(dict(STAGE12_TC_SAME_DOMAIN_SUCCESSOR="1",STAGE12_TC_DISCRIMINATOR_WINDOW_SUCCESSOR="1",STAGE12_TC_HANDOFF_WINDOW_SUCCESSOR="1"),2),(dict(STAGE12_TC_SAME_DOMAIN_SUCCESSOR="1",STAGE12_TC_DISCRIMINATOR_WINDOW_SUCCESSOR="bad"),2)])
-def test_actual_launcher_flag_prefix(flags,expected):
+def test_actual_launcher_flag_prefix(flags: dict[str, Any],expected: int) -> None:
     # Actual source-owned shell prefix and builtins only. No scheduler/source/
     # Python substitution is described as native guard acceptance.
     text=(ROOT/"cluster/goethe_nhr/stage12_ra_g1_terminal_collection.sbatch").read_text()
@@ -153,11 +159,15 @@ def test_actual_launcher_flag_prefix(flags,expected):
 
 
 @pytest.mark.parametrize("new_family",[False,True])
-def test_actual_original_namespace_supports_legacy_producer_api(world,genuine_q2,new_family):
+def test_actual_original_namespace_supports_legacy_producer_api(
+    world: Any,
+    genuine_q2: Any,
+    new_family: bool,
+) -> None:
     from types import SimpleNamespace
     if new_family:
         _,selected,_,_,_=new_case(world,genuine_q2)
-        producer=allocation
+        producer: Any=allocation
     else:
         _,selected,_,_,_=handoff_case(world,genuine_q2)
         # Explicit old-API shape with the actual production validator. This is

@@ -31,13 +31,14 @@ def reader(path: Path, *, immutable: bool = True) -> tuple[catalog.Catalog, list
 
     obj = object.__new__(catalog.Catalog)
     obj._immutable_hash = None
-    obj._original = SimpleNamespace(
+    original = SimpleNamespace(
         path=path,
         check_identity=check,
         immutable_hash_scope=lambda: immutable,
         charge_hash=lambda: None,
         hash_file=digest,
     )
+    setattr(obj, "_original", original)
     return obj, calls
 
 
@@ -140,10 +141,10 @@ def test_loss_of_kernel_proof_forces_another_full_hash(tmp_path: Path) -> None:
     path.write_bytes(b"first")
     obj, hashes = reader(path)
     expected = obj._hash(path)
-    obj._original.immutable_hash_scope = lambda: False
+    setattr(obj._original, "immutable_hash_scope", lambda: False)
     assert obj._hash(path) == expected
     assert len(hashes) == 2
-    obj._original.immutable_hash_scope = lambda: True
+    setattr(obj._original, "immutable_hash_scope", lambda: True)
     assert obj._hash(path) == expected
     assert obj._hash(path) == expected
     assert len(hashes) == 3
@@ -158,7 +159,7 @@ def test_mutation_during_first_hash_never_populates_the_cache(tmp_path: Path) ->
         path.write_bytes(b"other")
         return b.sha(b"first").hex()
 
-    obj._original.hash_file = race
+    setattr(obj._original, "hash_file", race)
     with pytest.raises(contract.Stage12Error, match="S12A_ORIGINAL_IDENTITY"):
         obj._hash(path)
     assert obj._immutable_hash is None

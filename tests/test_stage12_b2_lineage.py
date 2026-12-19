@@ -1,3 +1,6 @@
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import pytest
 from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage09_reference_evaluator import reference_view as reference_view
@@ -10,7 +13,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def interpretation(namespace="ISO_ALPHA3"):
+def interpretation(namespace: str="ISO_ALPHA3") -> dict[str, Any]:
     return {
         "country_namespace": namespace,
         "candidate_levels": {
@@ -21,7 +24,7 @@ def interpretation(namespace="ISO_ALPHA3"):
     }
 
 
-def project(inputs, tmp_path, namespace="ISO_ALPHA3"):
+def project(inputs: Any, tmp_path: Path, namespace: str="ISO_ALPHA3") -> Any:
     tmp_path.chmod(0o700)
     value = interpretation(namespace)
     return lineage.LineageProjection.synthetic(
@@ -36,8 +39,8 @@ def project(inputs, tmp_path, namespace="ISO_ALPHA3"):
 
 
 def test_concrete_accepted_lineage_projection_preserves_roles_and_positive_witnesses(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         rows = []
@@ -57,7 +60,7 @@ def test_concrete_accepted_lineage_projection_preserves_roles_and_positive_witne
             "STANDARD",
             "NATIVE",
         }
-        by_source = {}
+        by_source: dict[str, Any] = {}
         for row in rows:
             by_source.setdefault(row["stable_source_row_id_v1"], []).append(row)
         for same in by_source.values():
@@ -78,7 +81,7 @@ def test_concrete_accepted_lineage_projection_preserves_roles_and_positive_witne
         p.close()
 
 
-def test_unknown_country_namespace_stays_unevaluable(synthetic_inputs, tmp_path):
+def test_unknown_country_namespace_stays_unevaluable(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "UNKNOWN")
     try:
         for row in p.rows():
@@ -92,7 +95,7 @@ def test_unknown_country_namespace_stays_unevaluable(synthetic_inputs, tmp_path)
         p.close()
 
 
-def test_missing_capability_is_integrity_failure(synthetic_inputs, tmp_path):
+def test_missing_capability_is_integrity_failure(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         p.db.execute("delete from stage10_capabilities where question_catalog_id='Q01'")
@@ -103,8 +106,8 @@ def test_missing_capability_is_integrity_failure(synthetic_inputs, tmp_path):
 
 
 def test_exact_ISO_namespace_projection_and_shared_alias_tokens(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     from stage12_synthetic import body, feature
     from safe_geocoding_pipeline.preprocessing.stages import s12_response as response
 
@@ -159,7 +162,7 @@ def test_exact_ISO_namespace_projection_and_shared_alias_tokens(
         p.close()
 
 
-def test_missing_ISO_alpha3_field_is_not_invented(synthetic_inputs, tmp_path):
+def test_missing_ISO_alpha3_field_is_not_invented(synthetic_inputs: Any, tmp_path: Path) -> None:
     p = project(synthetic_inputs, tmp_path, "ISO_ALPHA3")
     try:
         for row in p.rows():
@@ -174,8 +177,8 @@ def test_missing_ISO_alpha3_field_is_not_invented(synthetic_inputs, tmp_path):
 
 
 def test_synthetic_constructor_cannot_satisfy_accepted_chain(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         assert p.population_scope == b.SYNTHETIC
@@ -186,8 +189,8 @@ def test_synthetic_constructor_cannot_satisfy_accepted_chain(
 
 
 def test_test_lineage_rejected_before_any_accepted_input_read(
-    synthetic_inputs, tmp_path, monkeypatch
-):
+    synthetic_inputs: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog as catalogs
 
     p = project(synthetic_inputs, tmp_path)
@@ -213,8 +216,8 @@ def test_test_lineage_rejected_before_any_accepted_input_read(
 
 
 def test_projection_source_population_is_independent_of_representations(
-    synthetic_inputs, tmp_path
-):
+    synthetic_inputs: Any, tmp_path: Path
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         sources = list(p.source_rows())
@@ -246,8 +249,8 @@ def test_projection_source_population_is_independent_of_representations(
     ],
 )
 def test_projection_rejects_source_and_occurrence_defects(
-    synthetic_inputs, tmp_path, mutation
-):
+    synthetic_inputs: Any, tmp_path: Path, mutation: str
+) -> None:
     p = project(synthetic_inputs, tmp_path)
     try:
         if mutation in {"duplicate_source", "missing_contextless_source"}:

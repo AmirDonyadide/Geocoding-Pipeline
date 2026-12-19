@@ -1,6 +1,7 @@
 """Fictional 12A evidence only. No live authority or site simulation."""
 # ruff: noqa: F811 -- imported pytest fixture
 
+from __future__ import annotations
 from pathlib import Path
 from typing import Any
 from collections.abc import Callable
@@ -34,7 +35,7 @@ def exercise(
     state["case"] = case
     clock = RealClock()
 
-    def bind(facts):
+    def bind(facts: Any) -> list[Any]:
         state["processes"] = facts
         # The worker, supervisor and later ledger reader share this origin.
         state["clock"] = clock
@@ -86,12 +87,18 @@ def exercise(
 @pytest.mark.parametrize(
     "immutable,offline_slots", [(False, None), (False, 2), (True, 2), (False, 1)]
 )
-def test_integrated(world, monkeypatch, immutable, offline_slots):
-    state = {"offline_slots": offline_slots}
+def test_integrated(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    immutable: bool,
+    offline_slots: int | None,
+) -> None:
+    state: dict[str, Any] = {"offline_slots": offline_slots}
     result = exercise(world, monkeypatch, state, "immutable" if immutable else "none")
     cfg = state["cfg"]
     print(result)
     assert state["path"].read_bytes() == world.catalog.path.read_bytes()
+    assert cfg is not None
     control = calibration.select(
         world.catalog,
         world.root / "control.sqlite",
@@ -155,8 +162,13 @@ def test_integrated(world, monkeypatch, immutable, offline_slots):
         "role_registration_mismatch",
     ],
 )
-def test_before_original(world, monkeypatch, case, capfd):
-    state = {}
+def test_before_original(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    state: dict[str, Any] = {}
     with pytest.raises(c.Stage12Error) as error:
         exercise(world, monkeypatch, state, "none", case)
     detail = capfd.readouterr().err
@@ -210,8 +222,13 @@ def test_before_original(world, monkeypatch, case, capfd):
         "temp_substitution",
     ],
 )
-def test_no_terminal_success(world, monkeypatch, fault, capfd):
-    state = {}
+def test_no_terminal_success(
+    world: FixtureWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    state: dict[str, Any] = {}
     with pytest.raises(c.Stage12Error) as error:
         exercise(world, monkeypatch, state, fault)
     detail = str(error.value) + " " + capfd.readouterr().err
@@ -236,7 +253,7 @@ def test_no_terminal_success(world, monkeypatch, fault, capfd):
         assert state["report"].is_file()
 
 
-def test_no_site(monkeypatch):
+def test_no_site(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     with pytest.raises(ExecutionPolicyError):
@@ -275,7 +292,7 @@ def continuation(
         s12a_handoff_v1 as handoff,
     )
 
-    def get(d):
+    def get(d: Any) -> Any:
         return io.metadata(world.records.raw(d))
 
     prior = cfg["runtime"]["resource_retention"]
@@ -285,12 +302,12 @@ def continuation(
     first = io.metadata(io.read(root / "000001.json"))
     trust = get(cfg["runtime"]["authority_sha256"])
 
-    def grant(purpose, d, record):
+    def grant(purpose: str, d: Any, record: Any) -> None:
         trust["grants"].append(
             dict(purpose=purpose, evidence_sha256=d, context_sha256=b.digest(record))
         )
 
-    def protect(record):
+    def protect(record: Any) -> Any:
         d = world.put(record)
         grant("protected_input", d, record)
         return d
@@ -565,7 +582,7 @@ def test_staged_budget_preserves_intents_and_refuses_unpriced_work(world: Any) -
             graph.validate_model(damaged)
 
 
-def test_maximum_graph_and_proof_order(world):
+def test_maximum_graph_and_proof_order(world: FixtureWorld) -> None:
     from copy import deepcopy
     from test_stage12_b2_ra_g1 import model
     import stage12b_plan_fixture as fixture
@@ -631,7 +648,7 @@ def test_maximum_graph_and_proof_order(world):
             reason="N_EQUALS_C",
         )
         slot = slots[index - 1]
-        graph.AcceptanceLedger._skip_proof_shape(None, row, slot, branch, proof)
+        graph.AcceptanceLedger._skip_proof_shape(object.__new__(graph.AcceptanceLedger), row, slot, branch, proof)
         if index in (start, start + 2, start + 5, end - 1):
             originals.skip(row, slot, None, branch, proof)
         previous[index] = row
@@ -651,7 +668,7 @@ def test_maximum_graph_and_proof_order(world):
         plan.previous_success(value, previous, end)
 
 
-def test_invalid_entry(world, monkeypatch):
+def test_invalid_entry(world: FixtureWorld, monkeypatch: pytest.MonkeyPatch) -> None:
     context = dict(
         processes=dict(
             version="FICTIONAL_PLAN_PROCESS_ROSTER_V1",
@@ -698,7 +715,7 @@ def test_invalid_entry(world, monkeypatch):
         )
 
 
-def check_intervals(cfg):
+def check_intervals(cfg: dict[str, Any]) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_ra_g1_monitor as monitor,
     )

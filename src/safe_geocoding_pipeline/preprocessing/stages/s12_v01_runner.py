@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, cast
+from ...delivery_v01 import response_snapshot
 from dataclasses import dataclass, replace
 from importlib.metadata import version
 import json
@@ -46,7 +48,7 @@ PILOT = PilotSnapshot(
 )
 
 
-def _scoped_schema(stem, **changes):
+def _scoped_schema(stem: str, **changes: Any) -> dict[str, Any]:
     schema = dict(b.SCHEMAS[evidence.version(stem)])
     return schema | changes | {"schema_version": "=stage12_v01_" + stem + "_v1"}
 
@@ -65,21 +67,22 @@ del (
 class Records(evidence.Records):
     """Use v0.1's permission and window records with the same evidence checks."""
 
-    def get(self, digest, stem=None):
+    def get(self, digest: str, stem: str | None = None) -> dict[str, Any]:
         if stem == "privacy_permission":
             schema = PERMISSION_SCHEMA
         elif stem == "window_plan":
             schema = WINDOW_SCHEMA
         else:
-            return super().get(digest, stem)
+            record: dict[str, Any] = super().get(digest, stem)
+            return record
         raw = self.raw(digest)
         value = storage.metadata(raw)
         b.validate_type(value, schema)
         return value
 
 
-def _private_path(path: str) -> Path:
-    path = runtime.absolute(path)
+def _private_path(value: str) -> Path:
+    path = runtime.absolute(value)
     inputs.reject_holdout(path)
     b.require(path.resolve() == path, "V01_PATH_NOT_CANONICAL")
     return path
@@ -91,7 +94,7 @@ def guard_invocation(configuration: Path, port: Path) -> None:
     _private_path(str(port))
 
 
-def _inventory() -> dict:
+def _inventory() -> dict[str, Any]:
     root = Path(__file__).resolve().parents[2]
     sources = {
         str(path.relative_to(root)): delivery._sha(path)
@@ -106,7 +109,7 @@ def _inventory() -> dict:
     }
 
 
-def verify_pilot_receipt(receipt_path, receipt_sha256, manifest, pilot):
+def verify_pilot_receipt(receipt_path: Path, receipt_sha256: str, manifest: str, pilot: PilotSnapshot) -> None:
     raw = storage.read(receipt_path, limit=b.MAX_METADATA)
     b.require(
         b.sha(raw).hex() == receipt_sha256,
@@ -131,7 +134,7 @@ def verify_pilot_receipt(receipt_path, receipt_sha256, manifest, pilot):
     )
 
 
-def verify_pilot_sources(snapshot, pilot):
+def verify_pilot_sources(snapshot: response_snapshot.Snapshot, pilot: PilotSnapshot) -> None:
     b.require(
         sorted(m["expected_source_rows"] for m in snapshot.manifests)
         == list(pilot.row_counts)
@@ -140,7 +143,7 @@ def verify_pilot_sources(snapshot, pilot):
     )
 
 
-def profile_from_records(records, profile_sha256, deployment_sha256):
+def profile_from_records(records: evidence.Records, profile_sha256: str, deployment_sha256: str) -> capture.Profile:
     values = storage.metadata(records.raw(profile_sha256))
     cores = storage.metadata(records.raw(deployment_sha256))
     b.require(set(cores) == {"index", "effective", "deployment"}, "V01_DEPLOYMENT")
@@ -173,7 +176,7 @@ def profile_from_records(records, profile_sha256, deployment_sha256):
 class Emission:
     """Recheck the retained work row and current authority at the socket write."""
 
-    def __init__(self, check, emitted, clock, deadline):
+    def __init__(self, check: Callable[[], None], emitted: Callable[[], None], clock: runtime.Clock, deadline: int) -> None:
         self.check, self.emitted, self.clock, self.deadline = (
             check,
             emitted,
@@ -182,19 +185,19 @@ class Emission:
         )
         self.sent = False
 
-    def attempt_deadline_ns(self, started, maximum):
+    def attempt_deadline_ns(self, started: int, maximum: int) -> int:
         return min(maximum, self.deadline)
 
-    def started(self, _):
+    def started(self, mono_ns: int) -> None:
         pass
 
-    def signal(self, *_):
+    def signal(self, *_: Any) -> None:
         pass
 
-    def completed(self, _):
+    def completed(self, capture: transport.Capture) -> None:
         pass
 
-    def emit(self, write, deadline):
+    def emit(self, write: Callable[[], None], deadline: Callable[[], None]) -> None:
         b.require(
             not self.sent and self.clock.now_ns() < self.deadline, "V01_EMISSION_LIMIT"
         )
@@ -206,7 +209,7 @@ class Emission:
 
 
 class Runner:
-    def __init__(self, phase, config, output, scratch, phase_authorization):
+    def __init__(self, phase: str, config: dict[str, Any], output: Path, scratch: Path, phase_authorization: str) -> None:
         responses._require_protected_runtime()
         self.config, self.phase = config, phase
         self.settings = settings = config["runtime"]
@@ -288,14 +291,14 @@ class Runner:
             },
         )
         self.campaign = settings["campaign"]
-        self.grant = None
-        self.gate = None
+        self.grant: dict[str, Any] | None = None
+        self.gate: evidence.Gate | None = None
         if phase == PREFLIGHT:
             b.require(self.campaign is None, "V01_PREFLIGHT_NO_DISPATCH")
         else:
             self._bind_gate()
 
-    def require_phase(self, phase_authorization):
+    def require_phase(self, phase_authorization: str) -> None:
         self.authority.require(
             "phase_" + self.phase,
             phase_authorization,
@@ -305,7 +308,7 @@ class Runner:
             },
         )
 
-    def _bind_gate(self):
+    def _bind_gate(self) -> None:
         s = self.campaign
         b.require(
             type(s) is dict
@@ -365,7 +368,7 @@ class Runner:
         )
         self.gate.check()
 
-    def _plan(self, root, manifest, profile, budget):
+    def _plan(self, root: Path, manifest: str, profile: capture.Profile, budget: int) -> tuple[responses.Planned, dict[str, Any]]:
         b.require(
             root == self.snapshot
             and manifest
@@ -411,13 +414,13 @@ class Runner:
             "offline_snapshot_sha256": planned.snapshot.binding_sha256,
             "profile_sha256": planned.profile_sha256,
             "work": [
-                [key.hex(), w.execution_id.hex(), w.target_sha.hex()]
+                [key.hex(), w.execution_id.hex(), cast(bytes, w.target_sha).hex()]
                 for key, w in planned.work.items()
             ],
         }
         return replace(planned, workload_sha256=b.sha(b.canonical(workload))), workload
 
-    def describe(self, root, manifest, profile, budget):
+    def describe(self, root: Path, manifest: str, profile: capture.Profile, budget: int) -> dict[str, Any]:
         b.require(self.phase == PREFLIGHT, "V01_PHASE_SCOPE")
         planned, workload = self._plan(root, manifest, profile, budget)
         delivery._directory(self.output)
@@ -430,13 +433,14 @@ class Runner:
             "attempts_per_request_ceiling": 1,
         }
 
-    def execute(self, root, manifest, output, profile, budget):
+    def execute(self, root: Path, manifest: str, output: Path, profile: capture.Profile, budget: int) -> dict[str, Any]:
         b.require(
             self.phase == RUN and self.gate is not None and output == self.output,
             "V01_PHASE_SCOPE",
         )
         planned, workload = self._plan(root, manifest, profile, budget)
         s = self.campaign
+        assert self.gate is not None
         window = self.gate.check()
         b.require(
             window["workload_sha256"] == planned.workload_sha256.hex(),
@@ -462,7 +466,7 @@ class Runner:
             planned, output, ResponseMode.FRESH_SERVICE_CALL, runner=self
         )
 
-    def _require_workload(self):
+    def _require_workload(self) -> None:
         self.require_phase(self.phase_authorization)
         digest = self.campaign["workload_authority_sha256"]
         b.require(
@@ -470,9 +474,11 @@ class Runner:
             and self.records.raw(digest) == b.canonical(self.grant),
             "V01_WORKLOAD_AUTHORITY",
         )
+        assert self.grant is not None
         self.authority.require("v01_exact_workload", digest, self.grant)
 
-    def _identity(self):
+    def _identity(self) -> bytes:
+        assert self.gate is not None
         plan = self.gate.check()
         digest = self.campaign["identity_sha256"]
         record = {
@@ -491,7 +497,7 @@ class Runner:
         self.authority.require("v01_deployment_attestation", digest, record)
         return bytes.fromhex(digest)
 
-    def _attempt_identity(self):
+    def _attempt_identity(self) -> bytes:
         try:
             return self._identity()
         except Exception:
@@ -501,7 +507,8 @@ class Runner:
             )
             raise
 
-    def _dispatch(self, work, target):
+    def _dispatch(self, work: capture.Work, target: bytes) -> transport.Capture:
+        assert self.gate is not None and work.target_sha is not None
         digest = self.campaign["workload_authority_sha256"]
         row = [
             work.execution["query_semantic_id"].hex(),
@@ -509,8 +516,9 @@ class Runner:
             work.target_sha.hex(),
         ]
 
-        def check():
+        def check() -> None:
             self._require_workload()
+            assert self.gate is not None and self.grant is not None
             self.gate.before_dispatch()
             b.require(
                 row in self.grant["workload"]["work"]
@@ -533,9 +541,10 @@ class Runner:
             target, self.profile.routing, secret, self.profile.operations, hooks=hooks
         )
 
-    def capture(self, root, planned):
+    def capture(self, root: Path, planned: responses.Planned) -> tuple[dict[bytes, capture.Outcome], str | None]:
         """One exclusive reservation. Subsequent invocations only reconcile it."""
         self._require_workload()
+        assert self.grant is not None and self.gate is not None
         b.require(
             root == self.output
             and planned.workload_sha256.hex() == self.grant["workload_sha256"],
@@ -559,6 +568,7 @@ class Runner:
         session, attempts = root / "campaign", root / "attempts"
         if not session.exists():
             self.gate.admit(s["preflight_sha256"], s["segment_nonce"])
+            assert self.gate is not None and self.grant is not None
             self.gate.before_dispatch()
             self._identity()
             # Missing per-attempt authority for any selected row blocks the entire initial dispatch.
@@ -633,14 +643,15 @@ class Runner:
         )
         return outcomes, closure
 
-    def _closure(self, stopped):
+    def _closure(self, stopped: dict[str, Any]) -> str | None:
+        assert self.gate is not None
         s = self.campaign
         pointer = _private_path(s["closure_pointer_path"])
         if not pointer.exists():
             return None
         link = runtime.object_at(pointer)
         b.require(set(link) == {"closure_sha256"}, "V01_CLOSURE_POINTER")
-        digest = link["closure_sha256"]
+        digest: str = link["closure_sha256"]
         record = self.records.get(digest, "segment_closure")
         post = self.records.get(record["postflight_sha256"], "window_observation")
         b.require(
@@ -671,7 +682,7 @@ class Runner:
         return digest
 
 
-def execute(phase, config, output, scratch, phase_authorization):
+def execute(phase: str, config: dict[str, Any], output: Path, scratch: Path, phase_authorization: str) -> dict[str, Any]:
     runner = Runner(phase, config, output, scratch, phase_authorization)
     args = (runner.snapshot, runner.settings["snapshot_manifest_sha256"])
     budget = runner.settings["request_budget"]

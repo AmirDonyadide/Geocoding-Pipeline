@@ -1,5 +1,8 @@
 """Public physical accounting while the existing periodic slot is serviced."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Callable
 import threading
 import time
 import pytest
@@ -12,8 +15,8 @@ from test_stage12_public_operations_v2 import offline  # noqa: F401
 
 
 def test_storage_scan_services_one_sample_slot_with_exact_physical_bytes(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     ctl.journal.enable_accounting()
     for i in range(30):
@@ -23,11 +26,17 @@ def test_storage_scan_services_one_sample_slot_with_exact_physical_bytes(
     original = j.tree_bytes
     producer = None
 
-    def scan(root, exclude=frozenset(), *, check=lambda: None, **kw):
+    def scan(
+        root: Any,
+        exclude: Any=frozenset(),
+        *,
+        check: Callable[..., Any]=lambda: None,
+        **kw: Any,
+    ) -> Any:
         if root != ctl.writer.root:
             return original(root, exclude, check=check, **kw)
 
-        def step():
+        def step() -> None:
             nonlocal producer
             clock.advance(10_000_000)
             if clock.now_ns() >= ctl.last_sample_ns + 50_000_000 and (
@@ -85,7 +94,11 @@ def test_storage_scan_services_one_sample_slot_with_exact_physical_bytes(
         "writer_failure",
     ],
 )
-def test_accounted_scan_rejects_interleaved_tampering(tmp_path, monkeypatch, mutation):
+def test_accounted_scan_rejects_interleaved_tampering(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     ctl.journal.enable_accounting()
     ctl.writer.call(lambda: io.write(ctl.writer.root / "known", b"invented"))
@@ -94,14 +107,14 @@ def test_accounted_scan_rejects_interleaved_tampering(tmp_path, monkeypatch, mut
     scanning = False
     original_scan = j.tree_bytes
 
-    def scan(*args, **kwargs):
+    def scan(*args: Any, **kwargs: Any) -> Any:
         nonlocal scanning
         scanning = True
         return original_scan(*args, **kwargs)
 
     monkeypatch.setattr(j, "tree_bytes", scan)
 
-    def service():
+    def service() -> Any:
         nonlocal changed
         if changed or not scanning:
             return original()
@@ -150,15 +163,15 @@ def test_accounted_scan_rejects_interleaved_tampering(tmp_path, monkeypatch, mut
 
 
 def test_public_event_readback_has_exact_bound_and_rejects_extra_byte(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_scheduler import controller
 
     ctl, _ = controller(tmp_path)
     old = io.read
     seen = []
 
-    def read(path, **kw):
+    def read(path: Path, **kw: Any) -> Any:
         if path.parent.name == "events":
             seen.append((path.stat().st_size, kw.get("limit")))
             # An extra byte is never hidden by a small read bound.

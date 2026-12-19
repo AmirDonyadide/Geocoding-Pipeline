@@ -13,6 +13,12 @@ import os
 from pathlib import Path
 import stat
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable
+    from . import s12_b2_evidence as evidence
+    from . import s12_public_operations as public
+
 from . import s12_b2_contract as b
 from . import s12_storage as io
 
@@ -34,7 +40,7 @@ MANDATORY_COMMAND_PHASES = frozenset(ASSET["mandatory_command_phases"])
 RUNTIME_BINDING_SCHEMA = ASSET["runtime_binding_schema"]
 
 
-def shape(value, schema):
+def shape(value: Any, schema: Any) -> None:
     if isinstance(schema, list):
         b.require(
             type(value) is list and len(value) <= MAX_COMMANDS, "B2_RS1_LIST_BOUND"
@@ -51,15 +57,15 @@ def shape(value, schema):
         b.validate_type(value, schema)
 
 
-def add(*values):
+def add(*values: Any) -> int:
     return b.uint(sum(b.uint(x) for x in values))
 
 
-def mul(a, z):
+def mul(a: Any, z: Any) -> int:
     return b.uint(b.uint(a) * b.uint(z))
 
 
-def component_bytes(component, model):
+def component_bytes(component: dict[str, Any], model: dict[str, Any]) -> tuple[Any, ...]:
     """Conservative separate-file rounding; no compression or sparse credit."""
     count, size, inodes = (
         component[x]
@@ -80,7 +86,7 @@ def component_bytes(component, model):
     return mul(count, per), mul(count, inodes), mul(count, size)
 
 
-def validate_model(model):
+def validate_model(model: dict[str, Any]) -> dict[str, Any]:
     if (
         model.get("schema_version")
         == "stage12_development_resource_retention_acceptance_b2_rs1_v1"
@@ -240,7 +246,7 @@ def validate_model(model):
     return {"physical_bytes": physical, "inodes": inodes, "payload_bytes": retained}
 
 
-def workload_binding(plan):
+def workload_binding(plan: dict[str, Any]) -> str:
     """Exact non-cyclic identity of the real plan, excluding RS1/profile links."""
     value = dict(plan)
     for name in (
@@ -253,7 +259,7 @@ def workload_binding(plan):
     return b.digest(value)
 
 
-def member_workload(plan):
+def member_workload(plan: dict[str, Any]) -> dict[str, Any]:
     amounts = plan["budgets"]
     controls = add(
         amounts["required_control_observations"],
@@ -272,7 +278,7 @@ def member_workload(plan):
     }
 
 
-def aggregate_workload_hash(model):
+def aggregate_workload_hash(model: dict[str, Any]) -> str:
     return b.digest(
         {
             "population_scope": model["population_scope"],
@@ -281,7 +287,7 @@ def aggregate_workload_hash(model):
     )
 
 
-def validate_plan_model(model, plan):
+def validate_plan_model(model: dict[str, Any], plan: dict[str, Any]) -> Any:
     """Bind one exact member without resetting the aggregate retained model."""
     if (
         model.get("schema_version")
@@ -300,14 +306,14 @@ def validate_plan_model(model, plan):
     )
 
 
-def profile_schema():
+def profile_schema() -> dict[str, Any]:
     schema = dict(b.SCHEMAS[b.REGISTRY["names"]["PROFILE"]])
     schema["schema_version"] = "=" + PROFILE
     schema["resource_retention_model"] = MODEL_SCHEMA
     return schema
 
 
-def plan_schema():
+def plan_schema() -> dict[str, Any]:
     schema = dict(b.SCHEMAS[b.REGISTRY["names"]["PLAN"]])
     schema["schema_version"] = "=" + PLAN
     schema["resource_retention_model_sha256"] = "D"
@@ -315,7 +321,7 @@ def plan_schema():
     return schema
 
 
-def validate_record(value):
+def validate_record(value: Any) -> None:
     version = value.get("schema_version")
     if version == "stage12_development_resource_retention_acceptance_b2_rs1_v1":
         validate_model(value)
@@ -330,7 +336,7 @@ def validate_record(value):
         b.require(False, "B2_RS1_VERSION")
 
 
-def parse(raw, expected=None):
+def parse(raw: bytes, expected: Any=None) -> dict[str, Any]:
     b.require(type(raw) is bytes and len(raw) <= b.MAX_METADATA, "B2_METADATA_LIMIT")
     value = io.metadata(raw)
     b.require(
@@ -341,8 +347,8 @@ def parse(raw, expected=None):
 
 
 def authority_check(
-    model, records, authority, *, now, source_hash, runtime_hash, workload_hash
-):
+    model: dict[str, Any], records: evidence.Records, authority: public.Authority, *, now: str, source_hash: str, runtime_hash: str, workload_hash: str
+) -> None:
     validate_model(model)
     b.require(model["valid_from"] <= now < model["valid_until"], "B2_RS1_EXPIRED")
     b.require(
@@ -374,7 +380,7 @@ def authority_check(
     authority.require("resource_retention", b.digest(model), model)
 
 
-def command_scope_record(config, *, plan_binding=None):
+def command_scope_record(config: dict[str, Any], *, plan_binding: str | None=None) -> dict[str, Any]:
     """Canonical acyclic scope; model-derived records are bound separately.
 
     Profile, plan, campaign-start, admission and authority hashes may directly
@@ -459,7 +465,7 @@ def command_scope_record(config, *, plan_binding=None):
     }
 
 
-def command_scope(config, *, plan_binding=None):
+def command_scope(config: dict[str, Any], *, plan_binding: str | None=None) -> str:
     return b.digest(command_scope_record(config, plan_binding=plan_binding))
 
 
@@ -470,7 +476,7 @@ class CommandLedger:
     successful result never erases charged commands or grants deletion credit.
     """
 
-    def __init__(self, root, model, *, command_id, phase, scope_hash, check):
+    def __init__(self, root: Path, model: dict[str, Any], *, command_id: int, phase: str, scope_hash: str, check: Callable[[], None]) -> None:
         validate_model(model)
         self.root, self.model, self.check = Path(root), model, check
         self.model_hash = b.digest(model)
@@ -502,7 +508,7 @@ class CommandLedger:
         self._validate_prefix(active=self.begin)
         self.check()
 
-    def _validate_prefix(self, active=None):
+    def _validate_prefix(self, active: dict[str, Any] | None=None) -> tuple[Any, ...]:
         self.check()
         io.private_directory(self.root)
         b.require(
@@ -578,7 +584,7 @@ class CommandLedger:
                 io.read(self.root / "ACTIVE.json") == b.canonical(active),
                 "B2_RS1_ACTIVE_CHANGED",
             )
-        actual = set()
+        actual: set[Any] = set()
         with os.scandir(self.root) as entries:
             for entry in entries:
                 self.check()
@@ -588,7 +594,7 @@ class CommandLedger:
         self.previous = previous
         return total_bytes, total_inodes
 
-    def observe(self, *, physical_bytes, inodes):
+    def observe(self, *, physical_bytes: int, inodes: int) -> None:
         self.check()
         b.uint(physical_bytes)
         b.uint(inodes)
@@ -598,7 +604,7 @@ class CommandLedger:
             "B2_RS1_COMMAND_BOUND",
         )
 
-    def finish(self, *, roots, max_entries):
+    def finish(self, *, roots: Iterable[Path], max_entries: int) -> Any:
         b.require(not self.finished, "B2_RS1_ALREADY_FINISHED")
         roots = inventory_roots([str(Path(x)) for x in roots])
         b.uint(max_entries, True)
@@ -644,7 +650,7 @@ class CommandLedger:
         return b.digest(row)
 
 
-def inventory_roots(values):
+def inventory_roots(values: Iterable[Any]) -> Any:
     b.require(type(values) is list and 0 < len(values) <= 16, "B2_RS1_INVENTORY_BOUND")
     roots = [Path(x) for x in values]
     b.require(
@@ -656,7 +662,7 @@ def inventory_roots(values):
     return roots
 
 
-def generation_inventory(roots, *, max_entries, check):
+def generation_inventory(roots: Iterable[Path], *, max_entries: int, check: Callable[[], None]) -> dict[str, Any]:
     """Fresh exact content/path/type/mode identity, bounded traversal state.
 
     Used at RS1 command close, not as an indefinite validated-evidence cache.
@@ -670,7 +676,7 @@ def generation_inventory(roots, *, max_entries, check):
     accumulator = 0
     bindings = []
 
-    def signature(st):
+    def signature(st: os.stat_result) -> tuple[Any, ...]:
         return (
             st.st_dev,
             st.st_ino,

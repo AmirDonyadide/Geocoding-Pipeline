@@ -1,5 +1,7 @@
 """Invented diagnostic orchestration; real source validators and audit-hook child."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import importlib.util
@@ -41,13 +43,14 @@ spec = importlib.util.spec_from_file_location(
     "replay_scenario_test",
     Path(__file__).resolve().parents[1] / "scripts/stage12_replay_scenario.py",
 )
+assert spec is not None and spec.loader is not None
 h = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h)
 
 
 @pytest.fixture(autouse=True)
-def deny(monkeypatch, request):
-    def blocked(*a, **kw):
+def deny(monkeypatch: pytest.MonkeyPatch, request: Any) -> None:
+    def blocked(*a: Any, **kw: Any) -> None:
         raise AssertionError("TEST_NETWORK_PROVIDER_PROCESS_DENIED")
 
     for name in ("create_connection", "getaddrinfo", "gethostbyname"):
@@ -62,12 +65,20 @@ def deny(monkeypatch, request):
             monkeypatch.setattr(subprocess, name, blocked)
 
 
-def closed(tmp_path, monkeypatch, *, late=False, negative=False, control=False):
+def closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    late: bool=False,
+    negative: bool=False,
+    control: bool=False,
+) -> dict[str, Any]:
     profile, plan, start, work, inventory = inputs(64 if negative else 2)
     if negative:
         work = deepcopy(configuration()["campaigns"][0]["work"])
         rebind(profile, plan, start, work)
-    clock = FakeClock()
+    fixture_clock = FakeClock()
+    clock: FakeClock | runtime.Clock = fixture_clock
     authority = FakeAuthority()
     control_adapters = {}
     if control:
@@ -83,7 +94,7 @@ def closed(tmp_path, monkeypatch, *, late=False, negative=False, control=False):
         rebind(profile, plan, start, work)
 
         class ControlAuthority(FakeAuthority):
-            def require(self, purpose, evidence, context):
+            def require(self, purpose: str, evidence: Any, context: Any) -> None:
                 if purpose == "control_recipe":
                     assert (
                         evidence == o.digest(matrix.check_descriptor())
@@ -102,7 +113,7 @@ def closed(tmp_path, monkeypatch, *, late=False, negative=False, control=False):
     box = {}
     old = scheduler.Coordinator.__init__
 
-    def init(self, *a, **kw):
+    def init(self: Any, *a: Any, **kw: Any) -> None:
         old(self, *a, **kw)
         box["ctl"] = self
 
@@ -110,20 +121,20 @@ def closed(tmp_path, monkeypatch, *, late=False, negative=False, control=False):
     observer = timing.PublicTiming(tmp_path / "timing", phase_count=1)
     root = tmp_path / "phase"
 
-    def payload(w):
+    def payload(w: Any) -> Any:
         return b"{" if negative and w["work_id"] == 2 else body([])
 
-    def dispatch(w, target, hooks):
+    def dispatch(w: Any, target: Any, hooks: Any) -> Any:
         hooks.started(clock.now_ns())
-        hooks.emit(lambda: None if control else clock.advance(1_000_000), lambda: None)
+        hooks.emit(lambda: None if control else fixture_clock.advance(1_000_000), lambda: None)
         if late and w["work_id"] == 1:
-            clock.advance(201_000_000)
+            fixture_clock.advance(201_000_000)
         value = capture(payload(w))
         hooks.signal(
             value.status, value.outcome, value.reason, value.retry_after_seconds
         )
         if not control:
-            clock.advance(1_000_000)
+            fixture_clock.advance(1_000_000)
         hooks.completed(value)
         return value
 
@@ -164,26 +175,32 @@ def closed(tmp_path, monkeypatch, *, late=False, negative=False, control=False):
     )
 
 
-def finish(case, *, opener=None, persist_error=False, first=None):
+def finish(
+    case: Any,
+    *,
+    opener: Any=None,
+    persist_error: bool=False,
+    first: Any=None,
+) -> tuple[Any, dict[str, Any], Any]:
     root = case["root"]
     facts = {}
     records = {}
     first = [] if first is None else first
 
-    def note(x):
+    def note(x: Any) -> None:
         if not first:
             first.append(x)
 
-    def classify(e):
+    def classify(e: Any) -> dict[str, Any]:
         family, code, errno = diagnostics.classify(e)
         return dict(family=family, code=code, errno=errno)
 
-    def safety():
+    def safety() -> None:
         h.live_safety(
             case["ctl"], root=case["root"], isolation=True, check=lambda: None
         )
 
-    def verify():
+    def verify() -> Any:
         facts.update(
             h.verify_closed(
                 root,
@@ -202,19 +219,19 @@ def finish(case, *, opener=None, persist_error=False, first=None):
             selection=matrix.binding(H),
         )
 
-    def checkpoint():
+    def checkpoint() -> Any:
         case["observer"].boundary()
         state = case["observer"].snapshot()
         io.write(root.parent / "TIMING.json", c.canonical(state))
         return state
 
-    def persist(kind, row):
+    def persist(kind: str, row: Any) -> None:
         if persist_error:
             raise OSError("TEST_ONLY_WRITE_FAILURE")
         records[kind] = deepcopy(row)
         io.write(root.parent / (kind + ".json"), c.canonical(row))
 
-    def real_open():
+    def real_open() -> bool:
         assert (root.parent / "RESULT.json").exists() and (
             root.parent / "TIMING.json"
         ).exists()
@@ -249,7 +266,10 @@ def finish(case, *, opener=None, persist_error=False, first=None):
     return result, records, first
 
 
-def test_normal_pass_and_preopener_timing_associations(tmp_path, monkeypatch):
+def test_normal_pass_and_preopener_timing_associations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = closed(tmp_path, monkeypatch)
     row, records, first = finish(case)
     assert row["verdict"] == "PASS" and row["safe_to_continue"] and not first
@@ -259,7 +279,7 @@ def test_normal_pass_and_preopener_timing_associations(tmp_path, monkeypatch):
     assert row["actual_opener_rejected"] is False
     linked = []
 
-    def associate(n, row):
+    def associate(n: int, row: Any) -> None:
         fields = dict(zip(checkpoints.PUBLIC_FIELDS, row, strict=True))
         event = json.loads(
             (case["root"] / "events" / f"{fields['event_seq']:020d}.json").read_bytes()
@@ -272,8 +292,8 @@ def test_normal_pass_and_preopener_timing_associations(tmp_path, monkeypatch):
 
 
 def test_sampling_incomplete_then_independent_pass_preserves_first(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     one = tmp_path / "one"
     one.mkdir(mode=0o700)
     case = closed(one, monkeypatch, late=True)
@@ -298,7 +318,11 @@ def test_sampling_incomplete_then_independent_pass_preserves_first(
 @pytest.mark.parametrize(
     "unsafe", ["writer", "slot", "sampler", "isolation", "deadline", "fence"]
 )
-def test_unsafe_stops_before_original_validation(tmp_path, monkeypatch, unsafe):
+def test_unsafe_stops_before_original_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unsafe: str,
+) -> None:
     case = closed(tmp_path, monkeypatch)
     ctl = case["ctl"]
     if unsafe == "writer":
@@ -310,7 +334,7 @@ def test_unsafe_stops_before_original_validation(tmp_path, monkeypatch, unsafe):
     elif unsafe == "fence":
         ctl.writer.closure_fence.identity = (-1, -1)
 
-    def safety():
+    def safety() -> None:
         h.live_safety(
             ctl,
             root=case["root"],
@@ -337,9 +361,12 @@ def test_unsafe_stops_before_original_validation(tmp_path, monkeypatch, unsafe):
     )
 
 
-def test_sampling_first_failure_survives_result_write_error(tmp_path, monkeypatch):
+def test_sampling_first_failure_survives_result_write_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = closed(tmp_path, monkeypatch, late=True)
-    first = []
+    first: list[Any] = []
     with pytest.raises(OSError):
         finish(case, persist_error=True, first=first)
     case["observer"].close()
@@ -348,8 +375,8 @@ def test_sampling_first_failure_survives_result_write_error(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("late", [False, True])
 def test_exact_negative_requires_sampling_and_specific_opener_gate(
-    tmp_path, monkeypatch, late
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
     case = closed(tmp_path, monkeypatch, negative=True, late=late)
     row, records, first = finish(case)
     assert row["actual_opener_rejected"] is True
@@ -363,17 +390,20 @@ def test_exact_negative_requires_sampling_and_specific_opener_gate(
     )
 
 
-def test_same_code_arbitrary_exception_is_not_expected_negative(tmp_path, monkeypatch):
+def test_same_code_arbitrary_exception_is_not_expected_negative(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = closed(tmp_path, monkeypatch, negative=True)
 
-    def wrong():
+    def wrong() -> None:
         raise c.Stage12Error("S12_PUBLIC_OPERATIONS_INVALID")
 
     row, _, first = finish(case, opener=wrong)
     assert row["verdict"] == "UNSAFE" and not row["safe_to_continue"] and first
 
 
-def test_changed_original_cannot_be_sampling_only(tmp_path, monkeypatch):
+def test_changed_original_cannot_be_sampling_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     case = closed(tmp_path, monkeypatch, late=True)
     path = case["root"] / "repeat_comparison.json"
     path.write_bytes(b"[]\nchanged")
@@ -381,7 +411,7 @@ def test_changed_original_cannot_be_sampling_only(tmp_path, monkeypatch):
     assert row["verdict"] == "UNSAFE" and not row["originals_validated"] and first
 
 
-def test_actual_installed_audit_and_reservation(tmp_path):
+def test_actual_installed_audit_and_reservation(tmp_path: Path) -> None:
     repo = Path(__file__).resolve().parents[1]
     child = r"""
 import importlib.util,json,os,socket,sys
@@ -415,7 +445,7 @@ print(json.dumps({'actual_storage_reserve_fsync':True,'near_misses_denied':7}))
     }
 
 
-def test_real_control_receipts_pairs_and_opener(tmp_path, monkeypatch):
+def test_real_control_receipts_pairs_and_opener(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     case = closed(tmp_path, monkeypatch, control=True)
     row, records, first = finish(case)
     assert row["originals_validated"] and row["safe_to_continue"]
@@ -436,7 +466,7 @@ def test_real_control_receipts_pairs_and_opener(tmp_path, monkeypatch):
     assert bool(first) == (row["verdict"] == "SAMPLING_INCOMPLETE")
 
 
-def test_other_latency_defect_not_sampling_only(tmp_path, monkeypatch):
+def test_other_latency_defect_not_sampling_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     case = closed(tmp_path, monkeypatch, late=True)
     f = h.verify_closed(
         case["root"],
@@ -453,10 +483,10 @@ def test_other_latency_defect_not_sampling_only(tmp_path, monkeypatch):
     case["observer"].close()
 
 
-def test_row_bound_stops_before_materializing_extra_history():
+def test_row_bound_stops_before_materializing_extra_history() -> None:
     consumed = []
 
-    def rows():
+    def rows() -> Iterator[dict[str, Any]]:
         for i in range(1000000000):
             consumed.append(i)
             yield {"i": i}
@@ -466,10 +496,13 @@ def test_row_bound_stops_before_materializing_extra_history():
     assert consumed == list(range(65))
 
 
-def test_rejected_opener_does_not_hide_between_stage_mutation(tmp_path, monkeypatch):
+def test_rejected_opener_does_not_hide_between_stage_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = closed(tmp_path, monkeypatch, late=True)
 
-    def changed():
+    def changed() -> None:
         try:
             runtime.reopen_completed(
                 case["root"],
@@ -487,7 +520,7 @@ def test_rejected_opener_does_not_hide_between_stage_mutation(tmp_path, monkeypa
     assert first[0]["family"] == "SAMPLING_INCOMPLETE"
 
 
-def test_real_sequence_does_not_erase_first_or_advance_unsafe():
+def test_real_sequence_does_not_erase_first_or_advance_unsafe() -> None:
     sequence = h.ScenarioSequence([{"name": "one"}, {"name": "two"}, {"name": "three"}])
     reached = []
     for index, scenario in sequence.pending():
@@ -510,10 +543,10 @@ def test_real_sequence_does_not_erase_first_or_advance_unsafe():
     }
 
 
-def test_raw_exception_text_never_retained():
+def test_raw_exception_text_never_retained() -> None:
     canary = "INVENTED_SECRET_MUST_NOT_ECHO"
 
-    def classify(e):
+    def classify(e: Any) -> dict[str, Any]:
         family, code, errno = diagnostics.classify(e)
         return dict(family=family, code=code, errno=errno)
 
@@ -532,7 +565,10 @@ def test_raw_exception_text_never_retained():
     assert not row["safe_to_continue"] and canary not in json.dumps(records)
 
 
-def test_missing_hard_resource_row_not_sampling_only(tmp_path, monkeypatch):
+def test_missing_hard_resource_row_not_sampling_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     case = closed(tmp_path, monkeypatch, late=True)
     events = list(h.journal.read_events(case["root"], o.digest(case["start"])))
     prefix = [
@@ -567,10 +603,10 @@ def test_missing_hard_resource_row_not_sampling_only(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "validate", [h.comparison_row, lambda row: o.validate_type(row, "WorkLedgerRow")]
 )
-def test_malformed_rows_rejected_before_population_retention(validate):
+def test_malformed_rows_rejected_before_population_retention(validate: Any) -> None:
     consumed = []
 
-    def rows():
+    def rows() -> Iterator[dict[str, Any]]:
         for i in range(64):
             consumed.append(i)
             yield {"unrecognized": "INVENTED" * 1024}
@@ -581,11 +617,11 @@ def test_malformed_rows_rejected_before_population_retention(validate):
 
 
 def test_same_bytes_inode_replacement_after_opener_is_not_adopted(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     case = closed(tmp_path, monkeypatch, late=True)
 
-    def replaced():
+    def replaced() -> None:
         try:
             runtime.reopen_completed(
                 case["root"],

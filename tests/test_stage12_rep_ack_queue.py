@@ -1,10 +1,13 @@
 """Representative-only ACK queue policy; invented facts, no provider/native work."""
+from __future__ import annotations
+from typing import Any, cast
 from copy import deepcopy
 import importlib.util,json,threading,time,sys
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from test_stage12_public_operations_v2 import FakeClock,H,offline # noqa:F401
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage
+from test_stage12_public_operations_v2 import FakeClock,H as H,offline # noqa:F401
 from test_stage12_ra_g1_integration import ra_inputs,SyntheticAuthority
 from test_s12_ra_g1_core import binding,capacity
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_ack_contract as rep
@@ -19,7 +22,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 
 
-def selected_inputs(wire,clock):
+def selected_inputs(wire: Any,clock: Any) -> tuple[Any, Any, Any, Any]:
  p,pl,s,old_record,selected,work,inventory=ra_inputs()
  if wire is strict:
   return p,pl,s,SyntheticAuthority(p,pl,s,old_record,selected,work,clock)
@@ -44,20 +47,26 @@ def selected_inputs(wire,clock):
 
 
 @pytest.mark.parametrize('wire',[strict,rep],ids=['legacy_strict','selected_representative'])
-def test_real_writer_700ms_delay_policy_is_selected_and_originals_reopened(offline,tmp_path,monkeypatch,wire):
+def test_real_writer_700ms_delay_policy_is_selected_and_originals_reopened(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wire: Any,
+) -> None:
  clock=FakeClock();p,pl,s,authority=selected_inputs(wire,clock)
- entered,returned=threading.Event(),threading.Event();timing={};original_write=journal.io.write
- def delayed(path,raw):
+ entered,returned=threading.Event(),threading.Event();timing={};original_write=s12_storage.write
+ def delayed(path: Path,raw: bytes) -> Any:
   if not entered.is_set()and path.parent.name=='events'and b'"kind":"RESOURCE_SAMPLE"'in raw:
    timing['entry_wall_ns']=time.monotonic_ns();entered.set();time.sleep(.7)
    result=original_write(path,raw);timing['returned_wall_ns']=time.monotonic_ns();returned.set();return result
   return original_write(path,raw)
- monkeypatch.setattr(journal.io,'write',delayed)
+ monkeypatch.setattr(s12_storage,'write',delayed)
  co=scheduler.Coordinator(p,pl,s,authority=authority,clock=clock,root=tmp_path/'run',block_id=1,
   segment_authority=H,writer_exclusion_evidence=H,epoch=H,free_bytes=lambda:2**42,contract=wire)
  ap=co.ap_sampler;closed=None;released=False
  try:
   clock.advance(50_000_000);assert entered.wait(1)
+  assert ap is not None
   with ap.lock:initial=ap.acquired
   for target in range(100_000_000,701_000_000,50_000_000):
    clock.advance(target-clock.now_ns());end=time.monotonic()+.025
@@ -68,11 +77,13 @@ def test_real_writer_700ms_delay_policy_is_selected_and_originals_reopened(offli
    assert ap.acquired-initial>=10 and ap.occupied<=16 and ap.maximum_gap<=100_000_000
   assert returned.wait(1);time.sleep(.03)
   if wire is rep:
+   assert ap is not None
    with ap.condition:
     assert ap.condition.wait_for(lambda:ap.witnessed==ap.acquired and ap.occupied==0,timeout=1)
    # The controlled clock must distinguish the post-drain FINAL from earlier
    # ACKheaders; native clocks are not replaced or backdated by this fixture.
    clock.advance(1)
+   assert ap is not None
    closed=ap.close();co.writer.release(dict(scope='TEST_ONLY_SAMPLER_WRITER',scientific_pass=False));released=True
    assert closed['result']=='COMPLETE'and ap.maximum_age>500_000_000
    events=list(journal.read_events(tmp_path/'run',rep.digest(s),contract=rep))
@@ -95,28 +106,31 @@ def test_real_writer_700ms_delay_policy_is_selected_and_originals_reopened(offli
     else:assert rejected and not all(row['complete']for row in rejected)
    damaged=deepcopy(events);ack=next(e for e in damaged if e['kind']=='SAMPLE_ACK');ack['body']['observation_sha256']=H
    with pytest.raises(c.Stage12Error):sampling.inspect(lambda:iter(damaged),p,s,maximum_segments=1,contract=rep)
+  assert ap is not None
   result=dict(scope='TEST_ONLY_ACTUAL_SAMPLER_WRITER_ORIGINALS',wire=wire.POLICY_VERSION,
    maximum_ack_age_ns=ap.maximum_age,maximum_gap_ns=ap.maximum_gap,acquired=ap.acquired,witnessed=ap.witnessed,
    failure=ap.failure,closed=closed,released=released,timing=timing,attempts=0,native_qualification=False)
   (tmp_path/'OBSERVED.record').write_bytes(c.canonical(result));(tmp_path/'OBSERVED.record').chmod(0o600)
  finally:
   if not released:co.writer.abort()
+ assert ap is not None
+ assert ap.thread is not None
  assert not co.writer.thread.is_alive()and not ap.thread.is_alive()
  assert timing['returned_wall_ns']-timing['entry_wall_ns']>=700_000_000
 
 
-def test_closed_policy_and_public_family_boundaries():
+def test_closed_policy_and_public_family_boundaries() -> None:
  rep.validate(rep.POLICY,rep.POLICY_VERSION);strict.validate(strict.POLICY,strict.POLICY_VERSION)
  assert sampling.maximum_ack_age_ns(rep)is None and sampling.maximum_ack_age_ns(strict)==500_000_000
  fake=SimpleNamespace(POLICY=dict(strict.POLICY,maximum_unacknowledged_age_ms=None),require=c.require)
- with pytest.raises(c.Stage12Error):sampling.maximum_ack_age_ns(fake)
+ with pytest.raises(c.Stage12Error):sampling.maximum_ack_age_ns(cast(Any, fake))
  assert runtime.sampling_contract(dict(schema_version=rep.PROFILE))is rep
  assert runtime.sampling_contract(dict(schema_version=strict.PROFILE))is strict
  assert rep.CONFIG not in runtime.WF_CONFIGS and rep.CONFIG not in runtime.SAMPLING_CONFIGS
  with pytest.raises(c.Stage12Error):runtime.validate_config(dict(version=rep.CONFIG))
 
 
-def test_new_policy_cannot_remove_16_slot_backlog_limit():
+def test_new_policy_cannot_remove_16_slot_backlog_limit() -> None:
  from test_stage12_public_sampling import component
  _,co,_,_=component();co.contract=rep;ap=sampling.Sampler(co)
  for i in range(16):
@@ -125,29 +139,38 @@ def test_new_policy_cannot_remove_16_slot_backlog_limit():
  assert len(ap.arena)==32768 and rep.POLICY['reserved_bytes_per_observation']==4096
 
 
-def test_uncertain_ACK_write_is_still_incomplete(offline,tmp_path,monkeypatch):
+def test_uncertain_ACK_write_is_still_incomplete(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  clock=FakeClock();p,pl,s,authority=selected_inputs(rep,clock)
- original=journal.io.write;broken=threading.Event()
- def partial(path,raw):
+ original=s12_storage.write;broken=threading.Event()
+ def partial(path: Path,raw: bytes) -> Any:
   if path.parent.name=='events'and b'"kind":"SAMPLE_ACK"'in raw:
    original(path,raw[:len(raw)//2]);broken.set();raise OSError(5)
   return original(path,raw)
- monkeypatch.setattr(journal.io,'write',partial)
+ monkeypatch.setattr(s12_storage,'write',partial)
  co=scheduler.Coordinator(p,pl,s,authority=authority,clock=clock,root=tmp_path/'run',block_id=1,
   segment_authority=H,writer_exclusion_evidence=H,epoch=H,free_bytes=lambda:2**42,contract=rep)
  try:
   clock.advance(50_000_000);assert broken.wait(1)and co.writer.failed.wait(1)
-  with co.ap_sampler.condition:assert co.ap_sampler.condition.wait_for(lambda:co.ap_sampler.failure is not None,timeout=1)
+  assert co.ap_sampler is not None
+  ap=co.ap_sampler
+  with ap.condition:assert ap.condition.wait_for(lambda:ap.failure is not None,timeout=1)
   ap=co.ap_sampler
   assert ap.occupied==1 and ap.states[0]==4 and ap.witnessed==0 and not ap.closed
+  assert ap is not None
   with pytest.raises(sampling.SamplingFailure):ap.close()
   with pytest.raises((ValueError,c.Stage12Error)):list(journal.read_events(tmp_path/'run',rep.digest(s),contract=rep))
   assert not(tmp_path/'run/_WRITER_RELEASED.json').exists()
  finally:co.writer.abort()
+ assert co.ap_sampler is not None
+ assert co.ap_sampler.thread is not None
  assert not co.writer.thread.is_alive()and not co.ap_sampler.thread.is_alive()
 
 
-def component_rep():
+def component_rep() -> tuple[Any, Any, Any, Any]:
  from test_stage12_public_sampling import component
  _,co,log,clock=component();co.contract=rep;ap=sampling.Sampler(co)
  ap.anchor=ap.last_observed=0;ap.owner_ident=threading.get_ident();ap.head=ap.association=H
@@ -155,12 +178,12 @@ def component_rep():
 
 
 @pytest.mark.parametrize('gap,expected',[(-1,'CLOCK_INVALID'),(100_000_000,None),(100_000_001,'ACQUISITION_GAP')])
-def test_new_policy_keeps_true_clock_and_inclusive_acquisition_guards(gap,expected):
+def test_new_policy_keeps_true_clock_and_inclusive_acquisition_guards(gap: int,expected: str | None) -> None:
  ap,co,_,clock=component_rep();clock.value=gap;ap.health();assert ap.failure==expected
 
 
 @pytest.mark.parametrize('guard,expected',[('cumulative','DRAIN_EXPIRED'),('action','WRITE_UNCERTAIN'),('close','DRAIN_EXPIRED')])
-def test_new_policy_keeps_cumulative_and_five_second_guards(guard,expected):
+def test_new_policy_keeps_cumulative_and_five_second_guards(guard: str,expected: str) -> None:
  ap,co,_,clock=component_rep();clock.value=5_000_000_000;ap.last_observed=clock.value
  if guard=='cumulative':ap.deadline_ns=clock.value
  elif guard=='action':co.writer.ap_active_started=0
@@ -168,7 +191,7 @@ def test_new_policy_keeps_cumulative_and_five_second_guards(guard,expected):
  ap.health();assert ap.failure==expected
 
 
-def test_actual_new_caller_report_and_reopening_are_matched(offline,tmp_path):
+def test_actual_new_caller_report_and_reopening_are_matched(offline: bool,tmp_path: Path) -> None:
  from test_stage12_public_sampling_integration import RealClock
  from stage12_synthetic import body,feature
  from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
@@ -176,7 +199,7 @@ def test_actual_new_caller_report_and_reopening_are_matched(offline,tmp_path):
  from safe_geocoding_pipeline.preprocessing.stages.s12_public_response import Validation
  from test_stage12_public_operations_v2 import KEY
  clock=RealClock();p,pl,s,authority=selected_inputs(rep,clock);calls=[]
- def invented_dispatch(work,target,hooks):
+ def invented_dispatch(work: Any,target: Any,hooks: Any) -> Any:
   hooks.started(clock.now_ns());hooks.emit(lambda:None,lambda:None);calls.append(work['work_id'])
   raw=body([feature()]);capture=transport.Capture('VALIDATION_REQUIRED','OK',200,'application/json','identity',None,raw,len(raw),1)
   hooks.completed(capture);return capture
@@ -190,13 +213,13 @@ def test_actual_new_caller_report_and_reopening_are_matched(offline,tmp_path):
  assert report['sampling_segments']and all(x['complete']for x in report['sampling_segments'])
 
 
-def policy_adoption():
+def policy_adoption() -> dict[str, Any]:
  return dict(schema_version=assurance.REP_ACK_ADOPTION,scope='REPRESENTATIVE_NO_SERVICE',policy_sha256=rep.POLICY_SHA,
   decision_delta_sha256=H,prospective_only=True,withdrawn_maximum_ack_age_ms=500,actual_ack_age_retained=True,
   maximum_outstanding_observations=16,maximum_writer_action_ms=5000,maximum_close_ms=5000)
 
 
-def metadata_allocation(new=True):
+def metadata_allocation(new: bool=True) -> tuple[dict[str, Any], Any, Any]:
  from test_stage12_foreground_accounting import inputs,FLAGS
  from test_s12_ra_g1_bootstrap30 import bootstrap_inputs
  from test_stage12_ra_g1_rep_admin_budget import allocation,preparer,synthetic_adoption as admin
@@ -221,7 +244,7 @@ def metadata_allocation(new=True):
 
 
 @pytest.mark.parametrize('new',[False,True],ids=['strict_foreground','ACK_queue'])
-def test_actual_uncached_controller_resource_selection_and_exact_families(new):
+def test_actual_uncached_controller_resource_selection_and_exact_families(new: bool) -> None:
  value,allocation,preparer=metadata_allocation(new)
  selected_contract=preparer.contract_for_allocation(value)
  selected=preparer.resource_selection(value,policy_sha256=selected_contract.digest(selected_contract.descriptors()[assurance.POLICY]),
@@ -230,10 +253,10 @@ def test_actual_uncached_controller_resource_selection_and_exact_families(new):
  class FixtureRun:
   s=value
   selected_resource=None
-  def record(self,role):
+  def record(self,role: str) -> dict[str, Any]:
    return dict(descriptor_inventory_sha256=H,workload_graph_sha256=H,paths_sha256=H)if role=='resource_review'else dict(report_sha256=H)
  run=FixtureRun();actual=allocation.resource_selection(run)
- assert actual==selected and run.selected_resource is actual
+ assert actual is not None and actual==selected and run.selected_resource is actual
  assert actual['schema_version']==(assurance.REP_ACK_SELECTION if new else assurance.REP_FOREGROUND_SELECTION)
  from test_stage12_ra_g1_rep_admin_budget import diagnostic
  diagnostic.validate_resource_family(diagnostic.REP_ACK_VERSION if new else diagnostic.REP_FOREGROUND_VERSION,actual)
@@ -241,7 +264,7 @@ def test_actual_uncached_controller_resource_selection_and_exact_families(new):
  assert preparer.contract_for_allocation(value)is(rep if new else strict)
 
 
-def test_compiler_counter_model_map_members_and_legacy_assets():
+def test_compiler_counter_model_map_members_and_legacy_assets() -> None:
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac,s12_public_diagnostics as diagnostics
  from test_stage12_foreground_accounting import inputs,FLAGS,LEGACY_GOLDEN
  rows,back=inputs()
@@ -280,7 +303,7 @@ def test_compiler_counter_model_map_members_and_legacy_assets():
 from test_stage12_ra_g1_production_binding import private_source,production # noqa:E402,F401
 
 
-def ack_upgrade(value):
+def ack_upgrade(value: Any) -> Any:
  from test_stage12_foreground_accounting import upgrade as foreground_upgrade,FLAGS
  from test_stage12_ra_g1_rep_admin_budget import allocation
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_accounting as ac,s12_ra_g1_windows as windows
@@ -299,12 +322,15 @@ def ack_upgrade(value):
  return result
 
 
-def test_actual_builder_new_initializer_assets_grants_and_publication_boundary(production,monkeypatch):
+def test_actual_builder_new_initializer_assets_grants_and_publication_boundary(
+    production: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
  import test_stage12_ra_g1_review_handoff as prior
  from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
  production.bootstrap['created_utc']=windows.SIMPLE_WINDOW_START
  monkeypatch.setattr(prior,'upgrade',ack_upgrade)
- case=prior.handoff.__wrapped__(production)
+ case=getattr(prior.handoff, "__wrapped__")(production)
  data=case.controller.parse(case.originals['input']);selected=case.controller.parse(case.selection_raw)
  assert selected['version']==case.controller.REP_ACK_VERSION and data['version']==case.diagnostic.REP_ACK_VERSION
  case.controller.validate_selection(selected)
@@ -331,7 +357,10 @@ def test_actual_builder_new_initializer_assets_grants_and_publication_boundary(p
 
 
 @pytest.mark.parametrize("new", [False, True], ids=["legacy_strict", "selected_ACK_queue"])
-def test_actual_native_original_verifier_contract_and_incomplete_disposition(tmp_path,new):
+def test_actual_native_original_verifier_contract_and_incomplete_disposition(
+    tmp_path: Path,
+    new: bool,
+) -> None:
  import stage12_ra_g1_terminal_verify as verifier
  root=tmp_path/"native_original";root.mkdir(mode=0o700)
  selection=dict(version="stage12_ra_g1_rep_ack_queue_allocation_selection_v1" if new else "stage12_ra_g1_rep_first64_512_allocation_selection_v1",
@@ -347,12 +376,13 @@ def test_actual_native_original_verifier_contract_and_incomplete_disposition(tmp
  with pytest.raises(RuntimeError):verifier.workload_contract(dict(selection,scope="PUBLIC_SYNTHETIC_ONLY"))
 
 
-def test_native_verifier_shares_pre_read_budget_without_reset_or_read_after_rejection(tmp_path):
+def test_native_verifier_shares_pre_read_budget_without_reset_or_read_after_rejection(tmp_path: Path) -> None:
  import os
  import stage12_ra_g1_terminal_verify as verifier
  path=tmp_path/"ORIGINAL";path.write_bytes(b"abcdef")
+ charges: list[Any]
  checks=[];charges=[];fd=os.open(path,os.O_RDONLY)
- def before(amount):
+ def before(amount: int) -> None:
   checks.append((amount,os.lseek(fd,0,os.SEEK_CUR)))
   if len(checks)==3:raise RuntimeError("TEST_ONLY_SHARED_EXPORT_READ_STOP")
  try:

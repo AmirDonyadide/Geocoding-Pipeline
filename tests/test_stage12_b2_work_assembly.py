@@ -1,10 +1,14 @@
 """Invented LP-1 inputs only; never live permission or scientific calibration."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Callable
 import hashlib
 import json
 
 import pytest
 
+import os
 from stage12_b2_synthetic import World, H
 from test_stage12_b2_local_preparation import lp1_configuration, make_port
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
@@ -17,7 +21,11 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def fixture(tmp_path, *, count=4):
+def fixture(
+    tmp_path: Path,
+    *,
+    count: int=4,
+) -> tuple[Path, Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
     tmp_path.chmod(0o700)
     intent = dict(size=10, repetition=1, kind="FULL_C", count=count)
     raw = b"".join(
@@ -49,11 +57,11 @@ def fixture(tmp_path, *, count=4):
     return source, tmp_path / "work.jsonl", inventory, intent, layout
 
 
-def build(args, check=lambda: None):
+def build(args: Any, check: Any=lambda: None) -> Any:
     return assembly.assemble(*args, check=check)
 
 
-def test_exact_associations_controls_digests_and_real_reopening(tmp_path):
+def test_exact_associations_controls_digests_and_real_reopening(tmp_path: Path) -> None:
     args = fixture(tmp_path)
     result = build(args)
     rows = [io.metadata(x + b"\n") for x in args[1].read_bytes().splitlines()]
@@ -99,7 +107,7 @@ def test_exact_associations_controls_digests_and_real_reopening(tmp_path):
         lambda x: x["controls"][1].update(recipe_sha256="b" * 64),
     ],
 )
-def test_explicit_layout_closed_and_bound_before_output(tmp_path, change):
+def test_explicit_layout_closed_and_bound_before_output(tmp_path: Path, change: Callable[..., Any]) -> None:
     args = fixture(tmp_path)
     change(args[-1])
     with pytest.raises(c.Stage12Error):
@@ -110,7 +118,7 @@ def test_explicit_layout_closed_and_bound_before_output(tmp_path, change):
 @pytest.mark.parametrize(
     "mutation", ["duplicate", "changed", "truncated", "mode", "symlink"]
 )
-def test_input_change_or_invalid_order_never_produces_receipt(tmp_path, mutation):
+def test_input_change_or_invalid_order_never_produces_receipt(tmp_path: Path, mutation: str) -> None:
     args = fixture(tmp_path)
     raw = args[0].read_bytes()
     if mutation == "duplicate":
@@ -137,7 +145,7 @@ def test_input_change_or_invalid_order_never_produces_receipt(tmp_path, mutation
         build(args)
 
 
-def test_prewrite_boundary_and_partial_charges_not_refunded(tmp_path):
+def test_prewrite_boundary_and_partial_charges_not_refunded(tmp_path: Path) -> None:
     args = fixture(tmp_path)
     args[-1]["max_output_bytes"] = len(
         b.canonical(
@@ -161,11 +169,11 @@ def test_prewrite_boundary_and_partial_charges_not_refunded(tmp_path):
     assert args[0].exists()
 
 
-def test_deadline_partial_write_and_post_reopen_mutation(tmp_path):
+def test_deadline_partial_write_and_post_reopen_mutation(tmp_path: Path) -> None:
     args = fixture(tmp_path)
     calls = 0
 
-    def check():
+    def check() -> None:
         nonlocal calls
         calls += 1
         if calls == 8:
@@ -177,19 +185,19 @@ def test_deadline_partial_write_and_post_reopen_mutation(tmp_path):
     assert args[0].exists()
 
 
-def test_output_fsync_failure_preserves_partial(tmp_path, monkeypatch):
+def test_output_fsync_failure_preserves_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     args = fixture(tmp_path)
 
-    def fail(_fd):
+    def fail(_fd: Any) -> None:
         raise OSError(28, "synthetic disk full")
 
-    monkeypatch.setattr(assembly.os, "fsync", fail)
+    monkeypatch.setattr(os, "fsync", fail)
     with pytest.raises(OSError):
         build(args)
     assert args[1].stat().st_size > 0
 
 
-def test_fresh_reopen_rejects_changed_output_and_layout(tmp_path):
+def test_fresh_reopen_rejects_changed_output_and_layout(tmp_path: Path) -> None:
     args = fixture(tmp_path)
     receipt = build(args)
     args[-1]["controls"][0]["recipe_sha256"] = "b" * 64
@@ -202,7 +210,7 @@ def test_fresh_reopen_rejects_changed_output_and_layout(tmp_path):
         assembly.reopen(args[1], args[2], args[3], args[4], receipt, check=lambda: None)
 
 
-def test_linear_streaming_work_and_explicit_zero_repetition(tmp_path):
+def test_linear_streaming_work_and_explicit_zero_repetition(tmp_path: Path) -> None:
     args = fixture(tmp_path, count=10000)
     raw = args[0].read_bytes().replace(b'"repetition":1', b'"repetition":0')
     args[0].write_bytes(raw)
@@ -211,7 +219,7 @@ def test_linear_streaming_work_and_explicit_zero_repetition(tmp_path):
     args[4]["max_output_bytes"] = 8 * 2**20
     calls = 0
 
-    def check():
+    def check() -> None:
         nonlocal calls
         calls += 1
 
@@ -223,10 +231,10 @@ def test_linear_streaming_work_and_explicit_zero_repetition(tmp_path):
     )  # Fixed linear source/output passes, no per-work catalog replay.
 
 
-def test_local_real_entrypoint_no_service_and_complete_work_associations(tmp_path):
+def test_local_real_entrypoint_no_service_and_complete_work_associations(tmp_path: Path) -> None:
     w = World(tmp_path, count=4)
 
-    def configure(config):
+    def configure(config: dict[str, Any]) -> None:
         core = w.records.get(config["calibration_plan_sha256"], "calibration_plan")
         intents = json.loads(w.records.raw(core["workload_inventory_sha256"]))
         config["local_dispatch_layouts"] = [

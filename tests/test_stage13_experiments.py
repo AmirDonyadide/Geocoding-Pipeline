@@ -1,5 +1,7 @@
 """Sensitivity variants use the original evidence ordering components."""
 
+from __future__ import annotations
+from typing import Any
 from fractions import Fraction
 
 import pytest
@@ -10,7 +12,7 @@ from safe_geocoding_pipeline.scoring_v01 import evaluation as ev, experiments
 from safe_geocoding_pipeline.scoring_v01.policy import CandidateScore
 
 
-def test_each_variant_changes_only_its_declared_component():
+def test_each_variant_changes_only_its_declared_component() -> None:
     evidence = {
         "country": {"exact_points": 2, "contradiction": False, "state": "MATCH"},
         "locality": {"exact_points": 2, "contradiction": False, "state": "MATCH"},
@@ -45,9 +47,9 @@ def test_each_variant_changes_only_its_declared_component():
     assert score.order[:4] == (1, -7, -1, -1)
 
 
-def test_fixed_intersection_retains_variant_unresolved_denominators():
+def test_fixed_intersection_retains_variant_unresolved_denominators() -> None:
     source = "synthetic.csv", 1, b"s" * 32
-    common = dict(
+    common: dict[str, Any] = dict(
         source=source,
         semantic=None,
         status=Status.CANDIDATES_RETURNED,
@@ -57,7 +59,7 @@ def test_fixed_intersection_retains_variant_unresolved_denominators():
         ranking_eligible=True,
     )
     old = ev.UnitMetrics(
-        **common, pairs={"top_1": (False, True), "reciprocal_rank": (Fraction(1, 2), 1)}
+        **common, pairs={"top_1": (False, True), "reciprocal_rank": (Fraction(1, 2), Fraction(1))}
     )
     new = ev.UnitMetrics(
         **common,

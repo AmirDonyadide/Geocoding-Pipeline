@@ -1,5 +1,8 @@
 """Exact numeric oracles and immutable block/report dependency checks."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Iterator
 import pytest
 
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_reporting as r
@@ -15,8 +18,8 @@ from test_stage12_public_scheduler import run_offline
     "case", ["ordinary", "missing_timing", "duplicate_timing", "duplicate_network"]
 )
 def test_1804272_bounded_join_matches_single_work_and_preserves_failures(
-    tmp_path, monkeypatch, case
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
     import copy
 
     campaign, root, (profile, plan, start, rows, _) = run_offline(tmp_path, count=9)
@@ -39,12 +42,12 @@ def test_1804272_bounded_join_matches_single_work_and_preserves_failures(
         events[-1:-1] = [copy.deepcopy(example) for _ in range(7)]
     calls = 0
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from events
 
-    def report():
+    def report() -> Any:
         return r.block_report(
             plan,
             profile,
@@ -80,7 +83,11 @@ def test_1804272_bounded_join_matches_single_work_and_preserves_failures(
 
 
 @pytest.mark.parametrize("count", [8, 9, 17])
-def test_1804272_join_scan_count_and_fixed_memory_bound(tmp_path, monkeypatch, count):
+def test_1804272_join_scan_count_and_fixed_memory_bound(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
+) -> None:
     import sys
 
     # Preserve the original eight-work implementation-bound regression.
@@ -96,20 +103,20 @@ def test_1804272_join_scan_count_and_fixed_memory_bound(tmp_path, monkeypatch, c
     retained_peak = 0
     stats = r.exact_stats
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from events
 
-    def counted(values, names):
-        def stream():
+    def counted(values: Any, names: Any) -> Any:
+        def stream() -> Iterator[Any]:
             nonlocal rounds
             rounds += 1
             yield from values()
 
         return stats(stream, names)
 
-    def bounded_frames(frame, event, arg):
+    def bounded_frames(frame: Any, event: Any, arg: Any) -> None:
         nonlocal retained_peak
         if frame.f_code.co_filename != r.__file__:
             return
@@ -157,7 +164,10 @@ def test_1804272_join_scan_count_and_fixed_memory_bound(tmp_path, monkeypatch, c
         (list(range(1, 21)), (10, 19, 20)),
     ],
 )
-def test_T14_nearest_rank_numeric_oracle(values, expected):
+def test_T14_nearest_rank_numeric_oracle(
+    values: list[Any] | list[int],
+    expected: tuple[None, None, None] | tuple[int, int, int],
+) -> None:
     result = r.stat(lambda: iter(values))
     assert tuple(result[k] for k in ("p50_ms", "p95_ms", "p99_ms")) == expected
     assert result["n"] == len(values)
@@ -168,13 +178,13 @@ def test_T14_nearest_rank_numeric_oracle(values, expected):
     assert r.ratio(0, 0) is None and r.ratio(4, None) is None
 
 
-def test_T14_unknown_counts_never_become_zero_or_permit_completion():
+def test_T14_unknown_counts_never_become_zero_or_permit_completion() -> None:
     assert r.count(None, 3) == {"value": None, "confirmed_min": 3}
     with pytest.raises(c.Stage12Error):
         o.validate_type({"value": 4, "confirmed_min": 3}, "Count")
 
 
-def test_T14_report_hash_graph_is_acyclic_and_measurement_whole(tmp_path):
+def test_T14_report_hash_graph_is_acyclic_and_measurement_whole(tmp_path: Path) -> None:
     campaign, root, (_, _, start, _, _) = run_offline(tmp_path)
     block = campaign["blocks"][0]
     events = list(j.read_events(root, o.digest(start)))
@@ -201,8 +211,8 @@ def test_T14_report_hash_graph_is_acyclic_and_measurement_whole(tmp_path):
     "omitted", ["AUDIT_TIMING", "START_RESERVE", "RESERVATION_RELEASE"]
 )
 def test_T14_missing_required_evidence_is_incomplete_and_metrics_unknown(
-    tmp_path, omitted
-):
+    tmp_path: Path, omitted: str
+) -> None:
     campaign, root, (profile, plan, start, rows, _) = run_offline(tmp_path)
     end = campaign["blocks"][0]["input_last_event_seq"]
     events = [
@@ -230,7 +240,7 @@ def test_T14_missing_required_evidence_is_incomplete_and_metrics_unknown(
         assert result["peaks"]["admitted"] is None
 
 
-def test_T13_T14_preselected_confirmation_predicates(tmp_path):
+def test_T13_T14_preselected_confirmation_predicates(tmp_path: Path) -> None:
     # All numbers below are invented test criteria, never a service measurement.
     from test_stage12_public_operations_v2 import (
         inputs,
@@ -301,7 +311,11 @@ def test_T13_T14_preselected_confirmation_predicates(tmp_path):
     "stretch_ns,complete",
     [(100_000_000, True), (100_000_001, False), (10_000_000_000, False)],
 )
-def test_F04_T14_periodic_schedule_coverage_is_checked(tmp_path, stretch_ns, complete):
+def test_F04_T14_periodic_schedule_coverage_is_checked(
+    tmp_path: Path,
+    stretch_ns: int,
+    complete: bool,
+) -> None:
     report, root, (p, plan, start, rows, _) = run_offline(tmp_path, count=1)
     events = [
         e
@@ -329,8 +343,8 @@ def test_F04_T14_periodic_schedule_coverage_is_checked(tmp_path, stretch_ns, com
 
 
 def test_F04_T14_writer_delay_below_guard_leaves_incomplete_sampling(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from test_stage12_public_operations_v2 import inputs, FakeClock
     from test_stage12_public_scheduler import repair_common, synthetic_dispatch
@@ -338,7 +352,7 @@ def test_F04_T14_writer_delay_below_guard_leaves_incomplete_sampling(
     p, plan, start, rows, runtime = inputs(1)
     clock, original = FakeClock(), io.write
 
-    def delayed(path, raw):
+    def delayed(path: Path, raw: bytes) -> Any:
         if path.name == "call_0001_attempt_1_validation.json":
             clock.advance(500_000_000)
         return original(path, raw)
@@ -368,7 +382,7 @@ def test_F04_T14_writer_delay_below_guard_leaves_incomplete_sampling(
 
 
 @pytest.mark.parametrize("missing_cause", ["START_RESERVE", "PERIODIC"])
-def test_F04_T14_required_disk_sample_cannot_be_null(tmp_path, missing_cause):
+def test_F04_T14_required_disk_sample_cannot_be_null(tmp_path: Path, missing_cause: str) -> None:
     report, root, (p, plan, start, rows, _) = run_offline(tmp_path, count=1)
     events = [
         e
@@ -393,8 +407,8 @@ def test_F04_T14_required_disk_sample_cannot_be_null(tmp_path, missing_cause):
 
 @pytest.mark.parametrize("unavailable_ids", [{1}, {1, 2}, {1, 2, 3}])
 def test_F05_T14_unavailable_receipts_keep_lower_bounds_and_null_rates(
-    tmp_path, unavailable_ids
-):
+    tmp_path: Path, unavailable_ids: Any
+) -> None:
     report, root, (p, plan, start, rows, _) = run_offline(tmp_path, count=3)
     events = [
         e
@@ -403,7 +417,7 @@ def test_F05_T14_unavailable_receipts_keep_lower_bounds_and_null_rates(
     ]
     verified = []
 
-    def receipt(work, event):
+    def receipt(work: Any, event: Any) -> dict[str, Any]:
         verified.append((work["work_id"], event["attempt"]))
         if work["work_id"] in unavailable_ids:
             raise OSError("SYNTHETIC_UNAVAILABLE_RECEIPT")
@@ -456,7 +470,7 @@ def test_F05_T14_unavailable_receipts_keep_lower_bounds_and_null_rates(
     assert not campaign["report_complete"]
 
 
-def test_F05_T14_mixed_known_unprocessed_and_unavailable_receipt_lower_bound(tmp_path):
+def test_F05_T14_mixed_known_unprocessed_and_unavailable_receipt_lower_bound(tmp_path: Path) -> None:
     report, root, (p, plan, start, rows, _) = run_offline(tmp_path, count=3)
     events = [
         e
@@ -466,7 +480,7 @@ def test_F05_T14_mixed_known_unprocessed_and_unavailable_receipt_lower_bound(tmp
     # A separate synthetic reader input has no attempt evidence for work 3.
     events = [e for e in events if e["body"].get("work_id") != 3]
 
-    def receipt(work, event):
+    def receipt(work: Any, event: Any) -> dict[str, Any]:
         if work["work_id"] == 2:
             raise OSError("SYNTHETIC_UNAVAILABLE_RECEIPT")
         return {"outcome": c.SUCCESS[1]}
@@ -497,7 +511,7 @@ def test_F05_T14_mixed_known_unprocessed_and_unavailable_receipt_lower_bound(tmp
     assert campaign["campaign_counts"]["unprocessed_data"] == r.count(None, 1)
 
 
-def test_F05_T14_T16_unavailable_control_does_not_inflate_or_null_data(tmp_path):
+def test_F05_T14_T16_unavailable_control_does_not_inflate_or_null_data(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from test_stage12_public_operations_v2 import inputs, FakeClock
     from test_stage12_public_scheduler import (
@@ -515,7 +529,7 @@ def test_F05_T14_T16_unavailable_control_does_not_inflate_or_null_data(tmp_path)
         control_adapters={1: Control(), 2: Control()}, monitor=FakeMonitor(clock)
     )
 
-    def dispatch(work, target, hooks):
+    def dispatch(work: Any, target: Any, hooks: Any) -> Any:
         raw = (
             c.canonical({"synthetic_index": "test"})
             if work["kind"] == "SERVICE_CONTROL"
@@ -533,7 +547,7 @@ def test_F05_T14_T16_unavailable_control_does_not_inflate_or_null_data(tmp_path)
         if e["seq"] <= campaign["blocks"][0]["input_last_event_seq"]
     ]
 
-    def receipt(work, event):
+    def receipt(work: Any, event: Any) -> dict[str, Any]:
         if work["kind"] == "SERVICE_CONTROL":
             raise OSError("SYNTHETIC_UNAVAILABLE_CONTROL")
         return {"outcome": c.SUCCESS[1]}
@@ -570,10 +584,10 @@ def test_F05_T14_T16_unavailable_control_does_not_inflate_or_null_data(tmp_path)
         [0, 1, 1, 2, 2, 2, 10**12],
     ],
 )
-def test_T14_shared_search_exact_edges_and_scan_bound(values):
+def test_T14_shared_search_exact_edges_and_scan_bound(values: Any) -> None:
     calls = 0
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from values
@@ -591,13 +605,13 @@ def test_T14_shared_search_exact_edges_and_scan_bound(values):
     assert calls <= 1 + max(values, default=0).bit_length()
 
 
-def test_T14_shared_metrics_stream_without_campaign_sized_cache():
+def test_T14_shared_metrics_stream_without_campaign_sized_cache() -> None:
     import tracemalloc
 
     names = tuple(o.TYPES["Latencies"])
     calls = 0
 
-    def source():
+    def source() -> Iterator[tuple[Any, Any]]:
         nonlocal calls
         calls += 1
         # A small generated stream, not resident response bodies or a campaign cache.
@@ -619,10 +633,10 @@ def test_T14_shared_metrics_stream_without_campaign_sized_cache():
         )
 
 
-def test_T14_changed_values_with_same_count_and_maximum_are_rejected():
+def test_T14_changed_values_with_same_count_and_maximum_are_rejected() -> None:
     calls = 0
 
-    def values():
+    def values() -> Any:
         nonlocal calls
         calls += 1
         return iter([0, 10] if calls == 1 else [9, 10])
@@ -632,12 +646,12 @@ def test_T14_changed_values_with_same_count_and_maximum_are_rejected():
 
 
 @pytest.mark.parametrize("bad", [-1, True, 2**64, 1.0])
-def test_T14_shared_search_rejects_non_uint_samples(bad):
+def test_T14_shared_search_rejects_non_uint_samples(bad: Any) -> None:
     with pytest.raises(c.Stage12Error):
         r.stat(lambda: iter([bad]))
 
 
-def test_T14_consolidated_report_bounds_traversals_and_rejects_changed_prefix(tmp_path):
+def test_T14_consolidated_report_bounds_traversals_and_rejects_changed_prefix(tmp_path: Path) -> None:
     import copy
 
     campaign, root, (p, plan, start, rows, _) = run_offline(tmp_path)
@@ -648,12 +662,12 @@ def test_T14_consolidated_report_bounds_traversals_and_rejects_changed_prefix(tm
     ]
     calls = 0
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from events
 
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         works=lambda: iter(rows),
         verified_receipt=lambda *_: {"outcome": c.SUCCESS[1]},
         repeat_evidence=lambda: (
@@ -670,7 +684,7 @@ def test_T14_consolidated_report_bounds_traversals_and_rejects_changed_prefix(tm
     # Prefix changes that do not affect latency values must also be detected.
     calls = 0
 
-    def changed():
+    def changed() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         for event in events:
@@ -683,7 +697,7 @@ def test_T14_consolidated_report_bounds_traversals_and_rejects_changed_prefix(tm
         r.block_report(plan, p, 1, events=changed, **kwargs)
 
 
-def test_T14_unknown_timing_work_is_rejected_and_duplicate_tail_stays_bounded(tmp_path):
+def test_T14_unknown_timing_work_is_rejected_and_duplicate_tail_stays_bounded(tmp_path: Path) -> None:
     import copy
 
     campaign, root, (p, plan, start, rows, _) = run_offline(tmp_path, count=1)
@@ -692,7 +706,7 @@ def test_T14_unknown_timing_work_is_rejected_and_duplicate_tail_stays_bounded(tm
         for e in j.read_events(root, o.digest(start))
         if e["seq"] <= campaign["blocks"][0]["input_last_event_seq"]
     ]
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         works=lambda: iter(rows),
         verified_receipt=lambda *_: {"outcome": c.SUCCESS[1]},
         repeat_evidence=lambda: (H, True),
@@ -719,8 +733,8 @@ def test_T14_unknown_timing_work_is_rejected_and_duplicate_tail_stays_bounded(tm
     "damage", ["missing_final", "backward_observation", "startup_gap"]
 )
 def test_1804093_sampling_lifecycle_missing_and_out_of_order_stays_incomplete(
-    tmp_path, damage
-):
+    tmp_path: Path, damage: str
+) -> None:
     report, root, (profile, plan, start, rows, _) = run_offline(tmp_path, count=1)
     events = [
         e
@@ -762,8 +776,8 @@ def test_1804093_sampling_lifecycle_missing_and_out_of_order_stays_incomplete(
     "case", ["ordinary", "missing_receipt", "missing_timing", "resumed_epoch"]
 )
 def test_scale120_batched_counts_exact_equivalence_and_bounds(
-    tmp_path, monkeypatch, case
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
     import copy
 
     campaign, root, (profile, plan, start, rows, _) = run_offline(tmp_path, count=65)
@@ -784,17 +798,17 @@ def test_scale120_batched_counts_exact_equivalence_and_bounds(
         events.insert(-1, opening)
     calls = 0
 
-    def source():
+    def source() -> Iterator[Any]:
         nonlocal calls
         calls += 1
         yield from events
 
-    def receipt(row, _):
+    def receipt(row: dict[str, Any], _: Any) -> dict[str, Any]:
         if case == "missing_receipt" and row["work_id"] == 64:
             raise c.Stage12Error("S12_CAPTURE_INCOMPLETE")
         return {"outcome": c.SUCCESS[1]}
 
-    def report():
+    def report() -> Any:
         return r.block_report(
             plan,
             profile,
@@ -828,11 +842,14 @@ def test_scale120_batched_counts_exact_equivalence_and_bounds(
 
 
 @pytest.mark.parametrize("length", [0, 1, 1024, 1025])
-def test_scale120_exact_numeric_buffer_boundary_matches_search(monkeypatch, length):
+def test_scale120_exact_numeric_buffer_boundary_matches_search(
+    monkeypatch: pytest.MonkeyPatch,
+    length: int,
+) -> None:
     names = tuple(o.TYPES["Latencies"])
     calls = 0
 
-    def source():
+    def source() -> Iterator[tuple[Any, Any]]:
         nonlocal calls
         calls += 1
         for i in range(length):
@@ -854,10 +871,10 @@ def test_scale120_exact_numeric_buffer_boundary_matches_search(monkeypatch, leng
         assert calls > 2
 
 
-def test_scale120_exact_numeric_buffer_rejects_reordered_second_pass():
+def test_scale120_exact_numeric_buffer_rejects_reordered_second_pass() -> None:
     calls = 0
 
-    def values():
+    def values() -> Any:
         nonlocal calls
         calls += 1
         return iter([3, 9, 4] if calls == 1 else [4, 9, 3])
@@ -866,12 +883,12 @@ def test_scale120_exact_numeric_buffer_rejects_reordered_second_pass():
         r.stat(values)
 
 
-def test_scale120_fast_numeric_heap_is_fixed_and_small():
+def test_scale120_fast_numeric_heap_is_fixed_and_small() -> None:
     import tracemalloc
 
     names = tuple(o.TYPES["Latencies"])
 
-    def values():
+    def values() -> Iterator[tuple[Any, Any]]:
         for n in range(1024):
             for name in names:
                 yield name, 2**64 - n - 1

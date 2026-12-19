@@ -1,5 +1,7 @@
 """Invented read-only inspection, never a production/accepted-input bypass."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import hashlib
 import json
@@ -11,12 +13,17 @@ import time
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage
+from safe_geocoding_pipeline.preprocessing.stages import s12a_local_preparation
+import subprocess
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12a_retained_state as inspect_state,
 )
 
 
-def config():
+def config() -> dict[str, Any]:
     m = inspect_state
     return dict(
         schema_version=m.VERSION,
@@ -34,7 +41,7 @@ def config():
     )
 
 
-def test_native_configuration_is_closed_and_cannot_select_another_operation():
+def test_native_configuration_is_closed_and_cannot_select_another_operation() -> None:
     original = config()
     assert inspect_state.validate_config(original) is original
     for key, value in (
@@ -52,7 +59,11 @@ def test_native_configuration_is_closed_and_cannot_select_another_operation():
         inspect_state.validate_config({**original, "TEST_ONLY_BYPASS": True})
 
 
-def test_non_goethe_cli_cannot_read_configuration(monkeypatch, tmp_path, capsys):
+def test_non_goethe_cli_cannot_read_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.setattr(
@@ -70,8 +81,8 @@ def test_non_goethe_cli_cannot_read_configuration(monkeypatch, tmp_path, capsys)
 
 @pytest.mark.parametrize("mutation", ["same_bytes", "hardlink", "mode", "symlink"])
 def test_actual_bound_file_rejects_mutation_and_retains_first_cleanup(
-    tmp_path, mutation
-):
+    tmp_path: Path, mutation: str
+) -> None:
     tmp_path.chmod(0o700)
     path = tmp_path / "original"
     path.write_bytes(b"TEST_ONLY")
@@ -96,7 +107,7 @@ def test_actual_bound_file_rejects_mutation_and_retains_first_cleanup(
         bound.close()
 
 
-def test_parent_directory_sibling_creation_is_not_a_regular_file_mutation(tmp_path):
+def test_parent_directory_sibling_creation_is_not_a_regular_file_mutation(tmp_path: Path) -> None:
     tmp_path.chmod(0o700)
     path = tmp_path / "original"
     path.write_bytes(b"TEST_ONLY")
@@ -105,12 +116,16 @@ def test_parent_directory_sibling_creation_is_not_a_regular_file_mutation(tmp_pa
     try:
         (tmp_path / "new_sibling").mkdir(mode=0o700)
         bound.check()
+        assert bound.fd is not None
         assert bound.expected["device"] == os.fstat(bound.fd).st_dev
     finally:
         bound.close()
 
 
-def test_held_fd_cleanup_keeps_first_exception_and_attempts_all(tmp_path, monkeypatch):
+def test_held_fd_cleanup_keeps_first_exception_and_attempts_all(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
     path = tmp_path / "original"
     path.write_bytes(b"TEST_ONLY")
@@ -120,7 +135,7 @@ def test_held_fd_cleanup_keeps_first_exception_and_attempts_all(tmp_path, monkey
     real, seen = os.close, []
     first, second = OSError("TEST_ONLY_FIRST"), OSError("TEST_ONLY_SECOND")
 
-    def close(fd):
+    def close(fd: int) -> None:
         real(fd)
         seen.append(fd)
         raise first if len(seen) == 1 else second
@@ -131,9 +146,12 @@ def test_held_fd_cleanup_keeps_first_exception_and_attempts_all(tmp_path, monkey
     assert actual.value is first and seen == descriptors
 
 
-def test_bounded_journal_readback_rejects_same_width_valid_edit(tmp_path, monkeypatch):
+def test_bounded_journal_readback_rejects_same_width_valid_edit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     tmp_path.chmod(0o700)
-    monkeypatch.setattr(inspect_state.time, "monotonic", lambda: 100.123)
+    monkeypatch.setattr(time, "monotonic", lambda: 100.123)
     journal = inspect_state.Journal(tmp_path / "state.jsonl", 100, anchor=tmp_path)
     try:
         for phase in inspect_state.PHASES:
@@ -144,7 +162,7 @@ def test_bounded_journal_readback_rejects_same_width_valid_edit(tmp_path, monkey
         raw = journal.path.read_bytes()
         rows = [json.loads(line) for line in raw.splitlines()]
         rows[-1]["elapsed_ms"] += 1
-        changed = b"".join(inspect_state.b.canonical(row) for row in rows)
+        changed = b"".join(s12_b2_contract.canonical(row) for row in rows)
         assert len(raw) == len(changed)
         journal.path.write_bytes(changed)
         with pytest.raises(Exception, match="S12A_INSPECTION_OUTPUT"):
@@ -154,7 +172,7 @@ def test_bounded_journal_readback_rejects_same_width_valid_edit(tmp_path, monkey
 
 
 @pytest.fixture
-def invented_endpoint(tmp_path, monkeypatch):
+def invented_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Path]:
     """Test-local substitution of native constants/guard, never runtime flags."""
     m = inspect_state
     tmp_path.chmod(0o700)
@@ -189,7 +207,7 @@ def invented_endpoint(tmp_path, monkeypatch):
         owner_instruction_record_path=str(owner),
     )
     record = control / "CONFIGURATION.record"
-    record.write_bytes(m.b.canonical(original))
+    record.write_bytes(s12_b2_contract.canonical(original))
     record.chmod(0o600)
     info = path.stat()
     expected = dict(
@@ -217,22 +235,22 @@ def invented_endpoint(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(m, "require_goethe_nhr_slurm", lambda *a: None)
 
-    def original_config(value):
+    def original_config(value: Any) -> Any:
         assert value.get("SYNTHETIC_ONLY") is True
         return value
 
-    monkeypatch.setattr(m.local, "validate_config", original_config)
+    monkeypatch.setattr(s12a_local_preparation, "validate_config", original_config)
     monkeypatch.setattr(
-        m.local,
+        s12a_local_preparation,
         "OWNER_INSTRUCTION_SHA256",
         hashlib.sha256(owner.read_bytes()).hexdigest(),
     )
 
-    def git(argv, **kw):
+    def git(argv: Any, **kw: Any) -> str:
         assert argv[:2] == ["git", "rev-parse"] or argv[:2] == ["git", "status"]
         return "a" * 40 + "\n" if argv[1] == "rev-parse" else ""
 
-    monkeypatch.setattr(m.subprocess, "check_output", git)
+    monkeypatch.setattr(subprocess, "check_output", git)
     selected = config()
     monkeypatch.setenv("STAGE12A_SOURCE_SHA", selected["source_git_sha"])
     monkeypatch.setenv(
@@ -242,8 +260,8 @@ def invented_endpoint(tmp_path, monkeypatch):
 
 
 def test_actual_readonly_metadata_workflow_hash_counts_close_and_closed_report(
-    invented_endpoint, tmp_path
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
     selected, path = invented_endpoint
     original = path.read_bytes()
     result = inspect_state.run(selected, repository=tmp_path)
@@ -307,25 +325,25 @@ def test_actual_readonly_metadata_workflow_hash_counts_close_and_closed_report(
 
 
 def test_real_sqlite_interrupt_retains_guard_and_partial_begin_not_end(
-    invented_endpoint, tmp_path, monkeypatch
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     selected, _ = invented_endpoint
-    original = inspect_state.catalog.connect
+    original = s12_b2_catalog.connect
 
     class DB:
-        def __init__(self, db):
+        def __init__(self, db: Any) -> None:
             self.db = db
 
-        def __getattr__(self, name):
+        def __getattr__(self, name: str) -> Any:
             return getattr(self.db, name)
 
-        def execute(self, sql, *args):
+        def execute(self, sql: str, *args: Any) -> Any:
             if sql == "select count(*) from source_lineage":
                 sql = "with recursive t(x) as(values(1) union all select x+1 from t where x<100000) select sum(x) from t"
             return self.db.execute(sql, *args)
 
     monkeypatch.setattr(
-        inspect_state.catalog, "connect", lambda *a, **k: DB(original(*a, **k))
+        s12_b2_catalog, "connect", lambda *a, **k: DB(original(*a, **k))
     )
     monkeypatch.setattr(inspect_state, "MAX_VM", 1000)
     result = inspect_state.run(selected, repository=tmp_path)
@@ -345,8 +363,8 @@ def test_real_sqlite_interrupt_retains_guard_and_partial_begin_not_end(
 
 @pytest.mark.parametrize("kind", ["schema", "sidecar"])
 def test_unknown_schema_and_live_sidecar_stop_without_emitting_names_or_values(
-    invented_endpoint, tmp_path, kind
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path, kind: str
+) -> None:
     selected, path = invented_endpoint
     if kind == "sidecar":
         Path(str(path) + "-wal").write_bytes(b"TEST_ONLY_SECRET")
@@ -368,8 +386,8 @@ def test_unknown_schema_and_live_sidecar_stop_without_emitting_names_or_values(
 
 
 def test_global_origin_expired_before_first_query_is_not_reset(
-    invented_endpoint, tmp_path
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
     selected, _ = invented_endpoint
     result = inspect_state.run(
         selected, repository=tmp_path, started=time.monotonic() - 1801
@@ -380,29 +398,29 @@ def test_global_origin_expired_before_first_query_is_not_reset(
 
 
 def test_unrelated_sqlite_primary_and_cleanup_failure_are_separately_safe(
-    invented_endpoint, tmp_path, monkeypatch
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     selected, _ = invented_endpoint
-    original = inspect_state.catalog.connect
+    original = s12_b2_catalog.connect
 
     class DB:
-        def __init__(self, db):
+        def __init__(self, db: Any) -> None:
             self.db = db
 
-        def __getattr__(self, name):
+        def __getattr__(self, name: str) -> Any:
             return getattr(self.db, name)
 
-        def execute(self, sql, *args):
+        def execute(self, sql: str, *args: Any) -> Any:
             if sql == "select count(*) from source_lineage":
                 return self.db.execute("select * from TEST_ONLY_SECRET_TABLE")
             return self.db.execute(sql, *args)
 
-        def close(self):
+        def close(self) -> None:
             self.db.close()
             raise OSError("TEST_ONLY_SECRET_CLOSE")
 
     monkeypatch.setattr(
-        inspect_state.catalog, "connect", lambda *a, **k: DB(original(*a, **k))
+        s12_b2_catalog, "connect", lambda *a, **k: DB(original(*a, **k))
     )
     result = inspect_state.run(selected, repository=tmp_path)
     assert result["failure"]["exception_class"] == "OperationalError"
@@ -415,11 +433,11 @@ def test_unrelated_sqlite_primary_and_cleanup_failure_are_separately_safe(
 
 
 def test_publication_failure_does_not_replace_actual_primary(
-    invented_endpoint, tmp_path, monkeypatch
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     selected, _ = invented_endpoint
     monkeypatch.setattr(
-        inspect_state.io,
+        s12_storage,
         "write",
         lambda *a: (_ for _ in ()).throw(OSError("TEST_ONLY_SECRET_PUBLISH")),
     )
@@ -432,12 +450,13 @@ def test_publication_failure_does_not_replace_actual_primary(
 
 
 def test_hash_extent_grows_after_check_and_rejects_first_positive_eof_byte(
-    invented_endpoint, tmp_path, monkeypatch
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     selected, path = invented_endpoint
+    requests: list[int]
     original_read, requests, target = os.read, [], path.stat().st_ino
 
-    def read(fd, amount):
+    def read(fd: int, amount: int) -> Any:
         if os.fstat(fd).st_ino == target:
             if not requests:
                 with path.open("ab") as stream:
@@ -454,12 +473,12 @@ def test_hash_extent_grows_after_check_and_rejects_first_positive_eof_byte(
 
 
 def test_journal_fsync_primary_is_not_replaced_by_readback_failure(
-    invented_endpoint, tmp_path, monkeypatch
-):
+    invented_endpoint: tuple[dict[str, Any], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     selected, _ = invented_endpoint
     real, armed = os.fsync, [True]
 
-    def fsync(fd):
+    def fsync(fd: int) -> None:
         real(fd)
         if stat.S_ISREG(os.fstat(fd).st_mode) and armed[0]:
             armed[0] = False

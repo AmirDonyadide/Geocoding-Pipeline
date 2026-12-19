@@ -3,6 +3,7 @@
 Prospective 7,200-second selection only. Historical v1 input and outcomes retain
 exactly their original bytes and 600-second allowance.
 """
+from __future__ import annotations
 
 import argparse
 from copy import deepcopy
@@ -20,7 +21,8 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def main():
+from typing import Any
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--retained", type=Path, required=True)
     parser.add_argument("--configuration", type=Path, required=True)
@@ -69,7 +71,7 @@ def main():
         selection_sha256=synthetic["selection"],
     )
     matrix.validate_matrix(config)
-    responses = {}
+    responses: dict[tuple[str, int], bytes] = {}
     sources = []
     for item in config["campaigns"]:
         if item["plan"]["budgets"]["data_observations"] == 0:
@@ -108,7 +110,7 @@ def main():
                     }
                 )
     assert len(responses) == 288
-    value = {
+    value: dict[str, Any] = {
         "scope": scope,
         "version": "stage12_complete_matrix_synthetic_input_v2",
         "source_sha": args.source_sha,

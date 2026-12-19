@@ -2,8 +2,13 @@
 
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 import os
+
+if TYPE_CHECKING:
+    from . import s12_b2_runtime as runtime
+    from . import s12_b2_evidence as evidence
+    from ..stage12_development_cli import Session as DevelopmentSession
 
 from . import s12_b2_contract as b
 from . import s12_storage as io
@@ -29,11 +34,11 @@ FIELDS = verify.FIELDS | {
 }
 
 
-def selected(config):
+def selected(config: 'dict[str, Any]') -> 'bool':
     return isinstance(config, dict) and config.get("schema_version") == CONFIG
 
 
-def configuration(cfg):
+def configuration(cfg: 'dict[str, Any]') -> None:
     from . import s12_b2_ra_g1_contract as contract
     from . import s12_b2_ra_g1_local as local
 
@@ -95,7 +100,7 @@ def configuration(cfg):
     contract.validate_configuration(base | {"schema_version": contract.CONFIG})
 
 
-def layout(cfg):
+def layout(cfg: 'dict[str, Any]') -> 'tuple[Any, ...]':
     scratch = handoff.private_path(cfg["command_paths"]["scratch_path"])
     opener = (
         scratch.parent.with_name(scratch.parent.name + "_opener") / "selection.sqlite"
@@ -104,7 +109,7 @@ def layout(cfg):
     return scratch, opener, usage
 
 
-def namespace(cfg, *, empty=False):
+def namespace(cfg: 'dict[str, Any]', *, empty: bool=False) -> 'tuple[Any, ...]':
     from .s12_ra_g1_assurance import private_root_identity
 
     scratch, opener, usage = layout(cfg)
@@ -137,7 +142,7 @@ def namespace(cfg, *, empty=False):
     return roots, paths
 
 
-def depths(port, cfg, binding):
+def depths(port: 'runtime.RuntimePort', cfg: 'dict[str, Any]', binding: 'dict[str, Any]') -> 'int':
     supported = port.authority.supported_size(cfg["capability_evidence_sha256"])
     b.require(cfg["T"] <= supported, "S12B_PLAN_DEPTH")
     port.records.raw(cfg["depth_decision_sha256"])
@@ -149,7 +154,7 @@ def depths(port, cfg, binding):
     return supported
 
 
-def run(session, expected=None):
+def run(session: 'DevelopmentSession', expected: 'Any'=None) -> 'Any':
     """Use a fresh admitted main for each half, and a distinct writable scratch."""
     from ..stage12_development_cli import admitted_catalog_for
     from . import s12_b2_calibration as calibration, s12_b2_planning as planning
@@ -211,7 +216,7 @@ def run(session, expected=None):
     return result
 
 
-def require_release():
+def require_release() -> None:
     from ...execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("Stage 12B integrated plan")
@@ -259,7 +264,7 @@ def check_phase_limits(
     )
 
 
-def validate_graph(model, schema):
+def validate_graph(model: 'dict[str, Any]', schema: 'Any') -> None:
     """External 12A evidence replaces only the builder in this version."""
     from . import s12_b2_ra_g1_graph as graph
     from . import s12_b2_ra_g1_resources as resources
@@ -450,7 +455,7 @@ def validate_graph(model, schema):
             )
 
 
-def check_slot(model, slot, budget, role, projection):
+def check_slot(model: 'dict[str, Any]', slot: 'int', budget: 'dict[str, Any]', role: 'handoff.MonitorRole', projection: 'dict[str, Any]') -> None:
     """Authenticate the next operation against the same immutable root."""
     plan = model["original_plan"]
     ref = projection["handoff"]
@@ -486,7 +491,7 @@ def check_slot(model, slot, budget, role, projection):
         admitted_cost(model, slot)
 
 
-def previous_success(model, terminals, command):
+def previous_success(model: 'dict[str, Any]', terminals: 'Any', command: 'int') -> 'int':
     """The full ledger separately checks all skip proofs and original contents."""
     from . import s12_b2_ra_g1_graph as graph
 
@@ -494,6 +499,7 @@ def previous_success(model, terminals, command):
     for i in range(command - 1, 0, -1):
         row = terminals.get(i)
         b.require(row is not None and row["slot_id"] == i, "S12B_PLAN_PREFIX")
+        assert row is not None
         if row["schema_version"] == graph.FINISH:
             return i
         b.require(
@@ -502,9 +508,10 @@ def previous_success(model, terminals, command):
             "S12B_PLAN_PREFIX",
         )
     b.require(False, "S12B_PLAN_PREFIX")
+    raise AssertionError("unreachable")
 
 
-def process_context(cfg):
+def process_context(cfg: 'dict[str, Any]') -> 'dict[str, Any]':
     """Fixed fictional kernel originals, bound to genuine process IDs and waits."""
     from .s12_b2_runtime import object_at
 
@@ -533,10 +540,11 @@ def process_context(cfg):
         and all(ctx["starts"]),
         "S12B_PLAN_PROCESS_SCOPE",
     )
-    return ctx
+    validated_result: 'dict[str, Any]' = (ctx)
+    return validated_result
 
 
-def verify_processes(ctx, original, worker):
+def verify_processes(ctx: 'dict[str, Any]', original: 'dict[str, Any]', worker: 'int') -> None:
     """Match the exact worker, supervisor and waiting verifier in both streams."""
     pids = (worker, ctx["supervisor"], ctx["parent"])
     b.require(
@@ -564,11 +572,11 @@ def verify_processes(ctx, original, worker):
             b.require(uid == [[str(ctx["uid"])] * 4], "S12B_PLAN_UID")
 
 
-def loader():
+def loader() -> 'Path':
     return Path(__file__).resolve().parents[1] / "stage12_development_runtime_port.py"
 
 
-def recheck_finish(tail, report):
+def recheck_finish(tail: 'Any', report: 'dict[str, Any]') -> None:
     """Repeat the real ledger and all five registry content checks before success."""
     from . import s12_b2_ra_g1_graph as graph
 
@@ -625,12 +633,12 @@ def recheck_finish(tail, report):
     )
 
 
-def command_order(model):
+def command_order(model: 'dict[str, Any]') -> None:
     """One bounded sequence of full calibration, conditional direct and closure slots."""
     slots, members = model["slots"], model["member_envelopes"]
     at = 0
 
-    def take(phase, member=None, condition="REQUIRED", role=None):
+    def take(phase: 'str', member: 'int | None'=None, condition: str="REQUIRED", role: 'str | None'=None) -> None:
         nonlocal at
         b.require(at < len(slots), "S12B_PLAN_ORDER")
         s = slots[at]
@@ -680,7 +688,7 @@ def command_order(model):
     b.require(at == len(slots), "S12B_PLAN_ORDER")
 
 
-def slot_evidence(model, slot, projection, records):
+def slot_evidence(model: 'dict[str, Any]', slot: 'int', projection: 'dict[str, Any]', records: 'evidence.Records') -> 'tuple[Any, ...]':
     """Match a historical slot to its own release, role, binding and reservation."""
     from . import s12_b2_ra_g1_allocation as allocation
     from . import s12_b2_ra_g1_resources as ra
@@ -688,7 +696,7 @@ def slot_evidence(model, slot, projection, records):
     ref = projection["handoff"]
     b.validate_type(ref, handoff.REFERENCE_SCHEMA)
 
-    def read(key):
+    def read(key: 'Any') -> 'Any':
         raw = records.raw(ref[key])
         row = io.metadata(raw)
         b.require(
@@ -733,7 +741,7 @@ def slot_evidence(model, slot, projection, records):
     return role, budget
 
 
-def check_history(ledger, row, bindings, terminals):
+def check_history(ledger: 'Any', row: 'Any', bindings: 'Any', terminals: 'Any') -> None:
     """For both append and replay, join the last executed slot through certified skips.
 
     Only called after the ledger has verified every intervening skip and its proof.
@@ -767,6 +775,7 @@ def check_history(ledger, row, bindings, terminals):
     )
     charge = ledger.history_charge
     b.require(callable(charge), "S12B_PLAN_HISTORY_CHARGE")
+    assert callable(charge)
     for prior in bindings.values():
         charge(1, 65537)
         projection = io.metadata(
@@ -854,7 +863,7 @@ def check_history(ledger, row, bindings, terminals):
     )
 
 
-def registered_input(cfg, role, ledger):
+def registered_input(cfg: 'dict[str, Any]', role: 'handoff.MonitorRole', ledger: 'Any') -> 'tuple[Any, ...]':
     """Check metadata and permission, without charging another catalogue hash."""
     from types import SimpleNamespace
     from . import s12a_catalog_admission as admission

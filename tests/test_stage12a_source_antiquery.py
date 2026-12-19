@@ -1,9 +1,12 @@
 """Exact source anti-set, including nullable SQL edges beyond valid Catalog data."""
 
+from __future__ import annotations
+from typing import Any
 import sqlite3
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_contract
 from test_stage12a_catalog_lineage import population as population
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_catalog as catalog
 
@@ -22,7 +25,10 @@ ORIGINAL = "select count(*) from source_lineage s where not exists(select 1 from
         (["München", "MÜNCHEN", b"M\xc3\xbcnchen"], ["München", None]),
     ],
 )
-def test_exact_nullable_duplicate_empty_and_absent_equivalence(sources, contexts):
+def test_exact_nullable_duplicate_empty_and_absent_equivalence(
+    sources: Any,
+    contexts: list[Any] | list[None],
+) -> None:
     db = sqlite3.connect(":memory:")
     try:
         db.executescript(
@@ -38,7 +44,7 @@ def test_exact_nullable_duplicate_empty_and_absent_equivalence(sources, contexts
         db.close()
 
 
-def test_real_catalog_and_readonly_reopen_remain_byte_identical(population):
+def test_real_catalog_and_readonly_reopen_remain_byte_identical(population: Any) -> None:
     original, _, _ = population
     before = original.file_sha256
     expected = original.db.execute(ORIGINAL).fetchone()[0]
@@ -49,7 +55,7 @@ def test_real_catalog_and_readonly_reopen_remain_byte_identical(population):
     )
     try:
         assert reopened.validate_relations() == counts
-        assert catalog.s11.sha256_file(original.path) == before
+        assert s11_semantic_contract.sha256_file(original.path) == before
         plan = reopened.db.execute(
             "explain query plan " + catalog.SOURCE_WITHOUT_CONTEXT_SQL
         ).fetchall()

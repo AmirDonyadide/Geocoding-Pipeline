@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, Iterator
 import hashlib
 import json
 import sqlite3
@@ -10,6 +12,7 @@ from contextlib import closing
 import pyarrow.parquet as pq
 import pytest
 
+from safe_geocoding_pipeline.delivery_v01 import file_adapter
 from safe_geocoding_pipeline.delivery_v01 import (
     alignment,
     file_fixture,
@@ -24,8 +27,8 @@ from safe_geocoding_pipeline.matching_v01.model import Invalid, identity
 from safe_geocoding_pipeline.raw_csv import SOURCE_COLUMNS
 
 
-def supplied(first, third="", native=""):
-    raw = dict.fromkeys(SOURCE_COLUMNS, "")
+def supplied(first: str, third: str="", native: str="") -> Any:
+    raw: dict[str, Any] = dict.fromkeys(SOURCE_COLUMNS, "")
     raw.update(
         street_address_line_1=first,
         street_address_line_3=third,
@@ -45,7 +48,7 @@ def supplied(first, third="", native=""):
 @pytest.mark.parametrize(
     "road", ["Östlicher Weg Süd", "北通り", "Rue Étoile", "East Paper Rd"]
 )
-def test_fragments(road):
+def test_fragments(road: str) -> None:
     row = supplied(road, "007A", "北通り 007A")
     trace = alignment.align(
         row,
@@ -110,27 +113,31 @@ def test_fragments(road):
         ),
     ],
 )
-def test_literal_failures(text, assertions, blocked):
+def test_literal_failures(
+    text: str,
+    assertions: tuple[tuple[str, str], tuple[str, str]] | tuple[tuple[str, str], tuple[str, str], tuple[str, str]],
+    blocked: str,
+) -> None:
     t = alignment.align(supplied(text), "standard", alignment.SCRIPT, assertions)
     assert blocked in t["reasons"] and t["civic"] is None
 
 
-def load(path):
+def load(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
-def rows(root, relation, file="east.csv"):
+def rows(root: Any, relation: Any, file: str="east.csv") -> Iterator[Any]:
     for path in sorted(
         (root / "files" / file).glob("*/part-*/" + relation + ".parquet")
     ):
         yield from pq.ParquetFile(path).read().to_pylist()
 
 
-def clinical(root):
+def clinical(root: Any) -> Iterator[tuple[Any, Any]]:
     # Compare ALL original scientific fields. Only campaign receipts, physical
     # paths, projection ID and evidence asset hashes depend on this specific run.
     for name in file_fixture.FILES:
-        for relation in outputs.adapter.SCHEMAS:
+        for relation in file_adapter.SCHEMAS:
             for row in rows(root, relation, name):
                 for key in (
                     "capture_evidence_json",
@@ -153,7 +160,7 @@ def clinical(root):
         ("mixed", "mixed", True),
     ],
 )
-def test_strict_identity(tmp_path, left, right, opt_in):
+def test_strict_identity(tmp_path: Path, left: str, right: str, opt_in: bool) -> None:
     old, new = tmp_path / "old", tmp_path / "new"
     a = files.execute(old, 16, workload=left)
     b = files.execute(new, 16, workload=right, suggestions=opt_in)
@@ -165,7 +172,7 @@ def test_strict_identity(tmp_path, left, right, opt_in):
     assert not list(old.rglob("suggestion.parquet"))
 
 
-def test_synthetic_pool(tmp_path):
+def test_synthetic_pool(tmp_path: Path) -> None:
     root = tmp_path / "experiment"
     result = files.execute(root, 16, workload="mixed", suggestions=True)
     t = result["totals"]
@@ -258,7 +265,7 @@ def test_synthetic_pool(tmp_path):
         if c["source_logical_record_number"] == 1
     ]
 
-    def decide(row):
+    def decide(row: Any) -> Any:
         return suggestions.decide(row, [{}], pool, alignment.SCRIPT)
 
     before = decide(r)
@@ -305,8 +312,8 @@ def test_synthetic_pool(tmp_path):
     assert decide(r)["resolution"] == none
 
 
-def stop(event, n=1):
-    def hit(e):
+def stop(event: Any, n: int=1) -> Any:
+    def hit(e: Any) -> None:
         nonlocal n
         if e == event:
             n -= 1
@@ -319,7 +326,7 @@ def stop(event, n=1):
 @pytest.mark.parametrize(
     "event", ["partition", "captured", "merge", "file", "verification"]
 )
-def test_partition_restart(tmp_path, event):
+def test_partition_restart(tmp_path: Path, event: str) -> None:
     root = tmp_path / "restart"
     with pytest.raises(InterruptedError, match=event):
         files.execute(root, 33, stop(event), workload="diverse", suggestions=True)
@@ -340,7 +347,7 @@ def test_partition_restart(tmp_path, event):
         files.execute(root, None)
 
 
-def test_uncertain_partition(tmp_path):
+def test_uncertain_partition(tmp_path: Path) -> None:
     root = tmp_path / "uncertain"
     with pytest.raises(InterruptedError):
         files.execute(root, 33, stop("dispatch", 129), workload="diverse")
@@ -352,7 +359,7 @@ def test_uncertain_partition(tmp_path):
 @pytest.mark.parametrize(
     "problem", ["missing", "duplicate", "receipt", "window", "orphan", "inventory"]
 )
-def test_partition_substitution(tmp_path, problem):
+def test_partition_substitution(tmp_path: Path, problem: str) -> None:
     root = tmp_path / "damaged"
     with pytest.raises(InterruptedError):
         files.execute(root, 33, stop("captured"), workload="diverse")
@@ -386,7 +393,7 @@ def test_partition_substitution(tmp_path, problem):
     assert not (root / "_COMMITTED").exists()
 
 
-def test_experiment_opt_in(tmp_path):
+def test_experiment_opt_in(tmp_path: Path) -> None:
     with pytest.raises(Invalid, match="EXPERIMENT_SCOPE"):
         files.execute(tmp_path / "refused", 12, suggestions=True)
     with pytest.raises(Invalid, match="SMALL_PARSER"):
@@ -411,7 +418,7 @@ def test_experiment_opt_in(tmp_path):
         "007A, 009",
     ],
 )
-def test_split_designation_cannot_hide_inside_road(tail):
+def test_split_designation_cannot_hide_inside_road(tail: str) -> None:
     row = supplied("Fabelweg " + tail)
     text = row["stage05_standard_candidate_lower"]
     assertions = alignment.parse(text, alignment.SCRIPT)
@@ -421,7 +428,7 @@ def test_split_designation_cannot_hide_inside_road(tail):
 
 
 @pytest.mark.parametrize("mode", ["uncertain", "completed", "log"])
-def test_lost_start_evidence(tmp_path, mode):
+def test_lost_start_evidence(tmp_path: Path, mode: str) -> None:
     root = tmp_path / "interrupted"
     hit = stop("dispatch", 130) if mode == "uncertain" else stop("partition")
     with pytest.raises(InterruptedError):
@@ -437,11 +444,11 @@ def test_lost_start_evidence(tmp_path, mode):
     assert not (root / "_COMMITTED").exists()
 
 
-def test_changed_pre_capture_summary(tmp_path, monkeypatch):
+def test_changed_pre_capture_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "before"
     with monkeypatch.context() as patch:
 
-        def interrupt(*args, **kwargs):
+        def interrupt(*args: Any, **kwargs: Any) -> None:
             raise InterruptedError
 
         patch.setattr(outputs, "project", interrupt)
@@ -456,7 +463,7 @@ def test_changed_pre_capture_summary(tmp_path, monkeypatch):
     assert not (root / "intent.json").exists()
 
 
-def test_mixed_cross_partition(tmp_path):
+def test_mixed_cross_partition(tmp_path: Path) -> None:
     root = tmp_path / "shared"
     result = files.execute(root, 150, workload="mixed", suggestions=True)
     t = result["totals"]
@@ -467,7 +474,7 @@ def test_mixed_cross_partition(tmp_path):
     assert (root / "inputs/east.csv").read_bytes() == (
         root / "inputs/east_copy.csv"
     ).read_bytes()
-    groups = {}
+    groups: dict[tuple[str, int], tuple[int, str, str]] = {}
     shared_parts = set()
     for name in file_fixture.FILES:
         for record in rows(root, "score_candidate", name):

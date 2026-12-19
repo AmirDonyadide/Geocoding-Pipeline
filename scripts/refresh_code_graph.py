@@ -6,12 +6,14 @@ import stat
 import subprocess
 from pathlib import Path
 
+from typing import Any
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "graphify-out"
 RULES = ROOT / ".graphifyignore"
 
 
-def check_tree(directory: Path, excluded: set[str]) -> None:
+def check_tree(directory: Any, excluded: set[str]) -> None:
     # Graphify 0.9.130 follows file links even with directory following off.
     if directory.is_symlink():
         raise SystemExit("Refusing a linked graph input directory")

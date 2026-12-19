@@ -4,28 +4,42 @@ from __future__ import annotations
 
 import json
 from itertools import zip_longest
+from typing import TYPE_CHECKING, Protocol
+if TYPE_CHECKING:
+    from typing import Any, Callable
+    from pathlib import Path
+    from . import s12_b2_catalog as catalog_module
+    from . import s12_b2_evidence as evidence
+
+from . import s12_public_operations as public
+
 from . import s12_b2_contract as b
 from . import s12_b2_operations as o
 from . import s12_b2_calibration as cal
 
 
-def store(records, obj, *, owner, secret_guard):
+class CapabilityAuthority(public.Authority, Protocol):
+    def supported_size(self, digest: str) -> int:
+        """Return the reviewed result-limit capability."""
+
+
+def store(records: evidence.Records, obj: Any, *, owner: Callable[[], None], secret_guard: Callable[[bytes], None]) -> str:
     return records.put(b.canonical(obj), owner=owner, secret_guard=secret_guard)
 
 
 def seal_core(
-    records,
-    selection,
-    catalog,
+    records: evidence.Records,
+    selection: dict[str, Any],
+    catalog: catalog_module.Catalog,
     *,
-    lineage_hash,
-    capability_hash,
-    decision_hash,
-    owner,
-    secret_guard,
-):
+    lineage_hash: str,
+    capability_hash: str,
+    decision_hash: str,
+    owner: Callable[[], None],
+    secret_guard: Callable[[bytes], None],
+) -> str:
     """No window, campaign, observed result, or N dependency in this core."""
-    put = lambda obj: store(records, obj, owner=owner, secret_guard=secret_guard)
+    put: Callable[[Any], str] = lambda obj: store(records, obj, owner=owner, secret_guard=secret_guard)
     tail = put(selection["tail"])
     paired = put(selection["paired"])
     coverage = put(selection["coverage"])
@@ -68,7 +82,7 @@ def seal_core(
     return put(core)
 
 
-def bind_window(records, core_hash, window_hash, *, owner, secret_guard):
+def bind_window(records: evidence.Records, core_hash: str, window_hash: str, *, owner: Callable[[], None], secret_guard: Callable[[bytes], None]) -> str:
     core = records.get(core_hash, "calibration_plan")
     window = records.get(window_hash, "window_plan")
     b.require(window["calibration_plan_sha256"] == core_hash, "B2_SELECTION_BINDING")
@@ -82,7 +96,7 @@ def bind_window(records, core_hash, window_hash, *, owner, secret_guard):
     return store(records, selection, owner=owner, secret_guard=secret_guard)
 
 
-def load_selection(records, selection_hash, catalog, *, authority, scratch):
+def load_selection(records: evidence.Records, selection_hash: str, catalog: catalog_module.Catalog, *, authority: public.Authority, scratch: Path) -> tuple[Any, ...]:
     bound = records.get(selection_hash, "calibration_selection")
     core = records.get(bound["calibration_plan_sha256"], "calibration_plan")
     window = records.get(bound["window_plan_sha256"], "window_plan")
@@ -107,7 +121,8 @@ def load_selection(records, selection_hash, catalog, *, authority, scratch):
         records.raw(core[k])
         authority.require(k, core[k], core)
     # Capability support is an explicit reviewed fact, not Pelias's theoretical40.
-    supported = authority.supported_size(core["capability_evidence_sha256"])
+    supported_size: Callable[[str], int] = getattr(authority, "supported_size")
+    supported = supported_size(core["capability_evidence_sha256"])
     b.uint(supported, True)
     b.require(supported <= 40, "B2_CAPABILITY_UNRESOLVED")
     result = cal.select(
@@ -151,8 +166,8 @@ def load_selection(records, selection_hash, catalog, *, authority, scratch):
 
 
 def verify_member_workload(
-    records, selection_hash, selection, catalog, plan, works, *, authority
-):
+    records: evidence.Records, selection_hash: str, selection: dict[str, Any], catalog: catalog_module.Catalog, plan: dict[str, Any], works: Any, *, authority: public.Authority
+) -> tuple[Any, ...]:
     """Verify real member science before a future admission can exist."""
     bound = records.get(selection_hash, "calibration_selection")
     b.require(
@@ -215,12 +230,13 @@ def verify_member_workload(
     )
     for left, right in zip_longest(actual, expected):
         b.require(left is not None and left == right, "B2_WORK_TOTALITY")
+        assert left is not None
     return bound, kind, N
 
 
 def verify_workload(
-    records, selection_hash, selection, catalog, plan, works, admission, *, authority
-):
+    records: evidence.Records, selection_hash: str, selection: dict[str, Any], catalog: catalog_module.Catalog, plan: dict[str, Any], works: Any, admission: dict[str, Any], *, authority: public.Authority
+) -> Any:
     bound, kind, N = verify_member_workload(
         records, selection_hash, selection, catalog, plan, works, authority=authority
     )
@@ -284,7 +300,7 @@ def verify_workload(
     return slot
 
 
-def planned_slot(records, plan, admission):
+def planned_slot(records: evidence.Records, plan: dict[str, Any], admission: dict[str, Any]) -> dict[str, Any]:
     """Resolve the immutable slot without granting authority or changing intent."""
     window = records.get(plan["window_plan_sha256"], "window_plan")
     schedule = records.get(window["planned_segment_plan_sha256"], "window_segment_plan")
@@ -321,4 +337,5 @@ def planned_slot(records, plan, admission):
         and slot["dispatch_from"] <= admission["admitted_utc"] < slot["dispatch_until"],
         "B2_SEGMENT_UNPLANNED",
     )
-    return slot
+    validated_result: dict[str, Any] = (slot)
+    return validated_result

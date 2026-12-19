@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any, Mapping, cast
 import hashlib
 import json
 import stat
@@ -84,7 +85,7 @@ def _stage05_bundle(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     rows: list[dict[str, str]],
-) -> tuple[Path, object]:
+) -> tuple[Path, stage05.Stage05MaterializationOutcome]:
     stage04_root = tmp_path / "stage04" / "accepted"
     stage04_data = stage04_root / "data"
     stage04_data.mkdir(parents=True, mode=0o700)
@@ -163,7 +164,7 @@ def _stage05_bundle(
 
 
 def _stage06_binding(
-    tmp_path: Path, stage05_outcome: object
+    tmp_path: Path, stage05_outcome: stage05.Stage05MaterializationOutcome
 ) -> tuple[Stage06InputBinding, Path, str]:
     binding = Stage06InputBinding(
         upstream_contract_version=STAGE05_CONTRACT_VERSION,
@@ -312,7 +313,7 @@ def test_authoritative_manifest_order_benchmark_and_fixed500_bindings_fail_close
         Stage06ValidationError, match="AUTHORITATIVE_DEVELOPMENT_BINDING_MISMATCH"
     ):
         validate_stage06_input_binding(
-            replace(accepted, **{field: wrong}), authoritative_development=True
+            replace(accepted, **dict[str, Any]({field: wrong})), authoritative_development=True
         )
 
 
@@ -377,7 +378,7 @@ def test_materialization_row_preservation_registry_and_readback(
         "CLEAN_SURFACE_COUNT_DISTRIBUTION": {"1": 8, "3": 1},
     }
     assert (
-        outcome.metrics["COLLISION_EXACTNESS"]["DISTINCT_TEXT_DIGEST_COLLISION_GROUPS"]
+        cast(Mapping[str, int], outcome.metrics["COLLISION_EXACTNESS"])["DISTINCT_TEXT_DIGEST_COLLISION_GROUPS"]
         == 0
     )
     assert all(
@@ -433,8 +434,8 @@ def test_no_available_candidates_publishes_empty_registry(
     assert registry.schema.remove_metadata() == registry_schema()
     assert row_map.column(ROW_MAP_ID_COLUMNS[0])[0].as_py() is None
     assert row_map.column(ROW_MAP_ID_COLUMNS[1])[0].as_py() is None
-    assert outcome.metrics["CANDIDATE_OCCURRENCES"]["TOTAL_AVAILABLE_OCCURRENCES"] == 0
-    assert outcome.metrics["EMPTY_AND_UNAVAILABLE"]["EMPTY_REGISTRY_CANDIDATES"] == 0
+    assert cast(Mapping[str, int], outcome.metrics["CANDIDATE_OCCURRENCES"])["TOTAL_AVAILABLE_OCCURRENCES"] == 0
+    assert cast(Mapping[str, int], outcome.metrics["EMPTY_AND_UNAVAILABLE"])["EMPTY_REGISTRY_CANDIDATES"] == 0
 
 
 def test_batch_thread_registry_shard_and_encounter_order_invariance(
@@ -539,7 +540,7 @@ def test_four_giant_duplicate_occurrences_are_exact_and_bounded(
         )
     )
     assert outcome.unique_candidate_count == 1
-    assert outcome.metrics["EXACT_DEDUPLICATION"]["DUPLICATE_OCCURRENCES"] == 3
+    assert cast(Mapping[str, int], outcome.metrics["EXACT_DEDUPLICATION"])["DUPLICATE_OCCURRENCES"] == 3
     registry = pq.read_table(
         sorted((outcome.output_directory / "registry" / "data").glob("*.parquet"))
     )

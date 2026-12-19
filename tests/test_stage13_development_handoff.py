@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 import csv
 import json
 import socket
@@ -17,8 +19,8 @@ from test_stage10_context_pipeline import synthetic_inputs as synthetic_inputs
 from test_stage10_context_pipeline import workspace as workspace
 from test_stage10_query_families import SyntheticTransform
 from test_stage11_pipeline import run as publish_stage11
-from test_stage12_b2_calibration import synthetic_final_publication
-from test_stage12_b2_lineage import project
+from test_stage12_b2_calibration import synthetic_final_publication as synthetic_final_publication
+from test_stage12_b2_lineage import project as project
 
 from safe_geocoding_pipeline.delivery_v01.inputs import DeliveryError
 from safe_geocoding_pipeline.delivery_v01.model import Status
@@ -42,8 +44,8 @@ from safe_geocoding_pipeline.scoring_v01 import (
 from safe_geocoding_pipeline.scoring_v01 import development_evaluation as paired
 
 
-def _stage10(tmp_path, workspace):
-    populations = Counter()
+def _stage10(tmp_path: Path, workspace: Any) -> Any:
+    populations: dict[str, Any] = Counter()
     part_paths = {}
     records = {}
     published = tmp_path / "stage10-relations"
@@ -96,7 +98,7 @@ def _stage10(tmp_path, workspace):
     )
 
 
-def _source_key(row):
+def _source_key(row: Any) -> dict[Any, Any]:
     return {
         key: row[key].hex() if isinstance(row[key], bytes) else row[key]
         for key in (
@@ -107,7 +109,7 @@ def _source_key(row):
     }
 
 
-def _documents(reader, expected_n, tmp_path):
+def _documents(reader: Any, expected_n: Any, tmp_path: Path) -> tuple[Any, ...]:
     """Fixture labels come from the invented entity identities, independent of order."""
     binding = {
         "stage12_projection_id": reader.manifest["publication_bindings"][
@@ -117,7 +119,7 @@ def _documents(reader, expected_n, tmp_path):
         "stage11_manifest_sha256": reader.catalog.binding["manifest_sha256"],
         "n_decision_sha256": expected_n,
     }
-    source_requests = {}
+    source_requests: dict[tuple[Any, ...], set[bytes]] = {}
     for link in reader.catalog.family_mapback():
         semantic = link["query_semantic_id"]
         if semantic is not None:
@@ -192,7 +194,7 @@ def _documents(reader, expected_n, tmp_path):
         [{**judgments[0], "reference_id": "invented independent adjudication dossier"}],
         prior_reviews=review_shas,
     )
-    resolution = dict(
+    resolution: dict[str, Any] = dict(
         binding=binding,
         expected_presentation_sha256=b2.digest(presentation),
         expected_map_sha256=b2.digest(mapping),
@@ -247,7 +249,7 @@ def _documents(reader, expected_n, tmp_path):
     )
 
 
-def _write(tmp_path, name, value):
+def _write(tmp_path: Path, name: str, value: Any) -> tuple[Path, Any]:
     path = tmp_path / name
     raw = b2.canonical(value)
     with path.open("xb") as file:
@@ -256,12 +258,12 @@ def _write(tmp_path, name, value):
     return path, b2.sha(raw).hex()
 
 
-def _export(tmp_path, rows, report):
+def _export(tmp_path: Path, rows: Any, report: Any) -> None:
     prefix = {
         "population_scope": b2.SYNTHETIC,
         "stage12_projection_id": report["stage12_projection_id"],
     }
-    fields = {
+    fields: dict[str, Any] = {
         "source_rows": [],
         "request_links": [],
         "ranked_candidates": [],
@@ -328,7 +330,7 @@ def _export(tmp_path, rows, report):
     path.chmod(0o600)
 
 
-def synthetic_world(path, stage10, stage11, lineage):
+def synthetic_world(path: Path, stage10: Any, stage11: Any, lineage: Any) -> Any:
     records = {record["name"]: record for record in stage11.manifest["relations"]}
     paths = {
         name: tuple(s11io.verify_file(stage11.path, item) for item in record["files"])
@@ -347,7 +349,7 @@ def synthetic_world(path, stage10, stage11, lineage):
         "upstream_acceptance_sha256": H,
     }
 
-    def make_catalog(location, authority):
+    def make_catalog(location: Any, authority: Any) -> Any:
         return catalogs.Catalog.build(
             location,
             binding,
@@ -368,13 +370,13 @@ def synthetic_world(path, stage10, stage11, lineage):
     return world
 
 
-def install_responses(world):
+def install_responses(world: Any) -> None:
     empty_query = min(
         row["query_semantic_id"].hex() for row in world.catalog.semantics()
     )
     capture = world.dispatch
 
-    def fixture_dispatch(work, target, hooks):
+    def fixture_dispatch(work: Any, target: Any, hooks: Any) -> Any:
         candidates = []
         country = world.catalog.core(work["query_semantic_id"])["boundary_country"]
         if work["query_semantic_id"] != empty_query:
@@ -403,9 +405,9 @@ def install_responses(world):
 )
 @pytest.mark.parametrize("fixture_n", [3, 5], ids=["direct-n", "reuse-c"])
 def test_checked_stage12_projection_to_stage13(
-    tmp_path, workspace, monkeypatch, fixture_n
-):
-    def forbidden(*args, **kwargs):
+    tmp_path: Path, workspace: Any, monkeypatch: pytest.MonkeyPatch, fixture_n: int
+) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("fixture entered a network or credential port")
 
     for obj, name in (
@@ -427,7 +429,7 @@ def test_checked_stage12_projection_to_stage13(
 
         verified = []
 
-        def check(reader, expected_n, calibration):
+        def check(reader: Any, expected_n: Any, calibration: Any) -> None:
             kwargs = {
                 "stage10_root": tmp_path / "stage10-relations",
                 "stage11_root": stage11.path,
@@ -628,7 +630,7 @@ def test_checked_stage12_projection_to_stage13(
                 source_part.write_bytes(accepted_bytes)
             from safe_geocoding_pipeline.scoring_v01 import evaluation
 
-            contexts = {}
+            contexts: dict[str, Any] = {}
             for context in lineage.rows():
                 contexts.setdefault(context["stable_source_row_id_v1"], []).append(
                     context
@@ -679,7 +681,7 @@ def test_checked_stage12_projection_to_stage13(
             assert sensitivity["top_1"]["mean_variant_minus_adopted"] == "-4/7"
             verified.append((rows, report, study))
 
-        depth_reports = []
+        depth_reports: list[Any] = []
         try:
             synthetic_final_publication(
                 path,

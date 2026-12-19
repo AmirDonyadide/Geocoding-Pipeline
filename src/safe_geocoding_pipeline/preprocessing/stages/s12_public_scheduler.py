@@ -6,6 +6,7 @@ The writer owns filesystem transactions; the coordinator owns all admissions.
 
 from __future__ import annotations
 
+from typing import Any, Iterable, Protocol
 import threading
 import time
 from collections import deque
@@ -13,7 +14,6 @@ from contextlib import nullcontext
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Protocol
 
 from . import s12_operations as v1
 from . import s12_public_journal as journal
@@ -91,11 +91,11 @@ class Coordinator:
         contract: Any = o,
         segment_body: dict[str, Any] | None = None,
         diagnostics: Any = None,
-        original_events: Callable | None = None,
+        original_events: Callable[[Path, dict[str, Any]], Iterable[dict[str, Any]]] | None = None,
         cumulative_check: Callable[[], None] | None = None,
         cumulative_remaining: Callable[[], float] | None = None,
-        timing_observer=None,
-    ):
+        timing_observer: Any = None,
+    ) -> None:
         self.ap_enabled = getattr(contract, "AP_ENABLED", False) or contract.PROFILE == "stage12_transport_operations_v3"
         self.ap_sampler = None
         self.ap_revision = 0
@@ -238,7 +238,7 @@ class Coordinator:
                 self.journal.block_byte_budget = self.block["budget"]["storage_bytes"]
                 self.journal.block_event_budget = self.block["budget"]["event_count"]
                 if predecessor is not None:
-                    node = predecessor
+                    node: Path | None = predecessor
                     while node is not None:
                         prior = self.contract.parse(
                             io.read(node / "snapshot.json"), self.contract.SNAPSHOT
@@ -286,9 +286,11 @@ class Coordinator:
                 if getattr(contract, "RA_ENABLED", False):
                     register = getattr(authority, "register_coordinator", None)
                     self.contract.require(callable(register), "RA_G1_COUNTER_SOURCE_REQUIRED")
+                    assert callable(register)
                     register(self)
                 if self.ap_enabled:
                     if rebase is not None:
+                        assert predecessor is not None
                         previous = rebase["snapshot"]
                         self.contract.require(
                             io.read(predecessor / "snapshot.json")
@@ -313,7 +315,7 @@ class Coordinator:
                     from .s12_public_sampling import Sampler
 
                     self.journal.enable_accounting()
-                    self.ap_baseline = self._ap_hard_state()
+                    self.ap_baseline: dict[str, Any] | None = self._ap_hard_state()
                     self.ap_current = self.ap_baseline.copy()
                     self.ap_sampler = Sampler(self)
                     self.writer.sampling = self.ap_sampler
@@ -348,6 +350,7 @@ class Coordinator:
                         for entry in rebase["overload_carry"]
                     )
                 if self.ap_enabled:
+                    assert self.ap_sampler is not None
                     self.ap_sampler.publish_open()
                     self.sample_thread = self.ap_sampler.thread
                 self.state = "VERIFYING" if self.monitored else "RUNNING"
@@ -376,17 +379,20 @@ class Coordinator:
 
     @property
     def selected(self) -> dict[str, Any]:
-        return self.profile["states"][self.state_id - 1]
+        state: dict[str, Any] = self.profile["states"][self.state_id - 1]
+        return state
 
     @property
     def capacity(self) -> int:
-        return self.selected["admitted_operations"]
+        admitted: int = self.selected["admitted_operations"]
+        return admitted
 
     @property
     def spacing(self) -> int:
-        return self.contract.interval(self.selected["rate"])
+        interval: int = self.contract.interval(self.selected["rate"])
+        return interval
 
-    def _ap_hard_state(self):
+    def _ap_hard_state(self) -> dict[str, int]:
         return dict(
             connection_slots=sum(s.connection for s in self.slots.values()),
             admitted_operations=len(self.slots),
@@ -396,10 +402,11 @@ class Coordinator:
             selected_state_id=self.state_id,
         )
 
-    def ap_state(self):
+    def ap_state(self) -> tuple[int, dict[str, Any]]:
+        assert self.ap_current is not None
         return self.ap_revision, self.ap_current.copy()
 
-    def _ap_record(self):
+    def _ap_record(self) -> dict[str, Any] | None:
         if not self.ap_enabled:
             return None
         current = self._ap_hard_state()
@@ -417,7 +424,7 @@ class Coordinator:
             **current,
         )
 
-    def _ap_resource(self, cause, record=None):
+    def _ap_resource(self, cause: str, record: dict[str, Any] | None=None) -> None:
         trace = (
             safe_call(self.timing_observer, "begin", cause, self.clock)
             if cause == "START_RESERVE"
@@ -442,6 +449,7 @@ class Coordinator:
                     with self.safety:
                         safe_call(trace, "mark", "safety_acquired_ns")
                         record = self._ap_record()
+                        assert record is not None
                         safe_call(
                             trace, "mark", "observed_ns", record["observed_mono_ns"]
                         )
@@ -449,7 +457,7 @@ class Coordinator:
                 body = dict(record, cause=cause, free_allocated_disk_bytes=available)
                 revision = body["state_revision"]
 
-                def ready():
+                def ready() -> bool:
                     return self.writer.failed.is_set() or (
                         revision == self.ap_persisted + 1
                         if body["mutation"]
@@ -473,16 +481,17 @@ class Coordinator:
             safe_call(trace, "mark", "collector_return_ns")
             safe_call(self.timing_observer, "finish", trace)
 
-    def _record_resource(self, cause, record):
+    def _record_resource(self, cause: str, record: dict[str, Any] | None) -> None:
         if self.ap_enabled:
             self._ap_resource(cause, record)
         else:
             self.resource(cause)
 
-    def _sampling_gate(self):
+    def _sampling_gate(self) -> bool:
         if not self.ap_enabled:
             return True
         sampler = self.ap_sampler
+        assert sampler is not None
         # Called under safety: do not invert sampling-queue/safety lock order.
         now = self.clock.now_ns()
         if (
@@ -507,7 +516,7 @@ class Coordinator:
             return False
         return True
 
-    def _coverage_current_state(self, slot=None):
+    def _coverage_current_state(self, slot: Slot | None = None) -> None:
         """Read live owned state, never the last periodic AP snapshot.
 
         The selected successor cannot replace admission/reservation safety with
@@ -528,7 +537,7 @@ class Coordinator:
             "S12_PUBLIC_OPERATIONS_INVALID",
         )
 
-    def _coverage_direct_checks(self, slot):
+    def _coverage_direct_checks(self, slot: Slot) -> None:
         """Fresh source/authority, resource ACK, and storage checks at use.
 
         These can block and therefore run outside safety. The caller repeats
@@ -557,6 +566,7 @@ class Coordinator:
         )
         barrier = getattr(self.authority, "resource_prewrite", None)
         self.contract.require(callable(barrier), "RA_G1_RESOURCE_BARRIER_REQUIRED")
+        assert callable(barrier)
         # The selected authority ends this check with its durable administrative
         # barrier, after capacity/binding I/O. It is the final waiting boundary.
         barrier(next_write_bytes=self.resources["per_attempt_disk_bound_bytes"], next_creations=1)
@@ -564,11 +574,12 @@ class Coordinator:
             self._coverage_current_state(slot)
             self.contract.require(selected == self.selected, "S12_PUBLIC_OPERATIONS_INVALID")
 
-    def _coverage_final_resources(self):
+    def _coverage_final_resources(self) -> None:
         if not self.ap_enabled or not getattr(self.ap_sampler, "positive_coverage_only", False):
             return
         current = getattr(self.authority, "resource_current", None)
         self.contract.require(callable(current), "RA_G1_RESOURCE_BARRIER_REQUIRED")
+        assert callable(current)
         current(next_write_bytes=self.resources["per_attempt_disk_bound_bytes"], next_creations=1)
 
     def audit_failed(self) -> None:
@@ -620,11 +631,12 @@ class Coordinator:
         # continues independently while the coordinator is blocked on I/O.
         if sample_due <= now:
             sample_due = now + self.sample_lead_ns
-        return min(
+        deadline: int = min(
             sample_due,
             now + self.resources["scheduler_guard_ms"] * 1_000_000,
             *(due for due in deadlines if due > now),
         )
+        return deadline
 
     def sample_metric(self, name: str, elapsed_ns: int = 0) -> None:
         # Static names only, no paths, exception text, request data or event list.
@@ -637,7 +649,7 @@ class Coordinator:
                 min(2**64 - 1, max(cell[2], value)),
             )
 
-    def sampling_snapshot(self) -> dict:
+    def sampling_snapshot(self) -> dict[str, Any]:
         with self.sample_metrics_lock:
             return {name: list(cell) for name, cell in self.sample_metrics.items()}
 
@@ -656,6 +668,7 @@ class Coordinator:
 
     def sample_if_due(self) -> bool:
         if self.ap_enabled:
+            assert self.ap_sampler is not None
             self.ap_sampler.health(caller_context="COORDINATOR_SNAPSHOT")
             return False
         timing = None
@@ -709,7 +722,7 @@ class Coordinator:
         """
         self.contract.require(
             threading.get_ident() == self.coordinator_thread
-            and not self.safety._is_owned()
+            and not getattr(self.safety, "_is_owned")()
             and not self.mutation.locked()
         )
         check()
@@ -736,6 +749,7 @@ class Coordinator:
 
     def start_sampling(self) -> None:
         if self.ap_enabled:
+            assert self.ap_sampler is not None
             self.sample_thread = self.ap_sampler.thread
             return
         self.contract.require(
@@ -767,6 +781,7 @@ class Coordinator:
     def stop_sampling(self) -> bool:
         if self.ap_enabled:
             try:
+                assert self.ap_sampler is not None
                 self.ap_sampler.close()
                 self.sample_stop.set()
                 return True
@@ -830,7 +845,7 @@ class Coordinator:
             safe_call(self.timing_observer, "finish", timing)
 
     def _resource(
-        self, cause: str, *, cancel_periodic: bool = False, timing=None
+        self, cause: str, *, cancel_periodic: bool = False, timing: Any = None
     ) -> None:
         # Filesystem sampling cannot hold the immediate stop/emission lock.
         observation_started = self.clock.now_ns() if cause == "PERIODIC" else None
@@ -874,12 +889,14 @@ class Coordinator:
             timing, "mark", "safety_snapshot_complete_ns", timing_snapshot_complete
         )
         if cause == "PERIODIC":
+            assert observation_started is not None and observation_done is not None
+            assert safety_started is not None and safety_acquired is not None
             self.sample_metric(
                 "resource_observation", observation_done - observation_started
             )
             self.sample_metric("safety_wait", safety_acquired - safety_started)
         persistence_started = self.clock.now_ns() if cause == "PERIODIC" else None
-        periodic_timing = {} if cause == "PERIODIC" else None
+        periodic_timing: dict[str, int] | None = {} if cause == "PERIODIC" else None
         try:
             self.journal.event(
                 "RESOURCE",
@@ -892,6 +909,7 @@ class Coordinator:
             )
         finally:
             if cause == "PERIODIC":
+                assert persistence_started is not None and periodic_timing is not None
                 self.sample_metric(
                     "persistence_ack", self.clock.now_ns() - persistence_started
                 )
@@ -1111,6 +1129,7 @@ class Coordinator:
             if not ready:
                 return None
             if self.monitored and not pending.monitor:
+                assert self.monitor is not None
                 self.monitor.before_dispatch()
             self._time_gate()
             self.authority.require(
@@ -1121,6 +1140,7 @@ class Coordinator:
             if getattr(self.contract, "RA_ENABLED", False):
                 barrier = getattr(self.authority, "resource_prewrite", None)
                 self.contract.require(callable(barrier), "RA_G1_RESOURCE_BARRIER_REQUIRED")
+                assert callable(barrier)
                 # Resource observation / ACK may wait: never hold safety here.
                 barrier(next_write_bytes=self.resources["per_attempt_disk_bound_bytes"], next_creations=1)
             available = self.free_bytes()
@@ -1244,6 +1264,7 @@ class Coordinator:
         with self.emission:
             while True:
                 if self.monitored and not slot.pending.monitor:
+                    assert self.monitor is not None
                     self.monitor.before_dispatch()
                 with self.safety:
                     if (
@@ -1262,6 +1283,7 @@ class Coordinator:
                         slot.started_ns is not None and slot.committed_ns is None
                     )
                     check_deadline()
+                    assert slot.started_ns is not None
                     if now - slot.started_ns >= 60_000_000_000:
                         raise c.Stage12Error("TIMEOUT")
                     if now >= due and not blocked:
@@ -1457,6 +1479,7 @@ class Coordinator:
         )
         if self.monitored:
             try:
+                assert self.monitor is not None
                 self.monitor.before_response(slot.pending.work, capture)
             except c.Stage12Error:
                 self.terminal("IDENTITY_STALE", "IDENTITY_VERIFICATION_STALE")
@@ -1519,6 +1542,7 @@ class Coordinator:
         self.contract.require(outcome != "UNKNOWN_DELIVERY")
         retryable = outcome == "TECHNICAL_FAILURE_RETRYABLE"
         capture = slot.capture
+        assert capture is not None and slot.ticket is not None
         with self.safety:
             self.consecutive = self.consecutive + 1 if retryable else 0
             self.recent.append((slot.ticket, retryable, capture.elapsed_ms))
@@ -1636,6 +1660,7 @@ class Coordinator:
                 )
                 * 1_000_000
             )
+            assert self.monitor is not None
             acquired = self.monitor.accept(receipt, closure=closure)
             self.contract.require(
                 acquired <= self.clock.now_ns() < acquired + 60_000_000_000

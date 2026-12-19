@@ -3,6 +3,8 @@
 These are local synthetic controls, never Linux enforcement or B qualification.
 """
 
+from __future__ import annotations
+from typing import Any, Iterator, cast
 from copy import deepcopy
 import importlib.util
 import os
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 from test_stage12_ra_g1_native_root_sessions import KernelSession
 from test_stage12_ra_g1_rep_admin_budget import selected as current_selection
@@ -32,21 +35,22 @@ HOST = sys.platform
 sysconfig.get_config_vars()  # Preserve the host ABI before the proc fixture.
 
 
-def script(name):
+def script(name: str) -> Any:
     spec = importlib.util.spec_from_file_location(
         "cadence_" + name, REPO / "scripts" / (name + ".py")
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 @pytest.fixture
-def resources(tmp_path, monkeypatch):
-    active = []
+def resources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    active: list[Any] = []
 
-    def start(*, enabled=True, observe_delay=0, ack_delay=0, trigger=None,
-              before_codec=None, selected=None):
+    def start(*, enabled: bool=True, observe_delay: int=0, ack_delay: int=0, trigger: Any=None,
+              before_codec: Any=None, selected: Any=None) -> SimpleNamespace:
         root = tmp_path / str(len(active))
         root.mkdir(mode=0o700)
         env = {key: os.environ.get(key) for key in ("SAFE_EXECUTION_SITE", "SLURM_JOB_ID")}
@@ -65,7 +69,7 @@ def resources(tmp_path, monkeypatch):
         foreground = threading.get_ident()
         checks = [0]
 
-        def check():
+        def check() -> None:
             if threading.get_ident() == foreground:
                 checks[0] += 1
             c.require(time.monotonic_ns() < limit, "RA_G1_DEADLINE")
@@ -86,7 +90,7 @@ def resources(tmp_path, monkeypatch):
         )
         owners, maximum, calls = [0], [0], []
 
-        def observe(kind):
+        def observe(kind: str) -> Any:
             owners[0] += 1
             maximum[0] = max(maximum[0], owners[0])
             try:
@@ -97,7 +101,7 @@ def resources(tmp_path, monkeypatch):
                 calls.append(kind)
                 owners[0] -= 1
 
-        def prewrite(size, creates):
+        def prewrite(size: int, creates: Any) -> None:
             if writer.current_seq >= 2 and size == m.CODEC_BYTES and creates == 0:
                 if before_codec is not None:
                     before_codec()
@@ -110,12 +114,12 @@ def resources(tmp_path, monkeypatch):
             binding_sha256=H, phase_id=1, seed_sha256=H,
             deadline_ns=limit, check=check, start_to_start=enabled,
         )
-        value = SimpleNamespace(monitor=monitor, writer=writer, selected=chosen,
+        fixture = SimpleNamespace(monitor=monitor, writer=writer, selected=chosen,
                                 kernel=kernel, checks=checks, maximum=maximum, calls=calls)
-        active.append(value)
+        active.append(fixture)
         monitor.start()
         assert type(observer) is m.LinuxObserver and writer.acked >= 1
-        return value
+        return fixture
 
     yield start
     for value in active:
@@ -129,11 +133,11 @@ def resources(tmp_path, monkeypatch):
         assert not value.writer.thread.is_alive()
 
 
-def reopen(value, opener):
+def reopen(value: Any, opener: Any) -> list[Any]:
     monitor, writer = value.monitor, value.writer
     rows = list(m.read_observations(writer.path, maximum_rows=30,
                                    check=lambda: None, charge_read=lambda n, k: None))
-    coverage = m.Coverage(binding_sha256=H, selection_sha256=m.old.digest(value.selected),
+    coverage = m.Coverage(binding_sha256=H, selection_sha256=s12_public_operations.digest(value.selected),
                           phase_id=1, seed_sha256=H, selected=value.selected,
                           scope_start_ns=monitor.scope_start)
     for row in rows:
@@ -149,7 +153,7 @@ def reopen(value, opener):
     return rows
 
 
-def test_actual_919ms_acquire_ack_continuous_foreground_and_final_reopen(resources):
+def test_actual_919ms_acquire_ack_continuous_foreground_and_final_reopen(resources: Any) -> None:
     value = resources(observe_delay=.620, ack_delay=.299)
     until = time.monotonic() + 2.6
     waited = False
@@ -170,7 +174,7 @@ def test_actual_919ms_acquire_ack_continuous_foreground_and_final_reopen(resourc
                for a, b in zip(rows, rows[1:]))
 
 
-def test_start_anchor_skips_elapsed_time_without_catchup(resources):
+def test_start_anchor_skips_elapsed_time_without_catchup(resources: Any) -> None:
     value = resources(observe_delay=.650)
     until = time.monotonic() + 2.1
     while value.monitor.seq < 3 and time.monotonic() < until:
@@ -184,7 +188,7 @@ def test_start_anchor_skips_elapsed_time_without_catchup(resources):
     assert value.maximum[0] == 1
 
 
-def test_fast_poll_spacing_is_at_least_selected_period(resources):
+def test_fast_poll_spacing_is_at_least_selected_period(resources: Any) -> None:
     value = resources()
     until = time.monotonic() + 2
     while value.monitor.seq < 3 and time.monotonic() < until:
@@ -198,7 +202,10 @@ def test_fast_poll_spacing_is_at_least_selected_period(resources):
                for a, b in zip(periodic, periodic[1:]))
 
 
-def test_real_public_constructor_has_cadence_and_durable_start_without_prefix(tmp_path, monkeypatch):
+def test_real_public_constructor_has_cadence_and_durable_start_without_prefix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     kernel = KernelSession(tmp_path, monkeypatch)
     arguments = kernel.arguments("PUBLIC_SYNTHETIC_ONLY", native_roots=(kernel.output,))
     value = e.start_session(**arguments, start_to_start=True)
@@ -222,7 +229,7 @@ def test_real_public_constructor_has_cadence_and_durable_start_without_prefix(tm
         assert not value.writer.thread.is_alive()
 
 
-def test_cold_stale_inclusive_boundary_and_original_deadline(resources):
+def test_cold_stale_inclusive_boundary_and_original_deadline(resources: Any) -> None:
     value = resources()
     monitor = value.monitor
     monitor.stop_event.set()
@@ -236,7 +243,7 @@ def test_cold_stale_inclusive_boundary_and_original_deadline(resources):
     assert monitor.failure == "RA_G1_MONITOR_GAP"
 
 
-def test_inflight_ack_age_or_invalid_coverage_never_refreshes_old_row(resources):
+def test_inflight_ack_age_or_invalid_coverage_never_refreshes_old_row(resources: Any) -> None:
     value = resources(observe_delay=.050, ack_delay=1.050)
     while time.monotonic_ns() - value.monitor.last["enter_mono_ns"] <= 1_010_000_000:
         time.sleep(.005)
@@ -246,10 +253,10 @@ def test_inflight_ack_age_or_invalid_coverage_never_refreshes_old_row(resources)
     assert value.writer.acked < value.writer.rows
 
 
-def test_writer_failure_wakes_waiter_and_preserves_actual_primary(resources):
+def test_writer_failure_wakes_waiter_and_preserves_actual_primary(resources: Any) -> None:
     release = threading.Event()
 
-    def fail():
+    def fail() -> None:
         assert release.wait(3)
         raise OSError(28, "SYNTHETIC_UNSAFE_TEXT")
 
@@ -270,14 +277,17 @@ def test_writer_failure_wakes_waiter_and_preserves_actual_primary(resources):
     assert "SYNTHETIC_UNSAFE_TEXT" not in repr(state)
 
 
-def test_original_deadline_cannot_be_reset_by_inflight_wait(resources):
+def test_original_deadline_cannot_be_reset_by_inflight_wait(resources: Any) -> None:
     value = resources(observe_delay=.050, ack_delay=.5)
     value.monitor.deadline = time.monotonic_ns() - 1
     with pytest.raises(c.Stage12Error, match="RA_G1_DEADLINE"):
         value.monitor.barrier()
 
 
-def test_actual_held1817_ack_admission_propagates_latched_resource_failure(resources, tmp_path):
+def test_actual_held1817_ack_admission_propagates_latched_resource_failure(
+    resources: Any,
+    tmp_path: Path,
+) -> None:
     profile, plan, start, record, selected, rows, inventory = ra_inputs()
     held = threading.Event()
     value = resources(observe_delay=1.10, trigger=held, selected=selected)
@@ -285,10 +295,11 @@ def test_actual_held1817_ack_admission_propagates_latched_resource_failure(resou
     authority = SyntheticAuthority(profile, plan, start, record, selected, rows, clock)
     authority.resource_monitor = value.monitor
     admitted = authority.resource_prewrite
-    authority.resource_prewrite = lambda **kwargs: (admitted(**kwargs), value.monitor.barrier(**kwargs))
+    setattr(authority, "resource_prewrite", lambda **kwargs: (admitted(**kwargs), value.monitor.barrier(**kwargs)))
+    latched: list[int | None]
     checks, after, latched, dispatched = [0], [0], [None], []
 
-    def check():
+    def check() -> None:
         held.set()
         checks[0] += 1
         if value.monitor.failure is not None:
@@ -317,7 +328,7 @@ def test_actual_held1817_ack_admission_propagates_latched_resource_failure(resou
     assert after[0] <= 4 and latched[0] is not None
 
 
-def test_exact_current_family_mode_and_public_admitted_origin():
+def test_exact_current_family_mode_and_public_admitted_origin() -> None:
     assert e.resource_cadence_mode(current_selection()) is True
     legacy = selection("REPRESENTATIVE_NO_SERVICE")
     assert e.resource_cadence_mode(legacy) is False
@@ -343,7 +354,12 @@ def test_exact_current_family_mode_and_public_admitted_origin():
 
 
 @pytest.mark.parametrize("setup_mode,requested", [(True, False), (False, True)])
-def test_public_setup_and_runtime_reject_both_mode_mismatches(monkeypatch, tmp_path, setup_mode, requested):
+def test_public_setup_and_runtime_reject_both_mode_mismatches(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    setup_mode: bool,
+    requested: bool,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
 
     # A metadata-only unverified session prototype reaches this early guard;
@@ -353,16 +369,19 @@ def test_public_setup_and_runtime_reject_both_mode_mismatches(monkeypatch, tmp_p
     session.binding = dict(role="PUBLIC_SETUP", scope="PUBLIC_SYNTHETIC_ONLY",
                            source_git_sha="2"*40, process_pid=os.getpid())
     session.completed = False
-    session.protocol = SimpleNamespace(state="RUNNING")
+    setattr(session, "protocol", SimpleNamespace(state="RUNNING"))
     session.monitor = SimpleNamespace(start_to_start=setup_mode)
     with pytest.raises(c.Stage12Error, match="RA_G1_SELECTION_BINDING"):
-        runtime.execute(dict(version=runtime.RA_CONFIG), bundle=None, review=None,
+        runtime.execute(dict(version=runtime.RA_CONFIG), bundle=None, review=cast(Any, None),
                         review_hash=H, repository=tmp_path, git_sha="2"*40,
                         setup_session=session, setup_opener=lambda: None,
                         resource_start_to_start=requested)
 
 
-def test_public_legacy_setup_stub_without_mode_keeps_false_default(monkeypatch, tmp_path):
+def test_public_legacy_setup_stub_without_mode_keeps_false_default(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_runtime as runtime
 
     monkeypatch.setattr(runtime, "require_goethe_nhr_slurm", lambda *args: None)
@@ -370,11 +389,11 @@ def test_public_legacy_setup_stub_without_mode_keeps_false_default(monkeypatch, 
     session.binding = dict(role="PUBLIC_SETUP", scope="PUBLIC_SYNTHETIC_ONLY",
                            source_git_sha="2"*40, process_pid=os.getpid())
     session.completed = False
-    session.protocol = SimpleNamespace(state="RUNNING")
+    setattr(session, "protocol", SimpleNamespace(state="RUNNING"))
     session.monitor = SimpleNamespace()
     # The unchanged next gate rejects missing real ledger/handoff. The mode
     # guard itself accepts the historical false default without new fields.
     with pytest.raises(c.Stage12Error, match="RA_G1_HANDOFF"):
-        runtime.execute(dict(version=runtime.RA_CONFIG), bundle=None, review=None,
+        runtime.execute(dict(version=runtime.RA_CONFIG), bundle=None, review=cast(Any, None),
                         review_hash=H, repository=tmp_path, git_sha="2"*40,
                         setup_session=session, setup_opener=lambda: None)

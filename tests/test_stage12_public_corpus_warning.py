@@ -1,5 +1,7 @@
 """Finite corpus warning policy; invented bytes and offline denial guards only."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 from pathlib import Path
 import pytest
@@ -35,7 +37,7 @@ from test_stage12_public_matrix import configuration
 from test_stage12_public_runtime import config_test_only
 
 
-def work(entry):
+def work(entry: Any) -> dict[str, Any]:
     return {
         "work_id": 1,
         "block_id": 1,
@@ -48,8 +50,8 @@ def work(entry):
     }
 
 
-def sample(entry, *, features=False):
-    obj = {
+def sample(entry: Any, *, features: bool=False) -> dict[str, Any]:
+    obj: dict[str, Any] = {
         "type": "FeatureCollection",
         "features": [],
         "geocoding": {
@@ -78,7 +80,7 @@ def sample(entry, *, features=False):
     return obj
 
 
-def sao(size=1):
+def sao(size: int=1) -> Any:
     return next(
         x
         for x in policy.allowlist()
@@ -86,7 +88,7 @@ def sao(size=1):
     )
 
 
-def test_size40_public_validation_has_cooperative_boundaries_without_policy_change():
+def test_size40_public_validation_has_cooperative_boundaries_without_policy_change() -> None:
     entry = sao(40)
     row = work(entry)
     obj = sample(entry, features=True)
@@ -108,11 +110,11 @@ def test_size40_public_validation_has_cooperative_boundaries_without_policy_chan
     )
 
 
-def test_public_validation_safe_point_failure_cannot_become_valid():
+def test_public_validation_safe_point_failure_cannot_become_valid() -> None:
     entry = sao(40)
     raw = c.canonical(sample(entry, features=True))
 
-    def uncertain_writer():
+    def uncertain_writer() -> None:
         raise OSError("PUBLIC_PROBE_EVIDENCE_WRITE_FAILED")
 
     with io.cooperative_io(uncertain_writer):
@@ -120,7 +122,7 @@ def test_public_validation_safe_point_failure_cannot_become_valid():
             v.shapes(raw, work(entry), version=v.CORPUS_VERSION)
 
 
-def test_exact_descriptor_and_original_versions_preserved():
+def test_exact_descriptor_and_original_versions_preserved() -> None:
     for version in v.VERSIONS:
         assert (
             c.canonical(v.descriptor(version))
@@ -155,7 +157,7 @@ def test_exact_descriptor_and_original_versions_preserved():
     policy.allowlist(),
     ids=lambda x: x["fixture_id"][:8] + "_" + str(x["result_limit"]),
 )
-def test_every_frozen_target_has_exact_echo_and_reduced_coverage(entry):
+def test_every_frozen_target_has_exact_echo_and_reduced_coverage(entry: Any) -> None:
     row = work(entry)
     raw = c.canonical(sample(entry, features=True))
     result = v.shapes(raw, row, version=v.CORPUS_VERSION)
@@ -215,7 +217,7 @@ def test_every_frozen_target_has_exact_echo_and_reduced_coverage(entry):
         "malformed",
     ],
 )
-def test_corpus_near_misses_fail(mutation):
+def test_corpus_near_misses_fail(mutation: str) -> None:
     entry = sao(3)
     row = work(entry)
     obj = sample(entry, features=True)
@@ -305,7 +307,7 @@ def test_corpus_near_misses_fail(mutation):
         v.shapes(raw, row, version=v.CORPUS_VERSION)
 
 
-def test_exact_newline_echo_is_not_silently_sanitized():
+def test_exact_newline_echo_is_not_silently_sanitized() -> None:
     entry = next(x for x in policy.allowlist() if "\n" in x["text"])
     obj = sample(entry)
     obj["geocoding"]["query"]["text"] = entry["text"].replace("\n", "")
@@ -315,8 +317,8 @@ def test_exact_newline_echo_is_not_silently_sanitized():
 
 @pytest.mark.parametrize("mutation", ["fixture_membership", "target", "mode", "path"])
 def test_actual_materialization_and_frozen_fixture_manifest_are_required(
-    monkeypatch, mutation
-):
+    monkeypatch: pytest.MonkeyPatch, mutation: str
+) -> None:
     entry = sao()
     row = work(entry)
     if mutation == "target":
@@ -339,7 +341,7 @@ def test_actual_materialization_and_frozen_fixture_manifest_are_required(
         v.shapes(c.canonical(sample(entry)), row, version=v.CORPUS_VERSION)
 
 
-def test_no_control_or_old_validator_or_scientific_helper_acquires_new_exception():
+def test_no_control_or_old_validator_or_scientific_helper_acquires_new_exception() -> None:
     row = work(sao())
     raw = c.canonical(sample(sao()))
     for version in (v.VERSION, v.FAMILY_VERSION):
@@ -356,7 +358,7 @@ def test_no_control_or_old_validator_or_scientific_helper_acquires_new_exception
 
 
 @pytest.mark.parametrize("version", [v.VERSION, v.FAMILY_VERSION])
-def test_old_warning_free_invalid_fixture_rejection_is_preserved(version):
+def test_old_warning_free_invalid_fixture_rejection_is_preserved(version: Any) -> None:
     row = work(sao())
     row["fixture_id"] = "0" * 64
     obj = sample(sao())
@@ -365,7 +367,7 @@ def test_old_warning_free_invalid_fixture_rejection_is_preserved(version):
         v.shapes(c.canonical(obj), row, version=version)
 
 
-def test_new_validator_is_opt_in_matrix_only_and_old_matrix_remains_valid():
+def test_new_validator_is_opt_in_matrix_only_and_old_matrix_remains_valid() -> None:
     cfg = configuration()
     runtime.validate_config(cfg)
     cfg["public_validation_sha256"] = operations.digest(v.descriptor(v.CORPUS_VERSION))
@@ -382,8 +384,8 @@ def test_new_validator_is_opt_in_matrix_only_and_old_matrix_remains_valid():
 
 @pytest.mark.parametrize("country", ["DE", "FR", "JP", "GR", "EG", "IN", "KR", "BR"])
 def test_capture_and_actual_reopen_preserve_exact_raw_and_country_binding(
-    tmp_path, country
-):
+    tmp_path: Path, country: str
+) -> None:
     entry = next(
         x
         for x in policy.allowlist()
@@ -433,7 +435,7 @@ def test_capture_and_actual_reopen_preserve_exact_raw_and_country_binding(
         )
 
 
-def test_secret_echo_is_never_captured_even_for_eligible_warning(tmp_path):
+def test_secret_echo_is_never_captured_even_for_eligible_warning(tmp_path: Path) -> None:
     entry = sao()
     row = work(entry)
     p, plan, start, rows, inventory = inputs(1)
@@ -482,8 +484,8 @@ def test_secret_echo_is_never_captured_even_for_eligible_warning(tmp_path):
     ],
 )
 def test_limitation_static_bindings_reject_tampering_without_valid_payload(
-    tmp_path, field
-):
+    tmp_path: Path, field: str
+) -> None:
     row = work(sao())
     adapter = v.Validation(v.CORPUS_VERSION)
     side = adapter.limitation(None, row)
@@ -504,7 +506,7 @@ def test_limitation_static_bindings_reject_tampering_without_valid_payload(
         "version",
     ],
 )
-def test_successful_payload_limitation_bindings_are_recomputed(tmp_path, field):
+def test_successful_payload_limitation_bindings_are_recomputed(tmp_path: Path, field: str) -> None:
     entry = sao()
     row = work(entry)
     raw = c.canonical(sample(entry))
@@ -518,7 +520,7 @@ def test_successful_payload_limitation_bindings_are_recomputed(tmp_path, field):
         adapter.validator(row, root)(raw)
 
 
-def test_corpus_policy_actual_coordinator_publication_and_full_reopening(tmp_path):
+def test_corpus_policy_actual_coordinator_publication_and_full_reopening(tmp_path: Path) -> None:
     from test_stage12_public_scheduler import repair_common
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 
@@ -543,8 +545,9 @@ def test_corpus_policy_actual_coordinator_publication_and_full_reopening(tmp_pat
     clock = FakeClock()
     dispatched = []
 
-    def dispatch(row, target, hooks):
+    def dispatch(row: dict[str, Any], target: Any, hooks: Any) -> Any:
         entry = policy.entry(row["fixture_id"], row["result_limit"])
+        assert entry is not None
         assert target == entry["target_ascii"].encode()
         dispatched.append(row["work_id"])
         hooks.started(clock.now_ns())

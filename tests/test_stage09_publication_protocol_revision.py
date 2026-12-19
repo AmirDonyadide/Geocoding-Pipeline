@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import errno
 import os
 import shutil
@@ -16,11 +17,11 @@ import stage09_publication_protocol_model as model
 
 
 @pytest.fixture
-def anchor(tmp_path):
+def anchor(tmp_path: Path) -> Path:
     return tmp_path.resolve()
 
 
-def snapshot(root):
+def snapshot(root: Path) -> dict[Any, Any]:
     return {
         p.relative_to(root).as_posix(): p.read_bytes()
         for p in root.rglob("*")
@@ -28,7 +29,7 @@ def snapshot(root):
     }
 
 
-def test_fresh_publication_reopen_and_repeated_exact_adoption(anchor):
+def test_fresh_publication_reopen_and_repeated_exact_adoption(anchor: Path) -> None:
     sample = model.fixture()
     first = model.publish(anchor, sample)
     before = snapshot(anchor)
@@ -40,7 +41,7 @@ def test_fresh_publication_reopen_and_repeated_exact_adoption(anchor):
     assert snapshot(anchor) == before
 
 
-def test_public_pack_uses_same_seal_without_inventing_stage08_or_profile(anchor):
+def test_public_pack_uses_same_seal_without_inventing_stage08_or_profile(anchor: Path) -> None:
     sample = model.fixture(public=True)
     assert sample.binding.stage08_input_sha256 is None
     assert sample.binding.profile_sha256 is None
@@ -53,7 +54,7 @@ def test_public_pack_uses_same_seal_without_inventing_stage08_or_profile(anchor)
         )
 
 
-def test_namespace_is_part_of_identity():
+def test_namespace_is_part_of_identity() -> None:
     sample = model.fixture()
     other = replace(sample.binding, namespace="STAGE09_PUBLIC_REFERENCE_PACK")
     assert (
@@ -76,7 +77,7 @@ def test_namespace_is_part_of_identity():
         "inventory_sha256",
     ],
 )
-def test_every_external_binding_mismatch_fails_without_mutation(anchor, field):
+def test_every_external_binding_mismatch_fails_without_mutation(anchor: Path, field: str) -> None:
     sample = model.fixture()
     model.publish(anchor, sample)
     before = snapshot(anchor)
@@ -88,7 +89,7 @@ def test_every_external_binding_mismatch_fails_without_mutation(anchor, field):
     assert snapshot(anchor) == before
 
 
-def test_conflicting_publisher_does_not_replace_accepted_artifact(anchor):
+def test_conflicting_publisher_does_not_replace_accepted_artifact(anchor: Path) -> None:
     model.publish(anchor, model.fixture())
     before = snapshot(anchor)
     with pytest.raises(model.Closed):
@@ -99,7 +100,7 @@ def test_conflicting_publisher_does_not_replace_accepted_artifact(anchor):
 @pytest.mark.parametrize(
     "kind", ["empty_dir", "incomplete", "file", "symlink", "dangling"]
 )
-def test_existing_target_never_claimed_or_overwritten(anchor, kind):
+def test_existing_target_never_claimed_or_overwritten(anchor: Path, kind: str) -> None:
     sample = model.fixture()
     root = anchor / sample.binding.publication_key
     sentinel = anchor / "unrelated.txt"
@@ -124,10 +125,10 @@ def test_existing_target_never_claimed_or_overwritten(anchor, kind):
 @pytest.mark.parametrize(
     "phase", ["reserved", "data", "manifest", "prepared_record", "before_commit"]
 )
-def test_precommit_exception_preserves_unaccepted_attempt(anchor, phase):
+def test_precommit_exception_preserves_unaccepted_attempt(anchor: Path, phase: str) -> None:
     sample = model.fixture()
 
-    def fault(current, root):
+    def fault(current: Any, root: Path) -> None:
         if current == phase:
             raise OSError("invented private error detail")
 
@@ -148,10 +149,10 @@ class SimulatedProcessDeath(BaseException):
 @pytest.mark.parametrize(
     "phase,accepted", [("before_commit", False), ("after_commit", True)]
 )
-def test_uncatchable_interruption_reconciles_from_bytes(anchor, phase, accepted):
+def test_uncatchable_interruption_reconciles_from_bytes(anchor: Path, phase: str, accepted: bool) -> None:
     sample = model.fixture()
 
-    def die(current, root):
+    def die(current: Any, root: Path) -> None:
         if current == phase:
             raise SimulatedProcessDeath()
 
@@ -165,10 +166,14 @@ def test_uncatchable_interruption_reconciles_from_bytes(anchor, phase, accepted)
 
 
 @pytest.mark.parametrize("effect", [False, True])
-def test_commit_error_effect_is_reconciled_not_guessed(anchor, monkeypatch, effect):
+def test_commit_error_effect_is_reconciled_not_guessed(
+    anchor: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    effect: bool,
+) -> None:
     original = model.create_seal
 
-    def uncertain(path):
+    def uncertain(path: Path) -> None:
         if effect:
             original(path)
         raise OSError(errno.EIO, "invented uncertain result")
@@ -183,14 +188,14 @@ def test_commit_error_effect_is_reconciled_not_guessed(anchor, monkeypatch, effe
         assert not (anchor / sample.binding.publication_key / model.SEAL).exists()
 
 
-def test_false_syscall_success_cannot_publish(anchor, monkeypatch):
+def test_false_syscall_success_cannot_publish(anchor: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model, "create_seal", lambda path: None)
     with pytest.raises(model.Closed, match="REQUIRES_RECONCILIATION"):
         model.publish(anchor, model.fixture())
 
 
-def test_error_after_commit_is_adopted_without_demotion(anchor):
-    def fault(phase, root):
+def test_error_after_commit_is_adopted_without_demotion(anchor: Path) -> None:
+    def fault(phase: str, root: Path) -> None:
         if phase == "after_commit":
             raise RuntimeError("invented presentation-like interruption")
 
@@ -200,11 +205,11 @@ def test_error_after_commit_is_adopted_without_demotion(anchor):
 
 
 def test_postcommit_persistent_fsync_error_is_explicit_unknown_not_false_success(
-    anchor, monkeypatch
-):
+    anchor: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     original = model.sync_directory
 
-    def fail_after_seal(path):
+    def fail_after_seal(path: Path) -> None:
         if (path / model.SEAL).exists():
             raise OSError(errno.EIO, "synthetic fsync error")
         original(path)
@@ -231,8 +236,8 @@ def test_postcommit_persistent_fsync_error_is_explicit_unknown_not_false_success
     ],
 )
 def test_corrupt_record_seal_manifest_or_payload_cannot_be_adopted(
-    anchor, name, content
-):
+    anchor: Path, name: str, content: bytes
+) -> None:
     sample = model.fixture()
     model.publish(anchor, sample)
     (anchor / sample.binding.publication_key / name).write_bytes(content)
@@ -243,7 +248,7 @@ def test_corrupt_record_seal_manifest_or_payload_cannot_be_adopted(
 
 
 @pytest.mark.parametrize("kind", ["file", "directory", "symlink", "dangling"])
-def test_exclusive_seal_collision_does_not_clobber(anchor, kind):
+def test_exclusive_seal_collision_does_not_clobber(anchor: Path, kind: str) -> None:
     seal = anchor / model.SEAL
     target = anchor / "invented.txt"
     target.write_bytes(b"invented target")
@@ -259,8 +264,8 @@ def test_exclusive_seal_collision_does_not_clobber(anchor, kind):
     assert snapshot(anchor) == before
 
 
-def test_seal_injected_before_commit_is_not_silently_overwritten(anchor):
-    def fault(phase, root):
+def test_seal_injected_before_commit_is_not_silently_overwritten(anchor: Path) -> None:
+    def fault(phase: str, root: Path) -> None:
         if phase == "before_commit":
             model.exclusive_file(root / model.SEAL, b"invented foreign seal")
 
@@ -272,11 +277,11 @@ def test_seal_injected_before_commit_is_not_silently_overwritten(anchor):
     ).read_bytes() == b"invented foreign seal"
 
 
-def test_concurrent_reservation_has_one_writer_and_loser_does_not_touch_attempt(anchor):
+def test_concurrent_reservation_has_one_writer_and_loser_does_not_touch_attempt(anchor: Path) -> None:
     reserved, release = Event(), Event()
     sample = model.fixture()
 
-    def pause(phase, root):
+    def pause(phase: str, root: Path) -> None:
         if phase == "reserved":
             reserved.set()
             assert release.wait(5)
@@ -294,10 +299,10 @@ def test_concurrent_reservation_has_one_writer_and_loser_does_not_touch_attempt(
     assert model.publish(anchor, sample).disposition == "ADOPT"
 
 
-def test_concurrent_seal_creators_have_exactly_one_winner(anchor):
+def test_concurrent_seal_creators_have_exactly_one_winner(anchor: Path) -> None:
     barrier = Barrier(8)
 
-    def claim(_):
+    def claim(_: Any) -> str:
         barrier.wait(timeout=5)
         try:
             model.create_seal(anchor / model.SEAL)
@@ -312,7 +317,7 @@ def test_concurrent_seal_creators_have_exactly_one_winner(anchor):
     assert (anchor / model.SEAL).read_bytes() == b""
 
 
-def test_private_modes_and_no_hardlinks(anchor):
+def test_private_modes_and_no_hardlinks(anchor: Path) -> None:
     sample = model.fixture()
     model.publish(anchor, sample)
     root = anchor / sample.binding.publication_key
@@ -329,7 +334,7 @@ def test_private_modes_and_no_hardlinks(anchor):
 @pytest.mark.parametrize(
     "name", [model.RECORD, model.MANIFEST, model.SEAL, "synthetic.txt"]
 )
-def test_symlink_file_never_opened(anchor, monkeypatch, name):
+def test_symlink_file_never_opened(anchor: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     sample = model.fixture()
     model.publish(anchor, sample)
     root = anchor / sample.binding.publication_key
@@ -340,7 +345,7 @@ def test_symlink_file_never_opened(anchor, monkeypatch, name):
     assert not (anchor / "never-read").exists()
 
 
-def test_parent_symlink_and_unsafe_key_rejected(anchor):
+def test_parent_symlink_and_unsafe_key_rejected(anchor: Path) -> None:
     link = anchor / "link"
     link.symlink_to(anchor, target_is_directory=True)
     with pytest.raises(model.Closed, match="ANCESTOR"):
@@ -349,7 +354,7 @@ def test_parent_symlink_and_unsafe_key_rejected(anchor):
         model.publish(anchor, model.fixture("../escape"))
 
 
-def test_existing_hardlinked_record_is_rejected(anchor):
+def test_existing_hardlinked_record_is_rejected(anchor: Path) -> None:
     sample = model.fixture()
     model.publish(anchor, sample)
     os.link(
@@ -359,7 +364,7 @@ def test_existing_hardlinked_record_is_rejected(anchor):
         model.adopt(anchor, sample.binding)
 
 
-def test_persistent_adoption_does_not_require_historical_inode(anchor):
+def test_persistent_adoption_does_not_require_historical_inode(anchor: Path) -> None:
     sample = model.fixture()
     model.publish(anchor, sample)
     other = anchor / "copied-anchor"
@@ -371,11 +376,11 @@ def test_persistent_adoption_does_not_require_historical_inode(anchor):
     assert model.adopt(other, sample.binding).disposition == "ADOPT"
 
 
-def test_incomplete_record_never_readable_as_success(anchor):
+def test_incomplete_record_never_readable_as_success(anchor: Path) -> None:
     sample = model.fixture()
     observed = []
 
-    def observe(phase, root):
+    def observe(phase: str, root: Path) -> None:
         if phase in ("manifest", "prepared_record", "before_commit"):
             with pytest.raises(model.Closed):
                 model.adopt(anchor, sample.binding)
@@ -385,11 +390,11 @@ def test_incomplete_record_never_readable_as_success(anchor):
     assert observed == ["manifest", "prepared_record", "before_commit"]
 
 
-def test_foreign_equal_tree_after_commit_is_not_owned_by_writer(anchor):
+def test_foreign_equal_tree_after_commit_is_not_owned_by_writer(anchor: Path) -> None:
     sample = model.fixture()
     moved = anchor / "preserved-original"
 
-    def swap(phase, root):
+    def swap(phase: str, root: Path) -> None:
         if phase == "after_commit":
             root.rename(moved)  # Synthetic fault injection only, never protocol.
             shutil.copytree(moved, root)
@@ -400,8 +405,8 @@ def test_foreign_equal_tree_after_commit_is_not_owned_by_writer(anchor):
     assert (moved / model.SEAL).is_file()
 
 
-def test_last_check_cannot_be_skipped_and_presentation_cannot_demote(anchor):
-    def fault(phase, root):
+def test_last_check_cannot_be_skipped_and_presentation_cannot_demote(anchor: Path) -> None:
+    def fault(phase: str, root: Path) -> None:
         if phase == "last_check":
             raise OSError("synthetic validation unavailable")
 
@@ -416,7 +421,7 @@ def test_last_check_cannot_be_skipped_and_presentation_cannot_demote(anchor):
     assert snapshot(anchor) == before
 
 
-def test_model_has_no_pipeline_data_or_service_dependency():
+def test_model_has_no_pipeline_data_or_service_dependency() -> None:
     import ast
 
     tree = ast.parse(Path(model.__file__).read_text())
@@ -445,10 +450,14 @@ def test_model_has_no_pipeline_data_or_service_dependency():
 
 
 @pytest.mark.parametrize("effect", [False, True])
-def test_process_death_during_commit_has_no_partial_seal(anchor, monkeypatch, effect):
+def test_process_death_during_commit_has_no_partial_seal(
+    anchor: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    effect: bool,
+) -> None:
     original = model.create_seal
 
-    def die(path):
+    def die(path: Path) -> None:
         if effect:
             original(path)
         raise SimulatedProcessDeath()
@@ -464,8 +473,8 @@ def test_process_death_during_commit_has_no_partial_seal(anchor, monkeypatch, ef
             model.adopt(anchor, sample.binding)
 
 
-def test_precommit_sync_failure_cannot_create_seal(anchor, monkeypatch):
-    def fail(path):
+def test_precommit_sync_failure_cannot_create_seal(anchor: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(path: Path) -> None:
         raise OSError(errno.EIO, "invented sync failure")
 
     monkeypatch.setattr(model, "sync_directory", fail)
@@ -476,13 +485,13 @@ def test_precommit_sync_failure_cannot_create_seal(anchor, monkeypatch):
 
 
 def test_mkdir_error_after_effect_never_grants_construction_ownership(
-    anchor, monkeypatch
-):
+    anchor: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     sample = model.fixture()
     root = anchor / sample.binding.publication_key
     original = Path.mkdir
 
-    def uncertain(path, *args, **kwargs):
+    def uncertain(path: Path, *args: Any, **kwargs: Any) -> None:
         original(path, *args, **kwargs)
         if path == root:
             raise OSError(errno.EIO, "invented mkdir uncertainty")
@@ -493,10 +502,13 @@ def test_mkdir_error_after_effect_never_grants_construction_ownership(
     assert list(root.iterdir()) == []
 
 
-def test_short_record_write_is_preserved_without_false_commit(anchor, monkeypatch):
+def test_short_record_write_is_preserved_without_false_commit(
+    anchor: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     original = model.exclusive_file
 
-    def partial(path, payload):
+    def partial(path: Path, payload: Any) -> None:
         if path.name == model.RECORD:
             original(path, payload[:10])
             raise OSError(errno.ENOSPC, "invented disk full")
@@ -513,14 +525,14 @@ def test_short_record_write_is_preserved_without_false_commit(anchor, monkeypatc
         model.adopt(anchor, sample.binding)
 
 
-def test_zero_progress_write_cannot_hang_or_succeed(anchor, monkeypatch):
+def test_zero_progress_write_cannot_hang_or_succeed(anchor: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model.os, "write", lambda fd, data: 0)
     with pytest.raises(model.Closed, match="UNCOMMITTED"):
         model.publish(anchor, model.fixture())
 
 
-def test_precommit_permission_mutation_prevents_seal(anchor):
-    def fault(phase, root):
+def test_precommit_permission_mutation_prevents_seal(anchor: Path) -> None:
+    def fault(phase: str, root: Path) -> None:
         if phase == "before_commit":
             (root / model.RECORD).chmod(0o644)
 
@@ -530,7 +542,7 @@ def test_precommit_permission_mutation_prevents_seal(anchor):
     assert not (anchor / sample.binding.publication_key / model.SEAL).exists()
 
 
-def test_publication_key_and_record_id_are_not_order_dependent():
+def test_publication_key_and_record_id_are_not_order_dependent() -> None:
     sample = model.fixture()
     body = {"protocol": model.PROTOCOL, "bindings": sample.binding.fields()}
     reversed_body = {

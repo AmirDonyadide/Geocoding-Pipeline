@@ -6,7 +6,14 @@ import hashlib
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
+from types import ModuleType
+from contextlib import AbstractContextManager
+
+if TYPE_CHECKING:
+    from .s12_public_diagnostics import DiagnosticClock, DiagnosticDeadline
+    from .s12_public_fresh_reads import FreshReads
+    from .s12_public_history import Fresh
 from itertools import islice, zip_longest
 
 from . import s12_public_journal as journal
@@ -20,14 +27,14 @@ class FinalizationExpired(RuntimeError):
 
 
 class Deadline:
-    def __init__(self, clock, end_ns):
+    def __init__(self, clock: DiagnosticClock, end_ns: int) -> None:
         self.clock, self.end_ns = clock, end_ns
 
-    def check(self):
+    def check(self) -> None:
         if self.clock.now_ns() >= self.end_ns:
             raise FinalizationExpired("S12_PUBLIC_FINALIZATION_DEADLINE")
 
-    def remaining_seconds(self):
+    def remaining_seconds(self) -> float:
         return max(0, self.end_ns - self.clock.now_ns()) / 1e9
 
 
@@ -189,7 +196,7 @@ def replay(events: Iterable[dict[str, Any]], *, contract: Any = o) -> dict[str, 
 def work_ledger(
     work_factory: Callable[[], Iterable[dict[str, Any]]],
     event_factory: Callable[[], Iterable[dict[str, Any]]],
-    verify_receipt: Callable[[dict[str, Any], dict[str, Any]], None],
+    verify_receipt: Callable[[dict[str, Any], dict[str, Any]], object],
     *,
     contract: Any = o,
     batch_size: int = 1,
@@ -198,11 +205,11 @@ def work_ledger(
     o = contract
     o.require(type(batch_size) is int and 1 <= batch_size <= 128)
 
-    def evidence():
+    def evidence() -> Iterator[tuple[dict[str, Any], list[int], dict[int, dict[str, Any]]]]:
         source = iter(work_factory())
         fingerprint = None
         while batch := list(islice(source, batch_size)):
-            states = {w["work_id"]: (w, [], {}) for w in batch}
+            states: dict[int, tuple[dict[str, Any], list[int], dict[int, dict[str, Any]]]] = {w["work_id"]: (w, [], {}) for w in batch}
             o.require(len(states) == len(batch))
             transcript = hashlib.sha256()
             for event in event_factory():
@@ -360,20 +367,27 @@ def snapshot_evidence(
     Fixed-size bindings only. Inventory/ledger rows stream; no campaign cache.
     The supplied state/report head must come from a freshly validated chain.
     """
-    from . import s12_public_operations as o
+    from . import s12_public_operations as _operations_0
+    o: ModuleType = _operations_0
 
     if snapshot.get("schema_version") == "stage12_public_recovery_snapshot_v2":
-        from . import s12_public_sampling_contract as o
+        from . import s12_public_sampling_contract as _operations_1
+        o = _operations_1
     elif snapshot.get("schema_version") == "stage12_public_recovery_snapshot_v3":
-        from . import s12_wf_ap2_contract as o
+        from . import s12_wf_ap2_contract as _operations_2
+        o = _operations_2
     elif snapshot.get("schema_version") == "stage12_public_recovery_snapshot_ra_g1_v1":
-        from . import s12_ra_g1_contract as o
+        from . import s12_ra_g1_contract as _operations_3
+        o = _operations_3
     elif snapshot.get("schema_version") == "stage12_representative_snapshot_coverage_ra_g1_v1":
-        from . import s12_ra_g1_rep_coverage_contract as o
+        from . import s12_ra_g1_rep_coverage_contract as _operations_4
+        o = _operations_4
     elif snapshot.get("schema_version") == "stage12_representative_snapshot_fair_service_ra_g1_v1":
-        from . import s12_ra_g1_rep_fair_contract as o
+        from . import s12_ra_g1_rep_fair_contract as _operations_5
+        o = _operations_5
     elif snapshot.get("schema_version") == "stage12_representative_snapshot_ack_queue_ra_g1_v1":
-        from . import s12_ra_g1_rep_ack_contract as o
+        from . import s12_ra_g1_rep_ack_contract as _operations_6
+        o = _operations_6
     check()
     o.validate(snapshot, o.SNAPSHOT)
     o.require(
@@ -461,11 +475,15 @@ def snapshot_evidence(
         getattr(o, "AP_ENABLED", False)
         or o.PROFILE == "stage12_transport_operations_v3"
     ):
-        from .s12_public_history import hash_file
+        from .s12_public_history import hash_file as history_hash_file
+
+        hash_file: Callable[[Path], str] = history_hash_file
     else:
 
-        def hash_file(path):
+        def original_hash_file(path: Path) -> str:
             return c.sha(io.read(path)).hex()
+
+        hash_file = original_hash_file
 
     comparison = hash_file(root / "repeat_comparison.json")
     o.require(snapshot["closure_evidence_sha256"] in (None, comparison))
@@ -481,9 +499,9 @@ def write_snapshot(
     *,
     verify: Callable[[], tuple[dict[str, Any], str]],
     log: journal.Journal,
-    state_binding: Callable[[], tuple],
-    read_stage=None,
-    deadline=None,
+    state_binding: Callable[[], tuple[object, ...]],
+    read_stage: FreshReads | Fresh | None = None,
+    deadline: DiagnosticDeadline | None = None,
 ) -> str:
     """Prepare/validate/persist/revalidate/commit under one cumulative budget.
 
@@ -494,7 +512,7 @@ def write_snapshot(
     o = log.contract
     failures = writer.failures
 
-    def mark(stage, *, completed=False):
+    def mark(stage: str, *, completed: bool=False) -> None:
         if failures is not None:
             try:
                 failures.closure_boundary(stage, completed=completed, writer=writer, deadline=deadline, guard="CAPTURE_CUMULATIVE")
@@ -508,6 +526,7 @@ def write_snapshot(
     mark("SNAPSHOT_PRECHECK")
     fence = writer.closure_fence
     o.require(fence is not None and log.writer is writer)
+    assert fence is not None
     fence.check()
     o.validate(snapshot, o.SNAPSHOT)
     raw = c.canonical(snapshot)
@@ -526,7 +545,7 @@ def write_snapshot(
         and frozen[3:5] == (snapshot["last_event_seq"], snapshot["last_event_sha256"])
     )
 
-    def bound():
+    def bound() -> None:
         fence.check()
         o.require(c.canonical(snapshot) == raw)
         o.require(
@@ -542,7 +561,7 @@ def write_snapshot(
             )
         )
 
-    def validate(extra_bytes, *, revalidate=False):
+    def validate(extra_bytes: int, *, revalidate: bool = False) -> tuple[tuple[str, str | None], bytes]:
         verify_stage = "REVALIDATE_ORIGINAL_VERIFY" if revalidate else "PREPARE_ORIGINAL_VERIFY"
         evidence_stage = "REVALIDATE_EVIDENCE" if revalidate else "PREPARE_EVIDENCE"
         storage_stage = "REVALIDATE_STORAGE" if revalidate else "PREPARE_STORAGE"
@@ -585,7 +604,7 @@ def write_snapshot(
                 bound()
                 mark("FRESH_FINISH", completed=True)
 
-            def persist():
+            def persist() -> None:
                 bound()
                 writer.assert_owner()
                 io.write(writer.root / "snapshot.json", raw)
@@ -600,20 +619,24 @@ def write_snapshot(
             else:
                 from .s12_public_fresh_reads import FreshReads
 
+                fresh_factory: Callable[..., AbstractContextManager[object]] = FreshReads
+
                 if (
                     getattr(o, "AP_ENABLED", False)
                     or o.PROFILE == "stage12_transport_operations_v3"
                 ):
-                    from .s12_public_history import Fresh as FreshReads
+                    from .s12_public_history import Fresh
+
+                    fresh_factory = Fresh
 
                     if getattr(o, "PAGED_HISTORY", False):
                         from functools import partial
                         from . import s12_paged_history as history
 
-                        FreshReads = partial(history.Fresh, limits=history.current())
+                        fresh_factory = partial(history.Fresh, limits=history.current())
 
                 mark("REVALIDATE_FRESH")
-                with FreshReads(
+                with fresh_factory(
                     writer.root, check=fence.check_live, boundary=fence.check,
                     **({"descriptor_relative": True}
                        if o.PROFILE in (
@@ -627,7 +650,7 @@ def write_snapshot(
                 bound()
                 mark("REVALIDATE_FRESH", completed=True)
 
-            def commit():
+            def commit() -> None:
                 bound()
                 writer.assert_owner()
                 o.require(io.read(writer.root / "snapshot.json") == raw)
@@ -674,23 +697,30 @@ def clean_continuation(
     new_segment_authority: str,
     now_ns: int,
     work_factory: Callable[[], Iterable[dict[str, Any]]],
-    verify_receipt: Callable[[dict[str, Any], dict[str, Any]], None],
+    verify_receipt: Callable[[dict[str, Any], dict[str, Any]], object],
 ) -> dict[str, Any]:
     """Return checked rebase instructions, never dispatch or modify old files."""
-    from . import s12_public_operations as o
+    from . import s12_public_operations as _operations_0
+    o: ModuleType = _operations_0
 
     if profile.get("schema_version") == "stage12_transport_operations_v3":
-        from . import s12_public_sampling_contract as o
+        from . import s12_public_sampling_contract as _operations_1
+        o = _operations_1
     elif profile.get("schema_version") == "stage12_transport_operations_v4":
-        from . import s12_wf_ap2_contract as o
+        from . import s12_wf_ap2_contract as _operations_2
+        o = _operations_2
     elif profile.get("schema_version") == "stage12_transport_operations_ra_g1_v1":
-        from . import s12_ra_g1_contract as o
+        from . import s12_ra_g1_contract as _operations_3
+        o = _operations_3
     elif profile.get("schema_version") == "stage12_transport_operations_rep_coverage_ra_g1_v1":
-        from . import s12_ra_g1_rep_coverage_contract as o
+        from . import s12_ra_g1_rep_coverage_contract as _operations_4
+        o = _operations_4
     elif profile.get("schema_version") == "stage12_transport_operations_rep_fair_service_ra_g1_v1":
-        from . import s12_ra_g1_rep_fair_contract as o
+        from . import s12_ra_g1_rep_fair_contract as _operations_5
+        o = _operations_5
     elif profile.get("schema_version") == "stage12_transport_operations_rep_ack_queue_ra_g1_v1":
-        from . import s12_ra_g1_rep_ack_contract as o
+        from . import s12_ra_g1_rep_ack_contract as _operations_6
+        o = _operations_6
     o.verify_authorities(profile, plan, expected_start, authority)
     o.require(io.read(root / "campaign_start.json") == c.canonical(expected_start))
     o.require(io.read(root / "_SEGMENT_SEALED", limit=0) == b"")
@@ -710,13 +740,18 @@ def clean_continuation(
         getattr(o, "AP_ENABLED", False)
         or o.PROFILE == "stage12_transport_operations_v3"
     ):
-        from .s12_public_history import hash_file
+        from .s12_public_history import hash_file as history_hash_file
+
+        hash_file: Callable[[Path], str] = history_hash_file
     else:
 
-        def hash_file(path):
+        def original_hash_file(path: Path) -> str:
             return c.sha(io.read(path)).hex()
 
-    node, visited = root, set()
+        hash_file = original_hash_file
+
+    node: Path | None = root
+    visited: set[str] = set()
     while node is not None:
         o.require(str(node) not in visited)
         visited.add(str(node))
@@ -761,7 +796,7 @@ def clean_continuation(
         )
         node = journal.predecessor_root(node)
 
-    def event_factory():
+    def event_factory() -> Iterator[dict[str, Any]]:
         return journal.read_events(root, o.digest(expected_start), contract=o)
 
     if (
@@ -802,7 +837,7 @@ def clean_continuation(
     ):
         o.require(snapshot["controller"][name] == state[name])
 
-    def ledger():
+    def ledger() -> Iterator[dict[str, Any]]:
         for row, stored in zip_longest(
             work_ledger(work_factory, event_factory, verify_receipt, contract=o),
             journal.read_array(root / "work_ledger.json"),
@@ -904,7 +939,7 @@ def clean_continuation(
     }
 
 
-def required_work_complete(plan, work_factory, ledger_factory, *, through_block=None):
+def required_work_complete(plan: dict[str, Any], work_factory: Callable[[], Iterable[dict[str, Any]]], ledger_factory: Callable[[], Iterable[dict[str, Any]]], *, through_block: int | None = None) -> bool:
     """Totality from the reconciled ledger, including required control work.
 
     Only never-begun reserved controls may be unused. A reserved control with a
@@ -913,6 +948,7 @@ def required_work_complete(plan, work_factory, ledger_factory, *, through_block=
     complete = True
     for work, row in zip_longest(work_factory(), ledger_factory()):
         o.require(work is not None and row is not None)
+        assert work is not None and row is not None
         o.require(work["work_id"] == row["work_id"])
         if through_block is not None and work["block_id"] > through_block:
             continue

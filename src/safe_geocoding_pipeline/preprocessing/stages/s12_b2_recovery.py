@@ -3,6 +3,12 @@
 from __future__ import annotations
 import json
 import hashlib
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterator, Generator
+    from pathlib import Path
+    from . import s12_b2_evidence as evidence
+
 from . import s12_b2_contract as b
 from . import s12_b2_operations as o
 from . import s12_b2_reporting as reporting
@@ -12,14 +18,15 @@ from . import s12_public_recovery as replay_engine
 from . import s12_storage as io
 
 
-def _lineage(root, plan):
+def _lineage(root: Path, plan: dict[str, Any]) -> Iterator[Any]:
     if "history_limits" in plan:
         from . import s12_paged_history as history
-        return history.lineage(root, plan["sampling_budget"]["maximum_segments"])
+        validated_result: Iterator[Any] = (history.lineage(root, plan["sampling_budget"]["maximum_segments"]))
+        return validated_result
     return metadata.lineage(root, plan["budgets"]["administrative_operations"])
 
 
-def events(root, start, plan):
+def events(root: Path, start: dict[str, Any], plan: dict[str, Any]) -> Generator[Any, None, None]:
     """Fresh original event chain, finite disk ordering, no population list."""
     from . import s12_b2_operations as operations
 
@@ -81,7 +88,7 @@ def events(root, start, plan):
             yield obj
 
 
-def _segment_inventory(node, area, plan):
+def _segment_inventory(node: Path, area: str, plan: dict[str, Any]) -> Generator[Any, None, None]:
     b.require(area in ("events", "attempts"), "B2_METADATA_ROLE")
     role = "event_inventory.json" if area == "events" else "attempt_inventory.json"
     bound = metadata.array_bounds(plan, role)
@@ -111,7 +118,7 @@ def _segment_inventory(node, area, plan):
         }
 
 
-def inventory(root, area, plan):
+def inventory(root: Path, area: str, plan: dict[str, Any]) -> Generator[Any, None, None]:
     role = "event_inventory.json" if area == "events" else "attempt_inventory.json"
     max_rows, count = metadata.array_bounds(plan, role)["max_rows"], 0
     for node in _lineage(root, plan):
@@ -121,7 +128,7 @@ def inventory(root, area, plan):
             yield row
 
 
-def inventory_heads(root, area, plan):
+def inventory_heads(root: Path, area: str, plan: dict[str, Any]) -> dict[str, Any]:
     """All exact canonical prefix hashes in one fresh original traversal."""
     role = "event_inventory.json" if area == "events" else "attempt_inventory.json"
     max_rows, count = metadata.array_bounds(plan, role)["max_rows"], 0
@@ -141,17 +148,17 @@ def inventory_heads(root, area, plan):
 
 
 def _reopen(
-    root,
-    start,
-    profile,
-    plan,
+    root: Path,
+    start: dict[str, Any],
+    profile: dict[str, Any],
+    plan: dict[str, Any],
     *,
-    works,
-    verify_receipt,
-    scratch,
-    authority,
-    require_paused=False,
-):
+    works: Any,
+    verify_receipt: Callable[..., Any],
+    scratch: Path,
+    authority: evidence.RecordAuthority,
+    require_paused: bool=False,
+) -> dict[str, Any]:
     """Read every predecessor; all retained sources must match sealed identities."""
     from . import s12_b2_operations as operations
 
@@ -184,7 +191,7 @@ def _reopen(
     ):
         b.require(snap[key] == start[key], "WINDOW_TRANSFER_FORBIDDEN")
 
-    def source():
+    def source() -> Any:
         return events(root, start, plan)
 
     index = reporting.Index(
@@ -198,7 +205,7 @@ def _reopen(
         original_inventories = {
             area: inventory_heads(root, area, plan) for area in ("events", "attempts")
         }
-        node = root
+        node: Path | None = root
         previous = None
         seen = set()
         while node is not None:
@@ -258,8 +265,11 @@ def _reopen(
             if getattr(o, "AP_ENABLED", False):
                 from .s12_public_sampling import inspect
 
+                def segment_events() -> Iterator[Any]:
+                    assert node is not None
+                    return events(node, start, plan)
                 summaries = inspect(
-                    lambda: events(node, start, plan),
+                    segment_events,
                     profile,
                     start,
                     maximum_segments=plan["sampling_budget"]["maximum_segments"],
@@ -412,6 +422,7 @@ def _reopen(
                 )
             previous = current
             node = j.predecessor_root(node)
+        assert previous is not None
         b.require(
             previous["segment_id"] == 1
             and previous["predecessor_closure_sha256"] is None,
@@ -443,7 +454,7 @@ def _reopen(
             "B2_LEDGER_MISMATCH",
         )
 
-        def remaining():
+        def remaining() -> Iterator[Any]:
             return (r for r in index.ledger() if r["state"] in ("UNBEGUN", "RETRY_DUE"))
 
         b.require(
@@ -507,17 +518,17 @@ def _reopen(
 
 
 def clean_continuation(
-    root,
-    start,
-    profile,
-    plan,
+    root: Path,
+    start: dict[str, Any],
+    profile: dict[str, Any],
+    plan: dict[str, Any],
     *,
-    authority,
-    new_segment_authority,
-    works,
-    verify_receipt,
-    scratch,
-):
+    authority: evidence.RecordAuthority,
+    new_segment_authority: str,
+    works: Any,
+    verify_receipt: Callable[..., Any],
+    scratch: Path,
+) -> Any:
     result = reopen(
         root,
         start,
@@ -539,7 +550,7 @@ def clean_continuation(
     return result
 
 
-def reopen(root, start, profile, plan, **kwargs):
+def reopen(root: Path, start: dict[str, Any], profile: dict[str, Any], plan: dict[str, Any], **kwargs: Any) -> Any:
     contract = o.for_profile(profile)
     if not getattr(contract, "PAGED_HISTORY", False):
         return _reopen(root, start, profile, plan, **kwargs)
@@ -547,7 +558,7 @@ def reopen(root, start, profile, plan, **kwargs):
     contract.verify_authorities(profile, plan, start, kwargs["authority"])
     from . import s12_paged_history as history
 
-    def roots():
+    def roots() -> Any:
         return _lineage(root, plan)
 
     with (

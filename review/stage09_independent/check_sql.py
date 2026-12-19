@@ -22,10 +22,10 @@ with duckdb.connect() as db:
             for query in ast.literal_eval(node.value).values():
                 db.execute(query)
                 n += 1
-        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'sql' for t in node.targets) and isinstance(node.value, ast.Constant) and '?' in node.value.value:
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'sql' for t in node.targets) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str) and '?' in node.value.value:
             db.execute(node.value.value, ['Q04', 'PARSER_POSTCODE', 1])
             n += 1
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('count', 'aggregates') and len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ('count', 'aggregates') and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
             db.execute(node.args[1].value)
             n += 1
     print('SYNTHETIC_EMPTY_SCHEMA_SQL_PASS', n)

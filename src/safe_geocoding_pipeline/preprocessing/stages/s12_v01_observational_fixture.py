@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, cast
+from pathlib import Path
+from . import s12_b2_evidence as evidence, s12_transport as transport
 from datetime import timedelta
 
 from ...delivery_v01 import inputs, response_capture as capture, responses, run
@@ -20,7 +23,7 @@ VERSION = "stage12_v01_observational_fixture_campaign_v1"
 class FixtureRun:
     """The only dispatch seam takes a fixture recorder and has no credential path."""
 
-    def __init__(self, planner, root, gate, context, authorize, record_transport):
+    def __init__(self, planner: observation.Planner, root: Path, gate: evidence.Gate, context: dict[str, Any], authorize: Callable[..., None], record_transport: Callable[[bytes], transport.Capture]) -> None:
         self.planner, self.root, self.gate = planner, root, gate
         self.context, self.authorize, self.record_transport = (
             context,
@@ -28,7 +31,7 @@ class FixtureRun:
             record_transport,
         )
 
-    def execute(self, closure_sha256=None):
+    def execute(self, closure_sha256: str | None = None) -> dict[str, Any]:
         b.require(
             immutable.PILOT.scope == inputs.SYNTHETIC_SCOPE
             and self.gate.scope == b.SYNTHETIC,
@@ -121,7 +124,7 @@ class FixtureRun:
             "campaign_root": str(path),
             "attempt_ceiling": 1,
             "work": [
-                [key.hex(), item.execution_id.hex(), item.target_sha.hex()]
+                [key.hex(), item.execution_id.hex(), cast(bytes, item.target_sha).hex()]
                 for key, item in work.items()
             ],
         }
@@ -140,7 +143,7 @@ class FixtureRun:
         with run._registry(path, start, status_only=False):
             return self._run(path, plan, work, start, closure_sha256)
 
-    def _require_attempt(self, start, row):
+    def _require_attempt(self, start: dict[str, Any], row: list[str]) -> None:
         self.planner.require_local_input()
         self.gate.before_dispatch()
         window = self.gate.check()
@@ -161,7 +164,7 @@ class FixtureRun:
             },
         )
 
-    def _run(self, root, plan, work, start, closure_sha256):
+    def _run(self, root: Path, plan: observation.Plan, work: dict[bytes, capture.Work], start: dict[str, Any], closure_sha256: str | None) -> dict[str, Any]:
         session, attempts = root / "campaign", root / "attempts"
         self.planner.require_local_input()
         if not session.exists():
@@ -273,7 +276,8 @@ class FixtureRun:
         )
 
     @staticmethod
-    def _begin(start, item):
+    def _begin(start: dict[str, Any], item: capture.Work) -> dict[str, Any]:
+        assert item.target_sha is not None
         return {
             "schema_version": "stage12_v01_observational_fixture_attempt_v1",
             "attempt_id": b.attempt_id(
@@ -288,7 +292,8 @@ class FixtureRun:
             "outcome": "UNKNOWN_DELIVERY",
         }
 
-    def _attempt(self, attempts, plan, start, row, item, admission):
+    def _attempt(self, attempts: Path, plan: observation.Plan, start: dict[str, Any], row: list[str], item: capture.Work, admission: ops.Admission) -> bool:
+        assert item.target is not None and item.target_sha is not None
         unit = attempts / (item.execution_id.hex() + "_01")
         storage.reserve(unit)
         storage.write(
@@ -355,7 +360,7 @@ class FixtureRun:
         )
         return True
 
-    def _outcome(self, attempts, item, start, plan, stop):
+    def _outcome(self, attempts: Path, item: capture.Work, start: dict[str, Any], plan: observation.Plan, stop: dict[str, Any]) -> capture.Outcome:
         unit = attempts / (item.execution_id.hex() + "_01")
         if not unit.exists():
             return capture.Outcome()
@@ -399,7 +404,7 @@ class FixtureRun:
             tuple(projection.candidates),
         )
 
-    def _closure(self, digest, stop, start):
+    def _closure(self, digest: str, stop: dict[str, Any], start: dict[str, Any]) -> None:
         self.planner.require_local_input()
         window = self.gate.check()
         record = storage.metadata(self.gate.records.raw(digest))

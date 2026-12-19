@@ -1,9 +1,14 @@
 """AP-1 bounded synthetic fault/credit/reader tests. No live resource proof."""
 
+from __future__ import annotations
+from typing import Any, Callable, cast
+from pathlib import Path
+from types import SimpleNamespace
 from copy import deepcopy
 from types import SimpleNamespace as NS
 import threading
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal
 from test_stage12_public_operations_v2 import offline, FakeClock, H  # noqa:F401
 from test_stage12_public_sampling_contract import ap_inputs
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_sampling as sm
@@ -14,26 +19,27 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 
 
 class BudgetLog:
+    event: Callable[..., Any]
     start_hash = H
     segment = 1
     epoch = H
     seq = 2
     last_hash = H
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.ap_budget_lock = threading.RLock()
         self.events = 10000
         self.bytes = 2**40
         self.ap_pending_events = self.ap_pending_bytes = 0
 
-    def normal_event_headroom(self):
+    def normal_event_headroom(self) -> Any:
         return self.events - self.ap_pending_events
 
-    def check_storage(self, n):
+    def check_storage(self, n: int) -> None:
         a.require(n + self.ap_pending_bytes <= self.bytes)
 
 
-def component():
+def component() -> tuple[Any, SimpleNamespace, BudgetLog, Any]:
     p, pl, start, *_ = ap_inputs()
     clock = FakeClock()
     log = BudgetLog()
@@ -80,7 +86,7 @@ def component():
     return sampler, co, log, clock
 
 
-def test_AP03_AP14_all_states_count_no_overwrite():
+def test_AP03_AP14_all_states_count_no_overwrite() -> None:
     s, co, log, clock = component()
     for i in range(16):
         assert s._reserve() == (i, i + 1)
@@ -97,7 +103,7 @@ def test_AP03_AP14_all_states_count_no_overwrite():
     "age,failed", [(499999999, False), (500000000, False), (500000001, True)]
 )
 @pytest.mark.parametrize("state", [1, 2, 3, 4])
-def test_AP05_age_boundary_and_ACK_READY_credits(age, failed, state):
+def test_AP05_age_boundary_and_ACK_READY_credits(age: int, failed: bool, state: int) -> None:
     s, co, log, clock = component()
     s._reserve()
     s.owner_busy = False
@@ -115,17 +121,17 @@ def test_AP05_age_boundary_and_ACK_READY_credits(age, failed, state):
     "gap,expected",
     [(-1, "CLOCK_INVALID"), (100000000, None), (100000001, "ACQUISITION_GAP")],
 )
-def test_AP06_true_acquisition_gap_is_inclusive(gap, expected):
+def test_AP06_true_acquisition_gap_is_inclusive(gap: int, expected: str | None) -> None:
     s, co, log, clock = component()
     clock.value = gap
     s.health()
     assert s.failure == expected
 
 
-def test_AP06_query_failure_retains_hole_and_closes_admission():
+def test_AP06_query_failure_retains_hole_and_closes_admission() -> None:
     s, co, log, clock = component()
 
-    def fail():
+    def fail() -> None:
         raise OSError(5)
 
     co.free_bytes = fail
@@ -135,7 +141,7 @@ def test_AP06_query_failure_retains_hole_and_closes_admission():
     assert s._reserve() is None
 
 
-def test_AP10_AP14_pre_query_event_and_byte_reservations():
+def test_AP10_AP14_pre_query_event_and_byte_reservations() -> None:
     for cause in ("events", "bytes"):
         s, co, log, clock = component()
         if cause == "events":
@@ -156,7 +162,7 @@ def test_AP10_AP14_pre_query_event_and_byte_reservations():
     assert s.occupied == 16  # Writing/ACK never refunds physical slot.
 
 
-def test_AP11_AP12_poison_stops_acquisition_and_no_credit_refund():
+def test_AP11_AP12_poison_stops_acquisition_and_no_credit_refund() -> None:
     s, co, log, clock = component()
     s._reserve()
     s.owner_busy = False
@@ -170,7 +176,7 @@ def test_AP11_AP12_poison_stops_acquisition_and_no_credit_refund():
     assert s.states[0] == 4 and s.occupied == 1
 
 
-def test_AP15_AP16_cut_is_one_use_and_regular_cannot_race_grant():
+def test_AP15_AP16_cut_is_one_use_and_regular_cannot_race_grant() -> None:
     s, co, log, clock = component()
     s.cut = {
         "prefix_last_event_seq": log.seq,
@@ -183,7 +189,7 @@ def test_AP15_AP16_cut_is_one_use_and_regular_cannot_race_grant():
         s._reserve(True)
 
 
-def test_AP16_stale_cut_and_second_acquisition_owner_rejected():
+def test_AP16_stale_cut_and_second_acquisition_owner_rejected() -> None:
     s, co, log, clock = component()
     s.cut = {"prefix_last_event_seq": log.seq - 1, "prefix_last_event_sha256": H}
     with pytest.raises(c.Stage12Error):
@@ -193,7 +199,7 @@ def test_AP16_stale_cut_and_second_acquisition_owner_rejected():
         s.acquire()
 
 
-def test_AP17_close_deadline_does_not_reset_and_is_not_phase_extension():
+def test_AP17_close_deadline_does_not_reset_and_is_not_phase_extension() -> None:
     s, co, log, clock = component()
     s.close_requested = 1
     clock.value = 5_000_000_001
@@ -203,7 +209,7 @@ def test_AP17_close_deadline_does_not_reset_and_is_not_phase_extension():
     assert co.stop_reason == "TIME"
 
 
-def test_AP04_AP22_policy_bytes_and_canonical_bounded_probe():
+def test_AP04_AP22_policy_bytes_and_canonical_bounded_probe() -> None:
     p, pl, start, *_ = ap_inputs()
     for value in (65535, 65537):
         policy = deepcopy(a.POLICY)
@@ -213,13 +219,13 @@ def test_AP04_AP22_policy_bytes_and_canonical_bounded_probe():
     # Oversize framing is rejected before any writer or storage access.
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_journal import Journal
 
-    log = object.__new__(Journal)
+    log: Any = object.__new__(Journal)
     log.contract = a
     with pytest.raises(c.Stage12Error):
         log._readback(__import__("pathlib").Path("events/1.json"), b" " * 4097)
 
 
-def test_AP23_slot_backing_is_fixed_not_a_native_bound_claim():
+def test_AP23_slot_backing_is_fixed_not_a_native_bound_claim() -> None:
     s, *_ = component()
     assert len(s.states) == len(s.ordinals) == 16
     assert len(s.traces) == 16 and len(s.arena) == 65536
@@ -227,7 +233,7 @@ def test_AP23_slot_backing_is_fixed_not_a_native_bound_claim():
     # actual ABI, method and competent review record, not this length check.
 
 
-def test_AP08_AP09_hard_FIFO_wins_and_periodic_credit_once():
+def test_AP08_AP09_hard_FIFO_wins_and_periodic_credit_once() -> None:
     import queue
     from concurrent.futures import Future
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_journal import Writer
@@ -240,30 +246,34 @@ def test_AP08_AP09_hard_FIFO_wins_and_periodic_credit_once():
     w.thread = threading.current_thread()
     w.ap_credit = False
     w.ap_pair_active = False
-    order = []
+    order: list[int | str] = []
     w.check_deadline = lambda: None
     w.storage_guard = lambda: None
     w.stop = lambda: None
+    def record_call() -> Any:
+        order.append('pair')
+        return True
+
     sample = NS(
         fair_checkpoint_service=False,
-        service=lambda: order.append("pair") or True,
+        service=record_call,
         probe_cut=lambda: None,
         health=lambda: None,
         pair_return=lambda: None,
         after_turn=lambda: None,
     )
-    w.sampling = sample
+    setattr(w, "sampling", sample)
 
-    def execute(item):
+    def execute(item: Any) -> None:
         action, future = item
         future.set_result(action())
 
-    w._execute = execute
-    w._execute_periodic = lambda: w.sampling_pair()
+    setattr(w, "_execute", execute)
+    setattr(w, "_execute_periodic", lambda: w.sampling_pair())
     for n in range(3):
         w.mailbox_capacity.acquire()
 
-        def hard(n=n):
+        def hard(n: int=n) -> None:
             order.append(n)
             for _ in range(8):
                 w.service_periodic()
@@ -274,7 +284,7 @@ def test_AP08_AP09_hard_FIFO_wins_and_periodic_credit_once():
     assert order == [0, "pair", 1, "pair", 2, "pair"]
 
     # A hard action arriving inside an already-running idle pair wins next turn.
-    def arrive():
+    def arrive() -> bool:
         order.append("arrival-pair")
         w.mailbox_capacity.acquire()
         w.mailbox.put_nowait((lambda: order.append("arrived-hard"), Future()))
@@ -288,7 +298,7 @@ def test_AP08_AP09_hard_FIFO_wins_and_periodic_credit_once():
 
 
 @pytest.mark.parametrize("failure_at", ["sample", "witness"])
-def test_AP11_AP12_pair_write_uncertainty_holds_credit(failure_at):
+def test_AP11_AP12_pair_write_uncertainty_holds_credit(failure_at: str) -> None:
     s, co, log, clock = component()
     assert s.acquire()
     s.opened = True
@@ -310,7 +320,7 @@ def test_AP11_AP12_pair_write_uncertainty_holds_credit(failure_at):
     assert s._reserve() is None
 
 
-def test_AP15_empty_and_occupied_slots_cannot_close_without_cut():
+def test_AP15_empty_and_occupied_slots_cannot_close_without_cut() -> None:
     s, co, log, clock = component()
     s.close_requested = 1
     w = s.writer
@@ -334,8 +344,8 @@ def test_AP15_empty_and_occupied_slots_cannot_close_without_cut():
     assert s.cut == token
 
 
-def test_AP24_closed_rows_order_and_missing_milestones():
-    row = {k: None for k in a.ASYNC_FIELDS}
+def test_AP24_closed_rows_order_and_missing_milestones() -> None:
+    row: dict[str, Any] = {k: None for k in a.ASYNC_FIELDS}
     row.update(
         row_kind="PERIODIC_ASYNC",
         phase_id=1,
@@ -363,7 +373,7 @@ def test_AP24_closed_rows_order_and_missing_milestones():
         a.validate_timing(bad)
 
 
-def test_AP26_new_scope_never_admits_scientific_monitoring():
+def test_AP26_new_scope_never_admits_scientific_monitoring() -> None:
     p, pl, s, *_ = ap_inputs()
     p["monitoring"]["mode"] = "FROZEN_V1"
     with pytest.raises(c.Stage12Error):
@@ -374,13 +384,13 @@ def test_AP26_new_scope_never_admits_scientific_monitoring():
         a.validate_profile(p)
 
 
-def observed_history():
+def observed_history() -> tuple[Any, Any, list[Any]]:
     """Invented, independently encoded late-append history; never authority."""
     p, plan, start, *_ = ap_inputs()
-    events = []
+    events: list[Any] = []
     assoc = None
 
-    def emit(kind, body, ns):
+    def emit(kind: str, body: Any, ns: int) -> dict[str, Any]:
         event = dict(
             schema_version=a.EVENT,
             campaign_start_sha256=a.digest(start),
@@ -473,7 +483,7 @@ def observed_history():
         cut=None,
     )
 
-    def pair(value, ns):
+    def pair(value: dict[str, Any], ns: int) -> None:
         nonlocal assoc
         sample = emit(
             "RESOURCE_SAMPLE",
@@ -570,11 +580,11 @@ def observed_history():
     return p, start, events
 
 
-def test_AP07_historical_sample_revision_never_rolls_hard_state_back():
+def test_AP07_historical_sample_revision_never_rolls_hard_state_back() -> None:
     p, start, events = observed_history()
     passes = [0]
 
-    def factory():
+    def factory() -> Any:
         passes[0] += 1
         return iter(events)
 
@@ -589,7 +599,7 @@ def test_AP07_historical_sample_revision_never_rolls_hard_state_back():
         sm.inspect(lambda: iter(bad), p, start, maximum_segments=1)
 
 
-def test_AP20_missing_close_and_unacknowledged_final_are_unknown():
+def test_AP20_missing_close_and_unacknowledged_final_are_unknown() -> None:
     p, start, events = observed_history()
     without_close = sm.inspect(lambda: iter(events[:-1]), p, start, maximum_segments=1)[
         0
@@ -600,7 +610,7 @@ def test_AP20_missing_close_and_unacknowledged_final_are_unknown():
     assert half_final["appended"]["confirmed_min"] == 2
 
 
-def test_AP24_byte_split_retains_full_v2_prefix_and_partial_status(tmp_path):
+def test_AP24_byte_split_retains_full_v2_prefix_and_partial_status(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_timing as timing
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_checkpoints as cp,
@@ -609,7 +619,7 @@ def test_AP24_byte_split_retains_full_v2_prefix_and_partial_status(tmp_path):
     observer = timing.SamplingTiming(
         tmp_path / "rows", phase_count=1, interval_seconds=60
     )
-    row = {key: None for key in a.ASYNC_FIELDS}
+    row: dict[str, Any] = {key: None for key in a.ASYNC_FIELDS}
     row.update(
         row_kind="PERIODIC_ASYNC",
         phase_id=1,
@@ -638,7 +648,7 @@ def test_AP24_byte_split_retains_full_v2_prefix_and_partial_status(tmp_path):
     assert all(p.stat().st_size <= 32768 for p in (tmp_path / "rows").iterdir())
 
 
-def test_AP22_event_tail_and_projected_row_caps(tmp_path, monkeypatch):
+def test_AP22_event_tail_and_projected_row_caps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
@@ -649,7 +659,7 @@ def test_AP22_event_tail_and_projected_row_caps(tmp_path, monkeypatch):
     seen = []
     original = io.read
 
-    def read(path, **kwargs):
+    def read(path: Path, **kwargs: Any) -> Any:
         seen.append(kwargs.get("limit"))
         return original(path, **kwargs)
 
@@ -662,7 +672,7 @@ def test_AP22_event_tail_and_projected_row_caps(tmp_path, monkeypatch):
         list(j.read_array(root / "projected.json", maximum_row_bytes=4095))
 
 
-def test_AP03_credit_released_only_once_after_witness_and_guards():
+def test_AP03_credit_released_only_once_after_witness_and_guards() -> None:
     s, co, log, clock = component()
     s._reserve()
     s.owner_busy = False
@@ -675,7 +685,7 @@ def test_AP03_credit_released_only_once_after_witness_and_guards():
 
 
 @pytest.mark.parametrize("size", [2047, 2048, 2049, 4095, 4096, 4097])
-def test_AP04_wire_bound_does_not_admit_malformed_records(tmp_path, size):
+def test_AP04_wire_bound_does_not_admit_malformed_records(tmp_path: Path, size: int) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_journal import Journal
     from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
@@ -684,7 +694,7 @@ def test_AP04_wire_bound_does_not_admit_malformed_records(tmp_path, size):
     path = root / "1.json"
     raw = b" " * size
     io.write(path, raw)
-    log = object.__new__(Journal)
+    log: Any = object.__new__(Journal)
     log.contract = a
     if size <= 4096:
         assert log._readback(path, raw) == raw
@@ -697,7 +707,7 @@ def test_AP04_wire_bound_does_not_admit_malformed_records(tmp_path, size):
         a.parse(raw, a.OBSERVATION)
 
 
-def test_AP17_cumulative_and_writer_guards_remain_nonresetting():
+def test_AP17_cumulative_and_writer_guards_remain_nonresetting() -> None:
     s, co, log, clock = component()
     clock.value = s.deadline_ns
     s.last_observed = clock.value
@@ -711,7 +721,7 @@ def test_AP17_cumulative_and_writer_guards_remain_nonresetting():
     assert s.failure == "WRITE_UNCERTAIN" and s.writer.failed.is_set()
 
 
-def test_AP09_gate_closes_on_age_even_without_owner_progress():
+def test_AP09_gate_closes_on_age_even_without_owner_progress() -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_scheduler import (
         Coordinator,
     )
@@ -726,11 +736,11 @@ def test_AP09_gate_closes_on_age_even_without_owner_progress():
     clock.value = 500_000_002
     co.last_sample_ns = clock.value
     with co.safety:
-        assert not Coordinator._sampling_gate(co)
+        assert not Coordinator._sampling_gate(cast(Coordinator, co))
     assert co.measurement_failed and co.stop_reason is not None
 
 
-def test_AP24_registration_is_atomic_with_reservation_before_query():
+def test_AP24_registration_is_atomic_with_reservation_before_query() -> None:
     s, co, log, clock = component()
     rows = []
     failures = []
@@ -749,16 +759,20 @@ def test_AP24_registration_is_atomic_with_reservation_before_query():
 
 
 def test_AP26_matrix_context_dispatch_preserves_old_reader_interface(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_matrix as matrix
     from test_stage12_public_operations_v2 import inputs
 
     calls = []
+    def record_call(*args: Any, **kwargs: Any) -> Any:
+        calls.append((args, kwargs))
+        return iter(())
+
     monkeypatch.setattr(
-        matrix.journal,
+        s12_public_journal,
         "read_events",
-        lambda *args, **kwargs: calls.append((args, kwargs)) or iter(()),
+        record_call,
     )
     old_start = inputs()[2]
     new_start = ap_inputs()[2]
@@ -768,10 +782,10 @@ def test_AP26_matrix_context_dispatch_preserves_old_reader_interface(
     assert calls[1] == ((tmp_path, a.digest(new_start)), {"contract": a})
 
 
-def test_AP22_selected_inventory_invocations_include_failure_writers(tmp_path):
+def test_AP22_selected_inventory_invocations_include_failure_writers(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_journal import Journal
 
-    log = object.__new__(Journal)
+    log: Any = object.__new__(Journal)
     log.contract = a
     log.writer = NS(
         sampling=True, root=tmp_path, assert_owner=lambda: None, thread=object()
@@ -793,7 +807,10 @@ def test_AP22_selected_inventory_invocations_include_failure_writers(tmp_path):
     assert log.ap_inventory_calls == 3
 
 
-def test_AP22_predecessor_projection_cannot_add_third_raw_copy(tmp_path, monkeypatch):
+def test_AP22_predecessor_projection_cannot_add_third_raw_copy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 
     monkeypatch.setattr(
@@ -810,10 +827,10 @@ def test_AP22_predecessor_projection_cannot_add_third_raw_copy(tmp_path, monkeyp
 
 @pytest.mark.parametrize("method", ["stream_array", "write_array"])
 @pytest.mark.parametrize("size", [512, 513])
-def test_AP22_inventory_entry_wire_cap_precedes_row_write(tmp_path, method, size):
+def test_AP22_inventory_entry_wire_cap_precedes_row_write(tmp_path: Path, method: str, size: int) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_journal import Journal
 
-    log = object.__new__(Journal)
+    log: Any = object.__new__(Journal)
     log.contract = a
     log.writer = NS(
         sampling=True,
@@ -830,7 +847,7 @@ def test_AP22_inventory_entry_wire_cap_precedes_row_write(tmp_path, method, size
     log.ap_inventory_calls = 0
     log.prior_bytes = log.prior_block_bytes = 0
     log.storage_budget = log.block_byte_budget = 2**20
-    log.check_storage = lambda n: None
+    setattr(log, "check_storage", lambda n: None)
     fixed = {"path": "", "sha256": H}
     row = dict(fixed, path="x" * (size - len(c.canonical(fixed))))
     assert len(c.canonical(row)) == size

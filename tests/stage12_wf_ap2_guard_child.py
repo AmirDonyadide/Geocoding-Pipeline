@@ -26,6 +26,7 @@ inherited = os.open(secret_dummy, os.O_RDONLY)
 spec = importlib.util.spec_from_file_location(
     "actual_guard_test", source / "scripts/stage12_wf_ap2_diagnostic.py"
 )
+assert spec is not None and spec.loader is not None
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 state = d.install_denials(source, output, payload, proof)

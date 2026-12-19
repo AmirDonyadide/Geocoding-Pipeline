@@ -1,5 +1,7 @@
 """Invented replay preparation; no provider, network or protected inputs."""
 
+from __future__ import annotations
+from typing import Any
 import importlib.util
 import json
 import os
@@ -20,16 +22,17 @@ from test_stage12_public_matrix import configuration
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 
 
-def module(name):
+def module(name: str) -> Any:
     path = Path(__file__).resolve().parents[1] / "scripts" / (name + ".py")
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
 
 
 @pytest.fixture
-def preparation(tmp_path):
+def preparation(tmp_path: Path) -> tuple[list[Any], Path, Path]:
     cfg = configuration()
     cfg["public_validation_sha256"] = operations.digest(
         validation.descriptor(validation.CORPUS_VERSION)
@@ -105,8 +108,8 @@ def preparation(tmp_path):
 
 
 def test_canonical_preparation_associations_and_test_authority(
-    preparation, monkeypatch
-):
+    preparation: tuple[list[Any], Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     argv, output, _ = preparation
     monkeypatch.setattr(sys, "argv", argv)
     producer = module("stage12_prepare_public_path_replay")
@@ -141,8 +144,8 @@ def test_canonical_preparation_associations_and_test_authority(
 
 @pytest.mark.parametrize("mutation", ["template_hash", "source_sha", "raw_hash"])
 def test_preparation_rejects_changed_sources_before_output(
-    preparation, monkeypatch, mutation
-):
+    preparation: tuple[list[Any], Path, Path], monkeypatch: pytest.MonkeyPatch, mutation: str
+) -> None:
     argv, output, prefix = preparation
     if mutation == "template_hash":
         argv[argv.index("--template-sha256") + 1] = "0" * 64
@@ -159,7 +162,7 @@ def test_preparation_rejects_changed_sources_before_output(
     assert not output.exists()
 
 
-def test_only_parent_directory_fsync_handle_is_admissible(tmp_path):
+def test_only_parent_directory_fsync_handle_is_admissible(tmp_path: Path) -> None:
     replay = module("stage12_public_path_replay")
     output = tmp_path / "new_immutable_output"
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

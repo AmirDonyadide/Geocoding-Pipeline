@@ -1,11 +1,16 @@
 """Independent synthetic challenges, using only invented strings."""
 
+from __future__ import annotations
+from typing import Any, TYPE_CHECKING
 import hashlib
 import itertools
 
 import pytest
 
-import oracle as o
+if TYPE_CHECKING:
+    from review.stage11_independent import oracle as o
+else:
+    import oracle as o
 from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_contract as c
 
 
@@ -32,7 +37,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_contract a
 @pytest.mark.parametrize(
     "structured,country", itertools.product([False, True], ["DE", "FR"])
 )
-def test_independent_bytes(text, structured, country):
+def test_independent_bytes(text: str, structured: Any, country: str) -> None:
     core = o.invented(text, country, structured)
     expected = o.core_bytes(core)
     assert c.core_bytes(dict(reversed(list(core.items())))) == expected
@@ -40,7 +45,7 @@ def test_independent_bytes(text, structured, country):
     assert c.semantic_id(expected) == hashlib.sha256(expected).digest()
 
 
-def test_hand_calculated_frames():
+def test_hand_calculated_frames() -> None:
     assert o.sequence([None, "é", b"x", 1, True, []]).hex() == (
         "0000000000000006"
         "00"
@@ -54,7 +59,7 @@ def test_hand_calculated_frames():
         [None, "é", b"x", 1, True, []]
     )
     assert c.encoded(2**64 - 1) == bytes.fromhex("03ffffffffffffffff")
-    for value in (-1, 2**64, 1.0, {}, b"\xff".decode("latin1") + "\ud800"):
+    for value in (-1, 2**64, 1.0, dict[str, object](), b"\xff".decode("latin1") + "\ud800"):
         with pytest.raises((ValueError, UnicodeError)):
             o.atom(value)
         with pytest.raises(c.Stage11Error):
@@ -66,7 +71,7 @@ def test_hand_calculated_frames():
     "value", [None, "", True, 0, 1.5, [], {}, b"x", "\udfff", "default"]
 )
 @pytest.mark.parametrize("structured", [False, True])
-def test_validity_matrix(field, value, structured):
+def test_validity_matrix(field: str, value: Any, structured: bool) -> None:
     core = o.invented(structured=structured)
     core[field] = value
     if o.valid(core):
@@ -77,7 +82,7 @@ def test_validity_matrix(field, value, structured):
 
 
 @pytest.mark.parametrize("field", o.FIELDS)
-def test_missing_column(field):
+def test_missing_column(field: str) -> None:
     core = o.invented()
     del core[field]
     with pytest.raises(c.Stage11Error):
@@ -88,13 +93,13 @@ def test_missing_column(field):
     "extra",
     "size top_n retrieval_depth retrieval_policy retrieval_policy_binding header_policy headers Accept-Language lang layers sources focus hostname deployment index authentication SLURM_JOB_ID path parameters".split(),
 )
-def test_forbidden_identity_fields(extra):
+def test_forbidden_identity_fields(extra: Any) -> None:
     for value in (None, 1, 3, 5, 10, "default"):
         with pytest.raises(c.Stage11Error):
             c.core_bytes({**o.invented(), extra: value})
 
 
-def test_field_roles_and_false_equivalence():
+def test_field_roles_and_false_equivalence() -> None:
     cores = [
         o.invented(v, country, mode)
         for v, country, mode in itertools.product(
@@ -116,7 +121,7 @@ def test_field_roles_and_false_equivalence():
             c.core_bytes({**a, **change})
 
 
-def test_malformed_vectors():
+def test_malformed_vectors() -> None:
     raw = o.core_bytes(o.invented("é"))
     cases = [
         raw[:-1],
@@ -130,18 +135,19 @@ def test_malformed_vectors():
             c.decode_core(invalid)
 
 
-def test_schema_and_relation_oracle():
+def test_schema_and_relation_oracle() -> None:
     for name in ("semantic_request", "hypothesis_request_map"):
         assert c.schema(name).equals(o.schema(name), check_metadata=False)
     cores = [o.invented("x"), o.invented("x", "FR"), o.invented("é", structured=True)]
-    rows = sorted(
-        [
+    candidates: list[dict[str, Any]] = [
             {
                 "core": core,
                 "query_semantic_id": hashlib.sha256(o.core_bytes(core)).digest(),
             }
             for core in cores
-        ],
+        ]
+    rows = sorted(
+        candidates,
         key=lambda r: r["query_semantic_id"],
     )
     expected = o.relation_hash(

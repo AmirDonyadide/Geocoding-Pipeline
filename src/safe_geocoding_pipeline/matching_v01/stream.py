@@ -80,7 +80,7 @@ def physical_key(c: CandidateScore) -> bytes:
 class GeographicIndex:
     """Projection-wide reuse and conflict checks shared by both checked readers."""
 
-    def __init__(self, db: sqlite3.Connection):
+    def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
         db.executescript("""
         pragma cache_size=-4096;
@@ -223,7 +223,7 @@ class GeographicIndex:
 
 
 class Inventory(GeographicIndex):
-    def __init__(self, db: sqlite3.Connection, feed: Feed):
+    def __init__(self, db: sqlite3.Connection, feed: Feed) -> None:
         super().__init__(db)
         self.expected = feed.expected
         self.project = lru_cache(maxsize=8)(boundary.project)

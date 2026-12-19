@@ -1,3 +1,6 @@
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import pytest
 from stage12_b2_synthetic import World, H, offline as offline
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
@@ -9,7 +12,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
 
 
-def close_campaign(world, segment, plan, science):
+def close_campaign(world: World, segment: Any, plan: dict[str, Any], science: Any) -> Any:
     snap = b.parse(io.read(segment / "snapshot.json"), o.SNAPSHOT)
     return world.put(
         {
@@ -28,12 +31,12 @@ def close_campaign(world, segment, plan, science):
     )
 
 
-def publish_world(world, inputs, segment, root):
+def publish_world(world: World, inputs: Any, segment: Any, root: Any) -> tuple[Any, Any, Any]:
     profile, plan, start, science, admission, rows = inputs
     closure = close_campaign(world, segment, plan, science)
 
-    def verify():
-        def receipt(work, event):
+    def verify() -> Any:
+        def receipt(work: Any, event: Any) -> Any:
             path = (
                 segment / "attempts" / f"{work['work_id']:020d}_{event['attempt']:02d}"
             )
@@ -70,7 +73,7 @@ def publish_world(world, inputs, segment, root):
         memory_bytes=64 * 1024 * 1024,
     )
 
-    def validate():
+    def validate() -> Any:
         return pub.validate_terminal(
             root,
             expected,
@@ -90,7 +93,7 @@ def publish_world(world, inputs, segment, root):
     return expected, validate, closure
 
 
-def test_calibration_publication_and_reopen_before_N_window_closure(tmp_path):
+def test_calibration_publication_and_reopen_before_N_window_closure(tmp_path: Path) -> None:
     world = World(tmp_path)
     report, inputs = world.run()
     expected, validate, closure = publish_world(
@@ -125,7 +128,7 @@ def test_calibration_publication_and_reopen_before_N_window_closure(tmp_path):
 @pytest.mark.parametrize(
     "target", ["raw_pack", "candidate", "registration", "summary", "manifest"]
 )
-def test_publication_reopen_detects_every_retained_layer_change(tmp_path, target):
+def test_publication_reopen_detects_every_retained_layer_change(tmp_path: Path, target: str) -> None:
     world = World(tmp_path)
     _, inputs = world.run()
     root = tmp_path / "published"
@@ -144,7 +147,7 @@ def test_publication_reopen_detects_every_retained_layer_change(tmp_path, target
         validate()
 
 
-def test_raw_set_and_capture_context_recomputed_not_only_manifest_hash(tmp_path):
+def test_raw_set_and_capture_context_recomputed_not_only_manifest_hash(tmp_path: Path) -> None:
     world = World(tmp_path)
     _, inputs = world.run()
     root = tmp_path / "published"

@@ -5,6 +5,12 @@ from copy import deepcopy
 import sys
 import time
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Generator
+    from . import s12_b2_lineage as lineage_module
+    from . import s12a_profiling as profiling_module
+
 from . import s12_b2_contract as b
 
 VERSION = "stage12a_lookup_channel_work_v1"
@@ -21,10 +27,10 @@ CATEGORIES = (
 
 
 class Work:
-    def __init__(self, owner):
+    def __init__(self, owner: 'profiling_module.Recorder') -> None:
         self.owner = owner
-        self.stack, self.bindings = [], []
-        self.object_scope = None
+        self.stack, self.bindings = [], []  # type: tuple[list[Any], list[Any]]
+        self.object_scope: list[Any] | None = None
         self.operations = 0
         self.metrics = {
             name: dict(
@@ -46,11 +52,11 @@ class Work:
             for name in CATEGORIES
         }
 
-    def enabled(self):
+    def enabled(self) -> 'bool':
         return self.owner.context_started is not None and self.owner.reason is None
 
     @contextmanager
-    def span(self, name, *, step=False, closing=False):
+    def span(self, name: 'str', *, step: bool=False, closing: bool=False) -> 'Generator[Any, None, None]':
         bookkeeping = time.perf_counter_ns()
         if not closing:
             self.owner.check()
@@ -71,7 +77,7 @@ class Work:
             metric["steps" if step else "entered"] += 1
             if closing:
                 metric["cleanup_steps"] += 1
-            entry = [name, now, 0]
+            entry: list[Any] = [name, now, 0]
             self.stack.append(entry)
             self.owner.bookkeeping_ns += time.perf_counter_ns() - bookkeeping
         primary = None
@@ -98,7 +104,7 @@ class Work:
                 if primary is None:
                     raise
 
-    def event(self, field, amount=1):
+    def event(self, field: 'str', amount: int=1) -> None:
         bookkeeping = time.perf_counter_ns()
         with self.owner.lock:
             if self.stack and field in {
@@ -110,8 +116,8 @@ class Work:
                 self.metrics[self.stack[-1][0]][field] += amount
             self.owner.bookkeeping_ns += time.perf_counter_ns() - bookkeeping
 
-    def wrap(self, name, function):
-        def call(*args, **kwargs):
+    def wrap(self, name: 'str', function: 'Callable[..., Any]') -> 'Any':
+        def call(*args: 'Any', **kwargs: 'Any') -> 'Any':
             if not self.enabled():
                 return function(*args, **kwargs)
             with self.span(name):
@@ -119,8 +125,8 @@ class Work:
 
         return call
 
-    def material(self, function):
-        def call(name, *args, **kwargs):
+    def material(self, function: 'Callable[..., Any]') -> 'Callable[..., Any]':
+        def call(name: 'str', *args: 'Any', **kwargs: 'Any') -> 'Any':
             if name != "objects" or not self.enabled():
                 return function(name, *args, **kwargs)
             with self.span("OBJECT_ACCESS"):
@@ -140,8 +146,8 @@ class Work:
 
         return call
 
-    def get(self, function):
-        def call(*args, **kwargs):
+    def get(self, function: 'Callable[..., Any]') -> 'Any':
+        def call(*args: 'Any', **kwargs: 'Any') -> 'Any':
             value = function(*args, **kwargs)
             # An identity/index/decode failure never reaches this marker.
             if value is None and self.enabled() and self.object_scope is not None:
@@ -152,8 +158,8 @@ class Work:
 
         return call
 
-    def members(self, function):
-        def rows(*args, **kwargs):
+    def members(self, function: 'Callable[..., Any]') -> 'Any':
+        def rows(*args: 'Any', **kwargs: 'Any') -> 'Generator[Any, None, None]':
             if not self.enabled():
                 yield from function(*args, **kwargs)
                 return
@@ -210,14 +216,15 @@ class Work:
 
         return rows
 
-    def bind(self, obj, name, function):
+    def bind(self, obj: 'Any', name: 'str', function: 'Callable[..., Any]') -> None:
         self.bindings.append((obj, name, getattr(obj, name)))
         setattr(obj, name, function)
 
-    def bind_projection(self, projection):
+    def bind_projection(self, projection: 'lineage_module.LineageProjection') -> None:
         access = projection.access
-        lookup = access.object_lookup
+        lookup = getattr(access, "object_lookup")
         b.require(lookup is not None, "S12A_PROFILE_CONFIGURATION")
+        assert lookup is not None
         for name, category in (
             ("check", "LOOKUP_IDENTITY"),
             ("lower", "LOOKUP_INDEX"),
@@ -228,7 +235,7 @@ class Work:
         self.bind(access, "_material", self.material(access._material))
         self.bind(access, "members", self.members(access.members))
 
-    def restore(self):
+    def restore(self) -> None:
         failure = None
         while self.bindings:
             obj, name, value = self.bindings.pop()
@@ -240,7 +247,7 @@ class Work:
         if failure is not None:
             raise failure
 
-    def snapshot(self):
+    def snapshot(self) -> 'Any':
         with self.owner.lock:
             now = self.owner.clock()
             return deepcopy(
@@ -263,7 +270,7 @@ class Work:
             )
 
 
-def validate(value):
+def validate(value: 'Any') -> 'Any':
     """Pure closed scalar schema; does not authorize or perform an execution."""
     from .s12a_profiling import LIMITS
 
@@ -277,7 +284,7 @@ def validate(value):
         canonical_scope="SAME_TWO_CATALOG_CHANNEL_BODY_CALLS_WITH_UNCHANGED_ARGUMENTS",
     )
 
-    def integer(x):
+    def integer(x: 'Any') -> 'Any':
         return type(x) is int and 0 <= x < 2**63
 
     b.require(

@@ -1,11 +1,15 @@
 """Scoped RA-G1 author verification: synthetic records, no live authority."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 from types import SimpleNamespace
 import time
 
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as a
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract as contract
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
@@ -19,8 +23,8 @@ H, G = "1" * 64, "2" * 40
 FROM, UNTIL = "2026-01-01T00:00:00.000000Z", "2026-01-02T00:00:00.000000Z"
 
 
-def selection(scope="PUBLIC_SYNTHETIC_ONLY"):
-    limits = {
+def selection(scope: str="PUBLIC_SYNTHETIC_ONLY") -> dict[str, Any]:
+    limits: dict[str, Any] = {
         key: 1
         for key in a.LIMITS
         if key not in ("python_roles", "stages", "application_counters")
@@ -106,7 +110,7 @@ def selection(scope="PUBLIC_SYNTHETIC_ONLY"):
     )
 
 
-def facts():
+def facts() -> dict[str, Any]:
     result = dict(
         schema_version=a.CURRENT,
         origin="SYNTHETIC_TEST_ONLY",
@@ -135,7 +139,7 @@ def facts():
     return result
 
 
-def capacity(selected):
+def capacity(selected: Any) -> dict[str, Any]:
     return dict(
         schema_version=a.CAPACITY,
         scope=selected["scope"],
@@ -155,8 +159,8 @@ def capacity(selected):
     )
 
 
-def binding(selected):
-    result = {key: H for key, spec in a.SCHEMA.items() if spec == "D"}
+def binding(selected: Any) -> dict[Any, Any]:
+    result: dict[str, Any] = {key: H for key, spec in a.SCHEMA.items() if spec == "D"}
     values = [65536, 8 * 2**20, 4096 * 512, sum(scratch.RA_G1_CAPS.values()), 32768, 16384, a.MIN_OTHER_LOGICAL]
     result.update(
         schema_version=a.BOUND,
@@ -183,7 +187,15 @@ def binding(selected):
     return result
 
 
-def observation(selected, *, seq=1, enter=100, exit_ns=None, kind="START", previous=H):
+def observation(
+    selected: Any,
+    *,
+    seq: int=1,
+    enter: int=100,
+    exit_ns: Any=None,
+    kind: str="START",
+    previous: Any=H,
+) -> dict[str, Any]:
     exit_ns = enter if exit_ns is None else exit_ns
     meanings = {
         "self_rss_peak_bytes": ("PROCESS", "SELF", 300 * 1024),
@@ -225,7 +237,7 @@ def observation(selected, *, seq=1, enter=100, exit_ns=None, kind="START", previ
     )
 
 
-def original_observation(row):
+def original_observation(row: dict[str, Any]) -> dict[str, Any]:
     import stat
 
     pid, at = 123, row["enter_mono_ns"]
@@ -268,35 +280,38 @@ def original_observation(row):
 
 
 class Authority:
+    diagnostic_scope: str
+    service_authority: bool
     test_only = True
     configuration_scope_sha256 = H
     clock = SimpleNamespace(utc=lambda: FROM)
 
-    def __init__(self, selected):
+    def __init__(self, selected: Any) -> None:
         self.selected, self.original, self.current = selected, facts(), facts()
+        self.grants: list[Any]
         self.charges, self.grants = 0, []
 
-    def charge_identity_check(self, record):
+    def charge_identity_check(self, record: Any) -> None:
         self.charges += 1
 
-    def resource_facts(self, record):
+    def resource_facts(self, record: Any) -> Any:
         return deepcopy(self.current)
 
-    def initial_resource_facts(self, record):
+    def initial_resource_facts(self, record: Any) -> Any:
         return deepcopy(self.original)
 
-    def resource_selection(self, record):
+    def resource_selection(self, record: Any) -> Any:
         return self.selected
 
-    def capacity_observation(self, record):
+    def capacity_observation(self, record: Any) -> dict[str, Any]:
         return capacity(self.selected)
 
-    def require(self, role, digest, context):
+    def require(self, role: str, digest: Any, context: Any) -> None:
         assert digest != "0" * 64
         self.grants.append(role)
 
 
-def test_ra01_successors_are_distinct_and_old_strict_fixture_still_accepts():
+def test_ra01_successors_are_distinct_and_old_strict_fixture_still_accepts() -> None:
     profile, plan, start, record, _ = m2_inputs()
     strict.validate_bound(record, profile, start)
     assert contract.PROFILE != strict.PROFILE
@@ -310,7 +325,7 @@ def test_ra01_successors_are_distinct_and_old_strict_fixture_still_accepts():
     assert contract.POLICY["supplementary_chunk_files"] == 2980
 
 
-def test_ra02_actual_dated_limits_not_upgraded_and_missing_pid_coverage_accepted():
+def test_ra02_actual_dated_limits_not_upgraded_and_missing_pid_coverage_accepted() -> None:
     selected = selection()
     auth = Authority(selected)
     result = a.verify_runtime(binding(selected), auth, {})
@@ -328,7 +343,7 @@ def test_ra02_actual_dated_limits_not_upgraded_and_missing_pid_coverage_accepted
 @pytest.mark.parametrize(
     "field", ["boot_id", "memory_max_bytes", "visible_identity_inventory_sha256"]
 )
-def test_ra03_changed_current_facts_stop(field):
+def test_ra03_changed_current_facts_stop(field: str) -> None:
     selected = selection()
     auth = Authority(selected)
     auth.current[field] = (
@@ -344,7 +359,7 @@ def test_ra03_changed_current_facts_stop(field):
         a.verify_current_facts(binding(selected), auth)
 
 
-def test_ra03_representative_never_leaks_service_scope():
+def test_ra03_representative_never_leaks_service_scope() -> None:
     selected = selection("REPRESENTATIVE_NO_SERVICE")
     auth = Authority(selected)
     with pytest.raises(c.Stage12Error):
@@ -356,7 +371,7 @@ def test_ra03_representative_never_leaks_service_scope():
         a.verify_runtime(binding(selected), auth, {})
 
 
-def test_ra04_logical_boundaries_and_concurrent_scratch_partition():
+def test_ra04_logical_boundaries_and_concurrent_scratch_partition() -> None:
     selected, record = selection(), binding(selection())
     profile = {
         "sampling_runtime_bound_sha256": contract.digest(record),
@@ -386,7 +401,7 @@ def test_ra04_logical_boundaries_and_concurrent_scratch_partition():
     "field,value",
     [("processes", 5), ("threads", 257), ("python_invocations", 6), ("utilities", 257)],
 )
-def test_ra05_roster_caps(field, value):
+def test_ra05_roster_caps(field: str, value: int) -> None:
     selected = selection()
     selected["limits"][field] = value
     with pytest.raises(c.Stage12Error):
@@ -396,7 +411,7 @@ def test_ra05_roster_caps(field, value):
 @pytest.mark.parametrize(
     "gap,allowed", [(999999999, True), (1000000000, True), (1000000001, False)]
 )
-def test_ra06_real_acquisition_gap_inclusive_boundary(gap, allowed):
+def test_ra06_real_acquisition_gap_inclusive_boundary(gap: int, allowed: bool) -> None:
     selected = selection()
     coverage = m.Coverage(
         binding_sha256=H,
@@ -419,7 +434,7 @@ def test_ra06_real_acquisition_gap_inclusive_boundary(gap, allowed):
             coverage.add(final)
 
 
-def test_ra06_codec_all_uint64_max_closed_export_and_padding():
+def test_ra06_codec_all_uint64_max_closed_export_and_padding() -> None:
     selected = selection()
     row = observation(selected)
     maximum = 2**64 - 1
@@ -444,7 +459,7 @@ def test_ra06_codec_all_uint64_max_closed_export_and_padding():
         ("visible_native_file_bytes", 8589934592),
     ],
 )
-def test_ra06_threshold_equality_and_exceedance(key, limit):
+def test_ra06_threshold_equality_and_exceedance(key: str, limit: int) -> None:
     selected, row = selection(), observation(selection())
     row["readings"][key]["value"] = limit
     if key == "visible_native_file_bytes":
@@ -461,7 +476,7 @@ def test_ra06_threshold_equality_and_exceedance(key, limit):
         m.thresholds(row, selected)
 
 
-def test_ra06_acquisition_duration_and_ack_cannot_refresh_old_observation():
+def test_ra06_acquisition_duration_and_ack_cannot_refresh_old_observation() -> None:
     selected = selection()
     row = observation(selected, exit_ns=1000000101)
     with pytest.raises(c.Stage12Error):
@@ -476,7 +491,7 @@ def test_ra06_acquisition_duration_and_ack_cannot_refresh_old_observation():
         monitor.barrier()
 
 
-def test_ra07_capacity_margin_exact_and_unknown_not_zero():
+def test_ra07_capacity_margin_exact_and_unknown_not_zero() -> None:
     record = capacity(selection())
     record["bavail_bytes"]["value"], record["favail"]["value"] = 1342177290, 4097
     a.check_capacity(record, next_write_bytes=10, next_creations=1)
@@ -489,7 +504,7 @@ def test_ra07_capacity_margin_exact_and_unknown_not_zero():
     assert record["entitlement"] == "NOT_ASSERTED" and record["reservation"] == "NONE"
 
 
-def test_ra07_private_ancestors_and_symlinks_reject(tmp_path):
+def test_ra07_private_ancestors_and_symlinks_reject(tmp_path: Path) -> None:
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
     original = a.private_root_identity(root)
@@ -505,7 +520,7 @@ def test_ra07_private_ancestors_and_symlinks_reject(tmp_path):
     assert original
 
 
-def test_ra08_single_bounded_writer_fresh_readback_and_mutation(tmp_path):
+def test_ra08_single_bounded_writer_fresh_readback_and_mutation(tmp_path: Path) -> None:
     root = tmp_path / "monitor"
     root.mkdir(mode=0o700)
     selected = selection()
@@ -529,7 +544,7 @@ def test_ra08_single_bounded_writer_fresh_readback_and_mutation(tmp_path):
         list(m.read_observations(writer.path, maximum_rows=2))
 
 
-def test_ra12_opener_late_return_never_manufactures_record():
+def test_ra12_opener_late_return_never_manufactures_record() -> None:
     now = [100]
     protocol = m.PhaseProtocol(
         binding_sha256=H,
@@ -540,9 +555,9 @@ def test_ra12_opener_late_return_never_manufactures_record():
         clock_ns=lambda: now[0],
     )
     protocol.state, protocol.inventory = "PREOPEN_READY", H
-    protocol.closure = {"original_observation_prefix_sha256": H}
+    setattr(protocol, "closure", {"original_observation_prefix_sha256": H})
 
-    def late():
+    def late() -> None:
         now[0] = 200
 
     with pytest.raises(c.Stage12Error):
@@ -550,7 +565,7 @@ def test_ra12_opener_late_return_never_manufactures_record():
     assert protocol.opener is None
 
 
-def test_ra13_counter_reset_and_native_unknowns_are_not_silenced():
+def test_ra13_counter_reset_and_native_unknowns_are_not_silenced() -> None:
     selected = selection()
     scope = m.Coverage(
         binding_sha256=H,
@@ -572,7 +587,7 @@ def test_ra13_counter_reset_and_native_unknowns_are_not_silenced():
         m.validate(final)
 
 
-def test_ra14_missing_final_or_failed_child_cannot_qualify():
+def test_ra14_missing_final_or_failed_child_cannot_qualify() -> None:
     selected = selection()
     scope = m.Coverage(
         binding_sha256=H,
@@ -600,7 +615,7 @@ def test_ra14_missing_final_or_failed_child_cannot_qualify():
         protocol.advance("DATA_FROZEN")
 
 
-def test_ra10_timing_successor_caps_and_incompatible_methods_reject():
+def test_ra10_timing_successor_caps_and_incompatible_methods_reject() -> None:
     assert timing.selected_max_files(timing.RA_SCHEMA, timing.RA_POLICY) == 2980
     assert (
         timing.selected_max_files(timing.RA_SCHEMA, timing.RA_PROTECTED_POLICY) == 1500
@@ -612,7 +627,7 @@ def test_ra10_timing_successor_caps_and_incompatible_methods_reject():
         timing.selected_max_files(timing.RA_SCHEMA, timing.POLICY_VERSION)
 
 
-def test_ra14_complete_acyclic_original_tail_and_postwrite_deadline(tmp_path):
+def test_ra14_complete_acyclic_original_tail_and_postwrite_deadline(tmp_path: Path) -> None:
     selected = selection()
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
@@ -661,7 +676,7 @@ def test_ra14_complete_acyclic_original_tail_and_postwrite_deadline(tmp_path):
     protocol.preopen(closure)
     called = []
 
-    def opener():
+    def opener() -> str:
         called.append("actual")
         now[0] = 150
         return "opened"
@@ -734,7 +749,7 @@ def test_ra14_complete_acyclic_original_tail_and_postwrite_deadline(tmp_path):
         clock_ns=lambda: now[0],
     )
 
-    def late_write(record, guard):
+    def late_write(record: Any, guard: Any) -> Any:
         now[0] = 1000
         return record
 
@@ -755,7 +770,7 @@ def test_ra14_complete_acyclic_original_tail_and_postwrite_deadline(tmp_path):
     assert restored.state != "TERMINAL_SUCCESS"
 
 
-def test_ra10_actual_new_timing_wire_roundtrip_and_old_reader_rejects(tmp_path):
+def test_ra10_actual_new_timing_wire_roundtrip_and_old_reader_rejects(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_checkpoints as cp,
     )
@@ -790,7 +805,7 @@ def test_ra10_actual_new_timing_wire_roundtrip_and_old_reader_rejects(tmp_path):
     assert old_result["incomplete"]
 
 
-def test_ra06_actual_independent_monitor_writer_and_final_coverage(tmp_path):
+def test_ra06_actual_independent_monitor_writer_and_final_coverage(tmp_path: Path) -> None:
     import time
 
     root = tmp_path / "monitor"
@@ -803,7 +818,7 @@ def test_ra06_actual_independent_monitor_writer_and_final_coverage(tmp_path):
         check=lambda: None,
     )
 
-    def observer(kind):
+    def observer(kind: str) -> dict[Any, Any]:
         row = observation(selected, enter=time.monotonic_ns(), kind=kind)
         return {
             key: row[key]
@@ -839,8 +854,8 @@ def test_ra06_actual_independent_monitor_writer_and_final_coverage(tmp_path):
 
 
 def test_ra08_uncertain_monitor_writer_retains_charges_and_partial_original(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time
 
     root = tmp_path / "monitor"
@@ -853,10 +868,10 @@ def test_ra08_uncertain_monitor_writer_retains_charges_and_partial_original(
         check=lambda: None,
     )
 
-    def fail(fd):
+    def fail(fd: int) -> None:
         raise OSError(28, "unsafe detail not exposed")
 
-    monkeypatch.setattr(m.os, "fsync", fail)
+    monkeypatch.setattr(os, "fsync", fail)
     deadline = time.monotonic_ns() + 5_000_000_000
     writer.append(m.pack_observation(observation(selection())), 1, deadline)
     with pytest.raises(c.Stage12Error):
@@ -868,7 +883,7 @@ def test_ra08_uncertain_monitor_writer_retains_charges_and_partial_original(
     assert charges == [(0, 1), (1024, 0)]
 
 
-def test_ra06_original_15360_boundary_plus_codec_fits_selected_16384(tmp_path):
+def test_ra06_original_15360_boundary_plus_codec_fits_selected_16384(tmp_path: Path) -> None:
     row = observation(selection())
     original = original_observation(row)
     assert original["origin"] == "SYNTHETIC_TEST_ONLY"
@@ -915,7 +930,7 @@ def test_ra06_original_15360_boundary_plus_codec_fits_selected_16384(tmp_path):
         m.export_original_observation(original, allow_synthetic=True)
 
 
-def test_ra13_original_hash_alone_cannot_replace_resource_value_agreement():
+def test_ra13_original_hash_alone_cannot_replace_resource_value_agreement() -> None:
     row = observation(selection())
     original = original_observation(row)
     row["visible_identity_inventory_sha256"] = contract.digest(original)
@@ -925,7 +940,7 @@ def test_ra13_original_hash_alone_cannot_replace_resource_value_agreement():
         m.validate_original_observation(original, observation=row, allow_synthetic=True)
 
 
-def test_ra03_zero_visible_memory_limit_is_not_ignored():
+def test_ra03_zero_visible_memory_limit_is_not_ignored() -> None:
     selected = selection()
     auth = Authority(selected)
     auth.original["memory_max_bytes"]["value"] = 0
@@ -936,7 +951,7 @@ def test_ra03_zero_visible_memory_limit_is_not_ignored():
         a.verify_runtime(record, auth, {})
 
 
-def test_ra06_published_prefix_excludes_pending_unacknowledged_acquisition():
+def test_ra06_published_prefix_excludes_pending_unacknowledged_acquisition() -> None:
     import threading
     import time
 
@@ -946,21 +961,21 @@ def test_ra06_published_prefix_excludes_pending_unacknowledged_acquisition():
     class Writer:
         acked, ack_ns, poisoned, released = 0, 0, False, False
 
-        def append(self, block, seq, deadline):
+        def append(self, block: Any, seq: Any, deadline: Any) -> None:
             pass
 
-        def wait(self, seq, deadline):
+        def wait(self, seq: Any, deadline: Any) -> None:
             if seq == 2:
                 pending.set()
                 assert release.wait(0.5)
             self.acked, self.ack_ns = seq, time.monotonic_ns()
 
-        def close(self, deadline):
+        def close(self, deadline: Any) -> None:
             self.released = True
 
     writer = Writer()
 
-    def observer(kind):
+    def observer(kind: str) -> dict[Any, Any]:
         row = observation(selected, enter=time.monotonic_ns(), kind=kind)
         return {
             key: row[key]
@@ -994,7 +1009,7 @@ def test_ra06_published_prefix_excludes_pending_unacknowledged_acquisition():
         monitor.finish(opener_return_ns=time.monotonic_ns())
 
 
-def test_ra02_original_environment_recomputes_values_and_rejects_rehashed_mismatch():
+def test_ra02_original_environment_recomputes_values_and_rejects_rehashed_mismatch() -> None:
     import stat
 
     current = facts()
@@ -1039,8 +1054,8 @@ def test_ra02_original_environment_recomputes_values_and_rejects_rehashed_mismat
 
 
 def test_ra07_selected_native_root_separate_from_evidence_and_no_outside_or_symlink(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import os
     from pathlib import Path
 
@@ -1054,7 +1069,7 @@ def test_ra07_selected_native_root_separate_from_evidence_and_no_outside_or_syml
     file.chmod(0o600)
     real_resolve = Path.resolve
 
-    def resolve(path, *args, **kwargs):
+    def resolve(path: Path, *args: Any, **kwargs: Any) -> Any:
         return (
             path
             if str(path) == "/sys/fs/cgroup/synthetic-test"
@@ -1090,7 +1105,7 @@ def test_ra07_selected_native_root_separate_from_evidence_and_no_outside_or_syml
 
 
 @pytest.mark.parametrize("scope", a.SCOPES)
-def test_ra03_adopted_scope_ceilings_at_bound_and_over(scope):
+def test_ra03_adopted_scope_ceilings_at_bound_and_over(scope: str) -> None:
     selected = selection(scope)
     selected["limits"].update(a.SCOPE_CEILINGS[scope])
     if scope in ("DEVELOPMENT_ONLY", "DEVELOPMENT_LOCAL_PREPARATION"):
@@ -1103,7 +1118,7 @@ def test_ra03_adopted_scope_ceilings_at_bound_and_over(scope):
             a.validate_selection(candidate)
 
 
-def test_ra03_finite_child_deadlines_and_closure_reserve_cannot_weaken():
+def test_ra03_finite_child_deadlines_and_closure_reserve_cannot_weaken() -> None:
     selected = selection("REPRESENTATIVE_NO_SERVICE")
     selected["limits"]["closure_reserve_creations"] = 4095
     with pytest.raises(c.Stage12Error):
@@ -1116,7 +1131,7 @@ def test_ra03_finite_child_deadlines_and_closure_reserve_cannot_weaken():
         a.validate_selection(selected)
 
 
-def test_ra07_capacity_original_units_hashes_and_current_root(tmp_path):
+def test_ra07_capacity_original_units_hashes_and_current_root(tmp_path: Path) -> None:
     root = tmp_path / "private"
     root.mkdir(mode=0o700)
     method = {"method": "CURRENT_STATVFS_SHARED_SNAPSHOT_NOT_RESERVATION"}
@@ -1161,7 +1176,10 @@ def test_ra07_capacity_original_units_hashes_and_current_root(tmp_path):
         )
 
 
-def test_ra13_bounded_backend_reader_full_bytes_eof_and_mutation(tmp_path, monkeypatch):
+def test_ra13_bounded_backend_reader_full_bytes_eof_and_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from types import SimpleNamespace
     import hashlib
 
@@ -1180,7 +1198,7 @@ def test_ra13_bounded_backend_reader_full_bytes_eof_and_mutation(tmp_path, monke
     assert sum(n for n, _ in calls) == 4 and sum(size for _, size in calls) == 9000
     checks = [0]
 
-    def mutate():
+    def mutate() -> None:
         checks[0] += 1
         if checks[0] == 3:
             with path.open("ab") as stream:
@@ -1194,7 +1212,7 @@ def test_ra13_bounded_backend_reader_full_bytes_eof_and_mutation(tmp_path, monke
     "scope,science_count",
     [("REPRESENTATIVE_NO_SERVICE", 4), ("PUBLIC_SYNTHETIC_ONLY", 11)],
 )
-def test_ra12_actual_whole_task_admin_scope_valid_and_budgeted(scope, science_count):
+def test_ra12_actual_whole_task_admin_scope_valid_and_budgeted(scope: str, science_count: int) -> None:
     selected = selection(scope)
     selected["limits"].update(a.SCOPE_CEILINGS[scope])
     stage = selected["limits"]["stages"][0]

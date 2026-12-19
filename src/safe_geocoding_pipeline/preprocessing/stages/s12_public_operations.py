@@ -57,6 +57,7 @@ def require(ok: bool, reason: str = "S12_PUBLIC_OPERATIONS_INVALID") -> None:
 
 def uint(value: Any, positive: bool = False) -> int:
     require(type(value) is int and int(positive) <= value <= MAX_U)
+    assert type(value) is int
     return value
 
 
@@ -188,7 +189,7 @@ TYPES: dict[str, Any] = {
 }
 COUNT_KEYS = "planned_data required_controls reserved_controls unused_reserved_controls begins_charged attempt_starts emission_commits emissions_entered first_attempt_starts retry_attempt_starts control_attempt_starts http_completions http_200 durable_valid_data durable_valid_zero durable_retryable durable_terminal_failure unknown_delivery unprocessed_data administrative_operations cooldown_events downshift_events breakers".split()
 TYPES["Counts"] = dict.fromkeys(COUNT_KEYS, "Count")
-EVENT_BODIES = {
+EVENT_BODIES: dict[str, dict[str, Any]] = {
     "SEGMENT_OPEN": fields(
         "authority_sha256:D predecessor_snapshot_sha256:D? writer_exclusion_evidence_sha256:D block_id:ID state_id:ID"
     ),
@@ -267,7 +268,7 @@ EVENT_BODIES = {
         "disposition:Disposition closure_evidence_sha256:D? last_ticket:U"
     ),
 }
-SCHEMAS = {
+SCHEMAS: dict[str, dict[str, Any]] = {
     PROFILE: fields(
         "schema_version:="
         + PROFILE
@@ -396,7 +397,7 @@ def parse(raw: bytes, version: str) -> dict[str, Any]:
         return dict(items)
 
     try:
-        obj = json.loads(raw, object_pairs_hook=pairs)
+        obj: dict[str, Any] = json.loads(raw, object_pairs_hook=pairs)
         require(c.canonical(obj) == raw)
         validate(obj, version)
         return obj

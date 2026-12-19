@@ -7,6 +7,8 @@ separate from an ordinary public service grant.
 
 from __future__ import annotations
 
+from types import ModuleType
+
 import threading
 import json
 import hashlib
@@ -18,6 +20,9 @@ from . import s12_public_operations as o
 from . import s12_retrieval_contract as c
 from . import s12_storage as io
 from . import s12_ra_g1_assurance as a
+from typing import Any
+
+from collections.abc import Callable
 
 REVIEW = "stage12_public_review_binding_ra_g1_v1"
 DIAGNOSTIC_REVIEW = "stage12_representative_review_binding_ra_g1_v1"
@@ -42,7 +47,7 @@ PUBLIC_ROLES = ROLES + ("representative_outcomes",)
 SHARED_ALLOCATION_DESCRIPTOR = "stage12_ra_g1_shared_lease_public_allocation_selection_v1"
 
 
-def shared_allocation_descriptor():
+def shared_allocation_descriptor() -> dict[str, Any]:
     """Pure PUBLIC wire delta; no authority, bootstrap exception or source I/O."""
     from . import s12_ra_g1_accounting as accounting
     from .s12_wf_ap2_scratch import RA_G1_CAPS
@@ -69,7 +74,7 @@ def shared_allocation_descriptor():
 
 
 
-def _base():
+def _base() -> Any:
     from . import s12_public_runtime
 
     return s12_public_runtime.Authority
@@ -84,20 +89,20 @@ class Authority:
 
     def __init__(
         self,
-        config,
-        bundle,
-        review,
-        review_hash,
-        repository,
-        git_sha,
-        clock,
+        config: dict[str, Any],
+        bundle: Any,
+        review: dict[str, Any],
+        review_hash: Any,
+        repository: Any,
+        git_sha: str,
+        clock: Any,
         *,
-        deadline_check=None,
-        diagnostic=False,
-        defer_source_fence=False,
-        source_counter_ledger=None,
-        allocation_controls=None,
-    ):
+        deadline_check: Any=None,
+        diagnostic: bool=False,
+        defer_source_fence: bool=False,
+        source_counter_ledger: Any=None,
+        allocation_controls: Any=None,
+    ) -> None:
         self.config, self.bundle, self.review, self.review_hash = (
             config,
             Path(bundle),
@@ -107,7 +112,8 @@ class Authority:
         self.repository, self.git_sha, self.clock = Path(repository), git_sha, clock
         self._source_root_identity = a.private_root_identity(self.repository)
         self._deadline_check = deadline_check or (lambda: None)
-        self.active = self.start = None
+        self.active: Any = None
+        self.start: Any = None
         self._lock = threading.RLock()
         self._enforcement_lock = self._lock
         self._source_counter_ledger = source_counter_ledger
@@ -122,10 +128,12 @@ class Authority:
             )
         self._local_enforcement_checks = self._runtime_inventory_checks = 0
         self._local_read_calls = self._local_read_bytes = 0
-        self._identity_limit = self._read_call_limit = self._read_byte_limit = None
+        self._identity_limit: int | None = None
+        self._read_call_limit: int | None = None
+        self._read_byte_limit: int | None = None
         self._runtime_inventory_limit = None
-        self.resource_monitor = None
-        self._coordinator = None
+        self.resource_monitor: Any = None
+        self._coordinator: Any = None
         self._root_charge_before_phase = 0
         self._segment_charge_at_entry = 0
         self.allocation_controls = allocation_controls
@@ -181,7 +189,7 @@ class Authority:
             self.verify_representative_release()
 
     @property
-    def _original_read_calls(self):
+    def _original_read_calls(self) -> Any:
         return (
             self._source_counter_ledger.source_read_calls
             if self._source_counter_ledger is not None
@@ -189,7 +197,7 @@ class Authority:
         )
 
     @property
-    def _original_read_bytes(self):
+    def _original_read_bytes(self) -> Any:
         return (
             self._source_counter_ledger.source_read_bytes
             if self._source_counter_ledger is not None
@@ -197,14 +205,14 @@ class Authority:
         )
 
     @property
-    def _enforcement_checks(self):
+    def _enforcement_checks(self) -> Any:
         return (
             self._source_counter_ledger.identity_checks
             if self._source_counter_ledger is not None
             else self._local_enforcement_checks
         )
 
-    def source_counter_snapshot(self):
+    def source_counter_snapshot(self) -> Any:
         if self._source_counter_ledger is not None:
             return self._source_counter_ledger.snapshot_source()
         with self._lock:
@@ -214,7 +222,7 @@ class Authority:
                 "identity_checks": self._local_enforcement_checks,
             }
 
-    def source_fence(self):
+    def source_fence(self) -> None:
         self._source_verified = False
         o.require(
             a.private_root_identity(self.repository) == self._source_root_identity,
@@ -285,7 +293,7 @@ class Authority:
         )
         self._source_verified = True
 
-    def verify_diagnostic_source(self, path, entry):
+    def verify_diagnostic_source(self, path: Path, entry: dict[str, Any]) -> bool:
         """Fresh selected-member pin; same guards/charges as the full fence.
 
         This grants no access. The caller's finite diagnostic map can name only
@@ -349,7 +357,7 @@ class Authority:
         o.require(a.private_root_identity(self.repository) == self._source_root_identity, "RA_G1_SOURCE_CHANGED")
         return True
 
-    def _source_parent_identities(self, relative):
+    def _source_parent_identities(self, relative: Any) -> Any:
         """Finite pinned-source parents, before and after each original read."""
         result = []
         parent = self.repository
@@ -365,7 +373,7 @@ class Authority:
         return result
 
     @staticmethod
-    def _stat_identity(info):
+    def _stat_identity(info: os.stat_result) -> tuple[int, ...]:
         return (
             info.st_dev,
             info.st_ino,
@@ -378,13 +386,13 @@ class Authority:
         )
 
     @classmethod
-    def _source_identity(cls, path):
+    def _source_identity(cls, path: Path) -> Any:
         return cls._stat_identity(path.lstat())
 
-    def _charge_original(self, size):
+    def _charge_original(self, size: int) -> Any:
         return self.charge_original(1, size)
 
-    def charge_original(self, calls, size):
+    def charge_original(self, calls: Any, size: int) -> None:
         o.uint(calls)
         o.uint(size)
         with self._lock:
@@ -394,13 +402,14 @@ class Authority:
                 self._local_read_calls += calls
                 self._local_read_bytes += size
             if self._read_call_limit is not None:
+                assert self._read_byte_limit is not None
                 o.require(
                     self._original_read_calls <= self._read_call_limit
                     and self._original_read_bytes <= self._read_byte_limit,
                     "RA_G1_ORIGINAL_READ_BUDGET",
                 )
 
-    def _resource_evidence(self, identity, role):
+    def _resource_evidence(self, identity: Any, role: Any) -> Any:
         self._deadline_check()
         o.validate_type(identity, "D")
         o.require(
@@ -420,7 +429,7 @@ class Authority:
         self.charge_original(1, len(raw))
         return value
 
-    def verify_representative_release(self):
+    def verify_representative_release(self) -> Any:
         identity = self.config.get("representative_validation_sha256")
         record = self._resource_evidence(identity, "representative_outcomes")
         if record.get("schema_version") == a.REP_COVERAGE_OUTCOME:
@@ -467,15 +476,20 @@ class Authority:
             )
         return record
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: Any, start: Any) -> Any:
+        contract: ModuleType
         if profile.get("schema_version")=="stage12_transport_operations_rep_coverage_ra_g1_v1":
-            from . import s12_ra_g1_rep_coverage_contract as contract
+            from . import s12_ra_g1_rep_coverage_contract as _selected_s12_ra_g1_rep_coverage_contract
+            contract = _selected_s12_ra_g1_rep_coverage_contract
         elif profile.get("schema_version")=="stage12_transport_operations_rep_fair_service_ra_g1_v1":
-            from . import s12_ra_g1_rep_fair_contract as contract
+            from . import s12_ra_g1_rep_fair_contract as _selected_s12_ra_g1_rep_fair_contract
+            contract = _selected_s12_ra_g1_rep_fair_contract
         elif profile.get("schema_version")=="stage12_transport_operations_rep_ack_queue_ra_g1_v1":
-            from . import s12_ra_g1_rep_ack_contract as contract
+            from . import s12_ra_g1_rep_ack_contract as _selected_s12_ra_g1_rep_ack_contract
+            contract = _selected_s12_ra_g1_rep_ack_contract
         else:
-            from . import s12_ra_g1_contract as contract
+            from . import s12_ra_g1_contract as _selected_s12_ra_g1_contract
+            contract = _selected_s12_ra_g1_contract
 
         record = self._resource_evidence(
             profile["sampling_runtime_bound_sha256"], "runtime_bounds"
@@ -499,6 +513,7 @@ class Authority:
             ):
                 current = getattr(self, name)
                 setattr(self, name, value if current is None else min(current, value))
+            assert self._read_call_limit is not None and self._read_byte_limit is not None
             o.require(
                 self._original_read_calls <= self._read_call_limit
                 and self._original_read_bytes <= self._read_byte_limit,
@@ -530,7 +545,7 @@ class Authority:
         )
         return record
 
-    def initial_resource_facts(self, record):
+    def initial_resource_facts(self, record: dict[str, Any]) -> Any:
         facts = self._resource_evidence(
             record["initial_environment_observation_sha256"], "observations"
         )
@@ -540,13 +555,13 @@ class Authority:
         a.validate_environment_originals(facts, originals)
         return facts
 
-    def resource_facts(self, record):
+    def resource_facts(self, record: dict[str, Any]) -> Any:
         initial = self.initial_resource_facts(record)
         return a.observe_current_facts(
             initial, check=self._deadline_check, read_charge=self.charge_original
         )[0]
 
-    def charge_identity_check(self, record):
+    def charge_identity_check(self, record: dict[str, Any]) -> None:
         self._deadline_check()
         with self._lock:
             if self._source_counter_ledger is not None:
@@ -558,7 +573,7 @@ class Authority:
                 "RA_G1_IDENTITY_BUDGET",
             )
 
-    def charge_runtime_inventory_check(self, record):
+    def charge_runtime_inventory_check(self, record: dict[str, Any]) -> None:
         self._deadline_check()
         with self._lock:
             self._runtime_inventory_checks += 1
@@ -571,7 +586,7 @@ class Authority:
                 "RA_G1_RUNTIME_INVENTORY_BUDGET",
             )
 
-    def runtime_inventory_budget(self):
+    def runtime_inventory_budget(self) -> dict[str, Any]:
         limits = [
             self._resource_evidence(
                 item["profile"]["sampling_runtime_bound_sha256"], "runtime_bounds"
@@ -580,10 +595,10 @@ class Authority:
         ]
         return {"maximum_runtime_inventory_checks": min(limits)}
 
-    def resource_selection(self, record):
+    def resource_selection(self, record: dict[str, Any]) -> Any:
         return self._resource_evidence(record["selection_sha256"], "selections")
 
-    def capacity_observation(self, record):
+    def capacity_observation(self, record: dict[str, Any]) -> dict[str, Any]:
         o.require(self.active is not None, "RA_G1_AUTHORITY_UNBOUND")
         identity = self.active[0]["profile"]["resources"][
             "initial_capacity_observation_sha256"
@@ -606,7 +621,7 @@ class Authority:
         )
         return record
 
-    def add_source_counter_prefix(self, prefix):
+    def add_source_counter_prefix(self, prefix: dict[str, Any]) -> None:
         o.require(
             set(prefix)
             == {"source_read_calls", "source_read_bytes", "identity_checks"},
@@ -623,14 +638,16 @@ class Authority:
                 self._local_read_bytes += prefix["source_read_bytes"]
                 self._local_enforcement_checks += prefix["identity_checks"]
             if self._read_call_limit is not None:
+                assert self._read_byte_limit is not None
                 o.require(
                     self._original_read_calls <= self._read_call_limit
                     and self._original_read_bytes <= self._read_byte_limit
+                    and self._identity_limit is not None
                     and self._enforcement_checks <= self._identity_limit,
                     "RA_G1_HANDOFF",
                 )
 
-    def register_coordinator(self, coordinator):
+    def register_coordinator(self, coordinator: Any) -> None:
         o.require(self._coordinator is None, "RA_G1_COORDINATOR_ALREADY_REGISTERED")
         self._coordinator = coordinator
         self._segment_charge_at_entry = sum(coordinator.ra_charged_snapshot)
@@ -639,12 +656,12 @@ class Authority:
         )
         coordinator.writer.allocation_controls = self.allocation_controls
 
-    def release_coordinator(self):
+    def release_coordinator(self) -> None:
         o.require(self._coordinator is not None, "RA_G1_COUNTER_SOURCE_REQUIRED")
         self._root_charge_before_phase += sum(self._coordinator.ra_charged_snapshot)
         self._coordinator = None
 
-    def counters(self):
+    def counters(self) -> Any:
         from . import s12_ra_g1_monitor as monitor
 
         o.require(
@@ -673,7 +690,7 @@ class Authority:
         )
         return values
 
-    def resource_prewrite(self, *, next_write_bytes, next_creations):
+    def resource_prewrite(self, *, next_write_bytes: int, next_creations: Any) -> None:
         self._deadline_check()
         o.require(self._source_verified, "RA_G1_SOURCE_NOT_VERIFIED")
         o.require(self.resource_monitor is not None, "RA_G1_MONITOR_REQUIRED")
@@ -731,7 +748,7 @@ class Authority:
                 next_write_bytes=next_write_bytes, next_creations=next_creations
             )
 
-    def resource_current(self, *, next_write_bytes, next_creations):
+    def resource_current(self, *, next_write_bytes: int, next_creations: Any) -> Any:
         """Pure final-use guard after all potentially blocking callbacks."""
         o.require(
             self._source_verified and self.resource_monitor is not None
@@ -754,10 +771,10 @@ class Authority:
             next_write_bytes=next_write_bytes, next_creations=next_creations
         )
 
-    def bind(self, item, plan, start):
+    def bind(self, item: dict[str, Any], plan: dict[str, Any], start: dict[str, Any]) -> None:
         self.active, self.start = (item, plan), start
 
-    def recheck(self, *, enforcement=False):
+    def recheck(self, *, enforcement: bool=False) -> None:
         self._deadline_check()
         o.require(
             self.config["window_start"] <= self.clock.utc() < self.config["window_end"],
@@ -773,7 +790,7 @@ class Authority:
                 self.sampling_bound(self.active[0]["profile"], self.start), self
             )
 
-    def require(self, purpose, identity, context):
+    def require(self, purpose: Any, identity: Any, context: dict[str, Any]) -> Any:
         resource_roles = {
             "resource_policy": ("policy_sha256", "policies"),
             "resource_adoption": ("adoption_sha256", "adoptions"),
@@ -801,6 +818,7 @@ class Authority:
             profile, plan = self.active[0]["profile"], self.active[1]
             record = self.sampling_bound(profile, self.start)
             expected_context = {"profile": profile, "plan": plan, "start": self.start}
+            field: str | None
             if purpose in resource_roles:
                 field, role = resource_roles[purpose]
                 o.require(
@@ -851,7 +869,7 @@ class ApplicationControls:
 
     RA_ENABLED = True
 
-    def __init__(self, selected, *, check, initial_usage=None):
+    def __init__(self, selected: Any, *, check: Callable[[], None], initial_usage: Any=None) -> None:
         a.validate_selection(selected)
         self.selected, self.check = selected, check
         self.value = {"max_compressed_frame_bytes": 32 * 2**20}
@@ -899,7 +917,7 @@ class ApplicationControls:
                 initial_usage["monitor_bytes"],
             )
 
-    def claim(self, role, size=0):
+    def claim(self, role: str, size: int=0) -> None:
         self.check()
         o.uint(size)
         with self._lock:
@@ -930,7 +948,7 @@ class ApplicationControls:
                     "RA_G1_CREATION_BUDGET",
                 )
 
-    def bytes(self, amount):
+    def bytes(self, amount: int) -> None:
         self.check()
         o.uint(amount)
         with self._lock:
@@ -940,7 +958,7 @@ class ApplicationControls:
                 "RA_G1_WRITE_BUDGET",
             )
 
-    def reserve_components(self, amount, creations):
+    def reserve_components(self, amount: int, creations: Any) -> None:
         """Permanent aggregate charge for independently bounded T3/helper owners."""
         self.check()
         o.uint(amount)
@@ -954,7 +972,7 @@ class ApplicationControls:
                 "RA_G1_COUNTER_LIMIT",
             )
 
-    def monitor_charge(self, amount, creations):
+    def monitor_charge(self, amount: int, creations: Any) -> None:
         self.check()
         with self._lock:
             self._bytes += amount
@@ -971,7 +989,7 @@ class ApplicationControls:
                 "RA_G1_MONITOR_BUDGET",
             )
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "invocations": dict(self._roles),

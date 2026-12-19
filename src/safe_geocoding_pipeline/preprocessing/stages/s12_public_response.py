@@ -10,6 +10,9 @@ from . import s12_response as response
 from . import s12_retrieval_contract as c
 from . import s12_storage as io
 from . import s12_public_corpus_policy as corpus
+from typing import Any
+from collections.abc import Callable
+from pathlib import Path
 
 # Public constants do not activate/import the inactive scientific successor.
 BASE_SCIENTIFIC_SHA256 = (
@@ -29,10 +32,10 @@ CORPUS_SCOPE = (
 VERSIONS = (VERSION, FAMILY_VERSION, CORPUS_VERSION)
 
 
-def descriptor(version=VERSION):
+def descriptor(version: str = VERSION) -> dict[str, Any]:
     io._checkpoint()
     c.require(version in VERSIONS, "RESPONSE_CONTRACT_INVALID")
-    value = {
+    value: dict[str, Any] = {
         "version": VERSION,
         "scope": SCOPE,
         "base_scientific_validation_sha256": BASE_SCIENTIFIC_SHA256,
@@ -98,7 +101,7 @@ def descriptor(version=VERSION):
     return value
 
 
-def check_corpus():
+def check_corpus() -> None:
     """The fixed table cannot silently follow a later fixture/corpus edit."""
     io._checkpoint()
     c.require(
@@ -108,7 +111,7 @@ def check_corpus():
     io._checkpoint()
 
 
-def corpus_entry(work):
+def corpus_entry(work: dict[str, Any]) -> dict[str, Any] | None:
     if work.get("kind") != "DATA":
         return None
     entry = corpus.entry(work.get("fixture_id"), work.get("result_limit"))
@@ -122,7 +125,7 @@ def corpus_entry(work):
     return entry
 
 
-def eligible(work, version):
+def eligible(work: dict[str, Any], version: str) -> bool:
     c.require(version in VERSIONS, "RESPONSE_CONTRACT_INVALID")
     if version == CORPUS_VERSION:
         return corpus_entry(work) is not None
@@ -137,7 +140,7 @@ def eligible(work, version):
     )
 
 
-def target(work):
+def target(work: dict[str, Any]) -> bytes:
     io._checkpoint()
     fixture = next(
         (f for f in probe.fixtures() if f["fixture_id"] == work["fixture_id"]), None
@@ -145,6 +148,7 @@ def target(work):
     c.require(
         fixture is not None and work["kind"] == "DATA", "RESPONSE_CONTRACT_INVALID"
     )
+    assert fixture is not None
     value = c.materialize(
         fixture["core"],
         bytes.fromhex(work["fixture_id"]),
@@ -155,7 +159,7 @@ def target(work):
     return value
 
 
-def messages(obj, *, berlin=False):
+def messages(obj: dict[str, Any], *, berlin: bool=False) -> None:
     for name in ("errors", "warnings"):
         if name not in obj:
             continue
@@ -167,17 +171,17 @@ def messages(obj, *, berlin=False):
         )
 
 
-def shapes(raw, work, *, version=VERSION):
+def shapes(raw: bytes, work: dict[str, Any], *, version: str = VERSION) -> tuple[dict[str, Any], ...]:
     return _shapes(raw, work, version=version, ordinary=False)
 
 
-def ordinary_shapes(raw, size):
+def ordinary_shapes(raw: bytes, size: int) -> tuple[dict[str, Any], ...]:
     """Strict public control shapes: no request can acquire a warning exception."""
     c.require(type(size) is int and 0 < size <= 40, "RESPONSE_CONTRACT_INVALID")
     return _shapes(raw, {"result_limit": size}, version=VERSION, ordinary=True)
 
 
-def _shapes(raw, work, *, version, ordinary):
+def _shapes(raw: bytes, work: dict[str, Any], *, version: str, ordinary: bool) -> tuple[dict[str, Any], ...]:
     c.require(version in VERSIONS, "RESPONSE_CONTRACT_INVALID")
     io._checkpoint()
     obj = response.Parser(raw).parse().value
@@ -218,6 +222,7 @@ def _shapes(raw, work, *, version, ordinary):
             expected_text, expected_country = "Berlin", ["DEU"]
             if version == CORPUS_VERSION:
                 entry = corpus_entry(work)
+                assert entry is not None
                 expected_text = entry["text"]
                 expected_country = entry["country_echo"]
             c.require(
@@ -230,7 +235,7 @@ def _shapes(raw, work, *, version, ordinary):
             layers = query.get("layers")
             c.require(
                 type(layers) is list
-                and layers
+                and bool(layers)
                 and all(type(x) is str and x for x in layers)
                 and len(set(layers)) == len(layers)
                 and "address" not in layers,
@@ -286,15 +291,15 @@ def _shapes(raw, work, *, version, ordinary):
 class Validation:
     VERSION, SCOPE = VERSION, SCOPE
 
-    def __init__(self, version=VERSION):
+    def __init__(self, version: str=VERSION) -> None:
         descriptor(version)  # Reject unknown versions before evidence use.
         self.VERSION = version
         self.SCOPE = CORPUS_SCOPE if version == CORPUS_VERSION else SCOPE
 
-    def descriptor(self):
+    def descriptor(self) -> dict[str, Any]:
         return descriptor(self.VERSION)
 
-    def limitation(self, raw, work):
+    def limitation(self, raw: bytes | None, work: dict[str, Any]) -> dict[str, Any]:
         observed = False
         layers = None
         valid = False
@@ -343,7 +348,7 @@ class Validation:
             )
         return value
 
-    def verify_limitation(self, root, work, record):
+    def verify_limitation(self, root: Path, work: dict[str, Any], record: dict[str, Any]) -> None:
         value = io.metadata(io.read(root / "public_limitation.json"))
         base = self.limitation(None, work)
         c.require(
@@ -375,8 +380,8 @@ class Validation:
         if value["raw_sha256"] is None:
             c.require(value == base, "S12_CAPTURE_BINDING_INVALID")
 
-    def validator(self, work, root):
-        def validate(raw):
+    def validator(self, work: dict[str, Any], root: Path) -> Callable[[bytes], tuple[dict[str, Any], ...]]:
+        def validate(raw: bytes) -> tuple[dict[str, Any], ...]:
             c.require(
                 io.read(root / "public_limitation.json")
                 == c.canonical(self.limitation(raw, work)),

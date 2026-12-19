@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import csv
 import json
 import socket
@@ -39,8 +40,8 @@ from safe_geocoding_pipeline.scoring_v01.__main__ import main
 
 
 @pytest.fixture(autouse=True)
-def no_service(monkeypatch):
-    def forbidden(*args, **kwargs):
+def no_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("fixture hit a service or credential boundary")
 
     for module, name in (
@@ -52,7 +53,7 @@ def no_service(monkeypatch):
         monkeypatch.setattr(module, name, forbidden)
 
 
-def _records(root, name):
+def _records(root: Path, name: str) -> list[Any]:
     manifest = json.loads((root / "manifest.json").read_bytes())
     return [
         row
@@ -61,7 +62,7 @@ def _records(root, name):
     ]
 
 
-def _source(country="DE", postcode="", locality=""):
+def _source(country: str="DE", postcode: str="", locality: str="") -> dict[str, Any]:
     return dict(
         stage03_clean_country_iso_code=country,
         stage03_clean_postcode=postcode,
@@ -70,15 +71,15 @@ def _source(country="DE", postcode="", locality=""):
     )
 
 
-def _claim(field, value, kind="SOURCE", claim=None):
+def _claim(field: str, value: Any, kind: str="SOURCE", claim: Any=None) -> Any:
     return policy.Assertion(
         field, value, "fixture:" + field, claim or field, ("source",), kind, "DE"
     )
 
 
 def _link(
-    request="q1", role="STANDARD", family=None, status=Status.CANDIDATES_RETURNED
-):
+    request: str="q1", role: str="STANDARD", family: Any=None, status: str=Status.CANDIDATES_RETURNED
+) -> dict[str, Any]:
     return {
         "query_semantic_id": c.sha(request.encode()),
         "representation": role,
@@ -88,11 +89,11 @@ def _link(
     }
 
 
-def _execution(request):
+def _execution(request: Any) -> Any:
     return c.sha(("execution:" + request).encode())
 
 
-def _features(request, props):
+def _features(request: Any, props: Any) -> Any:
     raw = json_text(
         {
             "type": "FeatureCollection",
@@ -120,7 +121,7 @@ def _features(request, props):
     ).candidates
 
 
-def _single(source, features, evidence=policy.Evidence()):
+def _single(source: Any, features: Any, evidence: Any=policy.Evidence()) -> Any:
     return policy.score_row(
         source,
         [_link()],
@@ -129,7 +130,7 @@ def _single(source, features, evidence=policy.Evidence()):
     ).candidates
 
 
-def test_a_cli_actual_stage12_format_and_trace(tmp_path, capsys):
+def test_a_cli_actual_stage12_format_and_trace(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     parent = tmp_path / "example"
     prepared = demo.prepare(parent)
     stage13 = parent / "stage13"
@@ -215,7 +216,7 @@ def test_a_cli_actual_stage12_format_and_trace(tmp_path, capsys):
     )
 
 
-def test_b_missing_and_parser_only_evidence_tie():
+def test_b_missing_and_parser_only_evidence_tie() -> None:
     common = {"country_a": "DEU", "locality": "Teststadt"}
     reference = policy.Witness(
         "postcode", None, "fixture:lookup", "lookup", (), "DE", "NOT_FOUND", None
@@ -236,7 +237,7 @@ def test_b_missing_and_parser_only_evidence_tie():
     )
 
 
-def test_c_positive_conflict_and_no_country_inference():
+def test_c_positive_conflict_and_no_country_inference() -> None:
     source = _source(locality="Twin City")
     reference = policy.Witness(
         "locality",
@@ -265,7 +266,7 @@ def test_c_positive_conflict_and_no_country_inference():
 @pytest.mark.parametrize(
     "variant", ["different", "shared", "origin", "house_missing", "house_conflict"]
 )
-def test_d_convergence_once_and_fanout(variant):
+def test_d_convergence_once_and_fanout(variant: str) -> None:
     same = {
         "country_a": "DEU",
         "locality": "Teststadt",
@@ -329,7 +330,7 @@ def test_d_convergence_once_and_fanout(variant):
     assert first_row.convergence == reversed_row.convergence
 
 
-def test_e_reference_credit_and_source_conflict():
+def test_e_reference_credit_and_source_conflict() -> None:
     features = [
         {"country_a": "DEU", "postalcode": "01234", "source": "other"},
         {"country_a": "DEU", "postalcode": "01234", "source": "synthetic"},
@@ -364,7 +365,7 @@ def test_e_reference_credit_and_source_conflict():
     )
 
 
-def test_same_claim_cannot_double_count_across_fields():
+def test_same_claim_cannot_double_count_across_fields() -> None:
     scores = _single(
         _source(),
         [{"country_a": "DEU", "locality": "Teststadt", "postalcode": "01234"}],
@@ -383,7 +384,7 @@ def test_same_claim_cannot_double_count_across_fields():
         )
 
 
-def _semantic(text):
+def _semantic(text: str) -> Any:
     return semantic.semantic_id(
         semantic.core_bytes(
             semantic.project(full_intent(text.lower(), "DE"), "ALL_ELIGIBLE_CATALOG")
@@ -391,7 +392,7 @@ def _semantic(text):
     )
 
 
-def _totality_fixture(root: Path, *, duplicate_source: bool = False):
+def _totality_fixture(root: Path, *, duplicate_source: bool = False) -> dict[str, Any]:
     root.mkdir(mode=0o700)
     texts = sorted(
         ("fixture alpha", "fixture beta", "fixture gamma", "fixture delta"),
@@ -437,7 +438,7 @@ def _totality_fixture(root: Path, *, duplicate_source: bool = False):
     planned = responses._plan(offline, sha, profile, 3, SYNTHETIC_SCOPE)
     base = demo_responses._fixture_driver(planned, [])
 
-    def fake(target):
+    def fake(target: Any) -> Any:
         if target == planned.work[_semantic(uncertain)].target:
             return transport.Capture(
                 "TECHNICAL_FAILURE_RETRYABLE",
@@ -478,7 +479,7 @@ def _totality_fixture(root: Path, *, duplicate_source: bool = False):
     )
 
 
-def test_f_mapback_preserves_pending_uncertain_empty_and_no_query(tmp_path):
+def test_f_mapback_preserves_pending_uncertain_empty_and_no_query(tmp_path: Path) -> None:
     prepared = _totality_fixture(tmp_path / "case-f")
     output = tmp_path / "case-f" / "stage13"
     manifest = delivery.execute(**prepared, output=output)
@@ -515,7 +516,7 @@ def test_f_mapback_preserves_pending_uncertain_empty_and_no_query(tmp_path):
 
 
 @pytest.mark.parametrize("variant", ["receipt", "closure", "rank", "execution"])
-def test_f_tampering_is_rejected_before_publication(tmp_path, variant):
+def test_f_tampering_is_rejected_before_publication(tmp_path: Path, variant: str) -> None:
     prepared = demo.prepare(tmp_path / "input")
     stage12 = prepared["stage12"]
     manifest_path = stage12 / "manifest.json"
@@ -549,7 +550,7 @@ def test_f_tampering_is_rejected_before_publication(tmp_path, variant):
     assert not output.exists()
 
 
-def _sidecar(prepared, path, row, evidence):
+def _sidecar(prepared: Any, path: Path, row: dict[str, Any], evidence: Any) -> dict[str, Any]:
     run._publish_once(
         path,
         {
@@ -578,7 +579,7 @@ def _sidecar(prepared, path, row, evidence):
     return {"fixture_path": path, "fixture_sha": run._sha(path)}
 
 
-def test_identical_files_keep_distinct_links_and_fixture_evidence(tmp_path):
+def test_identical_files_keep_distinct_links_and_fixture_evidence(tmp_path: Path) -> None:
     root = tmp_path / "duplicate"
     prepared = _totality_fixture(root, duplicate_source=True)
     original = snapshot.open_snapshot(
@@ -609,7 +610,7 @@ def test_identical_files_keep_distinct_links_and_fixture_evidence(tmp_path):
         assert item["source_present"] == (item["source_file"] == row["source_file"])
 
 
-def test_claimed_footprint_must_match_linked_representation_mask(tmp_path):
+def test_claimed_footprint_must_match_linked_representation_mask(tmp_path: Path) -> None:
     root = tmp_path / "origin"
     prepared = _totality_fixture(root)
     original = snapshot.open_snapshot(
@@ -631,7 +632,7 @@ def test_claimed_footprint_must_match_linked_representation_mask(tmp_path):
     assert not (root / "rejected" / "manifest.json").exists()
 
 
-def test_source_conflict_and_untyped_region_stay_visible_outside_country_scope():
+def test_source_conflict_and_untyped_region_stay_visible_outside_country_scope() -> None:
     source = _source(postcode="01234")
     source["stage03_clean_region_in_country"] = "Example Region"
     scores = _single(
@@ -645,7 +646,7 @@ def test_source_conflict_and_untyped_region_stay_visible_outside_country_scope()
     assert candidate.evidence["admin"]["state"] == "NOT_COMPARABLE"
 
 
-def test_same_region_cannot_certify_a_localadmin_identity():
+def test_same_region_cannot_certify_a_localadmin_identity() -> None:
     first = _link()
     native = _link("q2", "NATIVE")
     properties = {
@@ -670,7 +671,7 @@ def test_same_region_cannot_certify_a_localadmin_identity():
     assert scored.agreements == {"INSUFFICIENT_EVIDENCE": 1}
 
 
-def test_reference_needs_ancestry_of_the_credited_anchor():
+def test_reference_needs_ancestry_of_the_credited_anchor() -> None:
     source = _source()
     absent_ancestry = replace(
         _claim("postcode", "01234"), ancestry=(), pointer="fixture:a-postcode"
@@ -703,7 +704,7 @@ def test_reference_needs_ancestry_of_the_credited_anchor():
     )
 
 
-def test_response_repacking_creates_a_new_stage13_input_binding(tmp_path):
+def test_response_repacking_creates_a_new_stage13_input_binding(tmp_path: Path) -> None:
     root = tmp_path / "repack"
     prepared = demo.prepare(root)
     first = delivery.execute(**prepared, output=root / "first")
@@ -725,7 +726,7 @@ def test_response_repacking_creates_a_new_stage13_input_binding(tmp_path):
     )
 
 
-def test_bound_iso_without_source_country_has_no_v01_fallback():
+def test_bound_iso_without_source_country_has_no_v01_fallback() -> None:
     (candidate,) = _single(
         _source(country="DE"),
         [{"country_a": "AUT"}],

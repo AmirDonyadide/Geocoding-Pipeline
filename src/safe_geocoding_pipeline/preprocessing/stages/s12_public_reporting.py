@@ -6,12 +6,16 @@ import hashlib
 from array import array
 from itertools import islice
 
-from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import Any, TYPE_CHECKING
+from types import ModuleType
 
 from . import s12_probe as probe
 from . import s12_public_operations as o
 from . import s12_retrieval_contract as c
+
+if TYPE_CHECKING:
+    from .s12_public_work_index import WorkIndex
 
 
 _TIMING_JOIN_WORKS = 64  # Fixed engineering bound, unrelated to live rates or C/T/N.
@@ -52,9 +56,9 @@ def exact_stats(
     response, reusable index or campaign-sized cache is retained.
     """
     o.require(0 < len(names) <= 4 and len(set(names)) == len(names))
-    numeric = {name: array("Q") for name in names}
+    numeric: dict[str, array[int]] | None = {name: array("Q") for name in names}
 
-    def scan(middles, *, collect=False):
+    def scan(middles: Mapping[str, Iterable[int]], *, collect: bool = False) -> tuple[dict[str, int], dict[str, int], bytes, dict[str, dict[int, int]]]:
         nonlocal numeric
         counts = dict.fromkeys(names, 0)
         maxima = dict.fromkeys(names, 0)
@@ -154,9 +158,9 @@ def block_report(
     verified_receipt: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]],
     repeat_evidence: Callable[[], tuple[str, bool]],
     monitoring_closed: Callable[[], bool],
-    work_index=None,
-    contract=o,
-    campaign_start=None,
+    work_index: WorkIndex | None = None,
+    contract: ModuleType = o,
+    campaign_start: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Read source evidence, never a mutable aggregate cache or trimmed window."""
     o = contract
@@ -169,6 +173,7 @@ def block_report(
         from .s12_public_sampling import inspect
 
         o.require(campaign_start is not None)
+        assert campaign_start is not None
         summaries = inspect(
             events,
             profile,
@@ -193,7 +198,7 @@ def block_report(
     prefix_hash = None
     last_seq = 0
 
-    def source():
+    def source() -> Iterator[dict[str, Any]]:
         # Every traversal still uses the caller's validated reader. Bind every
         # pass to the SAME complete event prefix, including other blocks, with
         # only a hash/ordinal retained between scans.
@@ -245,9 +250,12 @@ def block_report(
 
     def work_for(work_id: int) -> dict[str, Any]:
         if work_index is not None:
-            return work_index.row(work_id)
+            row_value = work_index.row(work_id)
+            assert isinstance(row_value, dict)
+            return row_value
         row = next((r for r in works() if r["work_id"] == work_id), None)
         o.require(row is not None)
+        assert row is not None
         return row
 
     tail = None
@@ -361,12 +369,12 @@ def block_report(
             reasons.add("STOPPED")
     timing_unique = True
 
-    def work_evidence():
+    def work_evidence() -> Iterator[tuple[dict[str, Any], list[int], list[int], dict[int, int], list[dict[str, Any]]]]:
         # Fixed metadata bound. Consume and validate the ENTIRE same prefix for
         # every batch; keep no reusable index or campaign-sized event cache.
         selected = (row for row in works() if row["block_id"] == block_id)
         while batch := list(islice(selected, _COUNT_JOIN_WORKS)):
-            states = {row["work_id"]: ([], [], {}, []) for row in batch}
+            states: dict[int, tuple[list[int], list[int], dict[int, int], list[dict[str, Any]]]] = {row["work_id"]: ([], [], {}, []) for row in batch}
             o.require(len(states) == len(batch))
             for event in source():
                 b = event["body"]
@@ -387,7 +395,7 @@ def block_report(
                 yield row, *states[row["work_id"]]
 
     for row, begun, finished, timing_ordinals, final_events in work_evidence():
-        outcomes = []
+        outcomes: list[str | None] = []
         if row["kind"] == "DATA":
             cell = (
                 fixtures[row["fixture_id"]]["core"]["search_mode"],
@@ -452,9 +460,10 @@ def block_report(
         elif not success:
             reasons.add("INCOMPLETE_WORK")
 
-    def single_values(row) -> Iterator[tuple[str, int]]:
+    def single_values(row: dict[str, Any]) -> Iterator[tuple[str, int]]:
         # Existing bounded one-work path preserves all malformed duplicate values.
-        started, timings = {}, []
+        started: dict[int, int] = {}
+        timings: list[dict[str, Any]] = []
         timing_overflow = False
         for event in source():
             body = event["body"]
@@ -513,9 +522,9 @@ def block_report(
         while batch := list(islice(selected, _TIMING_JOIN_WORKS)):
             ids = {row["work_id"] for row in batch}
             o.require(len(ids) == len(batch))
-            starts = {key: {} for key in ids}
-            timings = {key: [] for key in ids}
-            transports = {key: [] for key in ids}
+            starts: dict[int, dict[int, int]] = {key: {} for key in ids}
+            timings: dict[int, list[dict[str, Any]]] = {key: [] for key in ids}
+            transports: dict[int, list[int]] = {key: [] for key in ids}
             overflow = set()
             for event in source():
                 body = event["body"]
@@ -683,10 +692,10 @@ def block_report(
             and o.rate_le(rates["retry_fraction"], criteria["max_retry_fraction"])
         )
         for metric, prefix in (("transport_data", "http"), ("full_slot_data", "slot")):
-            for q in (95, 99):
-                value = latencies[metric][f"p{q}_ms"]
+            for percentile in (95, 99):
+                percentile_value = latencies[metric][f"p{percentile}_ms"]
                 checks.append(
-                    value is not None and value <= criteria[f"max_{prefix}_p{q}_ms"]
+                    percentile_value is not None and percentile_value <= criteria[f"max_{prefix}_p{percentile}_ms"]
                 )
         for key, bound in (
             ("pending_count", "max_pending_count"),
@@ -725,7 +734,7 @@ def block_report(
         else "PASS"
     )
     o.require(last_seq and prefix_hash is not None)
-    result = {
+    result: dict[str, Any] = {
         "block_id": block_id,
         "criterion_sha256": o.digest(criteria) if criteria is not None else None,
         "input_event_prefix_sha256": prefix_hash,
@@ -754,6 +763,7 @@ def block_report(
         "resource_sampling_complete": resources_ok and timing_ok,
     }
     if ap:
+        assert sampling is not None
         result["sampling"] = sampling
         if not (sampling["workload_complete"] if getattr(o, "AP_COVERAGE_ONLY", False) else sampling["complete"]):
             result["status"] = "INCOMPLETE"
@@ -775,8 +785,8 @@ def campaign_report(
     scientific_identity_verified: bool,
     reconciliation_reasons: list[str],
     plan: dict[str, Any],
-    contract=o,
-    sampling_segments=None,
+    contract: ModuleType = o,
+    sampling_segments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     o = contract
     totals = {}
@@ -842,11 +852,13 @@ def campaign_report(
                 or (not blocks and disposition == "RECOVERY_BLOCKED")
             )
         )
+        assert sampling_segments is not None
         result["sampling_segments"] = sampling_segments
         result["report_complete"] = result["report_complete"] and all(
             (v["workload_complete"] if getattr(o, "AP_COVERAGE_ONLY", False) else v["complete"]) for v in sampling_segments
         )
     if getattr(o, "AP_COVERAGE_ONLY", False):
+        assert sampling_segments is not None
         result["workload_evidence_complete"] = result["report_complete"]
         result["ap_coverage_complete"] = bool(sampling_segments) and all(v["ap_coverage_complete"] for v in sampling_segments)
     if callable(getattr(o, "assurance_fields", None)):
@@ -862,7 +874,7 @@ def incomplete_report(
     event_inventory_sha256: str,
     attempt_inventory_sha256: str,
     begins_lower_bound: int,
-    contract=o,
+    contract: ModuleType = o,
 ) -> dict[str, Any]:
     """No fabricated snapshots, totals or block prefix when evidence is uncertain."""
     o = contract

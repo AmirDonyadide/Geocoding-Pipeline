@@ -1,5 +1,6 @@
 """Prospective diagnostic selection only; no service or heavy execution."""
 
+from __future__ import annotations
 import hashlib
 import importlib.util
 import json
@@ -12,11 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "diverse_diagnostic", ROOT / "scripts/stage12_diverse_offline_diagnostic.py"
 )
+assert spec is not None and spec.loader is not None
 diagnostic = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnostic)
 
 
-def test_whole_selection_and_external_allowance_are_consistent():
+def test_whole_selection_and_external_allowance_are_consistent() -> None:
     assert diagnostic.MAX_SECONDS == 7200
     assert diagnostic.MAX_BYTES == 256 * 2**20
     assert diagnostic.MAX_FILES == 50000
@@ -33,8 +35,8 @@ def test_whole_selection_and_external_allowance_are_consistent():
 
 @pytest.mark.parametrize("case", ["old_version", "old_deadline", "source_mismatch"])
 def test_old_or_misbound_input_rejected_before_output_or_execution(
-    tmp_path, monkeypatch, case
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
     value = {
         "scope": diagnostic.SCOPE,
         "version": "stage12_complete_matrix_synthetic_input_v2",

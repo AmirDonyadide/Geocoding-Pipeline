@@ -4,34 +4,39 @@ Findings issue no approval. The independent reviewer must examine all originals
 and write a separate sealed decision before invoking seal(); no expected B work
 runs before a successful, exact factual-publication receipt.
 """
+from __future__ import annotations
 from pathlib import Path
 import argparse
 import importlib.util
 
+from typing import Any
+
 SPEC=importlib.util.spec_from_file_location("exact_task_handoff",Path(__file__).with_name("prearmed_handoff.py"))
+assert SPEC is not None and SPEC.loader is not None
 h=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(h)
 SCHEMA="stage12_task_exact_input_checker_local_catalog_v2"
 KEYS={"schema_version","orchestration_config","collector_checker_config","input_dir","input_archive",
       "input_inventory","factual_review","factual_publication_result","evidence_use","local_record_catalog"}
 
-def setup(config_path):
+def setup(config_path: Path) -> tuple[Any, Any, Any]:
     raw=h.read_original(config_path,4*2**20);cfg=h.parse(raw)
     h.need(set(cfg)==KEYS and cfg["schema_version"]==SCHEMA
         and cfg["evidence_use"] in ("HISTORICAL_REHEARSAL","FRESH_SAME_ALLOCATION_FINDINGS_ONLY"),"PREARMED_EXACT_CONFIG")
     bound=h.Bound(h.ref(cfg["orchestration_config"],4*2**20))
     h.need(bound.cfg["schema_version"] in (h.CATALOG_SCHEMA,h.SIMPLE_CATALOG_SCHEMA) and bound.local_catalog is not None
         and cfg["local_record_catalog"]==bound.cfg["local_record_catalog"],"PREARMED_LOCAL_CATALOG_BINDING")
+    assert bound.local_catalog is not None
     return cfg,raw,bound
 
-def input_originals(cfg,bound):
+def input_originals(cfg: Any,bound: Any) -> tuple[Any, Any, Any]:
     root=h.absolute(cfg["input_dir"]);inventory=h.parse(h.ref(cfg["input_inventory"],2**20))
     tar_raw=h.ref(cfg["input_archive"],16*2**20)
     h.need(type(inventory) is list and 0<len(inventory)<=256,"PREARMED_EXACT_INVENTORY")
     fixed,binding,directories=h.exact_archive_layout(bound)
-    paths=set();data_bytes=0;seen=set();headers=set()
+    paths=set();data_bytes=0;seen: set[Any]=set();headers=set()
     import io,tarfile
     with tarfile.open(fileobj=io.BytesIO(tar_raw),mode="r:") as archive:
-        members={}
+        members: dict[str, Any]={}
         for item in archive:
             rel=h.archive_relative(item,"PREARMED_EXACT_INVENTORY")
             h.need(rel not in seen and len(seen)<256+len(directories),"PREARMED_EXACT_INVENTORY")
@@ -45,7 +50,9 @@ def input_originals(cfg,bound):
                 and h.archive_parents({rel})<=directories and item.mode==0o600
                 and item.uid==bound.cfg["expected_uid"] and item.gid==bound.cfg["expected_gid"]
                 and 0<=item.size<=4*2**20 and len(members)<256,"PREARMED_EXACT_INVENTORY")
-            raw=archive.extractfile(item).read(item.size+1);data_bytes+=len(raw)
+            member_stream = archive.extractfile(item)
+            assert member_stream is not None
+            raw=member_stream.read(item.size+1);data_bytes+=len(raw)
             h.need(len(raw)==item.size and data_bytes<=16*2**20,"PREARMED_EXACT_INVENTORY")
             members[str(rel)]=(raw,item)
     file_paths={Path(p) for p in members};effective=h.archive_parents(file_paths)|{binding}
@@ -64,7 +71,7 @@ def input_originals(cfg,bound):
     h.need(paths==set(members),"PREARMED_EXACT_INVENTORY")
     return root,inventory,members
 
-def checked(config_path):
+def checked(config_path: Path) -> dict[str, Any]:
     cfg,cfg_raw,b=setup(config_path);c=b.controller;s=b.selected
     factual_raw=h.ref(cfg["factual_review"],8192);factual=b.production_parse(factual_raw)
     # A real zero exit and exact durable readback precede every producer call.
@@ -88,7 +95,8 @@ def checked(config_path):
         and factual["bootstrap_manifest_sha256"]==h.sha(manifest_raw),"PREARMED_EXACT_COLLECTOR")
     root,inventory,members=input_originals(cfg,b)
     h.need(b.local_catalog is not None,"PREARMED_LOCAL_CATALOG_REQUIRED")
-    def role(name):
+    assert b.local_catalog is not None
+    def role(name: str) -> Any:
         return b.local_catalog.role(name)
     software=role("software_review")
     report=b.local_catalog.report(software["report_sha256"])
@@ -100,7 +108,7 @@ def checked(config_path):
     h.need(c.digest(objects["resource_selection"])==s["resource_selection_sha256"]==b.resource_sha,"PREARMED_EXACT_RESOURCE")
     bundle=Path(s["paths"]["binding"]).relative_to(b.root)
     expected={str(Path(s["paths"]["input"]).relative_to(b.root)):c.canonical(data)}
-    def materialize(name,raw):
+    def materialize(name: str | Path,raw: bytes) -> None:
         name=str(bundle/name)
         h.need(name not in expected or expected[name]==raw,"PREARMED_EXACT_COLLISION")
         expected[name]=raw
@@ -113,7 +121,7 @@ def checked(config_path):
     materialize(Path("integration_review.binding.json"),c.canonical(objects["integration_review"]))
     materialize(Path("integration_review.md"),report)
     h.need(len(expected)<=128 and sum(map(len,expected.values()))<=16*2**20,"PREARMED_EXACT_PRODUCER_BOUND")
-    extras={str(Path(s["paths"]["context"]).relative_to(b.root)):None,
+    extras: dict[str, Any]={str(Path(s["paths"]["context"]).relative_to(b.root)):None,
         str(Path(s["paths"]["review"]).relative_to(b.root)):factual_raw,
         "review_resources/admin_binding.record":None,"binder_resources/admin_binding.record":None}
     h.need(set(members)==set(expected)|set(extras),"PREARMED_EXACT_MATERIALIZATION")
@@ -160,7 +168,7 @@ def checked(config_path):
 DECISION_KEYS={"schema_version","disposition","findings_sha256","checker_input_sha256","source_sha","job_id",
     "selection_sha256","input_sha256","review_binding_sha256","resource_selection_sha256","factual_review_sha256","reviewed_utc"}
 
-def seal(config_path, findings_path, decision_path):
+def seal(config_path: Path, findings_path: Path, decision_path: Path) -> dict[str, Any]:
     """Independent reviewer action only, after examining the fixed findings."""
     cfg,cfg_raw,b=setup(config_path)
     findings_raw=h.read_original(findings_path,2**20);findings=h.parse(findings_raw)
@@ -185,12 +193,12 @@ def seal(config_path, findings_path, decision_path):
     binding_path=str(Path(b.selected["paths"]["binding"]).relative_to(b.root)/"integration_review.binding.json")
     h.need(h.sha(members[input_path][0])==findings["input_sha256"]
         and h.sha(members[binding_path][0])==findings["review_binding_sha256"],"PREARMED_EXACT_CHANGED")
-    release=dict(schema_version="stage12_ra_g1_exact_input_release_v1",disposition="PASS",
+    release: dict[str, Any]=dict(schema_version="stage12_ra_g1_exact_input_release_v1",disposition="PASS",
         selection_sha256=b.sha,source_sha=h.SOURCE,input_sha256=findings["input_sha256"],
         review_binding_sha256=findings["review_binding_sha256"],
         bootstrap_review_sha256=findings["factual_review_sha256"],resource_selection_sha256=b.resource_sha)
     raw=b.controller.canonical(release);h.put(b.review_dir/"EXACT_INPUT_RELEASE.record",raw)
-    marker=dict(schema_version="stage12_local_exact_review_ready_v1",source_sha=h.SOURCE,
+    marker: dict[str, Any]=dict(schema_version="stage12_local_exact_review_ready_v1",source_sha=h.SOURCE,
         selection_sha256=b.sha,input_sha256=findings["input_sha256"],release_sha256=h.sha(raw),
         release_bytes=len(raw),substantive_checks="PASS_ALL_REQUIRED",sealed_utc=h.z(h.now_utc()))
     temporary=b.review_dir/"EXACT_INPUT_RELEASE.ready.tmp"
@@ -205,16 +213,16 @@ def seal(config_path, findings_path, decision_path):
 SAFE_EXACT_CODES=h.SAFE_DRIVER_CODES | frozenset(('PREARMED_EXACT_ARGUMENTS', 'PREARMED_EXACT_CHANGED', 'PREARMED_EXACT_COLLECTOR', 'PREARMED_EXACT_COLLISION', 'PREARMED_EXACT_CONFIG', 'PREARMED_EXACT_DECISION', 'PREARMED_EXACT_FACTUAL', 'PREARMED_EXACT_INVENTORY', 'PREARMED_EXACT_MATERIALIZATION', 'PREARMED_EXACT_ORIGINAL', 'PREARMED_EXACT_PATH', 'PREARMED_EXACT_PHASE', 'PREARMED_EXACT_PRODUCER_BOUND', 'PREARMED_EXACT_RESOURCE', 'PREARMED_EXACT_WRITE_UNCERTAIN', 'PREARMED_FACTUAL_PUBLICATION_REQUIRED', 'PREARMED_LOCAL_CATALOG_BINDING', 'PREARMED_LOCAL_CATALOG_REQUIRED'))
 
 
-def safe_failure(error):
+def safe_failure(error: BaseException) -> Any:
     code=error.args[0] if type(error) is RuntimeError and len(error.args)==1 \
         and type(error.args[0]) is str and error.args[0] in SAFE_EXACT_CODES else "PREARMED_EXACT_FAILED_UNCLASSIFIED"
-    result=dict(required_checks="FAILED_OR_INCOMPLETE",authority="NONE_FINDINGS_ONLY",code=code)
+    result: dict[str, Any]=dict(required_checks="FAILED_OR_INCOMPLETE",authority="NONE_FINDINGS_ONLY",code=code)
     diagnostic=h.catalog_diagnostic(error)
     if diagnostic is not None:result["local_catalog_failure"]=diagnostic
     return result
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> None:
     p=argparse.ArgumentParser();p.add_argument("--config",required=True,type=Path)
     p.add_argument("--report",type=Path);p.add_argument("--seal-findings",type=Path);p.add_argument("--decision",type=Path)
     args=p.parse_args(argv)
@@ -222,6 +230,7 @@ def main(argv=None):
         result=checked(args.config);h.put(args.report,h.canonical(result))
     else:
         h.need(args.seal_findings is not None and args.decision is not None,"PREARMED_EXACT_ARGUMENTS")
+        assert args.seal_findings is not None and args.decision is not None
         result=seal(args.config,args.seal_findings,args.decision)
     print(h.canonical(result).decode(),end="",flush=True)
 if __name__=="__main__":

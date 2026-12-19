@@ -19,8 +19,10 @@ import sysconfig
 import threading
 import time
 
+from typing import Any
+
 VERSION = "stage12_ap1_runtime_characterization_v1"
-LIMITS = {
+LIMITS: dict[str, Any] = {
     "seconds": 600,
     "rss_bytes": 768 * 2**20,
     "file_data_bytes": 64 * 2**20,
@@ -43,7 +45,7 @@ TIMES = (
 ).split()
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -56,13 +58,13 @@ def canonical(value):
     ).encode("ascii")
 
 
-def require(ok):
+def require(ok: object) -> None:
     if not ok:
         raise RuntimeError("AP_FACTS_INVALID")
 
 
-def parse(raw):
-    def pairs(rows):
+def parse(raw: bytes) -> Any:
+    def pairs(rows: list[Any]) -> dict[str, Any]:
         require(len({k for k, _ in rows}) == len(rows))
         return dict(rows)
 
@@ -101,7 +103,7 @@ def parse(raw):
     return value
 
 
-def read_input(path, expected_sha):
+def read_input(path: Path, expected_sha: str) -> Any:
     import stat
 
     before = path.lstat()
@@ -113,7 +115,7 @@ def read_input(path, expected_sha):
         and before.st_size <= 16384
     )
 
-    def identity(info):
+    def identity(info: os.stat_result) -> Any:
         return tuple(
             getattr(info, k)
             for k in (
@@ -146,11 +148,11 @@ def read_input(path, expected_sha):
 
 
 class Budget:
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()
         self.bytes = self.creations = 0
 
-    def charge(self, size):
+    def charge(self, size: int) -> None:
         with self.lock:
             require(type(size) is int and size >= 0)
             require(
@@ -161,12 +163,12 @@ class Budget:
             self.creations += 1
 
 
-def owned_graph(roots, maximum=LIMITS["graph_nodes"]):
+def owned_graph(roots: Any, maximum: int=LIMITS["graph_nodes"]) -> dict[str, Any]:
     """Deduplicated built-in graph sizes: observation/lower accounting, NOT upper proof."""
     todo = [roots]
-    seen = set()
-    sizes = {}
-    counts = {}
+    seen: set[Any] = set()
+    sizes: dict[str, Any] = {}
+    counts: dict[str, Any] = {}
     while todo:
         obj = todo.pop()
         identity = id(obj)
@@ -194,7 +196,7 @@ def owned_graph(roots, maximum=LIMITS["graph_nodes"]):
     }
 
 
-def timing_row(contract, n):
+def timing_row(contract: Any, n: int) -> Any:
     row = dict.fromkeys(contract.ASYNC_FIELDS)
     row.update(
         row_kind="PERIODIC_ASYNC",
@@ -217,17 +219,17 @@ def timing_row(contract, n):
     return row
 
 
-def denial(read_roots, output, input_path):
+def denial(read_roots: Any, output: Any, input_path: Any) -> Any:
     """Python audit boundary, not a native/OS sandbox or memory containment proof."""
     allowed = tuple({str(q) for p in read_roots for q in (p.absolute(), p.resolve())})
     output = str(output.absolute())
     input_path = str(input_path.absolute())
     creates = [0]
 
-    def inside(path, root):
+    def inside(path: str, root: str) -> bool:
         return path == root or path.startswith(root + "/")
 
-    def hook(event, args):
+    def hook(event: str, args: tuple[Any, ...]) -> None:
         if event.startswith(
             ("socket.", "subprocess.", "os.exec", "os.spawn")
         ) or event in (
@@ -290,7 +292,7 @@ def denial(read_roots, output, input_path):
     return creates
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in (
         "input",
@@ -351,13 +353,13 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     stop = threading.Event()
     peaks = {"rss_bytes": 0, "native_threads": 0, "python_threads": 0}
-    monitor_fault = []
+    monitor_fault: list[Any] = []
 
-    def check():
+    def check() -> None:
         require(time.monotonic_ns() < deadline)
         require(not monitor_fault)
 
-    def write(name, value):
+    def write(name: str, value: Any) -> None:
         check()
         data = canonical(value)
         require(len(data) <= 2**20)
@@ -369,7 +371,7 @@ def main():
             os.fsync(sink.fileno())
         check()
 
-    def monitor():
+    def monitor() -> None:
         try:
             while not stop.is_set():
                 with open("/proc/self/status", "r", encoding="ascii") as f:
@@ -400,7 +402,7 @@ def main():
     watcher.start()
     code_read = 0
 
-    def code_hash(path):
+    def code_hash(path: Any) -> dict[str, Any]:
         nonlocal code_read
         path = Path(path).resolve()
         digest = hashlib.sha256()
@@ -432,7 +434,7 @@ def main():
         build = {
             k: sysconfig.get_config_var(k) for k in config_names if k != "CONFIG_ARGS"
         }
-        facts = {
+        facts: dict[str, Any] = {
             "scope": selected["scope"],
             "source_sha": args.source_sha,
             "job_id": os.environ["SLURM_JOB_ID"],
@@ -532,14 +534,14 @@ def main():
             s12_transport as transport,
         )
 
-        def deny(*_args, **_kwargs):
+        def deny(*_args: Any, **_kwargs: Any) -> None:
             raise PermissionError("AP_FACTS_DENIED")
 
-        transport.Secret.runtime = deny
-        transport.Secret.private_file = deny
-        transport.send = deny
+        setattr(transport.Secret, 'runtime', deny)
+        setattr(transport.Secret, 'private_file', deny)
+        setattr(transport, 'send', deny)
 
-        def ring(schema):
+        def ring(schema: Any) -> Any:
             budget.charge(0)  # reserve the checkpoint directory before its mkdir
             checkpoint = cp.Checkpoints(
                 output / schema,

@@ -9,13 +9,16 @@ the source/candidate grain, not a scan of public references per occurrence.
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
 import hashlib
 import json
 import re
 import struct
-from typing import Any, Callable
 import pyarrow as pa
-from common import rows
+if TYPE_CHECKING:
+    from review.stage10_independent.common import rows
+else:
+    from common import rows
 
 from safe_geocoding_pipeline.preprocessing.stages.s09_reference_contract import (
     normalize,
@@ -217,7 +220,7 @@ def expected_arguments(
 def _equal(
     method: str | None, left: str | None, right: str | None, country: str | None
 ) -> bool:
-    if left is None or right is None or method in {None, NO_N}:
+    if left is None or right is None or method is None or method == NO_N:
         return False
     return normalize(method, left, country or "UNRESOLVED") == normalize(
         method, right, country or "UNRESOLVED"
@@ -334,14 +337,14 @@ def _negative_certificate(payload: str) -> bool:
     )
 
 
-def _map_rows(db, query, target, schema, transform):
+def _map_rows(db: Any, query: Any, target: Any, schema: Any, transform: Any) -> None:
     """No Python UDF dependency; bounded Arrow transport into reviewer tables."""
     db.register("review_struct_batch", pa.Table.from_pylist([], schema=schema))
     db.execute("CREATE TABLE " + target + " AS SELECT * FROM review_struct_batch")
     db.unregister("review_struct_batch")
-    buffer = []
+    buffer: list[Any] = []
 
-    def flush():
+    def flush() -> None:
         if buffer:
             db.register(
                 "review_struct_batch", pa.Table.from_pylist(buffer, schema=schema)

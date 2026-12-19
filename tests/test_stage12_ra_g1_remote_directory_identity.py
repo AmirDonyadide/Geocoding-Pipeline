@@ -1,16 +1,20 @@
 """Selected remote directory identity tests; invented facts are never authority."""
+from __future__ import annotations
+from typing import Any
 import copy
 import stat
 import sys
 from pathlib import Path
 import pytest
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import stage12_ra_g1_terminal_collect
 import stage12_ra_g1_terminal_parent as pair
 import stage12_ra_g1_terminal_transport as transport
 import stage12_ra_g1_terminal_verify as verify
 
-def remote_qualification():
+ROOT = Path(__file__).resolve().parents[1]
+
+def remote_qualification() -> tuple[Any, Any]:
     from test_stage12_ra_g1_terminal_verify import invented_qualification
     bundle, kwargs = invented_qualification()
     scope = verify.REMOTE_DIRECTORY_SCOPE
@@ -29,7 +33,7 @@ def remote_qualification():
     kwargs["expected_remote_directory_scope"] = scope
     return bundle, kwargs
 
-def refresh_qualification(bundle, kwargs):
+def refresh_qualification(bundle: Any, kwargs: Any) -> None:
     digest = verify._q_digest
     bundle["receipt"]["ready_sha256"] = digest(bundle["ready"])
     bundle["ack"]["ready_sha256"] = digest(bundle["ready"])
@@ -45,7 +49,7 @@ def refresh_qualification(bundle, kwargs):
         bundle["review"][key] = digest(bundle[name])
     kwargs["expected_qualification_review_sha256"] = digest(bundle["review"])
 
-def test_explicit_successor_qualification_and_legacy_are_separate():
+def test_explicit_successor_qualification_and_legacy_are_separate() -> None:
     from test_stage12_ra_g1_terminal_verify import invented_qualification
     old, old_kw = invented_qualification()
     assert verify.validate_qualification(old, **old_kw) is old
@@ -57,7 +61,7 @@ def test_explicit_successor_qualification_and_legacy_are_separate():
         verify.validate_qualification(old, **dict(old_kw, expected_remote_directory_scope=verify.REMOTE_DIRECTORY_SCOPE))
 
 @pytest.mark.parametrize("field", range(5))
-def test_directory_identity_fields_still_fail(field):
+def test_directory_identity_fields_still_fail(field: str) -> None:
     bundle, kwargs = remote_qualification()
     ev = bundle["receipt"]["transport_evidence"]
     ev["ancestors"][0]["after"][field] += 1
@@ -67,7 +71,7 @@ def test_directory_identity_fields_still_fail(field):
         verify._q_transfer(ev, bundle["ready"]["artifacts"], remote_directory_scope=pair.REMOTE_DIRECTORY_SCOPE)
 
 @pytest.mark.parametrize("kind", ["symlink", "regular", "file_nlink", "file_mutation", "file_size", "duplicate_ancestor", "missing_ancestor", "duplicate_file", "missing_file", "scope", "version", "domain"])
-def test_selected_evidence_rejects_unsafe_or_incompatible_membership(kind):
+def test_selected_evidence_rejects_unsafe_or_incompatible_membership(kind: str) -> None:
     bundle, kwargs = remote_qualification()
     ev = bundle["receipt"]["transport_evidence"]
     if kind in ("symlink", "regular"):
@@ -88,7 +92,7 @@ def test_selected_evidence_rejects_unsafe_or_incompatible_membership(kind):
     refresh_qualification(bundle, kwargs)
     with pytest.raises(RuntimeError): verify.validate_qualification(bundle, **kwargs)
 
-def test_raw_nine_fields_retained_and_strict_v2_rejects_nlink_delta():
+def test_raw_nine_fields_retained_and_strict_v2_rejects_nlink_delta() -> None:
     bundle, kwargs = remote_qualification()
     ev = bundle["receipt"]["transport_evidence"]
     assert all(len(row[k]) == 9 for row in ev["ancestors"] for k in ("before", "after"))
@@ -100,7 +104,7 @@ def test_raw_nine_fields_retained_and_strict_v2_rejects_nlink_delta():
     legacy["ancestors"][0]["after"][5] = 25
     assert pair.validate_transport_evidence(legacy) is legacy
 
-def test_closed_oneshot_policy_explicit_selection():
+def test_closed_oneshot_policy_explicit_selection() -> None:
     policy = dict(pair.REMOTE_IDENTITY_PAIR_CONTROL_LIMITS)
     policy.update({key:"a"*64 for _,key in pair.ONESHOT_SOURCE_FIELDS})
     policy["selected_remote_pair"] = "/controlled/selected"
@@ -111,7 +115,7 @@ def test_closed_oneshot_policy_explicit_selection():
         with pytest.raises(RuntimeError): pair.validate_oneshot_control_policy(bad, selected_remote_pair="/controlled/selected", nonwaiting=True, remote_directory_scope=pair.REMOTE_DIRECTORY_SCOPE)
 
 
-def test_ready_and_evidence_cannot_mix_contract_families():
+def test_ready_and_evidence_cannot_mix_contract_families() -> None:
     bundle, _ = remote_qualification()
     ev = bundle["receipt"]["transport_evidence"]
     old_ready = copy.deepcopy(bundle["ready"])
@@ -126,7 +130,10 @@ def test_ready_and_evidence_cannot_mix_contract_families():
     with pytest.raises(RuntimeError): pair.validate_transport_evidence(old_ev, bundle["ready"])
 
 
-def test_selected_pending_probe_uses_actual_reader_and_missing_classifier(tmp_path, monkeypatch):
+def test_selected_pending_probe_uses_actual_reader_and_missing_classifier(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import os, time
     import stage12_ra_g1_one_shot_controls as observer
     from test_stage12_ra_g1_selected_pair_readiness import PLAN, _transcript, _pipe_process
@@ -147,7 +154,7 @@ def test_selected_pending_probe_uses_actual_reader_and_missing_classifier(tmp_pa
     out = tmp_path / "probes"; out.mkdir(mode=0o700)
     overall = pair.Control(time.monotonic_ns(), time.time_ns()+20*10**9, 20)
     records = []
-    result = observer.probe(plan, out, overall, transport, pair, pair.tc,
+    result = observer.probe(plan, out, overall, transport, pair, stage12_ra_g1_terminal_collect,
                             lambda name,value: records.append((name,value)), lambda *args: None,
                             testing_argv=["TEST_ONLY_FINITE_PIPE"], nonce="1"*32,
                             local_directory_scope=transport.TASK_LOCAL_DIRECTORY_SCOPE,
@@ -159,11 +166,11 @@ def test_selected_pending_probe_uses_actual_reader_and_missing_classifier(tmp_pa
     assert proc.stdout.closed and proc.stderr.closed
 
 
-def test_actual_prelude_consumer_selected_and_legacy_shapes():
+def test_actual_prelude_consumer_selected_and_legacy_shapes() -> None:
     import datetime as dt
     import stage12_ra_g1_collection_driver as driver
-    def line(v):
-        def stamp(n):
+    def line(v: Any) -> bytes:
+        def stamp(n: int) -> Any:
             sec,sub=divmod(n,10**9)
             return dt.datetime.fromtimestamp(sec,dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")+f".{sub:09d} +0000"
         return ("|".join([str(v[0]),str(v[1]),format(v[2],"x"),*map(str,v[3:7]),stamp(v[7]),stamp(v[8]),"directory" if stat.S_ISDIR(v[2]) else "regular file"])+"\n").encode()

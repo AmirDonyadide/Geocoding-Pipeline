@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any, Iterator
 import socket
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_pack
+import sys
 from safe_geocoding_pipeline.preprocessing import stage09_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_input as upstream
@@ -19,7 +22,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s09_reference_questions
 
 
 @pytest.mark.slow
-def test_881338_component_candidate_streams_without_component_list():
+def test_881338_component_candidate_streams_without_component_list() -> None:
     count = 881338
     candidate = {
         "stage06_exact_candidate_id": b"c" * 32,
@@ -28,7 +31,7 @@ def test_881338_component_candidate_streams_without_component_list():
         "stage08_raw_component_count": count,
     }
 
-    def components():
+    def components() -> Iterator[dict[str, Any]]:
         for ordinal in range(count):
             yield {
                 "stage06_exact_candidate_id": b"c" * 32,
@@ -48,7 +51,7 @@ def test_881338_component_candidate_streams_without_component_list():
     assert road_questions == count
 
 
-def test_giant_scalar_is_not_truncated_by_tiny_batch_target(tmp_path):
+def test_giant_scalar_is_not_truncated_by_tiny_batch_target(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s09_reference_postal as postal,
     )
@@ -76,7 +79,7 @@ def test_giant_scalar_is_not_truncated_by_tiny_batch_target(tmp_path):
     assert "key1" in postal.REQUEST_SCHEMA.names
 
 
-def test_network_tripwire_blocks_even_dns_without_opening_any_socket():
+def test_network_tripwire_blocks_even_dns_without_opening_any_socket() -> None:
     with materializer.offline_network():
         with pytest.raises(c.Stage09Error, match="NETWORK_ACCESS_PROHIBITED"):
             socket.getaddrinfo("synthetic.invalid", 443)
@@ -84,11 +87,15 @@ def test_network_tripwire_blocks_even_dns_without_opening_any_socket():
             socket.create_connection(("synthetic.invalid", 443))
 
 
-def test_protected_cli_guard_fails_before_path_access(monkeypatch, tmp_path, capsys):
+def test_protected_cli_guard_fails_before_path_access(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.setattr(
-        materializer.pack,
+        s09_reference_pack,
         "verify_lock",
         lambda *args: pytest.fail("Input opened before guard"),
     )
@@ -106,7 +113,7 @@ def test_protected_cli_guard_fails_before_path_access(monkeypatch, tmp_path, cap
     assert "synthetic-canary" not in capsys.readouterr().err
 
 
-def test_protected_consumer_has_no_local_bypass(monkeypatch, tmp_path):
+def test_protected_consumer_has_no_local_bypass(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     from safe_geocoding_pipeline.execution_policy import ExecutionPolicyError
@@ -115,17 +122,20 @@ def test_protected_consumer_has_no_local_bypass(monkeypatch, tmp_path):
         upstream.consume_accepted_stage08(tmp_path / "nonexistent")
 
 
-def test_post_success_presentation_failure_cannot_change_success(monkeypatch, tmp_path):
+def test_post_success_presentation_failure_cannot_change_success(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     class Broken:
-        def write(self, value):
+        def write(self, value: Any) -> None:
             raise OSError("synthetic broken stdout")
 
-        def flush(self):
+        def flush(self) -> None:
             raise OSError("synthetic broken flush")
 
     marker = tmp_path / io.SUCCESS_NAME
     marker.write_bytes(b"published synthetic sentinel")
-    monkeypatch.setattr(cli.sys, "stdout", Broken())
+    monkeypatch.setattr(sys, "stdout", Broken())
     outcome = io.PublicationResult(
         tmp_path,
         "f" * 64,
@@ -139,7 +149,7 @@ def test_post_success_presentation_failure_cannot_change_success(monkeypatch, tm
     assert marker.read_bytes() == b"published synthetic sentinel"
 
 
-def test_stage09_launcher_is_guarded_offline_and_syntax_valid():
+def test_stage09_launcher_is_guarded_offline_and_syntax_valid() -> None:
     root = Path(__file__).resolve().parents[1]
     path = root / "cluster/goethe_nhr/stage09_offline_reference_evidence.sbatch"
     text = path.read_text()
@@ -166,7 +176,7 @@ def test_stage09_launcher_is_guarded_offline_and_syntax_valid():
         assert prohibited not in text
 
 
-def test_source_runtime_guard_accepts_only_unchanged_stage08_fingerprints():
+def test_source_runtime_guard_accepts_only_unchanged_stage08_fingerprints() -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s08_address_evidence as s08
 
     assert (
@@ -176,7 +186,7 @@ def test_source_runtime_guard_accepts_only_unchanged_stage08_fingerprints():
     assert s08.stage08_schema_bundle_fingerprint() == upstream.STAGE08_SCHEMA_SHA256
 
 
-def test_extra_output_columns_fail_instead_of_being_silently_ignored(tmp_path):
+def test_extra_output_columns_fail_instead_of_being_silently_ignored(tmp_path: Path) -> None:
     writer = io.RelationWriter(
         tmp_path / "invalid", c.relation_schema("reference_match_member")
     )
@@ -185,8 +195,8 @@ def test_extra_output_columns_fail_instead_of_being_silently_ignored(tmp_path):
 
 
 def test_stage08_consumer_uses_accepted_marker_and_inventory_contract(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
     from safe_geocoding_pipeline.preprocessing.stages import s08_address_evidence as s08
@@ -194,7 +204,7 @@ def test_stage08_consumer_uses_accepted_marker_and_inventory_contract(
     # Invented empty physical fixture: only exercise the existing consumer
     # contract, never the guarded materializer or real accepted input paths.
     monkeypatch.setattr(upstream, "require_goethe_nhr_slurm", lambda *_: None)
-    physical = {"metadata_artifacts": []}
+    physical: dict[str, Any] = {"metadata_artifacts": []}
     for name, schema in (
         ("candidate_evidence", s08.candidate_evidence_schema()),
         ("parser_component_evidence", s08.parser_component_evidence_schema()),
@@ -246,7 +256,7 @@ def test_stage08_consumer_uses_accepted_marker_and_inventory_contract(
     }
 
 
-def test_full_lookup_collision_guard_spans_separate_shards(tmp_path):
+def test_full_lookup_collision_guard_spans_separate_shards(tmp_path: Path) -> None:
     import pyarrow as pa
     from safe_geocoding_pipeline.preprocessing.stages import (
         s09_reference_postal as postal,

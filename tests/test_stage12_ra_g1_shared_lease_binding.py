@@ -1,5 +1,7 @@
 """Historical records versus actual shared-lease live scratch; synthetic only."""
 
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 
 import pytest
@@ -15,7 +17,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 from safe_geocoding_pipeline.preprocessing.stages import s12_wf_ap2_scratch as scratch
 
 
-def with_scratch(record, size):
+def with_scratch(record: Any, size: int) -> Any:
     result = deepcopy(record)
     result["logical_scratch_bytes"] = size
     result["logical_allocations"][3]["bytes"] = size
@@ -24,7 +26,7 @@ def with_scratch(record, size):
 
 
 @pytest.mark.parametrize("size", [64640, 65151, 65152, 65536])
-def test_historical_record_parsing_does_not_assert_current_live_support(size):
+def test_historical_record_parsing_does_not_assert_current_live_support(size: int) -> None:
     record = with_scratch(binding(selection()), size)
     profile = {"sampling_runtime_bound_sha256": contract.digest(record),
                "sampling_assurance_method": a.METHOD}
@@ -33,10 +35,13 @@ def test_historical_record_parsing_does_not_assert_current_live_support(size):
 
 
 @pytest.mark.parametrize("size", [64640, 65151])
-def test_underdeclared_current_live_backing_rejects_before_facts(size, monkeypatch):
+def test_underdeclared_current_live_backing_rejects_before_facts(
+    size: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     selected = selection()
     auth = Authority(selected)
-    def forbidden(*_args):
+    def forbidden(*_args: Any) -> None:
         pytest.fail("underdeclared live backing reached original facts or authority")
     monkeypatch.setattr(auth, "resource_facts", forbidden)
     monkeypatch.setattr(auth, "initial_resource_facts", forbidden)
@@ -46,7 +51,7 @@ def test_underdeclared_current_live_backing_rejects_before_facts(size, monkeypat
     assert auth.charges == 0
 
 
-def test_exact_current_backing_retains_all_runtime_gates():
+def test_exact_current_backing_retains_all_runtime_gates() -> None:
     selected = selection()
     auth = Authority(selected)
     size = sum(scratch.RA_G1_CAPS.values())
@@ -57,12 +62,15 @@ def test_exact_current_backing_retains_all_runtime_gates():
 
 
 @pytest.mark.parametrize("family", ["historical", "bootstrap30", "shared_lease"])
-def test_real_builder_and_parsers_bind_exact_family_scratch(family, monkeypatch):
+def test_real_builder_and_parsers_bind_exact_family_scratch(
+    family: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     loader = builder_cases.module
     preparer = loader("stage12_prepare_ra_g1")
     original_build = preparer.build
     captured = []
-    def build(allocation, bootstrap, **kwargs):
+    def build(allocation: dict[str, Any], bootstrap: Any, **kwargs: Any) -> Any:
         if family != "historical" and kwargs["source_files"]:
             _selected, adoption, _reader = bootstrap_inputs()
             allocation["version"] = (preparer.SHARED_LEASE_ALLOCATION_VERSION

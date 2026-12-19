@@ -1,10 +1,14 @@
 """B2-RS1 synthetic accounting only; no live capacity or authority fixture."""
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator, cast
+from pathlib import Path
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 
+import platform
 from stage12_b2_synthetic import World, H
 from test_stage12_b2_runtime import configuration, pin, port, prep_grants
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -17,7 +21,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def model(plan=None):
+def model(plan: Any=None) -> dict[str, Any]:
     plans = [] if plan is None else plan if isinstance(plan, list) else [plan]
     members = [resources.member_workload(item) for item in plans]
     limits = {name: 1 for name in set(resources.COUNTS.values())}
@@ -36,7 +40,7 @@ def model(plan=None):
         max_response_bytes=16 * 2**20,
         commands=len(phases),
     )
-    components = []
+    components: list[Any] = []
     command_allocations = [dict.fromkeys(sorted(resources.COUNTS), 0) for _ in phases]
     for name in sorted(resources.COUNTS):
         predicate = (
@@ -156,16 +160,17 @@ def model(plan=None):
     return value
 
 
-def test_closed_model_derives_every_component_and_rejects_unknowns():
+def test_closed_model_derives_every_component_and_rejects_unknowns() -> None:
     value = model()
     assert resources.validate_model(value)["physical_bytes"] > 0
-    for mutation in (
+    mutations: tuple[Callable[[dict[str, Any]], object], ...] = (
         lambda x: x["components"].pop(),
         lambda x: x["components"][0].update(count_bound=2),
         lambda x: x["components"][0].update(retained_after_phase=False),
         lambda x: x.update(capacity_bytes=None),
         lambda x: x["commands"][0]["allocations"].update(ACCOUNTING_LEDGER=0),
-    ):
+    )
+    for mutation in mutations:
         changed = deepcopy(value)
         mutation(changed)
         with pytest.raises((contract.Stage12Error, TypeError)):
@@ -177,7 +182,7 @@ def test_closed_model_derives_every_component_and_rejects_unknowns():
         resources.validate_model(incomplete)
 
 
-def test_rs1_profile_plan_parse_without_reinterpreting_o1(tmp_path):
+def test_rs1_profile_plan_parse_without_reinterpreting_o1(tmp_path: Path) -> None:
     world = World(tmp_path, count=1)
     profile, plan, *_ = world.inputs()
     operations.validate_plan(profile=profile, plan=plan)
@@ -214,7 +219,7 @@ def test_rs1_profile_plan_parse_without_reinterpreting_o1(tmp_path):
         operations.validate_plan(mismatched_plan, successor_profile)
 
 
-def test_aggregate_model_binds_distinct_member_plans_without_reset(tmp_path):
+def test_aggregate_model_binds_distinct_member_plans_without_reset(tmp_path: Path) -> None:
     world = World(tmp_path, count=2)
     first_profile, first, *_ = world.inputs(size=5)
     _, second, *_ = world.inputs(size=40)
@@ -237,7 +242,7 @@ def test_aggregate_model_binds_distinct_member_plans_without_reset(tmp_path):
     assert len(retained["member_workloads"]) == 2
 
 
-def test_command_ledger_blocks_unclean_claim_and_preserves_chain(tmp_path):
+def test_command_ledger_blocks_unclean_claim_and_preserves_chain(tmp_path: Path) -> None:
     value = model()
     artifact = tmp_path / "artifact"
     artifact.mkdir(mode=0o700)
@@ -264,7 +269,7 @@ def test_command_ledger_blocks_unclean_claim_and_preserves_chain(tmp_path):
     assert not (tmp_path / "ledger/ACTIVE.json").exists()
 
 
-def test_command_ledger_reopens_cumulative_originals(tmp_path):
+def test_command_ledger_reopens_cumulative_originals(tmp_path: Path) -> None:
     value = model()
     artifact = tmp_path / "artifact"
     artifact.mkdir(mode=0o700)
@@ -291,7 +296,7 @@ def test_command_ledger_reopens_cumulative_originals(tmp_path):
         )
 
 
-def test_active_command_deadline_memory_and_generation_envelopes(tmp_path):
+def test_active_command_deadline_memory_and_generation_envelopes(tmp_path: Path) -> None:
     world = World(tmp_path)
     fake = SimpleNamespace(
         clock=world.clock,
@@ -317,10 +322,10 @@ def test_active_command_deadline_memory_and_generation_envelopes(tmp_path):
         _checking_generation=False,
         _last_generation_check=world.clock.now_ns(),
     )
-    runtime.RuntimePort.check_deadline(fake)
+    runtime.RuntimePort.check_deadline(cast(runtime.RuntimePort, fake))
     world.clock.advance(2_000_000)
     with pytest.raises(contract.Stage12Error, match="B2_RUNTIME_DEADLINE"):
-        runtime.RuntimePort.check_deadline(fake)
+        runtime.RuntimePort.check_deadline(cast(runtime.RuntimePort, fake))
 
     root = tmp_path / "generated"
     root.mkdir(mode=0o700)
@@ -330,10 +335,10 @@ def test_active_command_deadline_memory_and_generation_envelopes(tmp_path):
     fake._record_generated_bytes = fake._record_generated_files = 0
     fake.check_deadline = lambda: None
     with pytest.raises(contract.Stage12Error, match="B2_RS1_COMMAND_BOUND"):
-        runtime.RuntimePort.reconcile_generation(fake)
+        runtime.RuntimePort.reconcile_generation(cast(runtime.RuntimePort, fake))
 
 
-def test_campaign_command_scope_is_acyclic_and_runtime_bound(tmp_path):
+def test_campaign_command_scope_is_acyclic_and_runtime_bound(tmp_path: Path) -> None:
     world = World(tmp_path, count=1)
     values = world.inputs()
     legacy_profile, legacy_plan, start, science, admission, rows = values
@@ -349,8 +354,8 @@ def test_campaign_command_scope_is_acyclic_and_runtime_bound(tmp_path):
     inventory = {
         "version": "stage12_development_runtime_inventory_v1",
         "population_scope": b.SYNTHETIC,
-        "python_version": runtime.platform.python_version(),
-        "platform": runtime.platform.system(),
+        "python_version": platform.python_version(),
+        "platform": platform.system(),
         "source_inventory_sha256": b.digest(config["runtime"]["source_files"]),
         "continuous_service_state": "NOT_VERIFIED",
         "resource_sampling_is_service_monitoring": False,
@@ -442,7 +447,7 @@ def test_campaign_command_scope_is_acyclic_and_runtime_bound(tmp_path):
         config, plan_binding=resources.workload_binding(plan)
     )
 
-    def leaves(value, prefix=()):
+    def leaves(value: Any, prefix: tuple[Any, ...]=()) -> Iterator[Any]:
         if isinstance(value, dict):
             for key, child in value.items():
                 yield from leaves(child, (*prefix, key))

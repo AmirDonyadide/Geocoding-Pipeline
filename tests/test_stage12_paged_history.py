@@ -1,5 +1,8 @@
 """Invented private sources; no protected rows, provider or credentials."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any, Iterator
 import ast
 import hashlib
 import inspect
@@ -14,7 +17,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 
 
-def limits(**kwargs):
+def limits(**kwargs: Any) -> dict[str, Any]:
     return {
         "maximum_entries": 50000,
         "maximum_name_bytes": 512,
@@ -26,7 +29,7 @@ def limits(**kwargs):
     }
 
 
-def source(root, count=20):
+def source(root: Any, count: int=20) -> Any:
     io.reserve(root)
     io.reserve(root / "events")
     io.reserve(root / "attempts")
@@ -37,7 +40,7 @@ def source(root, count=20):
     return root
 
 
-def test_all_actual_name_families_have_exact_path_order_in_small_pages(tmp_path):
+def test_all_actual_name_families_have_exact_path_order_in_small_pages(tmp_path: Path) -> None:
     root = source(tmp_path / "source")
     selected = limits()
     actual = [root / name for name, _, _ in h.ordered(root, selected)]
@@ -70,8 +73,8 @@ def test_all_actual_name_families_have_exact_path_order_in_small_pages(tmp_path)
     ],
 )
 def test_pre_persist_post_persist_and_independent_opener_reject_mutations(
-    tmp_path, mutation
-):
+    tmp_path: Path, mutation: str
+) -> None:
     root = source(tmp_path / "source", 8)
     selected = limits(page_entries=2)
     with h.Fresh(root, limits=selected):
@@ -109,7 +112,7 @@ def test_pre_persist_post_persist_and_independent_opener_reject_mutations(
     assert not io.has_read_view()
 
 
-def test_fresh_page_read_rejects_changed_then_restored_source(tmp_path):
+def test_fresh_page_read_rejects_changed_then_restored_source(tmp_path: Path) -> None:
     root = source(tmp_path / "source")
     with pytest.raises(c.Stage12Error):
         with h.Fresh(root, limits=limits()):
@@ -121,14 +124,14 @@ def test_fresh_page_read_rejects_changed_then_restored_source(tmp_path):
     assert old._backing == 0
 
 
-def test_selected_caps_deadline_and_uncertain_output_preserve_originals(tmp_path):
+def test_selected_caps_deadline_and_uncertain_output_preserve_originals(tmp_path: Path) -> None:
     root = source(tmp_path / "source")
     with pytest.raises(c.Stage12Error):
         with h.Fresh(root, limits=limits(maximum_entries=5)):
             pass
     calls = [0]
 
-    def deadline():
+    def deadline() -> None:
         calls[0] += 1
         c.require(calls[0] < 12, "SYNTHETIC_DEADLINE")
 
@@ -144,7 +147,7 @@ def test_selected_caps_deadline_and_uncertain_output_preserve_originals(tmp_path
     assert old._backing == 0 and not io.has_read_view()
 
 
-def test_complete_source_larger_than_old_reader_enumerates_without_index(tmp_path):
+def test_complete_source_larger_than_old_reader_enumerates_without_index(tmp_path: Path) -> None:
     root = tmp_path / "events"
     io.reserve(root)
     # Sparse invented event bodies suffice to exercise actual filesystem
@@ -161,11 +164,11 @@ def test_complete_source_larger_than_old_reader_enumerates_without_index(tmp_pat
         list(h.event_paths(root, {**selected, "maximum_entries": old.MAX_ENTRIES}))
 
 
-def test_chain_uses_one_shared_arena_and_reopens_each_original(tmp_path):
+def test_chain_uses_one_shared_arena_and_reopens_each_original(tmp_path: Path) -> None:
     first = source(tmp_path / "first", 4)
     second = source(tmp_path / "second", 4)
 
-    def roots():
+    def roots() -> Any:
         return iter((first, second))
 
     with h.ChainFresh(tmp_path, roots, limits=limits()) as stage:
@@ -175,7 +178,7 @@ def test_chain_uses_one_shared_arena_and_reopens_each_original(tmp_path):
     assert stage.state == "VERIFIED" and old._backing == 0
 
 
-def test_declared_streaming_output_is_unreadable_until_registered(tmp_path):
+def test_declared_streaming_output_is_unreadable_until_registered(tmp_path: Path) -> None:
     root = source(tmp_path / "source", 4)
     with h.Fresh(root, limits=limits(page_entries=1), outputs={"ledger"}) as stage:
         io.write(root / "ledger", b"[")
@@ -189,7 +192,7 @@ def test_declared_streaming_output_is_unreadable_until_registered(tmp_path):
     assert stage.state == "VERIFIED" and old._backing == 0
 
 
-def test_numeric_directory_mutation_fails_before_next_page_return(tmp_path):
+def test_numeric_directory_mutation_fails_before_next_page_return(tmp_path: Path) -> None:
     root = source(tmp_path / "source", 20)
     with pytest.raises(c.Stage12Error):
         with h.Fresh(root, limits=limits(page_entries=1)):
@@ -202,7 +205,7 @@ def test_numeric_directory_mutation_fails_before_next_page_return(tmp_path):
 
 
 @pytest.mark.parametrize("boundary", ["read", "page", "finish"])
-def test_registered_output_replacement_with_identical_bytes_rejects(tmp_path, boundary):
+def test_registered_output_replacement_with_identical_bytes_rejects(tmp_path: Path, boundary: str) -> None:
     root = source(tmp_path / "source", 4)
     with pytest.raises(c.Stage12Error):
         with h.Fresh(root, limits=limits(page_entries=1), outputs={"ledger"}) as stage:
@@ -223,7 +226,7 @@ def test_registered_output_replacement_with_identical_bytes_rejects(tmp_path, bo
 
 # Exact pre-repair partition oracle from bddb1ff; it changes no source reader.
 _BASELINE_BUCKETS = 4096
-def _baseline_bucket(self, name):
+def _baseline_bucket(self: Any, name: str) -> Any:
     buckets = min(
         _BASELINE_BUCKETS,
         max(1, self.limits["maximum_entries"] // self.limits["page_entries"]),
@@ -251,7 +254,7 @@ class _BaselineFresh(h.Fresh):
     _bucket = _baseline_bucket
 
 
-def test_affinity_canonical_work_and_attempt_geometries_preserve_fallback(tmp_path):
+def test_affinity_canonical_work_and_attempt_geometries_preserve_fallback(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
     selected = limits(maximum_entries=4096, page_entries=128)
     stage = h.Fresh(tmp_path / "campaign", limits=selected)
@@ -284,7 +287,7 @@ def test_affinity_canonical_work_and_attempt_geometries_preserve_fallback(tmp_pa
             current._bucket("events/00000000000000000000.json")
 
 
-def _affinity_source(root):
+def _affinity_source(root: Any) -> Any:
     io.reserve(root)
     io.reserve(root / "work")
     io.reserve(root / "attempts")
@@ -300,7 +303,11 @@ def _affinity_source(root):
 
 @pytest.mark.parametrize("kind", ["work", "attempt"])
 @pytest.mark.parametrize("mutation", ["content", "missing", "added_alias", "source_inode", "mode", "symlink", "root", "ancestor"])
-def test_affinity_cached_pages_preserve_original_and_final_rejection(tmp_path, kind, mutation):
+def test_affinity_cached_pages_preserve_original_and_final_rejection(
+    tmp_path: Path,
+    kind: str,
+    mutation: str,
+) -> None:
     outcomes = []
     for index, reader_type in enumerate((_BaselineFresh, h.Fresh)):
         parent = tmp_path / str(index)
@@ -340,11 +347,11 @@ def test_affinity_cached_pages_preserve_original_and_final_rejection(tmp_path, k
     assert outcomes[0] == outcomes[1]
 
 
-def test_affinity_deadline_cache_hits_and_uncertain_outputs_remain_fail_closed(tmp_path):
+def test_affinity_deadline_cache_hits_and_uncertain_outputs_remain_fail_closed(tmp_path: Path) -> None:
     for index, reader_type in enumerate((_BaselineFresh, h.Fresh)):
         root = _affinity_source(tmp_path / str(index))
         expired = [False]
-        def check():
+        def check() -> None:
             if expired[0]:
                 raise TimeoutError("SYNTHETIC_DEADLINE")
         with pytest.raises(TimeoutError):
@@ -360,7 +367,7 @@ def test_affinity_deadline_cache_hits_and_uncertain_outputs_remain_fail_closed(t
         assert old._backing == 0 and not io.has_read_view()
 
 
-def _live_report_replay(root, original, start, cut):
+def _live_report_replay(root: Any, original: Any, start: Any, cut: Any) -> tuple[Any, Any]:
     """New invented unit journal/sole writer; never reconstruct live owner fields."""
     from test_stage12_public_operations_v2 import FakeClock
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as journal
@@ -393,7 +400,12 @@ def _live_report_replay(root, original, start, cut):
 
 
 @pytest.mark.parametrize("corrupt", [False, True])
-def test_affinity_live_prefix_report_metrics_receipt_unknowns_and_physical_work_match(tmp_path, monkeypatch, corrupt, record_property):
+def test_affinity_live_prefix_report_metrics_receipt_unknowns_and_physical_work_match(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    corrupt: bool,
+    record_property: Any,
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as journal
@@ -414,42 +426,42 @@ def test_affinity_live_prefix_report_metrics_receipt_unknowns_and_physical_work_
         if corrupt:
             path = root / "attempts" / audit.name_for(1, 1) / (audit.name_for(1, 1) + "_receipt.json")
             path.write_bytes(b"{}\n")
-        def works():
+        def works() -> Iterator[Any]:
             for row in rows:
                 yield io.metadata(io.read(root / "work" / f"{row['work_id']:020d}.json"))
         actual_index = work_index.WorkIndex(works, lambda key: io.metadata(io.read(root / "work" / f"{key:020d}.json")), plan)
-        def verify_receipt(row, body):
+        def verify_receipt(row: dict[str, Any], body: Any) -> Any:
             name = audit.name_for(row["work_id"], body["attempt"])
             attempt = root / "attempts" / name
             assert io.metadata(io.read(attempt / "work.json")) == row
             terminal = audit.reopen(attempt, name, validator=cli.public_shapes, context=operational_audit.DataContext(None))
             operations.require(c.sha(io.read(attempt / (name + "_receipt.json"))).hex() == body["receipt_inventory_sha256"])
             return terminal
-        def repeat_evidence():
+        def repeat_evidence() -> tuple[Any, bool]:
             comparisons = list(journal.read_array(root / "repeat_comparison.json"))
             return operations.digest(comparisons), all(row["equal"] for row in comparisons)
         observed = dict(member_rows=0, hash_calls=0, reads=0, read_bytes=0, opens=0)
         original_members = reader_type._members
         original_hash = old.hash_file
         original_read, original_pread, original_open = os.read, os.pread, os.open
-        def members(self):
+        def members(self: Any) -> Iterator[Any]:
             for member in original_members(self):
                 observed["member_rows"] += 1
                 yield member
-        def hashed(*args, **kwargs):
+        def hashed(*args: Any, **kwargs: Any) -> Any:
             observed["hash_calls"] += 1
             return original_hash(*args, **kwargs)
-        def read(fd, count):
+        def read(fd: int, count: int) -> Any:
             value = original_read(fd, count)
             observed["reads"] += 1
             observed["read_bytes"] += len(value)
             return value
-        def pread(fd, count, offset):
+        def pread(fd: int, count: int, offset: int) -> Any:
             value = original_pread(fd, count, offset)
             observed["reads"] += 1
             observed["read_bytes"] += len(value)
             return value
-        def opening(*args, **kwargs):
+        def opening(*args: Any, **kwargs: Any) -> Any:
             observed["opens"] += 1
             return original_open(*args, **kwargs)
         started = time.monotonic_ns()
@@ -461,6 +473,7 @@ def test_affinity_live_prefix_report_metrics_receipt_unknowns_and_physical_work_
                 patch.setattr(os, "pread", pread)
                 patch.setattr(os, "open", opening)
                 with reader_type(root, limits=limits(page_entries=128), outputs={"measurement_event_prefix.json"}, descriptor_relative=True) as stage:
+                    assert log is not None
                     prefix = journal.MeasurementPrefix(log)
                     assert prefix.journal is log and prefix.build()
                     result = reporting.block_report(plan, profile, 1, events=prefix.events, works=works,
@@ -487,7 +500,10 @@ def test_affinity_live_prefix_report_metrics_receipt_unknowns_and_physical_work_
     record_property("performance_scope", "SMALL_LOCAL_BASELINE_FIRST_REAL_IO_NOT_GOETHE_OR_FULL512_QUALIFICATION")
 
 
-def test_affinity_work_stays_generic_across_event_work_attempt_transitions(tmp_path, monkeypatch):
+def test_affinity_work_stays_generic_across_event_work_attempt_transitions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = _affinity_source(tmp_path / "source")
     io.reserve(root / "events")
     for number in range(1, 7):
@@ -496,10 +512,10 @@ def test_affinity_work_stays_generic_across_event_work_attempt_transitions(tmp_p
     generic = []
     original_numeric = h.Fresh._numeric_page
     original_snapshot = h.Fresh._snapshot
-    def numeric_page(self, target):
+    def numeric_page(self: Any, target: Any) -> Any:
         numeric.append(target)
         return original_numeric(self, target)
-    def snapshot(self, target=None):
+    def snapshot(self: Any, target: Any=None) -> Any:
         if target is not None and not self._numeric_name(target):
             generic.append(target)
         return original_snapshot(self, target)
@@ -530,7 +546,7 @@ class _OldCaptureWindowFresh(h.Fresh):
     _snapshot = _capture_namespace["_snapshot"]
 
 
-def _capture_window_source(root, count=8):
+def _capture_window_source(root: Any, count: int=8) -> tuple[Any, Any]:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
 
     io.reserve(root)
@@ -543,7 +559,10 @@ def _capture_window_source(root, count=8):
 
 
 @pytest.mark.parametrize("position", [1, 4, 5, 8])
-def test_capture_window_first_prefix_and_target_beyond_prefix_are_bounded(tmp_path, position):
+def test_capture_window_first_prefix_and_target_beyond_prefix_are_bounded(
+    tmp_path: Path,
+    position: int,
+) -> None:
     root, attempt = _capture_window_source(tmp_path / "source")
     selected = limits(maximum_entries=150000, page_entries=4)
     with h.Fresh(root, limits=selected, descriptor_relative=True) as stage:
@@ -559,7 +578,7 @@ def test_capture_window_first_prefix_and_target_beyond_prefix_are_bounded(tmp_pa
 
 
 @pytest.mark.parametrize("kind", ["absent", "directory"])
-def test_capture_window_absent_or_directory_target_never_returns_bytes(tmp_path, kind):
+def test_capture_window_absent_or_directory_target_never_returns_bytes(tmp_path: Path, kind: str) -> None:
     outcomes = []
     for index, reader_type in enumerate((_OldCaptureWindowFresh, h.Fresh)):
         root, attempt = _capture_window_source(tmp_path / str(index))
@@ -573,7 +592,10 @@ def test_capture_window_absent_or_directory_target_never_returns_bytes(tmp_path,
 
 
 @pytest.mark.parametrize("mutation", ["content", "missing", "mode", "source_inode", "root", "ancestor", "extra", "truncated"])
-def test_capture_window_backward_requested_row_and_final_membership_reject(tmp_path, mutation):
+def test_capture_window_backward_requested_row_and_final_membership_reject(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
     for index, reader_type in enumerate((_OldCaptureWindowFresh, h.Fresh)):
         parent = tmp_path / str(index)
         io.reserve(parent)
@@ -610,12 +632,12 @@ def test_capture_window_backward_requested_row_and_final_membership_reject(tmp_p
         assert old._backing == 0 and not io.has_read_view()
 
 
-def test_capture_window_retained_earlier_row_still_checks_deadline_and_reopens(tmp_path):
+def test_capture_window_retained_earlier_row_still_checks_deadline_and_reopens(tmp_path: Path) -> None:
     for index, reader_type in enumerate((_OldCaptureWindowFresh, h.Fresh)):
         root, attempt = _capture_window_source(tmp_path / str(index), 4)
         expired = [False]
 
-        def check():
+        def check() -> None:
             if expired[0]:
                 raise TimeoutError("SYNTHETIC_DEADLINE")
 
@@ -629,7 +651,15 @@ def test_capture_window_retained_earlier_row_still_checks_deadline_and_reopens(t
         assert old._backing == 0 and not io.has_read_view()
 
 
-def _actual_original_closure_callback(root, works, plan, start, verify_receipt, writer, clock):
+def _actual_original_closure_callback(
+    root: Any,
+    works: Any,
+    plan: dict[str, Any],
+    start: Any,
+    verify_receipt: Any,
+    writer: Any,
+    clock: Any,
+) -> Any:
     """The actual CLI callback AST, with real invented Journal/Writer/readers.
 
     This is a bounded unit context, not a reconstructed live Coordinator or a
@@ -646,7 +676,7 @@ def _actual_original_closure_callback(root, works, plan, start, verify_receipt, 
     owner = diagnostic.Failures(clock, closure=True)
     deadline = recovery.Deadline(clock, plan["budgets"]["active_duration_ms"] * 1000000)
 
-    def closure_mark(stage, *, completed=False):
+    def closure_mark(stage: str, *, completed: bool=False) -> None:
         owner.closure_boundary(stage, completed=completed, writer=writer, deadline=deadline, guard="CAPTURE_CUMULATIVE")
 
     namespace = dict(output=root, works=works, plan=plan, start=start, block_id=1, verify_receipt=verify_receipt,
@@ -656,7 +686,12 @@ def _actual_original_closure_callback(root, works, plan, start, verify_receipt, 
 
 
 @pytest.mark.parametrize("corrupt", [False, True])
-def test_capture_window_actual_original_replay_receipts_and_report_match(tmp_path, monkeypatch, corrupt, record_property):
+def test_capture_window_actual_original_replay_receipts_and_report_match(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    corrupt: bool,
+    record_property: Any,
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_audit as audit
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as journal
@@ -680,13 +715,13 @@ def test_capture_window_actual_original_replay_receipts_and_report_match(tmp_pat
             name = audit.name_for(1, 1)
             (root / "attempts" / name / (name + "_receipt.json")).write_bytes(b"{}\n")
 
-        def works():
+        def works() -> Iterator[Any]:
             for row in rows:
                 yield io.metadata(io.read(root / "work" / f"{row['work_id']:020d}.json"))
 
         actual_index = work_index.WorkIndex(works, lambda key: io.metadata(io.read(root / "work" / f"{key:020d}.json")), plan)
 
-        def verify_receipt(row, body):
+        def verify_receipt(row: dict[str, Any], body: Any) -> Any:
             name = audit.name_for(row["work_id"], body["attempt"])
             attempt = root / "attempts" / name
             assert io.metadata(io.read(attempt / "work.json")) == row
@@ -694,7 +729,7 @@ def test_capture_window_actual_original_replay_receipts_and_report_match(tmp_pat
             operations.require(c.sha(io.read(attempt / (name + "_receipt.json"))).hex() == body["receipt_inventory_sha256"])
             return terminal
 
-        def repeat_evidence():
+        def repeat_evidence() -> tuple[Any, bool]:
             comparison = list(journal.read_array(root / "repeat_comparison.json"))
             return operations.digest(comparison), all(row["equal"] for row in comparison)
 
@@ -702,33 +737,33 @@ def test_capture_window_actual_original_replay_receipts_and_report_match(tmp_pat
         original_snapshot, original_members = reader_type._snapshot, reader_type._members
         original_hash, original_read, original_pread, original_open = old.hash_file, os.read, os.pread, os.open
 
-        def snapshot(self, target=None):
+        def snapshot(self: Any, target: Any=None) -> Any:
             if target is not None and not self._numeric_name(target):
                 observed["generic_page_fills"] += 1
             return original_snapshot(self, target)
 
-        def members(self):
+        def members(self: Any) -> Iterator[Any]:
             for member in original_members(self):
                 observed["member_rows"] += 1
                 yield member
 
-        def hashed(*args, **kwargs):
+        def hashed(*args: Any, **kwargs: Any) -> Any:
             observed["hash_calls"] += 1
             return original_hash(*args, **kwargs)
 
-        def read(fd, amount):
+        def read(fd: int, amount: int) -> Any:
             raw = original_read(fd, amount)
             observed["reads"] += 1
             observed["read_bytes"] += len(raw)
             return raw
 
-        def pread(fd, amount, offset):
+        def pread(fd: int, amount: int, offset: int) -> Any:
             raw = original_pread(fd, amount, offset)
             observed["reads"] += 1
             observed["read_bytes"] += len(raw)
             return raw
 
-        def opening(*args, **kwargs):
+        def opening(*args: Any, **kwargs: Any) -> Any:
             observed["opens"] += 1
             return original_open(*args, **kwargs)
 
@@ -744,8 +779,10 @@ def test_capture_window_actual_original_replay_receipts_and_report_match(tmp_pat
                 patch.setattr(os, "open", opening)
                 with h.selected(selected), reader_type(root, limits=selected, outputs={"measurement_event_prefix.json", "block_report.json"},
                         events={f"events/{log.seq+n:020d}.json" for n in (1, 2)}, descriptor_relative=True) as stage:
+                    assert log is not None
                     prefix = journal.MeasurementPrefix(log)
                     assert prefix.journal is log and prefix.build()
+                    assert log is not None
                     assert "measurement_event_prefix.json" in stage.additions
                     report = reporting.block_report(plan, profile, 1, events=prefix.events, works=works, verified_receipt=verify_receipt,
                         repeat_evidence=repeat_evidence, monitoring_closed=lambda: profile["monitoring"]["mode"] == "PUBLIC_GAPS_ONLY", work_index=actual_index)

@@ -10,9 +10,48 @@ import sys
 from types import ModuleType
 from . import s12_public_sampling_contract as a
 from . import s12_retrieval_contract as c
+from typing import Any, Protocol, TYPE_CHECKING
+from collections.abc import Callable, Iterable, Mapping
 
 
-def maximum_ack_age_ns(contract):
+if TYPE_CHECKING:
+    from .s12_public_journal import Writer, Journal
+    from .s12_public_scheduler import Clock
+    from .s12_public_timing import PublicTiming
+
+
+class SamplingCoordinator(Protocol):
+    contract: ModuleType
+    writer: Writer
+    journal: Journal
+    clock: Clock
+    plan: dict[str, Any]
+    profile: dict[str, Any]
+    ap_baseline: dict[str, Any] | None
+    ap_cut_fault: bool
+    ap_cut_granted: bool
+    ap_persisted: int
+    ap_revision: int
+    begin_in_progress: bool
+    finalized_ticket: int
+    last_sample_ns: int
+    last_ticket: int
+    measurement_failed: bool
+    mutation: threading.Lock
+    safety: threading.RLock
+    safety_barriers: int
+    state: str
+    stop_reason: str | None
+    timing_observer: PublicTiming | None
+    wake: threading.Event
+
+    @property
+    def slots(self) -> Mapping[tuple[int, int], object]: ...
+    def ap_state(self) -> tuple[int, dict[str, Any]]: ...
+    def free_bytes(self) -> int: ...
+
+
+def maximum_ack_age_ns(contract: ModuleType) -> int | None:
     """Only the real selected representative contract withdraws the age gate."""
     selected=sys.modules.get("safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_rep_ack_contract")
     fair=sys.modules.get("safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_rep_fair_contract")
@@ -26,7 +65,7 @@ def maximum_ack_age_ns(contract):
     return 500_000_000
 
 
-def positive_coverage_only(contract):
+def positive_coverage_only(contract: ModuleType) -> bool:
     """Only the exact adopted family separates positive AP coverage gaps."""
     selected = sys.modules.get(
         "safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_rep_coverage_contract"
@@ -42,7 +81,7 @@ def positive_coverage_only(contract):
     return False
 
 
-def count(value):
+def count(value: int | None) -> dict[str, int | None]:
     return {"value": value, "confirmed_min": value or 0}
 
 
@@ -51,7 +90,7 @@ class SamplingFailure(RuntimeError):
 
 
 class Sampler:
-    def __init__(self, coordinator):
+    def __init__(self, coordinator: SamplingCoordinator) -> None:
         self.contract = coordinator.contract
         self.maximum_ack_age_ns = maximum_ack_age_ns(self.contract)
         self.positive_coverage_only = positive_coverage_only(self.contract)
@@ -89,32 +128,32 @@ class Sampler:
             self.witnessed
         ) = 0
         self.occupied = 0
-        self.failure = None
-        self.first_fault = None
+        self.failure: str | None = None
+        self.first_fault: dict[str, Any] | None = None
         self.diagnostic_faults = 0
         self.failure_stage = "ACQUIRE"
         self.fault_written = False
-        self.anchor = None
-        self.seed = None
-        self.head = None
-        self.association = None
-        self.last_observed = None
-        self.last_witness_reopened = None
-        self.open_seq = None
+        self.anchor: int | None = None
+        self.seed: str | None = None
+        self.head: str | None = None
+        self.association: str | None = None
+        self.last_observed: int | None = None
+        self.last_witness_reopened: int | None = None
+        self.open_seq: int | None = None
         self.opened = False
-        self.producer_closed = None
-        self.close_requested = None
-        self.cut = None
+        self.producer_closed: int | None = None
+        self.close_requested: int | None = None
+        self.cut: dict[str, Any] | None = None
         self.cut_taken = False
-        self.final_seq = None
-        self.final_observed = None
+        self.final_seq: int | None = None
+        self.final_observed: int | None = None
         self.owner_busy = False
         self.stop = threading.Event()
-        self.thread = None
-        self.action_started = None
+        self.thread: threading.Thread | None = None
+        self.action_started: int | None = None
         self.closed = False
-        self.close_body = None
-        self.close_end = None
+        self.close_body: dict[str, Any] | None = None
+        self.close_end: float | None = None
         self.close_failed = False
         self.maximum_gap = 0
         self.gaps = 0
@@ -122,27 +161,27 @@ class Sampler:
         # Fixed metadata never synthesizes observations or authorizes workload.
         self.health_gap_count = 0
         self.maximum_health_age = 0
-        self._health_gap_previous = None
+        self._health_gap_previous: int | None = None
         self.maximum_age = 0
-        self.final_ack = None
+        self.final_ack: int | None = None
         self.deadline_ns = self.clock.now_ns() + int(
             self.writer.remaining_seconds() * 1e9
         )
-        self.traces = [None] * 16
-        self.pending_release = None
+        self.traces: list[dict[str, Any] | None] = [None] * 16
+        self.pending_release: int | None = None
         self.log.ap_inventory_limit = coordinator.plan["sampling_budget"][
             "maximum_inventory_versions_per_segment"
         ]
-        self.owner_ident = None
+        self.owner_ident: int | None = None
         self.log.ap_pending_events = 4
         self.log.ap_pending_bytes = 32768
         self.maximum_observations = coordinator.plan["sampling_budget"][
             "maximum_observations"
         ]
 
-    def _retain_first_fault(self, code, stage="ACQUIRE", *,
-                            predicate_origin="UNAVAILABLE", caller_context="UNSPECIFIED",
-                            previous=None, candidate=None, health_time=None):
+    def _retain_first_fault(self, code: str, stage: str = "ACQUIRE", *,
+                            predicate_origin: str = "UNAVAILABLE", caller_context: str = "UNSPECIFIED",
+                            previous: int | None = None, candidate: int | None = None, health_time: int | None = None) -> None:
         # Supplementary diagnostics must never change the original guard path.
         try:
             self._capture_first_fault(code, stage,
@@ -151,14 +190,14 @@ class Sampler:
         except BaseException:
             self.diagnostic_faults = min(2**64 - 1, self.diagnostic_faults + 1)
 
-    def _capture_first_fault(self, code, stage="ACQUIRE", *,
-                            predicate_origin="UNAVAILABLE", caller_context="UNSPECIFIED",
-                            previous=None, candidate=None, health_time=None):
+    def _capture_first_fault(self, code: str, stage: str = "ACQUIRE", *,
+                            predicate_origin: str = "UNAVAILABLE", caller_context: str = "UNSPECIFIED",
+                            previous: int | None = None, candidate: int | None = None, health_time: int | None = None) -> None:
         # Called under the existing sampler RLock, before fault state/operands
         # change. Never retain an exception, frame, or arbitrary source value.
         if self.first_fault is not None or self.failure is not None:
             return
-        def scalar(value):
+        def scalar(value: object) -> int | None:
             return value if type(value) is int and 0 <= value < 2**64 else None
         try:
             checked = scalar(self.clock.now_ns())
@@ -187,7 +226,7 @@ class Sampler:
             except BaseException:
                 self.diagnostic_faults = min(2**64 - 1, self.diagnostic_faults + 1)
 
-    def fail(self, code, stage="ACQUIRE"):
+    def fail(self, code: str, stage: str="ACQUIRE") -> None:
         a = self.contract
         a.validate_type(code, "SamplingFailure")
         with self.lock:
@@ -219,7 +258,7 @@ class Sampler:
             self.co.wake.set()
         self.writer.wake.set()
 
-    def anchor_open(self, event):
+    def anchor_open(self, event: dict[str, Any]) -> None:
         a = self.contract
         a.require(self.anchor is None)
         self.anchor = event["mono_ns"]
@@ -240,7 +279,7 @@ class Sampler:
         )
         self.thread.start()
 
-    def publish_open(self):
+    def publish_open(self) -> None:
         a = self.contract
         self.log.event(
             "SAMPLING_OPEN",
@@ -257,13 +296,14 @@ class Sampler:
         self.opened = True
         self.writer.wake.set()
 
-    def health(self, *, caller_context="UNSPECIFIED"):
+    def health(self, *, caller_context: str="UNSPECIFIED") -> None:
         with self.lock:
             # Acquire commits last_observed under this same lock. A clock read
             # taken before waiting could otherwise precede a newer commit.
             now = self.clock.now_ns()
             if self.anchor is None:
                 return
+            assert self.last_observed is not None
             if now < self.last_observed:
                 self._retain_first_fault("CLOCK_INVALID", predicate_origin="HEALTH_CLOCK_ORDER", caller_context=caller_context, previous=self.last_observed, health_time=now)
                 self.fail("CLOCK_INVALID")
@@ -310,7 +350,7 @@ class Sampler:
         if now >= self.deadline_ns:
             self.fail("DRAIN_EXPIRED", "DRAIN")
 
-    def _reserve(self, final=False):
+    def _reserve(self, final: bool = False) -> tuple[int, int] | None:
         a = self.contract
         with self.lock:
             if self.co.ap_cut_fault:
@@ -328,6 +368,7 @@ class Sampler:
                     and self.occupied == 0
                     and not self.owner_busy
                 )
+                assert self.cut is not None
                 a.require(
                     self.cut["prefix_last_event_seq"] == self.log.seq
                     and self.cut["prefix_last_event_sha256"] == self.log.last_hash
@@ -359,7 +400,7 @@ class Sampler:
             self.observed[i] = 0
             self.owner_busy = True
             if self.co.timing_observer is not None:
-                row = {k: None for k in a.ASYNC_FIELDS}
+                row: dict[str, Any] = {k: None for k in a.ASYNC_FIELDS}
                 row.update(
                     row_kind="PERIODIC_ASYNC",
                     phase_id=self.co.timing_observer.phase_id,
@@ -376,12 +417,12 @@ class Sampler:
             self.states[i] = 1
             return i, self.occupied
 
-    def trace_mark(self, i, name, value=None):
+    def trace_mark(self, i: int, name: str, value: int | str | None = None) -> None:
         row = self.traces[i]
         if row is not None:
             row[name] = self.clock.now_ns() if value is None else value
 
-    def event_milestone(self, kind, obj, stage):
+    def event_milestone(self, kind: str, obj: dict[str, Any], stage: str) -> None:
         a = self.contract
         if kind not in ("RESOURCE_SAMPLE", "SAMPLE_ACK"):
             return
@@ -406,7 +447,7 @@ class Sampler:
         elif kind == "RESOURCE_SAMPLE":
             self.trace_mark(i, "append_complete_ns")
 
-    def uncertain_traces(self):
+    def uncertain_traces(self) -> None:
         # Snapshot only; independent checkpoint worker owns all telemetry I/O.
         # Up to16 rows, no Future or growing list. Occupied credits stay held.
         from .s12_public_timing import safe_call
@@ -421,14 +462,15 @@ class Sampler:
             if row is not None:
                 safe_call(self.co.timing_observer, "periodic", row)
 
-    def pair_return(self):
+    def pair_return(self) -> None:
         if self.pending_release is not None:
             self.trace_mark(self.pending_release, "pair_action_return_ns")
 
-    def after_turn(self):
+    def after_turn(self) -> None:
         a = self.contract
         i = self.pending_release
         a.require(i is not None)
+        assert i is not None
         self.trace_mark(i, "pair_post_action_complete_ns")
         if self.writer.failed.is_set():
             return
@@ -448,7 +490,10 @@ class Sampler:
 
             safe_call(self.co.timing_observer, "periodic", row)
 
-    def acquire(self, final=False):
+    def acquire(self, final: bool=False) -> bool:
+        raw: bytes | None
+        value: dict[str, Any] | None
+        state: dict[str, Any] | None
         a = self.contract
         a.require(threading.get_ident() == self.owner_ident)
         reservation = self._reserve(final)
@@ -520,6 +565,7 @@ class Sampler:
                     ]:
                         self.trace_mark(i, key, val)
                     previous_observed = self.last_observed
+                    assert previous_observed is not None
                     gap = observed - previous_observed
                     if gap < 0 or gap > 100_000_000:
                         self._retain_first_fault("ACQUISITION_GAP", predicate_origin="ACQUISITION_INTERVAL", caller_context="ACQUIRE", previous=previous_observed, candidate=observed)
@@ -550,7 +596,7 @@ class Sampler:
                 self.owner_busy = False
                 self.condition.notify_all()
 
-    def _owner(self):
+    def _owner(self) -> None:
         self.owner_ident = threading.get_ident()
         try:
             while not self.stop.is_set():
@@ -565,6 +611,7 @@ class Sampler:
                 if final:
                     self.acquire(True)
                     return
+                assert self.last_observed is not None
                 due = self.last_observed + 50_000_000
                 if self.clock.now_ns() >= due:
                     self.acquire()
@@ -573,7 +620,7 @@ class Sampler:
         except BaseException:
             self.fail("OWNER_FAILED")
 
-    def transfer_event(self, kind):
+    def transfer_event(self, kind: str) -> None:
         # Transfer prepaid liabilities, before I/O; uncertainty never refunds.
         a = self.contract
         if kind not in (
@@ -591,7 +638,7 @@ class Sampler:
             self.log.ap_pending_events -= 1
             self.log.ap_pending_bytes -= 8192
 
-    def service(self):
+    def service(self) -> bool:
         if self.successor_scratch:
             from .s12_wf_ap2_scratch import lease
 
@@ -609,7 +656,7 @@ class Sampler:
                 prepared = None
         return self._service()
 
-    def _prepare_service(self):
+    def _prepare_service(self) -> tuple[int, dict[str, Any], str] | None:
         a = self.contract
         self.writer.assert_owner()
         if not self.opened or self.writer.failed.is_set():
@@ -636,7 +683,9 @@ class Sampler:
             self.trace_mark(i, "writer_entry_ns", self.action_started)
             return i, value, observation_sha256
 
-    def _service(self, prepared=None):
+    def _service(self, prepared: tuple[int, dict[str, Any], str] | None = None) -> bool:
+        value: dict[str, Any] | None
+        observation_sha256: str | None
         a = self.contract
         """Writer-only one atomic pair, including its witness; no recursive call."""
         if prepared is None:
@@ -722,7 +771,7 @@ class Sampler:
             self.action_started = None
             prepared = value = observation_sha256 = None
 
-    def probe_cut(self):
+    def probe_cut(self) -> None:
         a = self.contract
         self.writer.assert_owner()
         with self.lock:
@@ -763,9 +812,10 @@ class Sampler:
                 )
             self.condition.notify_all()
 
-    def close(self):
+    def close(self) -> dict[str, Any]:
         a = self.contract
         if self.closed:
+            assert self.close_body is not None
             return self.close_body
         if self.close_failed:
             raise SamplingFailure("DRAIN_EXPIRED")
@@ -774,6 +824,7 @@ class Sampler:
             self.close_end = time.monotonic() + min(5, self.writer.remaining_seconds())
         self.writer.wake.set()
         end = self.close_end
+        assert end is not None
         while True:
             self.health(caller_context="CLOSE")
             if self.writer.failed.is_set():
@@ -843,7 +894,7 @@ class Sampler:
         return body
 
 
-def inspect(factory, profile, start, *, maximum_segments, contract=a):
+def inspect(factory: Callable[[], Iterable[dict[str, Any]]], profile: dict[str, Any], start: dict[str, Any], *, maximum_segments: int, contract: ModuleType = a) -> list[dict[str, Any]]:
     """Fresh streaming validation. Revision cache is disposable and capped512.
 
     A rare older/future revision uses a fresh original pass, never a campaign
@@ -852,16 +903,16 @@ def inspect(factory, profile, start, *, maximum_segments, contract=a):
     a = contract
     ack_limit = maximum_ack_age_ns(a)
     coverage_only = positive_coverage_only(a)
-    results = []
-    context = None
-    previous = None
+    results: list[dict[str, Any]] = []
+    context: dict[str, Any] | None = None
+    previous: str | None = None
     seq = 0
     epoch = None
     mono = 0
     revision_key = None
-    revision_rows = {}
+    revision_rows: dict[int, tuple[int, dict[str, Any]]] = {}
 
-    def revision(segment, r):
+    def revision(segment: int, r: int) -> tuple[tuple[int, dict[str, Any]], int | None]:
         # Disposable, source-fresh bounded join: at most512 revisions. One fresh
         # traversal per511-revision block, not per observation. Acquisition
         # revisions are checked monotone below; no cross-validation-stage cache.
@@ -889,7 +940,7 @@ def inspect(factory, profile, start, *, maximum_segments, contract=a):
         a.require(r in revision_rows)
         return revision_rows[r], revision_rows.get(r + 1, (None, None))[0]
 
-    def finish(s):
+    def finish(s: dict[str, Any]) -> dict[str, Any]:
         close = s["close"]
         known = close is not None
         n = s["n"]
@@ -908,6 +959,7 @@ def inspect(factory, profile, start, *, maximum_segments, contract=a):
         if coverage_only:
             coverage_complete = coverage_complete and health_gaps == 0
             if known:
+                assert maximum_health_age is not None
                 a.require(
                     health_gaps <= n + 1
                     and
@@ -1076,6 +1128,7 @@ def inspect(factory, profile, start, *, maximum_segments, contract=a):
             )
         s = context
         a.require(s is not None and event["segment_id"] == s["segment"])
+        assert s is not None
         if s["pending"] is not None:
             a.require(kind == "SAMPLE_ACK")
         if kind == "SAMPLING_OPEN":

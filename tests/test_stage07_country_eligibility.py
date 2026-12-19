@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 import json
 from pathlib import Path
 
@@ -12,11 +13,11 @@ from safe_geocoding_pipeline.preprocessing.stages.s07_country_eligibility import
     COUNTRY_MISSING,
     COUNTRY_PARTIAL,
     COUNTRY_UNANIMOUS_VALID,
-    DEEPPARSE,
+    DEEPPARSE as _DEEPPARSE,
     ELIGIBILITY_MANIFEST_RELATIVE_PATH,
     ELIGIBLE_BOTH,
     ELIGIBLE_LIBPOSTAL_ONLY,
-    LIBPOSTAL,
+    LIBPOSTAL as _LIBPOSTAL,
     PARSER_ELIGIBILITY_AMBIGUOUS_COUNTRY,
     PARSER_ELIGIBILITY_INVALID_COUNTRY,
     PARSER_ELIGIBILITY_MISSING_COUNTRY,
@@ -30,6 +31,10 @@ from safe_geocoding_pipeline.preprocessing.stages.s07_country_eligibility import
     parser_eligibility,
 )
 
+
+assert _LIBPOSTAL == "LIBPOSTAL" and _DEEPPARSE == "DEEPPARSE"
+LIBPOSTAL: Literal["LIBPOSTAL"] = "LIBPOSTAL"
+DEEPPARSE: Literal["DEEPPARSE"] = "DEEPPARSE"
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = REPOSITORY / ELIGIBILITY_MANIFEST_RELATIVE_PATH

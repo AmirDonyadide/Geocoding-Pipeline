@@ -189,7 +189,7 @@ def verify_authenticity(
 
 
 class DriftGuard:
-    def __init__(self, deployment: Deployment, mode: str, *, protected: bool = True):
+    def __init__(self, deployment: Deployment, mode: str, *, protected: bool = True) -> None:
         c.require(
             mode in ("PER_RESPONSE_GENERATION", "CONTROLLED_CAMPAIGN"),
             "IDENTITY_UNVERIFIABLE",

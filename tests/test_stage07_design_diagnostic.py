@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from pathlib import Path
 
 import pyarrow as pa
@@ -264,7 +265,7 @@ def test_process_payload_eof_and_malformed_results_fail_closed() -> None:
 
 
 def test_design_config_rejects_holdout_and_bad_bounds(tmp_path: Path) -> None:
-    common = dict(
+    common: dict[str, Any] = dict(
         stage05_output_directory=tmp_path / "stage05",
         stage06_output_directory=tmp_path / "stage06",
         expected_stage06_manifest_sha256=ACCEPTED_STAGE06_MANIFEST_FINGERPRINT,

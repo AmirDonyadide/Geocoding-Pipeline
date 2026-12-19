@@ -5,6 +5,8 @@ operations. Native seccomp and the cgroup membership original are explicitly
 simulated. This test never earns Goethe, kernel, execution or service authority.
 """
 
+from __future__ import annotations
+from typing import Any, Callable, Iterator, Never
 from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
@@ -32,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE_LABEL = "LINUX_X86_64_SECCOMP_NETWORK_ERRNO_PLUS_PYTHON_AUDIT"
 
 
-def source_inventory():
+def source_inventory() -> list[dict[str, Any]]:
     """Pin actual code/assets needed by the builder; no protected data discovery."""
     paths = {ROOT / "pyproject.toml"}
     for directory in ("src", "scripts", "tests"):
@@ -46,7 +48,7 @@ def source_inventory():
 
 
 @pytest.fixture(scope="module")
-def private_source(tmp_path_factory):
+def private_source(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, list[dict[str, Any]]]:
     source = tmp_path_factory.mktemp("binding_source").resolve()
     source.chmod(0o700)
     rows = source_inventory()
@@ -64,11 +66,16 @@ def private_source(tmp_path_factory):
 
 
 @pytest.fixture
-def production(tmp_path, monkeypatch, private_source):
+def production(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    private_source: tuple[Path, list[dict[str, Any]]],
+) -> SimpleNamespace:
     source, sources = private_source
 
-    def actual_script(name):
+    def actual_script(name: str) -> Any:
         spec = importlib.util.spec_from_file_location(name, source / "scripts" / (name + ".py"))
+        assert spec is not None and spec.loader is not None
         loaded = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(loaded)
         return loaded
@@ -157,7 +164,11 @@ def production(tmp_path, monkeypatch, private_source):
 
 
 @contextmanager
-def installed_production_audit(case, run, monkeypatch):
+def installed_production_audit(
+    case: Any,
+    run: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[dict[str, Any]]:
     """Real registered Python audit, reversible scope; native/cgroup simulation only."""
     controller = case.controller
     state = dict(armed=False, events=0, native_simulation_calls=0)
@@ -167,41 +178,44 @@ def installed_production_audit(case, run, monkeypatch):
     membership.write_bytes(b"0::/SYNTHETIC_ONLY_NOT_ACTUAL_CGROUP\n")
     membership.chmod(0o600)
 
-    def register(callback):
-        def scoped(event, args):
+    def register(callback: Callable[..., Any]) -> None:
+        def scoped(event: Any, args: Any) -> None:
             if state["armed"]:
                 state["events"] += 1
                 callback(event, args)
         real_add_hook(scoped)
 
-    def spec(name, location, *args, **kwargs):
+    def spec(name: str, location: Any, *args: Any, **kwargs: Any) -> Any:
         result = real_spec(name, location, *args, **kwargs)
         if name == "ap2_existing_guard":
+            assert result is not None
             original_loader = result.loader
 
             class NativeSimulationLoader:
-                def create_module(self, selected_spec):
+                def create_module(self, selected_spec: Any) -> Any:
+                    assert original_loader is not None
                     return original_loader.create_module(selected_spec)
 
-                def exec_module(self, loaded):
+                def exec_module(self, loaded: Any) -> None:
+                    assert original_loader is not None
                     original_loader.exec_module(loaded)
                     assert Path(loaded.__file__).resolve() == case.source / "scripts/stage12_scale120_diagnostic.py"
 
-                    def simulated_native_only():
+                    def simulated_native_only() -> Any:
                         state["native_simulation_calls"] += 1
                         return NATIVE_LABEL
 
                     loaded.deny_linux_network = simulated_native_only
 
-            result.loader = NativeSimulationLoader()
+            setattr(result, "loader", NativeSimulationLoader())
         return result
 
-    def open_original(path, flags, *args, **kwargs):
+    def open_original(path: Path, flags: Any, *args: Any, **kwargs: Any) -> Any:
         if str(path) == f"/proc/{os.getpid()}/cgroup":
             path = membership
         return real_open(path, flags, *args, **kwargs)
 
-    def actual_module(source, name):
+    def actual_module(source: Any, name: str) -> Any:
         loaded = real_module(source, name)
         assert Path(loaded.__file__).resolve() == case.source / "scripts" / (name + ".py")
         return loaded
@@ -231,7 +245,7 @@ def installed_production_audit(case, run, monkeypatch):
         state["armed"] = False
 
 
-def materialize(run, case, data, objects):
+def materialize(run: Any, case: Any, data: Any, objects: Any) -> Path:
     """Use the production controller's charged exclusive writer and fresh reader."""
     bundle = Path(case.allocation["paths"]["binding"])
     run.mkdir(case.root)
@@ -258,8 +272,8 @@ def materialize(run, case, data, objects):
 
 
 def test_production_selection_real_builder_materializes_and_reopens_under_actual_audit(
-    production, monkeypatch
-):
+    production: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     case = production
     assert Path(case.preparer.__file__).resolve() == case.source / "scripts/stage12_prepare_ra_g1.py"
     run = case.controller.Run(case.allocation, stage="bind", stage_seconds=120)
@@ -284,7 +298,10 @@ def test_production_selection_real_builder_materializes_and_reopens_under_actual
             case.diagnostic.validate_resource_family(actual["version"], objects["resource_selection"])
 
             class ChargedOriginals:
-                def read(self, path, *, limit, original):
+                def output(self, path: Path, digest: str) -> Never:
+                    raise AssertionError("Unexpected write to a read-only fixture")
+
+                def read(self, path: Path, *, limit: int, original: Callable[..., Any]) -> Any:
                     return run.original(path, limit=limit)
 
             with s12_storage.read_view(ChargedOriginals()):
@@ -323,7 +340,10 @@ def test_production_selection_real_builder_materializes_and_reopens_under_actual
 
 
 @pytest.mark.parametrize("mutation", ["extra_evidence", "replace_binding"])
-def test_closed_production_selection_refuses_an_evidence_convenience_alias(production, mutation):
+def test_closed_production_selection_refuses_an_evidence_convenience_alias(
+    production: SimpleNamespace,
+    mutation: str,
+) -> None:
     allocation = deepcopy(production.allocation)
     allocation["paths"]["evidence"] = allocation["paths"]["binding"]
     if mutation == "replace_binding":
@@ -332,7 +352,7 @@ def test_closed_production_selection_refuses_an_evidence_convenience_alias(produ
         production.controller.validate_selection(allocation)
 
 
-def test_real_controller_preserves_mode_and_precreation_accounting_guards(production):
+def test_real_controller_preserves_mode_and_precreation_accounting_guards(production: SimpleNamespace) -> None:
     case = production
     run = case.controller.Run(case.allocation, stage="bind", stage_seconds=120)
     try:

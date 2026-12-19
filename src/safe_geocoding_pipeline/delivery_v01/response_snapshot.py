@@ -79,7 +79,7 @@ def chunks(snapshot: Snapshot) -> Iterator[tuple[str, Row, list[Row], list[Row]]
 class DiskRequests(Mapping[bytes, bytes]):
     """Reconstruct the exact map from the cleaned rows in a private scratch DB."""
 
-    def __init__(self, db: sqlite3.Connection):
+    def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
         db.execute(
             "create table cores(q blob primary key, payload blob not null) without rowid"

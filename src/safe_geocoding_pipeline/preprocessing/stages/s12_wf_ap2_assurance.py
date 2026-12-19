@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any, Protocol
+from types import ModuleType
+from collections.abc import Callable, Generator
 import re
 import stat
 import sys
@@ -81,7 +84,12 @@ FACTS = {
 }
 
 
-def shape(value, spec):
+class EnforcementAuthority(old.Authority, Protocol):
+    def charge_enforcement_check(self, record: dict[str, Any]) -> None: ...
+    def enforcement_facts(self, record: dict[str, Any]) -> dict[str, Any]: ...
+
+
+def shape(value: Any, spec: Any) -> None:
     if spec == "S":
         c.require(
             type(value) is str and value.isascii() and len(value) <= 1024,
@@ -108,7 +116,7 @@ def shape(value, spec):
             c.require(set(value) != {"0"}, "WF_AP2_EVIDENCE_UNKNOWN")
 
 
-def configuration_scope(config, *, plan=None):
+def configuration_scope(config: dict[str, Any], *, plan: dict[str, Any] | None = None) -> str:
     """Exact acyclic projection; complete config still needs its genuine grant.
 
     Only the later grant/bound/SlotBinding pointers are excluded, never their
@@ -123,6 +131,7 @@ def configuration_scope(config, *, plan=None):
         from . import s12_b2_resources as resources
 
         c.require(plan is not None, "WF_AP2_CONFIGURATION_BINDING")
+        assert plan is not None
         paths = config.get("command_paths")
         c.require(
             type(paths) is dict
@@ -130,6 +139,7 @@ def configuration_scope(config, *, plan=None):
             and all(type(v) is str and Path(v).is_absolute() for v in paths.values()),
             "WF_AP2_CONFIGURATION_BINDING",
         )
+        assert isinstance(paths, dict)
         selected = resources.command_scope_record(
             config,
             plan_binding=resources.workload_binding(plan)
@@ -149,7 +159,7 @@ def configuration_scope(config, *, plan=None):
         if type(resource) is dict:
             resource.pop("slot_binding_sha256", None)
 
-    def profile(value):
+    def profile(value: Any) -> None:
         if type(value) is dict and "sampling_runtime_bound_sha256" in value:
             value.pop("sampling_runtime_bound_sha256")
 
@@ -170,7 +180,7 @@ def configuration_scope(config, *, plan=None):
     return old.digest(projected)
 
 
-def validate_record(record, profile, start, contract, configuration_scope_sha256=None):
+def validate_record(record: dict[str, Any], profile: dict[str, Any], start: dict[str, Any], contract: ModuleType, configuration_scope_sha256: str | None = None) -> None:
     shape(record, SCHEMA)
     c.require(record["scope"] == contract.SCOPE, "WF_AP2_SCOPE")
     c.require(record["valid_from"] < record["valid_until"], "WF_AP2_EXPIRED")
@@ -224,7 +234,7 @@ def validate_record(record, profile, start, contract, configuration_scope_sha256
     _domain_path(domain["path"])
 
 
-def verify_runtime(record, authority, context):
+def verify_runtime(record: dict[str, Any], authority: EnforcementAuthority, context: dict[str, Any]) -> dict[str, Any]:
     """Require fresh facts AND separately competent coverage/review grants."""
     facts = verify_current_facts(record, authority)
     authority.require(
@@ -239,10 +249,11 @@ def verify_runtime(record, authority, context):
     return facts
 
 
-def verify_current_facts(record, authority):
+def verify_current_facts(record: dict[str, Any], authority: EnforcementAuthority) -> dict[str, Any]:
     """Fresh current enforcement without recursive grant resolution."""
     charge = getattr(authority, "charge_enforcement_check", None)
     c.require(callable(charge), "WF_AP2_ENFORCEMENT_BUDGET_REQUIRED")
+    assert callable(charge)
     charge(record)
     c.require(
         callable(getattr(authority, "enforcement_facts", None)),
@@ -286,7 +297,7 @@ def verify_current_facts(record, authority):
     return facts
 
 
-def _domain_path(value):
+def _domain_path(value: str) -> Path:
     c.require(
         type(value) is str
         and len(value) <= 1024
@@ -297,7 +308,7 @@ def _domain_path(value):
     return Path(value)
 
 
-def _kernel_read(path, maximum=2048):
+def _kernel_read(path: str | Path, maximum: int = 2048) -> str:
     import codecs
 
     c.require(type(maximum) is int and 0 < maximum <= 2048, "WF_AP2_KERNEL_SOURCE")
@@ -332,7 +343,7 @@ def _kernel_read(path, maximum=2048):
         os.close(fd)
 
 
-def _limit(path):
+def _limit(path: str | Path) -> int | None:
     raw = _kernel_read(path, 64)
     if raw == "max":
         return None
@@ -340,7 +351,7 @@ def _limit(path):
     return old.uint(int(raw))
 
 
-def _status_field(text, key, pattern):
+def _status_field(text: str, key: str, pattern: str) -> str:
     values = [
         line.partition(":")[2].strip()
         for line in text.splitlines()
@@ -353,7 +364,7 @@ def _status_field(text, key, pattern):
     return values[0]
 
 
-def _kernel_lines(path):
+def _kernel_lines(path: str | Path) -> Generator[str, None, None]:
     """Bounded original kernel lines, no whole mount/process inventory list."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -389,11 +400,11 @@ def _kernel_lines(path):
             os.close(fd)
 
 
-def _kernel_identity(info):
+def _kernel_identity(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
 
 
-def runtime_facts(*, check=lambda: None, backend_reader=None):
+def runtime_facts(*, check: Callable[[], None] = lambda: None, backend_reader: Callable[[str, Path, Callable[[], None]], str] | None = None) -> dict[str, Any]:
     """Actual build/backend observations; no allocator/native upper-bound claim."""
     import gc
     import hashlib
@@ -407,7 +418,9 @@ def runtime_facts(*, check=lambda: None, backend_reader=None):
     for name in ("_hashlib", "_ssl", "_sqlite3", "_duckdb", "pyarrow.lib"):
         check()
         module = importlib.import_module(name)
-        path = Path(module.__file__).resolve(strict=True)
+        filename = module.__file__
+        assert filename is not None
+        path = Path(filename).resolve(strict=True)
         if backend_reader is not None:
             backends.append({"module": name, "binary_name": path.name,
                              "binary_sha256": backend_reader(name, path, check)})
@@ -464,14 +477,14 @@ def runtime_facts(*, check=lambda: None, backend_reader=None):
     }
 
 
-def observe_linux_domain(binding):
+def observe_linux_domain(binding: dict[str, Any]) -> dict[str, Any]:
     from . import s12_wf_ap2_scratch as scratch
 
     with scratch.lease("KERNEL"):
         return _observe_linux_domain(binding)
 
 
-def _observe_linux_domain(binding):
+def _observe_linux_domain(binding: dict[str, Any]) -> dict[str, Any]:
     """Read actual cgroup-v2 domain; never infer host coverage from this alone.
 
     Independent coverage evidence binds the actual namespaces/boot/mount/domain.
@@ -532,7 +545,7 @@ def _observe_linux_domain(binding):
     privileges = _status_field(status, "NoNewPrivs", r"[01]")
     c.require(privileges == "1", "WF_AP2_PRIVILEGE_ESCAPE")
     del status
-    limits = {name: [] for name in ("memory.max", "memory.swap.max", "pids.max")}
+    limits: dict[str, list[int]] = {name: [] for name in ("memory.max", "memory.swap.max", "pids.max")}
     for ancestor in chain:
         for name in limits:
             try:
@@ -614,7 +627,7 @@ def _observe_linux_domain(binding):
             if current_limit is not None:
                 observed_limits.append(current_limit)
         c.require(
-            observed_limits and min(observed_limits) == expected_limit,
+            bool(observed_limits) and min(observed_limits) == expected_limit,
             "WF_AP2_ENFORCEMENT_CHANGED",
         )
     return facts

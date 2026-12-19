@@ -15,6 +15,9 @@ import hashlib
 import os
 import sys
 
+from typing import Any
+from collections.abc import Callable, Iterator
+
 VERSION = "stage12_terminal_original_workload_verification_v1"
 ACK_VERSION = "stage12_terminal_rep_ack_original_workload_verification_v1"
 FAIR_VERSION = "stage12_terminal_rep_fair_original_workload_verification_v1"
@@ -30,11 +33,11 @@ def need(value: object) -> None:
 
 
 @contextmanager
-def bounded_reads(check, charge_read, *, check_read=None, maximum_reads=MAX_READS):
-    counts = dict(read_calls=0, returned_bytes=0, opens=0)
+def bounded_reads(check: Callable[[], None], charge_read: Callable[[int], None], *, check_read: Callable[[int], None] | None=None, maximum_reads: int=MAX_READS) -> Iterator[Any]:
+    counts: dict[str, Any] = dict(read_calls=0, returned_bytes=0, opens=0)
     active = [True]
 
-    def audit(event, args):
+    def audit(event: str, args: tuple[Any, ...]) -> None:
         if not active[0]:
             return
         if event in ("open", "os.scandir"):
@@ -70,7 +73,7 @@ def bounded_reads(check, charge_read, *, check_read=None, maximum_reads=MAX_READ
 
 
 @contextmanager
-def metered_reads(counts, check, charge_read, check_read, *, maximum_reads=MAX_READS):
+def metered_reads(counts: dict[str, Any], check: Callable[..., Any], charge_read: Callable[..., Any], check_read: Callable[[int], None] | None, *, maximum_reads: int=MAX_READS) -> Iterator[Any]:
     """Count reads across a private process, including its own publication readback.
 
     This meter does not restrict writes. Keep bounded_reads around read-only proof work.
@@ -82,8 +85,8 @@ def metered_reads(counts, check, charge_read, check_read, *, maximum_reads=MAX_R
         if hasattr(os, name)
     }
 
-    def wrap(name, original):
-        def called(*args):
+    def wrap(name: str, original: Callable[..., Any]) -> Any:
+        def called(*args: Any) -> Any:
             check()
             counts["read_calls"] += 1
             need(counts["read_calls"] <= maximum_reads)
@@ -129,14 +132,14 @@ def metered_reads(counts, check, charge_read, check_read, *, maximum_reads=MAX_R
             setattr(os, name, original)
 
 
-def _object(io, contract, path, limit=2**20):
+def _object(io: Any, contract: Any, path: Path, limit: int=2**20) -> Any:
     raw = io.original_read(Path(path), limit=limit)
     value = io.metadata(raw)
     need(contract.c.canonical(value) == raw)
     return value
 
 
-def _module(source, name, source_rows, check, charge_read):
+def _module(source: Any, name: str, source_rows: Any, check: Callable[..., Any], charge_read: Callable[[int], None]) -> Any:
     """Execute only freshly hashed selected code bytes, with no reload race."""
     from types import ModuleType
 
@@ -144,7 +147,7 @@ def _module(source, name, source_rows, check, charge_read):
     need(len(selected) == 1 and 0 < selected[0]["bytes"] <= 2**20)
     path = source / selected[0]["path"]
 
-    def identity(info):
+    def identity(info: os.stat_result) -> tuple[int, ...]:
         return (
             info.st_dev,
             info.st_ino,
@@ -194,19 +197,19 @@ def _module(source, name, source_rows, check, charge_read):
 
 
 def verify_resource(
-    root,
-    bound_sha,
-    selected,
-    phase_id,
-    deadline,
-    io,
-    contract,
-    check,
+    root: Path,
+    bound_sha: str,
+    selected: Any,
+    phase_id: str | int,
+    deadline: int,
+    io: Any,
+    contract: Any,
+    check: Callable[..., Any],
     *,
-    expected_frozen_sha=None,
-    expected_negative=False,
-    test_only=False,
-):
+    expected_frozen_sha: str | None=None,
+    expected_negative: bool=False,
+    test_only: bool=False,
+) -> dict[str, Any]:
     """Revalidate typed historical records against fresh current original bytes."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_execution as e
@@ -335,7 +338,7 @@ def verify_resource(
         and coverage.last_exit == terminal["final_observation_ns"]
     )
     info = (roots / "observations.bin").stat(follow_symlinks=False)
-    actual_source = dict(
+    actual_source: dict[str, Any] = dict(
         device=info.st_dev,
         inode=info.st_ino,
         mode=info.st_mode,
@@ -379,7 +382,7 @@ def verify_resource(
     )
 
 
-def workload_contract(selection):
+def workload_contract(selection: dict[str, Any]) -> Any:
     """Exact selected native reader family; no inferred or duck-typed policy."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_contract
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_ack_contract
@@ -398,7 +401,7 @@ def workload_contract(selection):
     return s12_ra_g1_rep_ack_contract
 
 
-def verify_original_workload(selection, *, check, charge_read, check_read=None):
+def verify_original_workload(selection: dict[str, Any], *, check: Callable[..., Any], charge_read: Callable[[int], None], check_read: Callable[[int], None] | None=None) -> Any:
     """Fresh original readers; no writes, clocks or eligibility are repaired."""
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_operations as contract,
@@ -435,6 +438,7 @@ def verify_original_workload(selection, *, check, charge_read, check_read=None):
     # Import the reviewed source-owned public control adapter before read-only audit.
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_matrix as matrix
 
+    result: dict[str, Any]
     result = dict(
         schema=(COVERAGE_VERSION if getattr(ap, "REP_COVERAGE_ENABLED", False) else
                 FAIR_VERSION if getattr(ap, "REP_FAIR_ENABLED", False) else
@@ -585,7 +589,7 @@ def verify_original_workload(selection, *, check, charge_read, check_read=None):
         ):
             need(terminal["root_counter_watermarks_sha256"] in originals)
         config = data["configuration"]
-        phases = []
+        phases: list[Any] = []
         phase_ap_coverage = []
         frozen_data = {}
         for item, phase in zip(config["campaigns"], data["phases"], strict=True):
@@ -742,7 +746,7 @@ def verify_original_workload(selection, *, check, charge_read, check_read=None):
                 )
             )
 
-        def associate(ordinal, row):
+        def associate(ordinal: int, row: dict[str, Any]) -> None:
             check()
             phase_id = (
                 row["phase_id"]
@@ -846,30 +850,30 @@ def verify_original_workload(selection, *, check, charge_read, check_read=None):
 QUALIFICATION_VERSION = "stage12_terminal_collection_qualification_v1"
 
 
-def _q_canonical(value):
+def _q_canonical(value: Any) -> bytes:
     import json
     return (json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
 
 
-def _q_digest(value):
+def _q_digest(value: Any) -> str:
     return hashlib.sha256(_q_canonical(value)).hexdigest()
 
 
-def _q_fields(value, keys):
+def _q_fields(value: Any, keys: Any) -> None:
     need(type(value) is dict and set(value) == set(keys.split()))
 
 
-def _q_hash(value, size=64):
+def _q_hash(value: Any, size: int=64) -> Any:
     need(type(value) is str and len(value) == size and set(value) <= set("0123456789abcdef") and set(value) != {"0"})
     return value
 
 
-def _q_uint(value):
+def _q_uint(value: Any) -> Any:
     need(type(value) is int and value >= 0)
     return value
 
 
-def _q_domain(value):
+def _q_domain(value: Any) -> None:
     import re
     _q_fields(value, "host boot_id mount_namespace session_nonce session_pid")
     need(type(value["host"]) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", value["host"]))
@@ -885,7 +889,7 @@ REMOTE_QUALIFICATION_VERSION = "stage12_terminal_collection_qualification_remote
 REMOTE_READY_VERSION = "stage12_terminal_remote_directory_transport_ready_v3"
 
 
-def _q_transfer(evidence, expected, *, remote_directory_scope=None):
+def _q_transfer(evidence: Any, expected: Any, *, remote_directory_scope: str | None=None) -> None:
     import stat
     need(remote_directory_scope is None or remote_directory_scope == REMOTE_DIRECTORY_SCOPE)
     selected = remote_directory_scope is not None
@@ -923,7 +927,7 @@ def _q_transfer(evidence, expected, *, remote_directory_scope=None):
         _q_hash(row["sha256"])
 
 
-def _q_open(value, ready):
+def _q_open(value: Any, ready: dict[str, Any]) -> None:
     _q_fields(value,"version status selection_sha256 archive_sha256 summary actual_read_bytes actual_read_calls entered_epoch_ns completed_epoch_ns source_identity native_or_scientific_acceptance")
     need(value["version"] == "stage12_readonly_collection_archive_open_v1" and value["status"] == "COMPLETE"
          and value["selection_sha256"] == ready["context"]["selection_sha256"]
@@ -943,10 +947,10 @@ def _q_open(value, ready):
         _q_uint(n)
 
 
-def validate_qualification(bundle, *, expected_window, expected_original_source_git_sha,
-                           expected_original_job_id, expected_original_selection_sha256,
-                           expected_collector_source_git_sha, expected_qualification_review_sha256,
-                           expected_remote_directory_scope=None):
+def validate_qualification(bundle: Any, *, expected_window: Any, expected_original_source_git_sha: str,
+                           expected_original_job_id: Any, expected_original_selection_sha256: str,
+                           expected_collector_source_git_sha: str, expected_qualification_review_sha256: str,
+                           expected_remote_directory_scope: Any=None) -> Any:
     """Validate freshly read complete originals; never qualify the failed source B."""
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     need(expected_remote_directory_scope is None or expected_remote_directory_scope == REMOTE_DIRECTORY_SCOPE)
@@ -1049,7 +1053,7 @@ def validate_qualification(bundle, *, expected_window, expected_original_source_
     return bundle
 
 
-def verify_batch_closure(batch):
+def verify_batch_closure(batch: Any) -> Any:
     """Distinct offline record. Never interpret it as a native terminal proof."""
     from stage12_ra_g1_batch import get, same, digest
     from stage12_ra_g1_batch_rules import replay
@@ -1076,7 +1080,7 @@ def verify_batch_closure(batch):
     return closure
 
 
-def verify_batch_archive(selection, root, *, check, charge_read, check_read):
+def verify_batch_archive(selection: dict[str, Any], root: Path, *, check: Callable[[], None], charge_read: Callable[[int], None], check_read: Callable[[int], None]) -> dict[str, Any]:
     """Only for the TEST_ONLY_INVENTED exporter. No historical or live fallback."""
     from stage12_ra_g1_batch import VERSION as selector, digest, get, same
     from stage12_ra_g1_batch_evidence import inspect

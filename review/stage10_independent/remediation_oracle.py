@@ -6,13 +6,18 @@ inside the guarded reviewer database. Returned values are fixed aggregates only.
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
 import os
 import re
 import sys
 from pathlib import Path
 
-from common import canonical, file_sha, scalar
-from operations import oracle as ops
+if TYPE_CHECKING:
+    from review.stage10_independent.common import canonical, file_sha, scalar
+    from review.stage10_independent.operations import oracle as ops
+else:
+    from common import canonical, file_sha, scalar
+    from operations import oracle as ops
 
 OLD_KEY = "stage10_development_20260921T112356Z_63f3cd107e69"
 OLD_MANIFEST = "085b05f6201831de6aa908c599bb5541a85cc185a48022d2d93d1e0a9afcc3fa"
@@ -39,7 +44,7 @@ PHASES = (
 )
 
 
-def c01(db, check):
+def c01(db: Any, check: Callable[..., Any]) -> dict[str, Any]:
     # The independent structured oracle derived these field values/reasons from
     # accepted SOURCE_ROW evidence, exact capabilities and complete witnesses.
     # Neither observed decision dispositions nor token multiplicity set policy.
@@ -130,7 +135,7 @@ def c01(db, check):
     }
 
 
-def compare_relations(db, check):
+def compare_relations(db: Any, check: Callable[..., Any]) -> dict[str, Any]:
     # EXCEPT ALL preserves multiplicity. Every column participates. Only the
     # named reason is removed from the NEW field arrays for decision projection.
     projection = """SELECT * REPLACE(list_transform(field_decisions,f ->
@@ -161,9 +166,13 @@ def compare_relations(db, check):
     return result
 
 
-def old_new(db, root, upstream, check):
-    import relations
-    import review as original
+def old_new(db: Any, root: Path, upstream: Any, check: Callable[..., Any]) -> dict[str, Any]:
+    if TYPE_CHECKING:
+        from review.stage10_independent import relations
+        from review.stage10_independent import review as original
+    else:
+        import relations
+        import review as original
     from safe_geocoding_pipeline.preprocessing.stages import s10_query_io as io
 
     old = root.parent / OLD_KEY
@@ -220,7 +229,7 @@ def old_new(db, root, upstream, check):
     check("old_commit_seal_unchanged", (old / "_COMMITTED").read_bytes() == b"")
 
     # Independently rehash all old rows and IDs, using the already-corrected oracle.
-    def prior_check(name, value):
+    def prior_check(name: str, value: Any) -> None:
         check("old_" + name, value)
 
     prior_hashes = relations.logical_and_identifiers(old, prior, upstream, prior_check)
@@ -257,7 +266,7 @@ def old_new(db, root, upstream, check):
     return result
 
 
-def adapt_inventory(inventory):
+def adapt_inventory(inventory: Any) -> dict[str, Any]:
     if (
         inventory["inventory_version"]
         != "stage10_remediated_candidate_review_inventory_v1"
@@ -281,10 +290,10 @@ def adapt_inventory(inventory):
     }
 
 
-def deny_local_reads():
+def deny_local_reads() -> None:
     """Demonstrate reopening never consults vanished job-local files."""
 
-    def audit(event, args):
+    def audit(event: str, args: Any) -> None:
         if event == "open" and not isinstance(args[0], int):
             path = Path(os.fsdecode(args[0])).absolute()
             if path.is_relative_to("/local"):
@@ -293,7 +302,7 @@ def deny_local_reads():
     sys.addaudithook(audit)
 
 
-def durability(root, manifest, repository, check):
+def durability(root: Path, manifest: dict[str, Any], repository: Any, check: Callable[..., Any]) -> dict[str, Any]:
     """Inspect only PanFS paths; never stat/open the prior ephemeral path."""
     work = Path(manifest["operational_provenance"]["workspace"])
     provenance = manifest["operational_provenance"]

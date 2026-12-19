@@ -1,5 +1,7 @@
 """Bounded first-failure diagnostics: synthetic pins, no execution authority."""
 
+from __future__ import annotations
+from typing import Any, Never
 from contextlib import redirect_stdout
 from copy import deepcopy
 import gc
@@ -21,7 +23,7 @@ from test_stage12_ra_g1_allocation_controller import (
 
 
 @pytest.fixture
-def context(world):  # noqa: F811
+def context(world: Any) -> SimpleNamespace:  # noqa: F811
     m = world.m
     selected = deepcopy(world.s)
     selected["source_files"] = [
@@ -39,20 +41,20 @@ def context(world):  # noqa: F811
                            state=trace.first_descriptor, root=world.source)
 
 
-def raise_four(context, payload="UNSAFE_QUERY_SECRET"):
+def raise_four(context: SimpleNamespace, payload: str="UNSAFE_QUERY_SECRET") -> None:
     root = str(context.root)
     builder = {"payload": payload}
     exec(compile(
         "def build(): return build_campaigns()\n"
         "def build_campaigns(): return {}[payload]\n",
         root + "/scripts/stage12_prepare_ra_g1.py", "exec"), builder)
-    caller = {"builder": builder["build"]}
+    caller: dict[str, Any] = {"builder": builder["build"]}
     exec(compile("def main(): return bind()\ndef bind(): return builder()\n",
                  root + "/scripts/stage12_ra_g1_allocation.py", "exec"), caller)
     caller["main"]()
 
 
-def fake_run(trace):
+def fake_run(trace: Any) -> SimpleNamespace:
     maximum = 2**64 - 1
     prefix = dict(
         source_read_calls=maximum, source_read_bytes=maximum, checks=maximum,
@@ -63,7 +65,7 @@ def fake_run(trace):
                            counter_prefix=lambda: deepcopy(prefix))
 
 
-def test_exact_keyerror_four_pinned_frames_without_secret_text(context):
+def test_exact_keyerror_four_pinned_frames_without_secret_text(context: SimpleNamespace) -> None:
     m, state = context.m, context.state
     try:
         raise_four(context)
@@ -85,8 +87,8 @@ def test_exact_keyerror_four_pinned_frames_without_secret_text(context):
     assert state.snapshot() == descriptor
 
 
-def test_traceback_walk_and_frame_limits_are_explicit(context):
-    namespace = {}
+def test_traceback_walk_and_frame_limits_are_explicit(context: SimpleNamespace) -> None:
+    namespace: dict[str, Any] = {}
     exec(compile(
         "def recurse(n):\n"
         "    if n: return recurse(n-1)\n"
@@ -103,18 +105,18 @@ def test_traceback_walk_and_frame_limits_are_explicit(context):
     assert all(row["module_id"] == "REPRESENTATIVE_PREPARER" for row in value["frames"])
 
 
-def test_unsupported_and_secret_argument_getters_are_not_invoked(context):
+def test_unsupported_and_secret_argument_getters_are_not_invoked(context: SimpleNamespace) -> None:
     calls = []
 
     class SecretError(RuntimeError):
-        def __getattribute__(self, name):
+        def __getattribute__(self, name: str) -> Any:
             if name in ("args", "__traceback__"):
                 calls.append(name)
                 raise AssertionError("UNSAFE_QUERY_SECRET")
             return super().__getattribute__(name)
 
     class SecretArgument:
-        def __str__(self):
+        def __str__(self) -> str:
             raise AssertionError("UNSAFE_QUERY_SECRET")
 
     value = context.m.described_failure(SecretError(SecretArgument()), fake_run(context.trace))
@@ -124,7 +126,7 @@ def test_unsupported_and_secret_argument_getters_are_not_invoked(context):
     assert "UNSAFE_QUERY_SECRET" not in json.dumps(value)
 
 
-def test_exact_reviewed_guard_only_and_snapshot_is_independent(context):
+def test_exact_reviewed_guard_only_and_snapshot_is_independent(context: SimpleNamespace) -> None:
     state, m = context.state, context.m
     state.capture(RuntimeError("RA_G1_CANONICAL_REQUIRED"))
     first = state.snapshot()
@@ -135,11 +137,11 @@ def test_exact_reviewed_guard_only_and_snapshot_is_independent(context):
     assert m.safe_failure(RuntimeError("RA_G1_PATH"))["schema_version"] == "stage12_ra_g1_allocation_failure_v1"
 
 
-def test_descriptor_does_not_retain_error_traceback_or_locals(context):
+def test_descriptor_does_not_retain_error_traceback_or_locals(context: SimpleNamespace) -> None:
     class Payload:
         pass
 
-    def produce():
+    def produce() -> Any:
         payload = Payload()
         reference = weakref.ref(payload)
         try:
@@ -155,7 +157,7 @@ def test_descriptor_does_not_retain_error_traceback_or_locals(context):
     assert value["exception_kind"] == "VALUE_ERROR" and value["guard_code"] == "UNKNOWN"
 
 
-def test_saturation_and_cleanup_cannot_replace_first_descriptor(context):
+def test_saturation_and_cleanup_cannot_replace_first_descriptor(context: SimpleNamespace) -> None:
     trace, m = context.trace, context.m
     for _ in range(trace.MAX_ENTRIES + 30):
         trace("MAIN_ENTER")
@@ -172,7 +174,7 @@ def test_saturation_and_cleanup_cannot_replace_first_descriptor(context):
     assert later["writer"] == "POISONED" and trace.snapshot()["truncated"] is True
 
 
-def test_shared_output_budget_trims_events_with_exact_dropped_count(context):
+def test_shared_output_budget_trims_events_with_exact_dropped_count(context: SimpleNamespace) -> None:
     m, trace = context.m, context.trace
     trace.enable_monitor_diagnostics()
     for _ in range(48):
@@ -189,7 +191,7 @@ def test_shared_output_budget_trims_events_with_exact_dropped_count(context):
     assert "first_failure_descriptor" not in value
 
 
-def test_actual_failure_then_trace_fit_original8192_and_duplicate_is_not_printed(context):
+def test_actual_failure_then_trace_fit_original8192_and_duplicate_is_not_printed(context: SimpleNamespace) -> None:
     m, trace = context.m, context.trace
     trace.enable_monitor_diagnostics()
     for _ in range(80):
@@ -208,7 +210,7 @@ def test_actual_failure_then_trace_fit_original8192_and_duplicate_is_not_printed
     assert trace.failure_output_bytes == len(failure_raw)
 
 
-def test_monitor_primary_and_unknown_basis_precede_later_controller_error(context):
+def test_monitor_primary_and_unknown_basis_precede_later_controller_error(context: SimpleNamespace) -> None:
     trace, m = context.trace, context.m
     trace.enable_monitor_diagnostics()
     fault = dict(family="OS_ERROR", code="UNKNOWN", errno=5,
@@ -230,13 +232,13 @@ def test_monitor_primary_and_unknown_basis_precede_later_controller_error(contex
     assert value["first_failure_descriptor"]["capture_status"] == "MONITOR_PRIMARY_NO_TRACEBACK"
 
 
-def test_actual_bind_marks_build_input_before_raising_builder(orchestration, monkeypatch):  # noqa: F811
+def test_actual_bind_marks_build_input_before_raising_builder(orchestration: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     environment = orchestration
     collect_and_release(environment)
     builder = environment.m.module(environment.s["paths"]["source"], "stage12_prepare_ra_g1")
     observed = []
 
-    def fail(*args, **kwargs):
+    def fail(*args: Any, **kwargs: Any) -> None:
         observed.append(environment.m.PROCESS_TRACE.first_descriptor.operation)
         raise KeyError("UNSAFE_QUERY_SECRET")
 
@@ -250,17 +252,17 @@ def test_actual_bind_marks_build_input_before_raising_builder(orchestration, mon
     assert observed == ["BUILD_INPUT"]
 
 
-def test_trace_and_envelope_never_invoke_unsupported_oserror_getters(context):
+def test_trace_and_envelope_never_invoke_unsupported_oserror_getters(context: SimpleNamespace) -> None:
     calls = []
 
     class Unsupported(OSError):
-        def __getattribute__(self, name):
+        def __getattribute__(self, name: str) -> Any:
             if name in ("args", "errno", "__traceback__"):
                 calls.append(name)
                 raise AssertionError("UNSAFE_QUERY_SECRET")
             return super().__getattribute__(name)
 
-        def __str__(self):
+        def __str__(self) -> str:
             raise AssertionError("UNSAFE_QUERY_SECRET")
 
     error = Unsupported()
@@ -273,7 +275,7 @@ def test_trace_and_envelope_never_invoke_unsupported_oserror_getters(context):
     assert "UNSAFE_QUERY_SECRET" not in json.dumps(value)
 
 
-def test_maximum_descriptor_and_packet_sizes_fit_shared_reservation(context):
+def test_maximum_descriptor_and_packet_sizes_fit_shared_reservation(context: SimpleNamespace) -> None:
     m, state = context.m, context.state
     state.capture(KeyError("UNSAFE_QUERY_SECRET"))
     with state.lock:
@@ -298,7 +300,7 @@ def test_maximum_descriptor_and_packet_sizes_fit_shared_reservation(context):
     assert len(output.getvalue().encode()) + len(context.trace.encoded_snapshot()) <= 8192
 
 
-def test_late_first_failure_retains_headroom_after_actual_trace_emit(context):
+def test_late_first_failure_retains_headroom_after_actual_trace_emit(context: SimpleNamespace) -> None:
     m, trace = context.m, context.trace
     trace.enable_monitor_diagnostics()
     trace.first_descriptor.active = True
@@ -317,21 +319,24 @@ def test_late_first_failure_retains_headroom_after_actual_trace_emit(context):
     assert trace.trace_output_bytes == trace_bytes
 
 
-def test_cli_unsupported_secret_exception_is_safe_end_to_end(context, monkeypatch):
+def test_cli_unsupported_secret_exception_is_safe_end_to_end(
+    context: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     m, trace = context.m, context.trace
     calls = []
 
     class Unsupported(OSError):
-        def __getattribute__(self, name):
+        def __getattribute__(self, name: str) -> Any:
             if name in ("args", "errno", "__traceback__"):
                 calls.append(name)
                 raise AssertionError("UNSAFE_QUERY_SECRET")
             return super().__getattribute__(name)
 
-        def __str__(self):
+        def __str__(self) -> str:
             raise AssertionError("UNSAFE_QUERY_SECRET")
 
-    def failing_main():
+    def failing_main() -> None:
         raise Unsupported()
 
     monkeypatch.setattr(m, "PROCESS_TRACE", trace)
@@ -346,29 +351,34 @@ def test_cli_unsupported_secret_exception_is_safe_end_to_end(context, monkeypatc
     assert len(output.getvalue().encode()) <= 8192
 
 
-def test_builtin_storage_bypasses_real_subclass_properties_full_cli(context, monkeypatch):
+def test_builtin_storage_bypasses_real_subclass_properties_full_cli(
+    context: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     m, trace = context.m, context.trace
     calls = []
 
     class PropertyError(OSError):
-        @property
-        def args(self):
+        def trap_args(self) -> Never:
             calls.append("args")
             raise AssertionError("UNSAFE_QUERY_SECRET")
 
-        @property
-        def errno(self):
+        def trap_errno(self) -> Never:
             calls.append("errno")
             raise AssertionError("UNSAFE_QUERY_SECRET")
 
-        @property
-        def __traceback__(self):
+        def trap_traceback(self) -> Never:
             calls.append("traceback")
             raise AssertionError("UNSAFE_QUERY_SECRET")
 
-        def __str__(self):
+        def __str__(self) -> str:
             calls.append("str")
             raise AssertionError("UNSAFE_QUERY_SECRET")
+
+    # Install hostile descriptors on the exception to detect unsafe introspection.
+    setattr(PropertyError, "args", property(PropertyError.trap_args))
+    setattr(PropertyError, "errno", property(PropertyError.trap_errno))
+    setattr(PropertyError, "__traceback__", property(PropertyError.trap_traceback))
 
     original = PropertyError()
     namespace = {"original": original}

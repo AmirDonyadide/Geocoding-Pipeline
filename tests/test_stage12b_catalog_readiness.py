@@ -1,5 +1,7 @@
 """Rehearse the inactive catalogue-only operation under the real RA-G1 lifecycle."""
 
+from __future__ import annotations
+from typing import Any
 from contextlib import closing
 import os
 from pathlib import Path
@@ -23,15 +25,15 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 CARRIER = "plan-calibration"
 
 
-def wire_fictional_slot(monkeypatch, reopen=readiness.reopen):
+def wire_fictional_slot(monkeypatch: pytest.MonkeyPatch, reopen: Any=readiness.reopen) -> None:
     # The existing synthetic RA-G1 slot supplies all normal lifecycle gates.
     # No calibration body or production phase alias is used.
-    def worker(phase, session, _readers):
+    def worker(phase: Any, session: Any, _readers: Any) -> Any:
         assert phase == CARRIER and session.port.test_only
         session.require(phase)
         return readiness.verify(session)
 
-    def opener(phase, session, receipt):
+    def opener(phase: Any, session: Any, receipt: Any) -> None:
         assert phase == CARRIER and session.port.test_only
         raw = session.output.read_bytes()
         grants = Path(session.port.authority._root()["grant_directory"])
@@ -44,7 +46,10 @@ def wire_fictional_slot(monkeypatch, reopen=readiness.reopen):
     monkeypatch.setattr(resources, "actual_phase_opener", opener)
 
 
-def test_separate_published_original_two_readers_and_closed_handoff(world, monkeypatch):
+def test_separate_published_original_two_readers_and_closed_handoff(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, _, (port, config, output, scratch) = successor(world, monkeypatch)
     retained = world.catalog.path
     assert path.read_bytes() == retained.read_bytes()
@@ -53,11 +58,11 @@ def test_separate_published_original_two_readers_and_closed_handoff(world, monke
     retained_before = snapshot(retained.parent)
     hashes = observe_hashes(monkeypatch, path)
     connect = sqlite3.connect
-    readonly = []
+    readonly: list[Any] = []
     writes = []
     write = io.write
 
-    def checked_connect(database, **options):
+    def checked_connect(database: Any, **options: Any) -> Any:
         with_original = str(database).startswith(path.as_uri() + "?")
         connection = connect(database, **options)
         if with_original:
@@ -68,7 +73,7 @@ def test_separate_published_original_two_readers_and_closed_handoff(world, monke
             readonly.append(connection)
         return connection
 
-    def counted_write(destination, raw):
+    def counted_write(destination: Any, raw: bytes) -> Any:
         if destination == output:
             writes.append(len(raw))
         return write(destination, raw)
@@ -104,7 +109,7 @@ def test_separate_published_original_two_readers_and_closed_handoff(world, monke
     # independent reader. The reader itself must create no new records.
     port.authority.require("resource_phase_terminal", success, port.ra_pending_record)
     grants = Path(port.authority._root()["grant_directory"])
-    historical = SimpleNamespace(
+    historical: Any = SimpleNamespace(
         settings=port.settings, config=config, resource_binding=port.resource_binding,
         records=port.records, authority=port.authority, test_only=True,
         check_deadline=arguments["check"], charge_ra_original_read=port.charge_ra_original_read,
@@ -127,7 +132,10 @@ def test_separate_published_original_two_readers_and_closed_handoff(world, monke
     )
 
 
-def test_same_bytes_at_approved_path_still_require_the_published_inode(world, monkeypatch):
+def test_same_bytes_at_approved_path_still_require_the_published_inode(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     path, _, (port, config, output, scratch) = successor(world, monkeypatch)
     replacement = path.with_name("fictional-replacement")
     io.write(replacement, world.catalog.path.read_bytes())
@@ -149,11 +157,16 @@ def test_same_bytes_at_approved_path_still_require_the_published_inode(world, mo
     ("changed_count_type", "S12B_CATALOG_REPORT_CHANGED"),
     ("revoked_current", "S12_PRIVATE_FILE_INVALID"),
 ])
-def test_worker_report_alone_never_releases_the_catalogue_check(world, monkeypatch, damage, failure):
+def test_worker_report_alone_never_releases_the_catalogue_check(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+    failure: str,
+) -> None:
     path, _, (port, config, output, scratch) = successor(world, monkeypatch)
     hashes = observe_hashes(monkeypatch, path)
 
-    def reopen(session, receipt):
+    def reopen(session: Any, receipt: Any) -> None:
         if damage == "interrupted":
             raise contract.Stage12Error("FICTIONAL_CLOSURE_INTERRUPTED")
         if damage == "revoked_current":
@@ -174,7 +187,10 @@ def test_worker_report_alone_never_releases_the_catalogue_check(world, monkeypat
     assert len(hashes) == 2
 
 
-def test_catalogue_only_operation_requires_bound_slot_and_stays_out_of_live_roster(world, monkeypatch):
+def test_catalogue_only_operation_requires_bound_slot_and_stays_out_of_live_roster(
+    world: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, _, (port, config, output, scratch) = successor(world, monkeypatch)
     with closing(port):
         assert "verify-catalog" not in cli.PHASES

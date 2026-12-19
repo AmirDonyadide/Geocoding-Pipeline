@@ -1,4 +1,7 @@
 """Deterministic TEST_ONLY faults; not live timing or native qualification."""
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any
 import threading
 from types import ModuleType
 from pathlib import Path
@@ -10,14 +13,14 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_public_sampling as 
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_scheduler as scheduler
 
 
-def owned():
+def owned() -> tuple[Any, Any, Any, Any]:
     s, co, log, clock = component()
     co.failures = d.Failures(clock, sampling=True)
     return s, co, log, clock
 
 
 @pytest.mark.parametrize("gap", [100_000_001, -1])
-def test_actual_acquisition_retains_pre_assignment_operands(gap):
+def test_actual_acquisition_retains_pre_assignment_operands(gap: int) -> None:
     s, co, log, clock = owned()
     s.last_observed = 1_000_000_000
     clock.value = s.last_observed + gap
@@ -35,7 +38,7 @@ def test_actual_acquisition_retains_pre_assignment_operands(gap):
     assert co.failures.snapshot()["sampling_first_fault"]["first_fault"] == row
 
 
-def test_inclusive_exact_acquisition_boundary_has_no_descriptor():
+def test_inclusive_exact_acquisition_boundary_has_no_descriptor() -> None:
     s, co, log, clock = owned()
     clock.value = 100_000_000
     assert s.acquire() is True and s.failure is None
@@ -43,7 +46,7 @@ def test_inclusive_exact_acquisition_boundary_has_no_descriptor():
     assert co.failures.snapshot()["sampling_first_fault"]["first_fault"] is None
 
 
-def test_real_owner_loop_context_not_a_direct_duplicate_predicate():
+def test_real_owner_loop_context_not_a_direct_duplicate_predicate() -> None:
     s, co, log, clock = owned()
     clock.value = 100_000_001
     s._owner()
@@ -54,7 +57,7 @@ def test_real_owner_loop_context_not_a_direct_duplicate_predicate():
     assert s.first_fault["health_time_mono_ns"] == 100_000_001
 
 
-def test_actual_coordinator_safe_point_context():
+def test_actual_coordinator_safe_point_context() -> None:
     s, co, log, clock = owned()
     co.ap_enabled = True
     co.ap_sampler = s
@@ -63,12 +66,12 @@ def test_actual_coordinator_safe_point_context():
     assert s.first_fault["caller_context"] == "COORDINATOR_SNAPSHOT"
 
 
-def test_actual_writer_service_health_and_same_persistence_exception():
+def test_actual_writer_service_health_and_same_persistence_exception() -> None:
     s, co, log, clock = owned()
     assert s.acquire()
     s.opened = True  # TEST_ONLY component OPEN fixture; no ACK success is mocked.
     original = OSError(5, "SECRET_NOT_A_DIAGNOSTIC")
-    def uncertain(*args, **kwargs):
+    def uncertain(*args: Any, **kwargs: Any) -> None:
         raise original
     log.event = uncertain
     clock.value = 100_000_001
@@ -81,7 +84,7 @@ def test_actual_writer_service_health_and_same_persistence_exception():
     assert "SECRET" not in str(co.failures.snapshot())
 
 
-def test_actual_close_health_and_later_emission_are_distinct():
+def test_actual_close_health_and_later_emission_are_distinct() -> None:
     s, co, log, clock = owned()
     events=[]
     log.event=lambda kind,body,**kwargs: events.append((kind,body))
@@ -104,7 +107,7 @@ def test_actual_close_health_and_later_emission_are_distinct():
     assert set(next(v for k,v in events2 if k=="SAMPLING_FAULT")) == {"code","at_mono_ns","stage","reserved_seq","trigger_sample_event_seq"}
 
 
-def test_negative_health_interval_preserves_actual_positive_operands():
+def test_negative_health_interval_preserves_actual_positive_operands() -> None:
     s, co, log, clock=owned();s.last_observed=100;clock.value=99
     s.health(caller_context="CLOSE")
     assert s.failure=="CLOCK_INVALID"
@@ -113,7 +116,7 @@ def test_negative_health_interval_preserves_actual_positive_operands():
     assert s.first_fault["health_time_mono_ns"]==99
 
 
-def test_unknown_context_and_secondary_fault_cannot_inject_payload_or_overwrite():
+def test_unknown_context_and_secondary_fault_cannot_inject_payload_or_overwrite() -> None:
     s, co, log, clock=owned();clock.value=100_000_001
     s.health(caller_context="SECRET_PAYLOAD")
     first=dict(s.first_fault);s.fail("DRAIN_EXPIRED","DRAIN")
@@ -121,9 +124,9 @@ def test_unknown_context_and_secondary_fault_cannot_inject_payload_or_overwrite(
     assert "SECRET" not in str(co.failures.snapshot())
 
 
-def test_concurrent_first_fault_owner_is_atomic():
+def test_concurrent_first_fault_owner_is_atomic() -> None:
     s, co, log, clock=owned();gate=threading.Barrier(3)
-    def fault(code):gate.wait();s.fail(code)
+    def fault(code: Any) -> None:gate.wait();s.fail(code)
     threads=[threading.Thread(target=fault,args=(code,)) for code in ("ACQUISITION_FAILED","OWNER_FAILED")]
     for t in threads:t.start()
     gate.wait()
@@ -132,7 +135,7 @@ def test_concurrent_first_fault_owner_is_atomic():
     assert co.failures.snapshot()["sampling_first_fault"]["first_fault"]["code"]==s.failure
 
 
-def test_healthy_actual_guards_match_pinned_preimage(tmp_path):
+def test_healthy_actual_guards_match_pinned_preimage(tmp_path: Path) -> None:
     # Explicit deterministic old-code control, not a replacement production module.
     import os
     selected=os.environ.get("STAGE12_SAMPLER_PREIMAGE")
@@ -155,7 +158,7 @@ def test_healthy_actual_guards_match_pinned_preimage(tmp_path):
     assert current.failure==old.failure is None
 
 
-def source_authority(root, rows):
+def source_authority(root: Path, rows: Any) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import Authority
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
     auth=Authority.__new__(Authority)  # TEST_ONLY isolated source-reader state.
@@ -168,7 +171,7 @@ def source_authority(root, rows):
     return auth
 
 
-def real_descriptor():
+def real_descriptor() -> tuple[Any, Any]:
     import importlib,hashlib
     root=Path(__file__).resolve().parents[1];specs=[];rows=[]
     if root.stat().st_mode & 0o077:
@@ -178,6 +181,7 @@ def real_descriptor():
         if module_id == "DIAGNOSTIC":
             import importlib.util,sys
             spec=importlib.util.spec_from_file_location(name,root/relative)
+            assert spec is not None and spec.loader is not None
             module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module)
         else:
             module=importlib.import_module(name)
@@ -189,7 +193,7 @@ def real_descriptor():
     return descriptor,auth
 
 
-def test_full_real_selected_modules_use_actual_streaming_authority_verifier():
+def test_full_real_selected_modules_use_actual_streaming_authority_verifier() -> None:
     descriptor,auth=real_descriptor()
     assert not descriptor.preparation_uncertain
     assert descriptor.source_map_sha256 is not None and descriptor._codes
@@ -198,7 +202,7 @@ def test_full_real_selected_modules_use_actual_streaming_authority_verifier():
     assert auth._source_verified is False  # Pinning never substitutes for full fence.
 
 
-def test_actual_source_reader_rejects_unselected_changed_symlink_and_root(tmp_path):
+def test_actual_source_reader_rejects_unselected_changed_symlink_and_root(tmp_path: Path) -> None:
     import hashlib
     from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
     root=tmp_path/"private-source";root.mkdir(mode=0o700)
@@ -218,7 +222,11 @@ def test_actual_source_reader_rejects_unselected_changed_symlink_and_root(tmp_pa
     with pytest.raises(c.Stage12Error):auth.verify_diagnostic_source(root/"one.py",row)
 
 
-def test_real_cli_admission_owner_precedes_later_actual_close_health(offline,tmp_path,monkeypatch):
+def test_real_cli_admission_owner_precedes_later_actual_close_health(
+    offline: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_public_sampling_contract import ap_inputs,TestOnlyAuthority
     from test_stage12_public_operations_v2 import FakeClock,H,KEY
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
@@ -227,16 +235,16 @@ def test_real_cli_admission_owner_precedes_later_actual_close_health(offline,tmp
     descriptor,_=real_descriptor();owner=d.Failures(clock,closure=True,first_failure_descriptor=descriptor,sampling=True)
     original=RuntimeError("SECRET_ADMISSION_ARGUMENT")
     seen=[];original_record=owner.record
-    def record(tag,error,**kwargs):
+    def record(tag: Any,error: Any,**kwargs: Any) -> Any:
         if tag=="ADMISSION":seen.append(error)
         return original_record(tag,error,**kwargs)
-    owner.record=record
+    setattr(owner, "record", record)
     class AdmissionAuthority(TestOnlyAuthority):
-        def require(self,purpose,evidence,context):
+        def require(self,purpose: str,evidence: Any,context: Any) -> Any:
             if purpose=="dispatch":raise original
             return super().require(purpose,evidence,context)
     original_close=sampling.Sampler.close
-    def close_injected(s):
+    def close_injected(s: Any) -> Any:
         # Deterministic test-only injection under the actual ownership lock;
         # force the close-health predicate before its normal producer join.
         with s.lock:
@@ -245,7 +253,7 @@ def test_real_cli_admission_owner_precedes_later_actual_close_health(offline,tmp
         return original_close(s)
     monkeypatch.setattr(sampling.Sampler,"close",close_injected)
     dispatches=[]
-    def forbidden_dispatch(*args):dispatches.append(1);raise AssertionError("NO_PROVIDER_TEST")
+    def forbidden_dispatch(*args: Any) -> None:dispatches.append(1);raise AssertionError("NO_PROVIDER_TEST")
     result=cli.run_operations_block(p,plan,start,work_factory=lambda:iter(rows),output=tmp_path/"actual-guard-run",block_id=1,authority=AdmissionAuthority(bound),clock=clock,dispatch=forbidden_dispatch,runtime_inventory=inventory,runtime_key=KEY,control_adapters={},monitor=None,free_bytes=lambda:2**42,segment_authority=H,writer_exclusion_evidence=H,epoch=H,writer_release_evidence=H,task_deadline_ns=180_000_000_000,diagnostics=owner,public_validation=Validation())
     snapshot=owner.snapshot()
     assert seen and seen[0] is original and not dispatches
@@ -260,7 +268,7 @@ def test_real_cli_admission_owner_precedes_later_actual_close_health(offline,tmp
 
 
 @pytest.fixture(scope="module")
-def private_source():
+def private_source() -> tuple[Any, Any]:
     # TEST_ONLY reuse of the existing private candidate fixture, not another copy
     # or a native source/authority binding. The actual fixture catalog is fresh.
     from test_stage12_ra_g1_production_binding import source_inventory
@@ -273,7 +281,11 @@ def private_source():
 from test_stage12_ra_g1_production_binding import production, installed_production_audit  # noqa: E402,F401
 
 
-def test_map_and_real_admission_capture_under_installed_production_audit(production,offline,monkeypatch):
+def test_map_and_real_admission_capture_under_installed_production_audit(
+    production: SimpleNamespace,
+    offline: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_public_sampling_contract import ap_inputs,TestOnlyAuthority
     from test_stage12_public_operations_v2 import FakeClock,H,KEY
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
@@ -283,18 +295,18 @@ def test_map_and_real_admission_capture_under_installed_production_audit(product
     p,plan,start,rows,inventory,bound=ap_inputs();clock=FakeClock()
     original=RuntimeError("SECRET_AUDITED_ADMISSION")
     class AdmissionAuthority(TestOnlyAuthority):
-        def require(self,purpose,evidence,context):
+        def require(self,purpose: str,evidence: Any,context: Any) -> Any:
             if purpose=="dispatch":raise original
             return super().require(purpose,evidence,context)
     real_close=sampling.Sampler.close
-    def close_injected(s):
+    def close_injected(s: Any) -> Any:
         with s.lock:
             clock.value=max(clock.value,s.last_observed+100_000_001)
             s.health(caller_context="CLOSE")
         return real_close(s)
     monkeypatch.setattr(sampling.Sampler,"close",close_injected)
     dispatches=[];seen=[]
-    def forbidden_dispatch(*args):dispatches.append(1);raise AssertionError("NO_PROVIDER_TEST")
+    def forbidden_dispatch(*args: Any) -> None:dispatches.append(1);raise AssertionError("NO_PROVIDER_TEST")
     try:
         with installed_production_audit(case,run,monkeypatch) as audit:
             run.mkdir(case.root)
@@ -302,10 +314,10 @@ def test_map_and_real_admission_capture_under_installed_production_audit(product
             assert not descriptor.preparation_uncertain
             owner=d.Failures(clock,closure=True,first_failure_descriptor=descriptor,sampling=True)
             original_record=owner.record
-            def record(tag,error,**kwargs):
+            def record(tag: Any,error: Any,**kwargs: Any) -> Any:
                 if tag=="ADMISSION":seen.append(error)
                 return original_record(tag,error,**kwargs)
-            owner.record=record
+            setattr(owner, "record", record)
             result=cli.run_operations_block(p,plan,start,work_factory=lambda:iter(rows),output=case.root/"audited_component",block_id=1,authority=AdmissionAuthority(bound),clock=clock,dispatch=forbidden_dispatch,runtime_inventory=inventory,runtime_key=KEY,control_adapters={},monitor=None,free_bytes=lambda:2**42,segment_authority=H,writer_exclusion_evidence=H,epoch=H,writer_release_evidence=H,task_deadline_ns=180_000_000_000,diagnostics=owner,public_validation=Validation())
             snapshot=owner.snapshot()
             assert audit["events"]>0 and auth._original_read_bytes>0
@@ -319,7 +331,7 @@ def test_map_and_real_admission_capture_under_installed_production_audit(product
         run.close()
 
 
-def test_actual_acquisition_fault_precedes_later_foreground_observation():
+def test_actual_acquisition_fault_precedes_later_foreground_observation() -> None:
     s,co,log,clock=owned()
     clock.value=100_000_001
     assert s.acquire() is True and s.failure=="ACQUISITION_GAP"

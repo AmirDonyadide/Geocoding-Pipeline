@@ -1,4 +1,6 @@
 """TEST_ONLY operating successor: real runtime guards and ownership remain."""
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -14,7 +16,7 @@ import stage12_ra_g1_terminal_parent as parent
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
 
 
-def selected_window(scope=windows.SCOPES[0]):
+def selected_window(scope: str=windows.SCOPES[0]) -> dict[str, Any]:
     return dict(version=windows.SIMPLE_WINDOW_VERSION, scope=scope,
         valid_from=windows.SIMPLE_WINDOW_START, valid_until=windows.SIMPLE_WINDOW_END,
         policy_sha256=windows.digest(windows.simple_descriptor()),
@@ -22,7 +24,7 @@ def selected_window(scope=windows.SCOPES[0]):
 
 
 @pytest.mark.parametrize("scope,remaining", [(windows.SCOPES[0],10320),(windows.SCOPES[1],1920)])
-def test_actual_window_runtime_reserves_and_no_preparation_clock(scope, remaining):
+def test_actual_window_runtime_reserves_and_no_preparation_clock(scope: str, remaining: int) -> None:
     value=selected_window(scope)
     exact=windows.epoch_ns(windows.SIMPLE_WINDOW_END)-remaining*10**9
     assert windows.validate_window(value,scope=scope,now_epoch_ns=exact,
@@ -46,21 +48,22 @@ def test_actual_window_runtime_reserves_and_no_preparation_clock(scope, remainin
     ("policy_sha256",windows.digest(windows.discriminator_descriptor())),
     ("valid_from",windows.DISCRIMINATOR_WINDOW_START),
     ("valid_until","2026-11-15T19:13:21.620987Z"), ("grant_nonce","0"*64)])
-def test_window_rejects_mixed_stale_or_extended_binding(key,value):
+def test_window_rejects_mixed_stale_or_extended_binding(key: str,value: Any) -> None:
     selected=selected_window();selected[key]=value
     with pytest.raises(RuntimeError):
         windows.validate_window(selected,scope=windows.SCOPES[0],
             now_epoch_ns=windows.epoch_ns(windows.SIMPLE_WINDOW_START),required_remaining_seconds=10320)
 
 
-def helper():
+def helper() -> Any:
     path=ROOT/"scripts/stage12_ra_g1_task_assets/prearmed_handoff.py"
     spec=importlib.util.spec_from_file_location("test_simple_ownership",path)
+    assert spec is not None and spec.loader is not None
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
 
-def ownership(module, simple):
+def ownership(module: Any, simple: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     cfg=dict(schema_version=module.SIMPLE_CATALOG_SCHEMA if simple else module.CATALOG_SCHEMA,
              job_id="123")
     value=dict(schema_version=module.ROLE_OWNERSHIP if simple else "stage12_root_precharged_handoff_vouchers_v1",
@@ -73,7 +76,7 @@ def ownership(module, simple):
 
 
 @pytest.mark.parametrize("simple",[False,True])
-def test_actual_ownership_validator_preserves_legacy_and_new_exact_identity(simple):
+def test_actual_ownership_validator_preserves_legacy_and_new_exact_identity(simple: bool) -> None:
     module=helper();cfg,value=ownership(module,simple)
     module.validate_role_ownership(value,cfg,"1"*64,"2"*64,"3"*64,"4"*64)
     for key in ("source_sha","job_id","selection_sha256","resource_selection_sha256",
@@ -86,7 +89,7 @@ def test_actual_ownership_validator_preserves_legacy_and_new_exact_identity(simp
         module.validate_role_ownership(changed,cfg,"1"*64,"2"*64,"3"*64,"4"*64)
 
 
-def test_single_use_role_claim_is_still_exclusive(tmp_path):
+def test_single_use_role_claim_is_still_exclusive(tmp_path: Path) -> None:
     module=helper();tmp_path.chmod(0o700)
     claim=tmp_path/"CHECKER.SPENT.record"
     module.put(claim,b"exact immutable claim\n")
@@ -94,7 +97,7 @@ def test_single_use_role_claim_is_still_exclusive(tmp_path):
     assert claim.read_bytes()==b"exact immutable claim\n"
 
 
-def test_new_budget_withdraws_only_administrative_preparation_reserve():
+def test_new_budget_withdraws_only_administrative_preparation_reserve() -> None:
     value=gate.simple_collection_descriptor()
     assert value["budget"]==dict(gate.BUDGET,complete_admission_reserve_seconds=10320)
     assert gate.discriminator_collection_descriptor()["budget"]==dict(gate.BUDGET,
@@ -111,7 +114,7 @@ from test_stage12_public_operations_v2 import offline  # noqa: E402,F401
 from test_stage12_handoff_execution_window import genuine_q2  # noqa: E402,F401
 
 
-def actual_case(world, bundle):
+def actual_case(world: Any, bundle: Any) -> tuple[Any, Any, dict[str, Any], dict[str, Any], Any]:
     from test_stage12_remote_directory_environment_gate import selected_case
     from test_stage12_ra_g1_rep_first64_512 import upgrade
     from test_stage12_ra_g1_environment_launch import original
@@ -166,7 +169,11 @@ def actual_case(world, bundle):
     return module,selected,binding,value,identity
 
 
-def test_actual_ready_gate_uses_reviewed_delta_and_original_q2(world,genuine_q2,monkeypatch):
+def test_actual_ready_gate_uses_reviewed_delta_and_original_q2(
+    world: Any,
+    genuine_q2: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import stage12_ra_g1_terminal_verify as verifier
     from test_stage12_ra_g1_environment_launch import attach
     module,selected,binding,value,identity=actual_case(world,genuine_q2)
@@ -187,7 +194,7 @@ def test_actual_ready_gate_uses_reviewed_delta_and_original_q2(world,genuine_q2,
 
 
 @pytest.mark.parametrize("changed",["legacy_gate","legacy_binding","legacy_window","legacy_budget","driver_pin"])
-def test_actual_gate_rejects_mixed_or_stale_consumer(world,genuine_q2,changed):
+def test_actual_gate_rejects_mixed_or_stale_consumer(world: Any,genuine_q2: Any,changed: str) -> None:
     import stage12_ra_g1_terminal_verify as verifier
     module,selected,binding,value,_=actual_case(world,genuine_q2)
     if changed=="legacy_gate":value["version"]=module.DISCRIMINATOR_COLLECTION_VERSION

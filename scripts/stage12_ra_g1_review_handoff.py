@@ -15,6 +15,9 @@ import re
 import shlex
 
 
+from typing import Any
+from collections.abc import Sequence
+
 VERSION = "stage12_rep_exact_review_handoff_plan_v1"
 RELEASE = "stage12_ra_g1_exact_input_release_v1"
 TARGET_NS = 180_000_000_000
@@ -27,24 +30,25 @@ RELEASE_FIELDS = frozenset({
 })
 
 
-def need(value, code="RA_G1_HANDOFF_BINDING"):
+def need(value: object, code: str="RA_G1_HANDOFF_BINDING") -> None:
     if not value:
         raise RuntimeError(code)
 
 
-def sha(raw):
+def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _script(name):
+def _script(name: str) -> Any:
     path = Path(__file__).resolve().parent / (name + ".py")
     spec = importlib.util.spec_from_file_location("review_handoff_" + name, path)
+    assert spec is not None and spec.loader is not None
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
 
 
-def _selection(raw, expected_sha256, source_sha, job_id):
+def _selection(raw: bytes, expected_sha256: str, source_sha: str, job_id: str) -> tuple[Any, Any]:
     controller = _script("stage12_ra_g1_allocation")
     need(type(raw) is bytes and len(raw) <= 4 * 2**20 and sha(raw) == expected_sha256)
     selected = controller.validate_selection(controller.parse(raw))
@@ -57,7 +61,7 @@ def _selection(raw, expected_sha256, source_sha, job_id):
     return controller, selected
 
 
-def refusal_paths(selected):
+def refusal_paths(selected: Any) -> Any:
     paths = selected["paths"]
     root = Path(paths["allocation_root"])
     return tuple(str(path) for path in (
@@ -71,7 +75,7 @@ def refusal_paths(selected):
     ))
 
 
-def _eligibility_lines(selected, job_id):
+def _eligibility_lines(selected: Any, job_id: str) -> Any:
     q = shlex.quote
     result = ["handoff_state=$(squeue -h -j " + q(job_id) + " -o '%i|%T')",
               'test "$handoff_state" = ' + q(job_id + "|RUNNING")]
@@ -80,7 +84,7 @@ def _eligibility_lines(selected, job_id):
     return result
 
 
-def preparation_plan(selection_raw, *, selection_sha256, source_sha, job_id):
+def preparation_plan(selection_raw: Any, *, selection_sha256: str, source_sha: str, job_id: str) -> dict[str, Any]:
     """Prepare this exact bounded retrieval before publishing the factual review."""
     _, selected = _selection(selection_raw, selection_sha256, source_sha, job_id)
     root = Path(selected["paths"]["allocation_root"])
@@ -104,10 +108,10 @@ def preparation_plan(selection_raw, *, selection_sha256, source_sha, job_id):
 
 
 def publication_plan(
-    selection_raw, release_raw, originals, *, selection_sha256, source_sha, job_id,
-    reviewer_release_sha256, observed_utc, slurm_state, local_factual_command_start_ns,
-    local_observed_ns, existing_paths=(),
-):
+    selection_raw: Any, release_raw: Any, originals: Any, *, selection_sha256: str, source_sha: str, job_id: str,
+    reviewer_release_sha256: str, observed_utc: Any, slurm_state: Any, local_factual_command_start_ns: int,
+    local_observed_ns: int, existing_paths: Sequence[Any]=(),
+) -> dict[str, Any]:
     """Validate supplied sealed originals and return a selected-only command plan.
 
     The two local times use one reviewer's clock. They estimate progress from
@@ -128,7 +132,7 @@ def publication_plan(
                  else 8192 if name == "phase8_binding" else 65536)
         need(type(raw) is bytes and len(raw) <= limit, "RA_G1_HANDOFF_ORIGINAL")
         values[name] = controller.parse(raw)
-    expected = dict(schema_version=RELEASE, disposition="PASS", selection_sha256=selection_sha256,
+    expected: dict[str, Any] = dict(schema_version=RELEASE, disposition="PASS", selection_sha256=selection_sha256,
                     source_sha=source_sha, input_sha256=sha(originals["input"]),
                     review_binding_sha256=sha(originals["review_binding"]),
                     bootstrap_review_sha256=sha(originals["factual_review"]),
@@ -201,7 +205,7 @@ def publication_plan(
     destination = selected["paths"]["release"]
     temporary = destination + ".publication-" + sha(release_raw)[:12] + ".tmp"
     parent, bundle = str(Path(destination).parent), Path(selected["paths"]["binding"])
-    checksums = {
+    checksums: dict[str, Any] = {
         selected["paths"]["input"]: sha(originals["input"]),
         str(bundle / "integration_review.binding.json"): sha(originals["review_binding"]),
         selected["paths"]["review"]: sha(originals["factual_review"]),
@@ -253,7 +257,7 @@ def publication_plan(
                 authority="NOT_ISSUED_BY_HELPER")
 
 
-def validate_publication_result(plan, *, returncode, stdout):
+def validate_publication_result(plan: dict[str, Any], *, returncode: int, stdout: Any) -> dict[str, Any]:
     """An exact command readback still does not prove native binder acceptance."""
     need(type(returncode) is int and returncode == 0 and type(stdout) is bytes
          and stdout == plan["expected_stdout_utf8"].encode("utf8"), "RA_G1_HANDOFF_PUBLICATION_UNCERTAIN")

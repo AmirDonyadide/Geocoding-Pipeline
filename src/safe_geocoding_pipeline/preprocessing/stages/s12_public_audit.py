@@ -35,7 +35,8 @@ Validator = Callable[[bytes], tuple[Any, ...]]
 class DataContext(Protocol):
     """Explicit versioned DATA association; never used implicitly by v1."""
 
-    files: tuple[str, ...]
+    @property
+    def files(self) -> tuple[str, ...]: ...
 
     def load(self, root: Path, name: str) -> tuple[dict[str, Any], dict[str, Any]]: ...
 

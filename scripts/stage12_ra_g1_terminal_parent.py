@@ -3,6 +3,7 @@
 """One task-scoped synthetic terminal pair; no submission, SSH or service access."""
 
 from __future__ import annotations
+import io as _stdio
 import time as _clock
 
 _ENTRY_MONO_NS = _clock.monotonic_ns()
@@ -105,7 +106,8 @@ ONESHOT_SOURCE_FIELDS = (
 SUCCESSOR_CONTEXT_FIELDS = "window collection_purpose original_source_root original_producer_path original_producer_sha256"
 
 
-def family_end(value):
+from typing import Any
+def family_end(value: Any) -> Any:
     if value.get("version") in (SUCCESSOR_VERSION, SUCCESSOR_READY_VERSION, REMOTE_IDENTITY_READY_VERSION):
         from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
         window = value.get("window", value.get("context", {}).get("window"))
@@ -113,7 +115,7 @@ def family_end(value):
     return WINDOW_END_NS
 
 
-def bootstrap_family_end(*, same_domain_successor, handoff_window_successor=False, discriminator_window_successor=False):
+def bootstrap_family_end(*, same_domain_successor: Any, handoff_window_successor: bool=False, discriminator_window_successor: bool=False) -> Any:
     """Only select a control-read ceiling; canonical controls must match below."""
     need(not (handoff_window_successor and discriminator_window_successor), "SCOPE")
     need(not (handoff_window_successor or discriminator_window_successor) or same_domain_successor, "SCOPE")
@@ -124,7 +126,7 @@ def bootstrap_family_end(*, same_domain_successor, handoff_window_successor=Fals
         return windows.epoch_ns(windows.DISCRIMINATOR_WINDOW_END)
     return windows.epoch_ns(windows.HANDOFF_WINDOW_END if handoff_window_successor else windows.WINDOW_END)
 
-def validate_cli_window(value, *, handoff_window_successor, discriminator_window_successor=False):
+def validate_cli_window(value: Any, *, handoff_window_successor: Any, discriminator_window_successor: bool=False) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     window = value.get("window", value.get("context", {}).get("window", {}))
     need(not (handoff_window_successor and discriminator_window_successor), "SCOPE")
@@ -132,7 +134,7 @@ def validate_cli_window(value, *, handoff_window_successor, discriminator_window
     need(discriminator_window_successor == (window.get("version") in
          (windows.DISCRIMINATOR_WINDOW_VERSION, windows.SIMPLE_WINDOW_VERSION)), "SCOPE")
 
-def validate_collection_window(value, *, now_epoch_ns, required_remaining_seconds):
+def validate_collection_window(value: Any, *, now_epoch_ns: int, required_remaining_seconds: int) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     return windows.validate_window(value, scope="TERMINAL_COLLECTION_NO_SERVICE",
                                    now_epoch_ns=now_epoch_ns,
@@ -200,20 +202,20 @@ SAFE_CODES = frozenset(
 )
 
 
-def need(value, code):
+def need(value: object, code: str) -> None:
     if not value:
         raise tc.Stop(code)
 
 
-def digest(raw):
+def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def fields(value, expected, code="BINDING"):
+def fields(value: Any, expected: Any, code: str="BINDING") -> None:
     need(type(value) is dict and set(value) == set(expected.split()), code)
 
 
-def hash_string(value):
+def hash_string(value: Any) -> Any:
     need(type(value) is str and tc.HEX.fullmatch(value), "BINDING")
     return value
 
@@ -221,7 +223,7 @@ def hash_string(value):
 class Control:
     """Fixed parent/local counters; logical limits do not certify native containment."""
 
-    def __init__(self, entered, epoch_end, seconds, output=None):
+    def __init__(self, entered: int, epoch_end: int, seconds: int, output: Path | None=None) -> None:
         self.entered = entered
         self.end = entered + seconds * 10**9
         self.epoch_end = epoch_end
@@ -229,13 +231,13 @@ class Control:
         self.read_bytes = self.read_calls = self.write_bytes = self.creations = 0
         self.cleanup_uncertain = False
 
-    def check(self):
+    def check(self) -> None:
         need(
             time.monotonic_ns() < self.end and time.time_ns() < self.epoch_end,
             "DEADLINE",
         )
 
-    def read(self, fd, amount):
+    def read(self, fd: int, amount: int) -> Any:
         self.check()
         need(
             self.read_calls < 262144 and self.read_bytes + amount <= 8 * 2**30,
@@ -247,7 +249,7 @@ class Control:
         self.check()
         return raw
 
-    def claim(self, amount, creation=False):
+    def claim(self, amount: int, creation: bool=False) -> None:
         self.check()
         need(self.write_bytes + amount <= 16 * 2**20, "WRITE_BYTES")
         if creation:
@@ -255,7 +257,7 @@ class Control:
             self.creations += 1
         self.write_bytes += amount
 
-    def record(self, path, value, maximum=65536):
+    def record(self, path: Path, value: Any, maximum: int=65536) -> str:
         need(maximum in (65536, 1048576), "WRITE_BYTES")
         raw = tc.canonical(value)
         need(len(raw) <= maximum, "WRITE_BYTES")
@@ -306,7 +308,7 @@ class Control:
         return digest(raw)
 
 
-def read_original(path, control, maximum):
+def read_original(path: Path, control: Any, maximum: int) -> bytes:
     path = tc.absolute(str(path))
     chain = tc.ancestors(path)
     before = path.lstat()
@@ -333,7 +335,7 @@ def read_original(path, control, maximum):
     return b"".join(parts)  # maximum64KiB control records only
 
 
-def hash_original(path, control, maximum):
+def hash_original(path: Path, control: Any, maximum: int) -> dict[str, Any]:
     path = tc.absolute(str(path))
     chain = tc.ancestors(path)
     before = path.lstat()
@@ -362,13 +364,13 @@ def hash_original(path, control, maximum):
     return dict(bytes=size, sha256=sha.hexdigest(), identity=list(tc.ident(before)))
 
 
-def load_control(path, expected, control):
+def load_control(path: Path, expected: Any, control: Any) -> Any:
     raw = read_original(path, control, 65536)
     need(digest(raw) == hash_string(expected), "BINDING")
     return tc.parse(raw)
 
 
-def validate_authority(authority, binding, offline):
+def validate_authority(authority: dict[str, Any], binding: dict[str, Any], offline: bool) -> None:
     successor = binding.get("version") == SUCCESSOR_VERSION
     admission_field = "collection_admission_sha256" if successor else "environment_gate_sha256"
     fields(
@@ -433,7 +435,7 @@ def validate_authority(authority, binding, offline):
         hash_string(authority[admission_field])
 
 
-def validate_collection_source_scope(binding, offline):
+def validate_collection_source_scope(binding: dict[str, Any], offline: bool) -> None:
     """Closed workload boundaries for the two specifically authorized collections."""
     if offline:
         return
@@ -451,7 +453,7 @@ def validate_collection_source_scope(binding, offline):
              and job not in (int(windows.ORIGINAL_JOB),1813045), "SCOPE")
 
 
-def validate_binding(binding, offline, test_root):
+def validate_binding(binding: dict[str, Any], offline: bool, test_root: Path | None) -> None:
     successor = binding.get("version") == SUCCESSOR_VERSION
     fields(
         binding,
@@ -555,6 +557,7 @@ def validate_binding(binding, offline, test_root):
         p = tc.absolute(binding[key])
         if offline and key not in ("interpreter_path", "verifier_path"):
             need(test_root is not None and tc.contained(p, test_root), "SCOPE")
+            assert test_root is not None
     if offline:
         need(binding["scope"] == TEST and binding["state"] == "TEST_ONLY", "SCOPE")
     else:
@@ -578,6 +581,7 @@ def validate_binding(binding, offline, test_root):
         admission_path = tc.absolute(binding["collection_admission_path"])
         need(admission_path == tc.absolute(binding["selection_template_path"]).parent/"collection_admission.record", "BINDING")
         if offline:
+            assert test_root is not None
             need(tc.contained(admission_path,test_root), "SCOPE")
         history = binding["historical_collection"]
         if binding["collection_purpose"] == "QUALIFICATION":
@@ -600,7 +604,7 @@ def validate_binding(binding, offline, test_root):
                  and binding["valid_until_epoch_ns"] == windows.epoch_ns(window_policy["valid_until"]), "BINDING")
 
 
-def validate_oneshot_control_policy(policy, *, selected_remote_pair=None, nonwaiting=False, remote_directory_scope=None, operating=False):
+def validate_oneshot_control_policy(policy: dict[str, Any], *, selected_remote_pair: Any=None, nonwaiting: bool=False, remote_directory_scope: str | None=None, operating: bool=False) -> Any:
     """Closed historical or explicitly selected final-directory successor."""
     selected = selected_remote_pair is not None
     need(remote_directory_scope is None or remote_directory_scope == REMOTE_DIRECTORY_SCOPE and nonwaiting and selected, "AUTHORITY")
@@ -623,7 +627,7 @@ def validate_oneshot_control_policy(policy, *, selected_remote_pair=None, nonwai
     return policy
 
 
-def validate_nonwaiting_terminal_policy(policy):
+def validate_nonwaiting_terminal_policy(policy: dict[str, Any]) -> Any:
     fields(policy, " ".join(key for key,_ in NONWAITING_TERMINAL_LIMITS)
            + " module_sha256", "AUTHORITY")
     for key, expected in NONWAITING_TERMINAL_LIMITS:
@@ -633,7 +637,7 @@ def validate_nonwaiting_terminal_policy(policy):
     return policy
 
 
-def validate_collection_admission(value, binding, authority, offline):
+def validate_collection_admission(value: Any, binding: dict[str, Any], authority: dict[str, Any], offline: bool) -> Any:
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_windows as windows
     operating = type(value) is dict and value.get("version") == OPERATING_ADMISSION_VERSION
     remote_identity = type(value) is dict and value.get("version") in (REMOTE_IDENTITY_ADMISSION_VERSION, OPERATING_ADMISSION_VERSION)
@@ -669,7 +673,7 @@ def validate_collection_admission(value, binding, authority, offline):
     return value
 
 
-def source_hash(path, expected, control):
+def source_hash(path: Path, expected: Any, control: Any) -> None:
     """Source may be0644; inputs/output originals remain private0600."""
     before = path.lstat()
     chain = tc.ancestors(path)
@@ -697,13 +701,13 @@ def source_hash(path, expected, control):
     need(sha.hexdigest() == expected, "SOURCE_CHANGED")
 
 
-def stat_regular(value):
+def stat_regular(value: Any) -> Any:
     import stat
 
     return stat.S_ISREG(value.st_mode)
 
 
-def bind_template(value, binding, control, offline, test_root):
+def bind_template(value: Any, binding: dict[str, Any], control: Any, offline: bool, test_root: Path) -> tuple[Any, Any]:
     need(
         value.get("state") == "TEMPLATE" and value.get("version") == tc.FIFO_VERSION,
         "BINDING",
@@ -761,7 +765,7 @@ def bind_template(value, binding, control, offline, test_root):
     return actual, selected
 
 
-def verified_source_module(control, expected_source_sha256, filename, *, source_path=None):
+def verified_source_module(control: Any, expected_source_sha256: str, filename: Any, *, source_path: Path | None=None) -> Any:
     """Execute only verified bytes from the fixed reviewed producer sibling."""
     from types import ModuleType
 
@@ -808,15 +812,15 @@ def verified_source_module(control, expected_source_sha256, filename, *, source_
     return module
 
 
-def allocation_producer(control, expected_source_sha256, producer_path=None):
+def allocation_producer(control: Any, expected_source_sha256: str, producer_path: Path | None=None) -> Any:
     return verified_source_module(
         control, expected_source_sha256, "stage12_ra_g1_allocation.py", source_path=producer_path
     )
 
 
 def load_control_large(
-    path, expected, control, producer_source_sha256, *, return_producer=False, producer_path=None
-):
+    path: Path, expected: Any, control: Any, producer_source_sha256: str, *, return_producer: bool=False, producer_path: Path | None=None
+) -> Any:
     raw = read_original(path, control, 1048576)
     need(digest(raw) == hash_string(expected), "BINDING")
     producer = allocation_producer(control, producer_source_sha256, producer_path)
@@ -827,7 +831,7 @@ def load_control_large(
     return (value, producer) if return_producer else value
 
 
-def verify_workload(path, selection, control, expected_hash, original_selection_sha256):
+def verify_workload(path: Path, selection: dict[str, Any], control: Any, expected_hash: Any, original_selection_sha256: str) -> Any:
     need(
         path == Path(__file__).absolute().with_name("stage12_ra_g1_terminal_verify.py"),
         "BINDING",
@@ -837,7 +841,7 @@ def verify_workload(path, selection, control, expected_hash, original_selection_
     )
     proof_bytes = proof_reads = 0
 
-    def charge_read(amount):
+    def charge_read(amount: int) -> None:
         nonlocal proof_bytes, proof_reads
         need(type(amount) is int and amount >= 0, "READ_BYTES")
         proof_bytes += amount
@@ -865,7 +869,7 @@ def verify_workload(path, selection, control, expected_hash, original_selection_
     return result
 
 
-def validate_original_scheduler(raw, terminal):
+def validate_original_scheduler(raw: bytes, terminal: dict[str, Any]) -> None:
     """Exact top job from sacct -n -P --format=JobIDRaw,State,ExitCode."""
     try:
         text = raw.decode("ascii")
@@ -898,7 +902,7 @@ def validate_original_scheduler(raw, terminal):
     )
 
 
-def original_candidate_eligible(terminal, verification):
+def original_candidate_eligible(terminal: dict[str, Any], verification: Any) -> bool:
     return (
         verification.get("complete") is True
         and terminal.get("scheduler_state") == "COMPLETED"
@@ -909,7 +913,7 @@ def original_candidate_eligible(terminal, verification):
     )
 
 
-def validate_original_namespace(original, template, binding, producer, offline):
+def validate_original_namespace(original: Any, template: dict[str, Any], binding: dict[str, Any], producer: Any, offline: bool) -> None:
     need(
         type(original) is dict
         and (original.get("version") == producer.REP512_VERSION
@@ -945,7 +949,7 @@ def validate_original_namespace(original, template, binding, producer, offline):
     # Do not create them or require their existence as evidence of completion.
 
 
-def child_argv(helper, selection_path, selected, output, offline, test_root, role):
+def child_argv(helper: Any, selection_path: Path, selected: Any, output: Path, offline: bool, test_root: Path, role: Any) -> Any:
     result = [
         sys.executable,
         "-B",
@@ -964,12 +968,12 @@ def child_argv(helper, selection_path, selected, output, offline, test_root, rol
     return result
 
 
-def require_stderr_bytes(size):
+def require_stderr_bytes(size: int) -> None:
     tc.uint(size)
     need(size <= 2 * 2**20, "STDERR")
 
 
-def require_full_collection_window(binding, now_epoch_ns):
+def require_full_collection_window(binding: dict[str, Any], now_epoch_ns: int) -> None:
     tc.uint(now_epoch_ns)
     remaining = 12240 if binding.get("version") == SUCCESSOR_VERSION and binding["collection_purpose"] == "QUALIFICATION" else 1920
     need(now_epoch_ns + remaining * 10**9 <= min(binding["valid_until_epoch_ns"], family_end(binding)), "DEADLINE")
@@ -977,16 +981,16 @@ def require_full_collection_window(binding, now_epoch_ns):
         validate_collection_window(binding["window"], now_epoch_ns=now_epoch_ns, required_remaining_seconds=remaining)
 
 
-def role_kill_at(deadline_ns, parent_end_ns):
+def role_kill_at(deadline_ns: int, parent_end_ns: int) -> Any:
     return min(deadline_ns, parent_end_ns) - 5 * 10**9
 
 
-def require_role_time(row, observed_ns):
+def require_role_time(row: dict[str, Any], observed_ns: int) -> None:
     tc.uint(observed_ns)
     need(observed_ns < row["deadline_ns"], "DEADLINE")
 
 
-def stop_children(children, end, control):
+def stop_children(children: Any, end: Any, control: Any) -> bool:
     uncertain = False
     for proc in children:
         if proc.poll() is None:
@@ -1007,16 +1011,17 @@ def stop_children(children, end, control):
 
 
 def run_pair(
-    binding,
-    authority,
-    template,
-    terminal,
-    output,
-    offline,
-    test_root,
-    entered_mono,
-    entered_epoch,
-):
+    binding: dict[str, Any],
+    authority: dict[str, Any],
+    template: dict[str, Any],
+    terminal: dict[str, Any],
+    output: Path,
+    offline: bool,
+    test_root: Path,
+    entered_mono: Any,
+    entered_epoch: Any,
+) -> Any:
+    value: Any
     validate_binding(binding, offline, test_root)
     validate_authority(authority, binding, offline)
     need(
@@ -1127,7 +1132,7 @@ def run_pair(
     control.claim(0, True)
     output.mkdir(mode=0o700)
     control.record(output / "issued-selection.record", actual)
-    sourceinfo = dict(
+    sourceinfo: dict[str, Any] = dict(
         version=VERSION,
         status="PAIR_ENTERED_NOT_COMPLETE",
         scope=binding["scope"],
@@ -1212,6 +1217,7 @@ def run_pair(
         ),
     )
     need(available is not None and available > 0, "OUTPUT")
+    assert available is not None
     selection_path = output / "issued-selection.record"
     children = []
     lifecycle = []
@@ -1223,7 +1229,7 @@ def run_pair(
     joined = False
     try:
         readfd, writefd = os.pipe()
-        env = {
+        env: dict[str, Any] = {
             "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin",
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONHASHSEED": "0",
@@ -1259,6 +1265,7 @@ def run_pair(
                 start_new_session=True,
                 env=env,
             )
+            assert proc.stdout is not None and proc.stderr is not None
             children.append(proc)
             lifecycle.append(
                 dict(
@@ -1292,12 +1299,13 @@ def run_pair(
                     need(
                         time.monotonic_ns() < lifecycle[index]["kill_at_ns"], "DEADLINE"
                     )
-            for key, _ in selector.select(timeout=0.05):
-                raw = os.read(key.fileobj.fileno(), 65536)
-                data = key.data
+            for selector_key, _ in selector.select(timeout=0.05):
+                assert isinstance(selector_key.fileobj, _stdio.IOBase)
+                raw = os.read(selector_key.fileobj.fileno(), 65536)
+                data = selector_key.data
                 if not raw:
-                    selector.unregister(key.fileobj)
-                    key.fileobj.close()
+                    selector.unregister(selector_key.fileobj)
+                    selector_key.fileobj.close()
                     continue
                 data["size"] += len(raw)
                 require_stderr_bytes(data["size"])
@@ -1356,7 +1364,7 @@ def run_pair(
             verification_path, workload_verification, 1048576
         )
         artifacts = []
-        for label, relative, maximum, expected in [
+        for label, relative, artifact_limit, expected in [
             (
                 "archive",
                 "terminal.s12c",
@@ -1377,7 +1385,7 @@ def run_pair(
             ),
         ]:
             path = output / "receive" / relative
-            value = hash_original(path, control, maximum)
+            value = hash_original(path, control, artifact_limit)
             need(value["sha256"] == expected, "SOURCE_CHANGED")
             artifacts.append(dict(label=label, path=str(path), **value))
         proof_hash = hash_original(verification_path, control, 1048576)
@@ -1385,7 +1393,7 @@ def run_pair(
         artifacts.append(
             dict(label="verification", path=str(verification_path), **proof_hash)
         )
-        ready = dict(
+        ready: dict[str, Any] = dict(
             version=REMOTE_IDENTITY_READY_VERSION if sourceinfo.get("remote_directory_scope") == REMOTE_DIRECTORY_SCOPE else SUCCESSOR_READY_VERSION if binding["version"] == SUCCESSOR_VERSION else READY_VERSION,
             scope=binding["scope"],
             context=sourceinfo,
@@ -1428,7 +1436,7 @@ def run_pair(
             )
         control.check()
         need(not control.cleanup_uncertain, "CLOSE_UNCERTAIN")
-        result = dict(
+        result: dict[str, Any] = dict(
             version=binding["version"],
             status="PROVISIONAL_INTEGRITY_COMPLETE_PENDING_TERMINAL_LOGS_AND_REVIEW",
             scope=binding["scope"],
@@ -1484,10 +1492,10 @@ def run_pair(
         raise
     finally:
         close_error = False
-        for fd in [readfd, writefd, *handles]:
-            if fd is not None:
+        for cleanup_fd in [readfd, writefd, *handles]:
+            if cleanup_fd is not None:
                 try:
-                    os.close(fd)
+                    os.close(cleanup_fd)
                 except BaseException:
                     close_error = True
         try:
@@ -1495,9 +1503,10 @@ def run_pair(
         except BaseException:
             remaining = []
             close_error = True
-        for key in remaining:
+        for remaining_key in remaining:
+            assert isinstance(remaining_key.fileobj, _stdio.IOBase)
             try:
-                key.fileobj.close()
+                remaining_key.fileobj.close()
             except BaseException:
                 close_error = True
         try:
@@ -1508,14 +1517,14 @@ def run_pair(
             control.cleanup_uncertain = True
             active = sys.exc_info()[1]
             if type(active) is tc.Stop:
-                active.cleanup_uncertain = True
+                setattr(active, 'cleanup_uncertain', True)
             if active is None:
                 raise tc.Stop("CLOSE_UNCERTAIN")
         if not joined and any(p.poll() is None for p in children):
             control.cleanup_uncertain = True
 
 
-def validate_transport_domain(value):
+def validate_transport_domain(value: Any) -> None:
     fields(value, "host boot_id mount_namespace session_nonce session_pid", "DOMAIN")
     need(type(value["host"]) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", value["host"]), "DOMAIN")
     need(type(value["boot_id"]) is str and re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", value["boot_id"]), "DOMAIN")
@@ -1524,7 +1533,7 @@ def validate_transport_domain(value):
     tc.uint(value["session_pid"], True)
 
 
-def validate_transport_evidence(evidence, ready=None, *, remote_directory_scope=None):
+def validate_transport_evidence(evidence: Any, ready: dict[str, Any] | None=None, *, remote_directory_scope: str | None=None) -> Any:
     if ready is not None and ready.get("version") == REMOTE_IDENTITY_READY_VERSION:
         need(remote_directory_scope in (None, REMOTE_DIRECTORY_SCOPE), "DOMAIN")
         remote_directory_scope = ready["context"].get("remote_directory_scope")
@@ -1581,7 +1590,7 @@ def validate_transport_evidence(evidence, ready=None, *, remote_directory_scope=
     return evidence
 
 
-def validate_archive_open(value, ready):
+def validate_archive_open(value: Any, ready: dict[str, Any]) -> None:
     fields(value, "version status selection_sha256 archive_sha256 summary actual_read_bytes actual_read_calls entered_epoch_ns completed_epoch_ns source_identity native_or_scientific_acceptance", "RETENTION")
     need(value["version"] == "stage12_readonly_collection_archive_open_v1" and value["status"] == "COMPLETE"
          and value["selection_sha256"] == ready["context"]["selection_sha256"]
@@ -1600,7 +1609,7 @@ def validate_archive_open(value, ready):
 class _FreshReader:
     """One immutable FD with bounded buffering; no write or source materialization."""
 
-    def __init__(self, path, control, maximum):
+    def __init__(self, path: Path, control: Any, maximum: int) -> None:
         self.path, self.control = tc.absolute(str(path)), control
         self.chain = tc.ancestors(self.path)
         self.before = self.path.lstat()
@@ -1617,7 +1626,7 @@ class _FreshReader:
             self.close()
             raise
 
-    def read(self, amount):
+    def read(self, amount: int) -> Any:
         need(type(amount) is int and 0 <= amount <= 65536, "READ_BYTES")
         while len(self.buffer) < amount and self.fetched < self.before.st_size:
             part = self.control.read(self.fd, min(65536, self.before.st_size - self.fetched))
@@ -1630,7 +1639,7 @@ class _FreshReader:
         self.returned += len(out)
         return out
 
-    def line(self, limit):
+    def line(self, limit: int) -> None | bytes:
         raw = bytearray()
         while True:
             if not self.buffer and self.fetched < self.before.st_size:
@@ -1651,20 +1660,20 @@ class _FreshReader:
             if pos >= 0:
                 return bytes(raw)
 
-    def finish(self):
+    def finish(self) -> dict[str, Any]:
         need(not self.buffer and self.returned == self.fetched == self.before.st_size, "TRUNCATED")
         need(not self.control.read(self.fd, 1)
              and tc.ident(os.fstat(self.fd)) == tc.ident(self.before) == tc.ident(self.path.lstat()), "SOURCE_CHANGED")
         tc.check_ancestors(self.chain)
         return dict(bytes=self.fetched, sha256=self.sha.hexdigest(), identity=list(tc.ident(self.before)))
 
-    def close(self):
+    def close(self) -> None:
         if not self.closed:
             self.closed = True
             tc.close_owned(self.control, (self.fd,))
 
 
-def open_retained_archive(ready, local_root, control):
+def open_retained_archive(ready: dict[str, Any], local_root: Path, control: Any) -> tuple[Any, dict[str, Any]]:
     """Actual read-only complete frame/payload opener, using tc's wire/row contracts."""
     selected = tc.Selection(ready["collection_selection"], ready["scope"] == TEST,
                             tc.absolute(ready["collection_selection"]["roots"][0]["path"]).parent if ready["scope"] == TEST else None)
@@ -1674,9 +1683,9 @@ def open_retained_archive(ready, local_root, control):
     archive = _FreshReader(root / "archive.original", control, ready["artifacts"][0]["bytes"])
     readers = []
     class Wire(tc.WireIn):
-        def __init__(self):
+        def __init__(self) -> None:
             self.s = selected
-        def read(self, n):
+        def read(self, n: int) -> Any:
             return archive.read(n)
     wire = Wire()
     summary = None
@@ -1702,6 +1711,7 @@ def open_retained_archive(ready, local_root, control):
         for _ in range(summary["members"]):
             raw = before.line(selected.limits["record_bytes"])
             need(raw is not None, "TRUNCATED")
+            assert raw is not None
             row = tc.validate_row(tc.parse(raw), selected)
             key = row["path"].encode()
             need(previous is None or previous < key, "PROTOCOL")
@@ -1731,6 +1741,7 @@ def open_retained_archive(ready, local_root, control):
         for _ in range(summary["members"]):
             raw = before.line(selected.limits["record_bytes"])
             need(raw is not None, "TRUNCATED")
+            assert raw is not None
             row = tc.validate_row(tc.parse(raw), selected)
             frame = wire.frame()
             tc.frame_kind(frame, "ENTRY", {"entry"})
@@ -1754,6 +1765,7 @@ def open_retained_archive(ready, local_root, control):
         for _ in range(summary["members"]):
             raw = after.line(selected.limits["record_bytes"])
             need(raw is not None, "TRUNCATED")
+            assert raw is not None
             frame = wire.frame()
             tc.frame_kind(frame, "MEMBER", {"entry"})
             need(tc.canonical(frame["entry"]) == raw, "SOURCE_CHANGED")
@@ -1775,7 +1787,7 @@ def open_retained_archive(ready, local_root, control):
             reader.close()
 
 
-def validate_ready(ready):
+def validate_ready(ready: dict[str, Any]) -> None:
     successor = ready.get("version") in (SUCCESSOR_READY_VERSION, REMOTE_IDENTITY_READY_VERSION)
     fields(
         ready,
@@ -1793,7 +1805,7 @@ def validate_ready(ready):
         == ["archive", "before", "after", "verification"],
         "RETENTION",
     )
-    limits = {
+    limits: dict[str, Any] = {
         "archive": 3 * 2**30,
         "before": 128 * 2**20,
         "after": 128 * 2**20,
@@ -1866,7 +1878,7 @@ def validate_ready(ready):
         hash_string(context[key])
 
 
-def validate_receipt(receipt, ready, ready_sha):
+def validate_receipt(receipt: dict[str, Any], ready: dict[str, Any], ready_sha: str) -> None:
     successor = ready["version"] in (SUCCESSOR_READY_VERSION, REMOTE_IDENTITY_READY_VERSION)
     fields(
         receipt,
@@ -1947,16 +1959,16 @@ def validate_receipt(receipt, ready, ready_sha):
 
 
 def verify_retention(
-    ready,
-    ready_sha,
-    local_root,
-    receipt_path,
-    entered_mono,
-    entered_epoch,
+    ready: dict[str, Any],
+    ready_sha: str,
+    local_root: Path,
+    receipt_path: Path,
+    entered_mono: Any,
+    entered_epoch: Any,
     *,
-    control=None,
-    transport_evidence=None,
-):
+    control: Any=None,
+    transport_evidence: Any=None,
+) -> Any:
     validate_ready(ready)
     need(digest(tc.canonical(ready)) == ready_sha, "RETENTION")
     ctx = ready["context"]
@@ -1998,7 +2010,7 @@ def verify_retention(
                 local_identity=got["identity"],
             )
         )
-    receipt = dict(
+    receipt: dict[str, Any] = dict(
         version=SUCCESSOR_RECEIPT_VERSION if ready["version"] in (SUCCESSOR_READY_VERSION, REMOTE_IDENTITY_READY_VERSION) else RECEIPT_VERSION,
         scope=ready["scope"],
         ready_sha256=ready_sha,
@@ -2024,7 +2036,7 @@ def verify_retention(
     return receipt
 
 
-def verify_local_retained(ready, receipt, retained_root, control):
+def verify_local_retained(ready: dict[str, Any], receipt: dict[str, Any], retained_root: Any, control: Any) -> Any:
     validate_ready(ready)
     validate_receipt(receipt, ready, digest(tc.canonical(ready)))
     root = tc.absolute(str(retained_root))
@@ -2052,18 +2064,18 @@ def verify_local_retained(ready, receipt, retained_root, control):
 
 
 def verify_final_logs(
-    provisional,
-    provisional_sha,
-    terminal,
-    index,
-    local_root,
-    result_path,
-    entered_mono,
-    entered_epoch,
+    provisional: Any,
+    provisional_sha: str,
+    terminal: dict[str, Any],
+    index: dict[str, Any],
+    local_root: Path,
+    result_path: Path,
+    entered_mono: Any,
+    entered_epoch: Any,
     *,
-    retained_root=None,
-    control=None,
-):
+    retained_root: Any=None,
+    control: Any=None,
+) -> Any:
     need(
         type(provisional) is dict
         and provisional.get("version") in (VERSION, SUCCESSOR_VERSION)
@@ -2180,6 +2192,7 @@ def verify_final_logs(
         "RETENTION",
     )
     need(retained_root is not None, "RETENTION")
+    assert retained_root is not None
     opener = verify_local_retained(ready, receipt, retained_root, control)
     seen = set()
     size = 0
@@ -2229,7 +2242,7 @@ def verify_final_logs(
         hashes.append({k: row[k] for k in ["label", "bytes", "sha256"]})
     need(seen == set(expected), "FINAL_LOGS")
     control.check()
-    result = dict(
+    result: dict[str, Any] = dict(
         version=SUCCESSOR_FINAL_VERSION if ctx["version"] == SUCCESSOR_VERSION else FINAL_VERSION,
         status="COLLECTION_INTEGRITY_COMPLETE",
         scope=ctx["scope"],
@@ -2261,7 +2274,7 @@ def verify_final_logs(
     return result
 
 
-def safe_code(error):
+def safe_code(error: BaseException) -> Any:
     return (
         error.args[0]
         if type(error) is tc.Stop
@@ -2272,7 +2285,7 @@ def safe_code(error):
     )
 
 
-def main(argv=None):
+def main(argv: list[str] | None=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action", choices=["run-pair", "verify-retention", "verify-final-logs"]

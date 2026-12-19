@@ -1,5 +1,8 @@
 """Disposable original-source stages; default shared I/O remains unchanged."""
 
+from __future__ import annotations
+from typing import Any, Iterator, cast
+from pathlib import Path
 import threading
 import pytest
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_fresh_reads as f
@@ -8,7 +11,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 
 
-def source(tmp_path):
+def source(tmp_path: Path) -> Path:
     root = tmp_path / "root"
     io.reserve(root)
     io.write(root / "a", b"abc")
@@ -16,12 +19,15 @@ def source(tmp_path):
     return root
 
 
-def test_fresh_reads_limits_finish_and_independent_next_stage(tmp_path, monkeypatch):
+def test_fresh_reads_limits_finish_and_independent_next_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = source(tmp_path)
     calls = []
     original = io.original_read
 
-    def read(path, **kw):
+    def read(path: Path, **kw: Any) -> Any:
         calls.append(path.name)
         return original(path, **kw)
 
@@ -55,7 +61,7 @@ def test_fresh_reads_limits_finish_and_independent_next_stage(tmp_path, monkeypa
         "symlink",
     ],
 )
-def test_midstage_source_changes_fail_and_unhook(tmp_path, change):
+def test_midstage_source_changes_fail_and_unhook(tmp_path: Path, change: str) -> None:
     root = source(tmp_path)
     with pytest.raises((c.Stage12Error, OSError)):
         with f.FreshReads(root) as stage:
@@ -84,8 +90,8 @@ def test_midstage_source_changes_fail_and_unhook(tmp_path, change):
 
 
 def test_output_binding_limit_streaming_fallback_and_cross_thread(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = source(tmp_path)
     monkeypatch.setattr(f, "MAX_BYTES", 2)
     with f.FreshReads(root, outputs={"ledger"}) as stage:
@@ -111,11 +117,15 @@ def test_output_binding_limit_streaming_fallback_and_cross_thread(
     "kind",
     ["wrong_digest", "unapproved", "output_mutation", "count", "names", "deadline"],
 )
-def test_rejected_output_or_resource_limit_never_finishes(tmp_path, monkeypatch, kind):
+def test_rejected_output_or_resource_limit_never_finishes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
     root = source(tmp_path)
     expired = False
 
-    def check():
+    def check() -> None:
         if expired:
             raise RuntimeError("TEST_CUMULATIVE_EXPIRY")
 
@@ -139,7 +149,7 @@ def test_rejected_output_or_resource_limit_never_finishes(tmp_path, monkeypatch,
     assert not io.has_read_view()
 
 
-def test_outside_authority_inputs_are_never_cached(tmp_path):
+def test_outside_authority_inputs_are_never_cached(tmp_path: Path) -> None:
     root = source(tmp_path)
     other = tmp_path / "authority"
     io.write(other, b"TEST_ONLY")
@@ -165,8 +175,8 @@ def test_outside_authority_inputs_are_never_cached(tmp_path):
     ],
 )
 def test_mutation_after_stage_validation_cannot_be_accepted(
-    tmp_path, monkeypatch, stage, kind
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, kind: str
+) -> None:
     from test_stage12_public_closure import campaign, reopen, mutate
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_recovery as rec
     from safe_geocoding_pipeline.preprocessing.stages import (
@@ -176,7 +186,7 @@ def test_mutation_after_stage_validation_cannot_be_accepted(
     calls = 0
     evidence = rec.snapshot_evidence
 
-    def changed(*args, **kwargs):
+    def changed(*args: Any, **kwargs: Any) -> Any:
         nonlocal calls
         result = evidence(*args, **kwargs)
         calls += 1
@@ -192,7 +202,7 @@ def test_mutation_after_stage_validation_cannot_be_accepted(
         assert report["report_complete"]
         original = runtime._reopen_completed
 
-        def changed_open(*args, **kwargs):
+        def changed_open(*args: Any, **kwargs: Any) -> Any:
             result = original(*args, **kwargs)
             mutate(args[0], kind)
             return result
@@ -210,10 +220,12 @@ def test_mutation_after_stage_validation_cannot_be_accepted(
 
 
 def test_each_stage_reads_original_event_twice_with_no_cross_stage_cache(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_closure import campaign, reopen
 
+    entered: list[Any]
+    reads: dict[int, int]
     entered, finished, reads = [], [], {}
     enter, finish, original = (
         f.FreshReads.__enter__,
@@ -222,20 +234,20 @@ def test_each_stage_reads_original_event_twice_with_no_cross_stage_cache(
     )
     active = None
 
-    def begin(self):
+    def begin(self: Any) -> Any:
         nonlocal active
         active = len(entered)
         entered.append(self)
         return enter(self)
 
-    def end(self):
+    def end(self: Any) -> None:
         nonlocal active
         finish(self)
         assert self.state == "VERIFIED" and not self.cache and not self.hashes
         finished.append(self)
         active = None
 
-    def read(path, **kwargs):
+    def read(path: Path, **kwargs: Any) -> Any:
         if (
             active is not None
             and path.name == "00000000000000000001.json"
@@ -259,8 +271,8 @@ def test_each_stage_reads_original_event_twice_with_no_cross_stage_cache(
 
 
 def test_initial_source_stage_failure_is_report_preparation_not_comparison(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_closure import campaign
     from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
     from safe_geocoding_pipeline.preprocessing.stages.s12_public_diagnostics import (
@@ -272,12 +284,14 @@ def test_initial_source_stage_failure_is_report_preparation_not_comparison(
     failures = Failures(clock)
     run = cli.run_operations_block
 
-    def diagnose(*args, **kwargs):
-        return run(*args, diagnostics=failures, **kwargs)
+    def diagnose(*args: Any, **kwargs: Any) -> Any:
+        assert kwargs.get("diagnostics") is None
+        kwargs["diagnostics"] = failures
+        return run(*args, **kwargs)
 
     enter = f.FreshReads.__enter__
 
-    def fail(self):
+    def fail(self: Any) -> Any:
         if self.root.name == "attempts":
             return enter(self)
         raise RuntimeError("UNSAFE_TEXT_MUST_NOT_BE_RETAINED")
@@ -286,13 +300,14 @@ def test_initial_source_stage_failure_is_report_preparation_not_comparison(
     monkeypatch.setattr(f.FreshReads, "__enter__", fail)
     root, report, _ = campaign(tmp_path, clock=clock)
     assert report["disposition"] == "RECOVERY_BLOCKED"
+    assert failures.first is not None
     assert failures.first["operation"] == "REPORT"
     assert failures.first["family"] == "UNCLASSIFIED"
     assert "UNSAFE_TEXT" not in str(failures.snapshot())
     assert not (root / "snapshot.json").exists()
 
 
-def work_source(tmp_path, count=3):
+def work_source(tmp_path: Path, count: int=3) -> tuple[Path, Any]:
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_operations as o
 
     root = tmp_path / "work"
@@ -304,12 +319,16 @@ def work_source(tmp_path, count=3):
 
 
 @pytest.mark.parametrize("count", [0, 1, 3, 120])
-def test_work_pass_exact_manifest_no_cross_attempt_state(tmp_path, count, monkeypatch):
+def test_work_pass_exact_manifest_no_cross_attempt_state(
+    tmp_path: Path,
+    count: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, expected = work_source(tmp_path, count)
     original = f._work_read
     reads = []
 
-    def read(path):
+    def read(path: Path) -> Any:
         reads.append(path.name)
         return original(path)
 
@@ -336,12 +355,16 @@ def test_work_pass_exact_manifest_no_cross_attempt_state(tmp_path, count, monkey
         "root_replace",
     ],
 )
-def test_work_pass_detects_mutation_before_return(tmp_path, monkeypatch, kind):
+def test_work_pass_detects_mutation_before_return(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
     root, _ = work_source(tmp_path)
     original = f._work_read
     calls = 0
 
-    def read(path):
+    def read(path: Path) -> Any:
         nonlocal calls
         raw = original(path)
         calls += 1
@@ -384,7 +407,11 @@ def test_work_pass_detects_mutation_before_return(tmp_path, monkeypatch, kind):
         "deadline",
     ],
 )
-def test_work_pass_preserves_guards_and_bounds(tmp_path, monkeypatch, kind):
+def test_work_pass_preserves_guards_and_bounds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
     root, _ = work_source(tmp_path)
     first = root / f"{1:020d}.json"
     if kind == "noncanonical":
@@ -405,7 +432,7 @@ def test_work_pass_preserves_guards_and_bounds(tmp_path, monkeypatch, kind):
             s12_public_recovery as rec,
         )
 
-        def expire():
+        def expire() -> None:
             raise rec.FinalizationExpired()
 
         monkeypatch.setattr(io, "_checkpoint", expire)
@@ -416,8 +443,8 @@ def test_work_pass_preserves_guards_and_bounds(tmp_path, monkeypatch, kind):
 
 
 def test_begin_still_rejects_changed_full_work_source_before_dispatch(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_closure import campaign
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_scheduler as sched,
@@ -426,7 +453,7 @@ def test_begin_still_rejects_changed_full_work_source_before_dispatch(
     oldadmit = sched.Coordinator.admit
     changed = False
 
-    def admit(self, begin):
+    def admit(self: Any, begin: Any) -> Any:
         nonlocal changed
         if not changed:
             work = self.writer.root / "work" / f"{2:020d}.json"
@@ -452,12 +479,15 @@ def test_begin_still_rejects_changed_full_work_source_before_dispatch(
     )
 
 
-def test_work_reader_bound_keeps_original_streaming_fallback(tmp_path, monkeypatch):
+def test_work_reader_bound_keeps_original_streaming_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_public_closure import campaign, reopen
 
     monkeypatch.setattr(f, "WORK_ROWS_BOUND", 1)
 
-    def forbidden(*_args):
+    def forbidden(*_args: Any) -> None:
         pytest.fail("bounded work reader used beyond its row bound")
 
     monkeypatch.setattr(f, "work_manifest_digest", forbidden)
@@ -467,14 +497,14 @@ def test_work_reader_bound_keeps_original_streaming_fallback(tmp_path, monkeypat
 
 
 def test_comparison_attempt_stage_rechecks_mutated_original_before_accepting(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_closure import campaign
 
     old = f.FreshReads.finish
     changed = False
 
-    def finish(self):
+    def finish(self: Any) -> Any:
         nonlocal changed
         if self.root.name == "attempts":
             assert not changed
@@ -491,15 +521,15 @@ def test_comparison_attempt_stage_rechecks_mutated_original_before_accepting(
 
 
 def test_comparison_attempt_stage_does_not_hide_late_actual_sample(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_closure import campaign
     from test_stage12_public_operations_v2 import FakeClock
 
     clock = FakeClock()
     finish = f.FreshReads.finish
 
-    def late(self):
+    def late(self: Any) -> None:
         finish(self)
         if self.root.name == "attempts":
             clock.advance(101_000_000)
@@ -512,8 +542,8 @@ def test_comparison_attempt_stage_does_not_hide_late_actual_sample(
 
 
 def test_comparison_view_allows_actual_sampler_persistence_without_owning_events(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from test_stage12_public_closure import campaign, reopen
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_scheduler as scheduler,
@@ -524,18 +554,18 @@ def test_comparison_view_allows_actual_sampler_persistence_without_owning_events
     captured = []
     observations = []
 
-    def initialize(self, *args, **kwargs):
+    def initialize(self: Any, *args: Any, **kwargs: Any) -> None:
         init(self, *args, **kwargs)
         captured.append(self)
 
-    def sample(self):
+    def sample(self: Any) -> Any:
         result = enter(self)
         if self.root.name == "attempts":
             coordinator = captured[0]
             before = coordinator.journal.seq
             errors = []
 
-            def observe():
+            def observe() -> None:
                 try:
                     assert not io.has_read_view()
                     coordinator.resource("PERIODIC")
@@ -558,7 +588,10 @@ def test_comparison_view_allows_actual_sampler_persistence_without_owning_events
     assert reopen(root, data) == report["blocks"][0]
 
 
-def test_outside_comparison_output_keeps_exact_writer_reopening(tmp_path, monkeypatch):
+def test_outside_comparison_output_keeps_exact_writer_reopening(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from test_stage12_public_closure import campaign
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_journal as journal,
@@ -567,7 +600,7 @@ def test_outside_comparison_output_keeps_exact_writer_reopening(tmp_path, monkey
     read = journal.read_array
     intercepted = False
 
-    def corrupted(path, **kwargs):
+    def corrupted(path: Path, **kwargs: Any) -> Iterator[dict[str, Any]]:
         nonlocal intercepted
         for row in read(path, **kwargs):
             if path.name == "repeat_comparison.json" and io.has_read_view():
@@ -582,7 +615,7 @@ def test_outside_comparison_output_keeps_exact_writer_reopening(tmp_path, monkey
     assert not io.has_read_view()
 
 
-def test_outside_output_does_not_enter_source_bindings(tmp_path):
+def test_outside_output_does_not_enter_source_bindings(tmp_path: Path) -> None:
     root = source(tmp_path)
     outside = tmp_path / "outside"
     io.write(outside, b"generated elsewhere")
@@ -597,7 +630,7 @@ def test_outside_output_does_not_enter_source_bindings(tmp_path):
         inner.unlink()
 
 
-def _closure_fence(root):
+def _closure_fence(root: Any) -> Any:
     from types import SimpleNamespace
     from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as j
 
@@ -608,24 +641,24 @@ def _closure_fence(root):
         failed=threading.Event(),
         thread=SimpleNamespace(ident=-1),
     )
-    fence = j.ClosureFence(writer)
+    fence = j.ClosureFence(cast(j.Writer, writer))
     writer.closure_fence = fence
     return fence
 
 
 def test_fence_full_checks_bracket_fresh_stage_and_live_checks_remain(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = source(tmp_path)
     fence = _closure_fence(root)
     counts = {"boundary": 0, "live": 0}
     full, live = fence.check, fence.check_live
 
-    def boundary():
+    def boundary() -> None:
         counts["boundary"] += 1
         full()
 
-    def checked():
+    def checked() -> None:
         counts["live"] += 1
         live()
 
@@ -637,12 +670,12 @@ def test_fence_full_checks_bracket_fresh_stage_and_live_checks_remain(
 
 
 @pytest.mark.parametrize("stage", ["entry", "loaded", "finish_entry", "finish_exit"])
-def test_fresh_boundary_failure_unhooks_and_invalidates(tmp_path, stage):
+def test_fresh_boundary_failure_unhooks_and_invalidates(tmp_path: Path, stage: str) -> None:
     root = source(tmp_path)
     expected = ["entry", "loaded", "finish_entry", "finish_exit"].index(stage) + 1
     calls = 0
 
-    def boundary():
+    def boundary() -> None:
         nonlocal calls
         calls += 1
         if calls == expected:
@@ -658,7 +691,7 @@ def test_fresh_boundary_failure_unhooks_and_invalidates(tmp_path, stage):
 @pytest.mark.parametrize(
     "change", ["poison", "closed", "ownership", "root", "mode", "deadline"]
 )
-def test_fence_live_rejects_state_changes_during_cached_reads(tmp_path, change):
+def test_fence_live_rejects_state_changes_during_cached_reads(tmp_path: Path, change: str) -> None:
     root = source(tmp_path)
     fence = _closure_fence(root)
     with pytest.raises((c.Stage12Error, OSError)):
@@ -676,7 +709,7 @@ def test_fence_live_rejects_state_changes_during_cached_reads(tmp_path, change):
                 root.chmod(0o755)
             else:
 
-                def expired():
+                def expired() -> None:
                     raise c.Stage12Error("S12_PUBLIC_CUMULATIVE_DEADLINE")
 
                 fence.writer.check_deadline = expired
@@ -684,7 +717,7 @@ def test_fence_live_rejects_state_changes_during_cached_reads(tmp_path, change):
     assert not io.has_read_view()
 
 
-def test_full_boundary_detects_ancestor_symlink_with_same_root_inode(tmp_path):
+def test_full_boundary_detects_ancestor_symlink_with_same_root_inode(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s09_reference_contract import (
         Stage09Error,
     )

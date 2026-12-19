@@ -1,12 +1,21 @@
 """RA-G1 checked logical retention and explicitly unproven native use."""
 
 from __future__ import annotations
+from . import s12_b2_catalog as catalogs
 import hashlib
 import json
 import os
 import stat
 from pathlib import Path
 from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, NoReturn, overload
+if TYPE_CHECKING:
+    from typing import Callable, Iterable, Generator
+    from . import s12_b2_runtime as runtime
+    from . import s12_b2_evidence as evidence
+    from . import s12_b2_pipeline as pipeline
+    from ..stage12_development_cli import Session as DevelopmentSession
+
 from . import s12_storage as io
 
 from . import s12_b2_contract as b
@@ -24,7 +33,7 @@ add, mul = old.add, old.mul
 generation_inventory = old.generation_inventory
 
 
-def workload_binding(plan):
+def workload_binding(plan: dict[str, Any]) -> str:
     """Retain every science/work field; only existing derived links are excluded."""
     value = dict(plan)
     for key in (
@@ -37,7 +46,7 @@ def workload_binding(plan):
     return b.digest(value)
 
 
-def command_scope_record(config, *, plan_binding=None):
+def command_scope_record(config: dict[str, Any], *, plan_binding: str | None=None) -> dict[str, Any]:
     # Start with the reviewed RS1 projection, then replace the deleted physical
     # fields by the successor's exact selected logical/observation fields.
     value = old.command_scope_record(config, plan_binding=plan_binding)
@@ -72,19 +81,19 @@ def command_scope_record(config, *, plan_binding=None):
     return value
 
 
-def validate_model(model):
+def validate_model(model: dict[str, Any]) -> dict[str, Any]:
     from . import s12_b2_ra_g1_graph as graph
 
     return graph.validate_model(model)
 
 
-def validate_plan_model(model, plan):
+def validate_plan_model(model: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
     from . import s12_b2_ra_g1_graph as graph
 
     return graph.validate_plan_model(model, plan)
 
 
-def member_workload(plan):
+def member_workload(plan: dict[str, Any]) -> Any:
     value = old.member_workload(plan)
     value["plan_binding_sha256"] = workload_binding(plan)
     return value
@@ -97,12 +106,12 @@ def member_workload(plan):
 class HistoryLease:
     """Compose with the existing process-wide checked 8MiB history backing."""
 
-    def __init__(self, size):
+    def __init__(self, size: int) -> None:
         b.uint(size, True)
         self.size = size
         self.active = False
 
-    def __enter__(self):
+    def __enter__(self) -> Any:
         from . import s12_public_history as history
 
         with history._backing_lock:
@@ -115,25 +124,25 @@ class HistoryLease:
             self.active = True
         return self
 
-    def close(self):
+    def close(self) -> None:
         if getattr(self, "active", False):
-            history = self.history
+            history: Any = self.history
             with history._backing_lock:
                 history._backing -= self.size
                 self.active = False
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: Any) -> None:
         self.close()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
 
-def _history_codec(function):
+def _history_codec(function: Callable[..., Any]) -> Any:
     from functools import wraps
 
     @wraps(function)
-    def bounded(*args, **kwargs):
+    def bounded(*args: Any, **kwargs: Any) -> Any:
         with HistoryLease(65536):
             return function(*args, **kwargs)
 
@@ -144,7 +153,7 @@ MAX_FINISH_BYTES = 16 * 2**20
 MAX_PATH_BYTES = 4096
 
 
-def _signature(info):
+def _signature(info: os.stat_result) -> tuple[Any, ...]:
     return (
         info.st_dev,
         info.st_ino,
@@ -158,7 +167,7 @@ def _signature(info):
     )
 
 
-def _private_file(path):
+def _private_file(path: Path) -> tuple[Any, ...]:
     io.private_directory(path.parent)
     info = path.stat(follow_symlinks=False)
     b.require(
@@ -174,12 +183,12 @@ def _private_file(path):
 class _Tokens:
     """8192-byte read backing and one bounded scalar/path token."""
 
-    def __init__(self, stream, check):
+    def __init__(self, stream: Any, check: Callable[[], None]) -> None:
         self.stream, self.check = stream, check
         self.buffer, self.at, self.offset = b"", 0, stream.tell()
         self.hash = hashlib.sha256()
 
-    def peek(self):
+    def peek(self) -> Any:
         if self.at == len(self.buffer):
             self.check()
             charge_original_read(self.check, 8192)
@@ -188,18 +197,18 @@ class _Tokens:
             self.at = 0
         return self.buffer[self.at : self.at + 1]
 
-    def take(self):
+    def take(self) -> Any:
         value = self.peek()
         b.require(bool(value), "B2_RA_FINISH_TRUNCATED")
         self.at += 1
         self.offset += 1
         return value
 
-    def expect(self, token):
+    def expect(self, token: bytes) -> None:
         for value in token:
             b.require(self.take() == bytes([value]), "B2_RA_FINISH_ENCODING")
 
-    def scalar(self):
+    def scalar(self) -> Any:
         token = bytearray()
         quoted = self.peek() == b'"'
         if quoted:
@@ -263,7 +272,7 @@ class _Tokens:
         return value
 
 
-def _path(value):
+def _path(value: Any) -> None:
     b.require(
         type(value) is str
         and len(value) <= MAX_PATH_BYTES
@@ -277,7 +286,7 @@ def _path(value):
     )
 
 
-def _array_item(tokens, generated):
+def _array_item(tokens: Any, generated: Any) -> Any:
     if not generated:
         value = tokens.scalar()
         _path(value)
@@ -292,7 +301,7 @@ def _array_item(tokens, generated):
     return {"path": path, "sha256": digest}
 
 
-def charge_original_read(check, size):
+def charge_original_read(check: Callable[[], None], size: int) -> None:
     """Charge bounded original I/O through the actual command authority."""
     owner = getattr(check, "__self__", None)
     charge = getattr(owner, "charge_ra_original_read", None)
@@ -302,7 +311,7 @@ def charge_original_read(check, size):
         charge(1, size)
 
 
-def _original_path_chars(path, offset, generated, check):
+def _original_path_chars(path: Path, offset: int, generated: Any, check: Callable[[], None]) -> Generator[Any, None, None]:
     """Compare a prior original token one Unicode scalar at a time."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
@@ -341,34 +350,35 @@ def _original_path_chars(path, offset, generated, check):
                 yield values[escape]
 
 
-def _original_path_before(path, offset, current, generated, check):
+def _original_path_before(path: Path, offset: int, current: bytes, generated: Any, check: Callable[[], None]) -> bool:
     previous = _original_path_chars(path, offset, generated, check)
     try:
         for index, char in enumerate(previous):
             if index >= len(current):
                 return False
             if char != current[index]:
-                return char < current[index]
+                validated_result: bool = (char < current[index])
+                return validated_result
         return index + 1 < len(current)
     finally:
         previous.close()
 
 
-class PathArray(Sequence):
+class PathArray(Sequence[Any]):
     """An original path array; iteration materializes one path, then discards it."""
 
-    def __init__(self, path, start, count, generated, signature, check):
-        self.path, self.start, self.count = path, start, count
+    def __init__(self, path: Path, start: int, count: int, generated: Any, signature: Any, check: Callable[[], None]) -> None:
+        self.path, self.start, self._count = path, start, count
         self.generated, self.signature, self.check = generated, signature, check
 
-    def __len__(self):
-        return self.count
+    def __len__(self) -> int:
+        return self._count
 
-    def __iter__(self):
+    def __iter__(self) -> Generator[Any, None, None]:
         with HistoryLease(65536):
             yield from self._items()
 
-    def _items(self):
+    def _items(self) -> Generator[Any, None, None]:
         b.require(_private_file(self.path) == self.signature, "B2_RA_FINISH_CHANGED")
         fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as stream:
@@ -379,7 +389,7 @@ class PathArray(Sequence):
             stream.seek(self.start)
             tokens = _Tokens(stream, self.check)
             tokens.expect(b"[")
-            for index in range(self.count):
+            for index in range(self._count):
                 if index:
                     tokens.expect(b",")
                 yield _array_item(tokens, self.generated)
@@ -390,8 +400,13 @@ class PathArray(Sequence):
             )
         b.require(_private_file(self.path) == self.signature, "B2_RA_FINISH_CHANGED")
 
-    def __getitem__(self, index):
-        b.require(type(index) is int and 0 <= index < self.count, "B2_RA_FINISH_INDEX")
+    @overload
+    def __getitem__(self, index: int) -> Any: ...
+    @overload
+    def __getitem__(self, index: slice) -> NoReturn: ...
+    def __getitem__(self, index: int | slice) -> Any:
+        b.require(type(index) is int and 0 <= index < self._count, "B2_RA_FINISH_INDEX")
+        assert type(index) is int
         for current, value in enumerate(self):
             if current == index:
                 b.require(
@@ -401,89 +416,98 @@ class PathArray(Sequence):
         raise IndexError(index)
 
 
-class GeneratedRecords(Sequence):
+class GeneratedRecords(Sequence[Any]):
     """512 fixed digest slots; construct one shared-store path per iteration."""
 
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         self.lease = HistoryLease(32768)
         self.lease.__enter__()
         self.root = Path(root)
         self.backing = bytearray(512 * 32)
-        self.count = 0
+        self._count = 0
 
-    def __len__(self):
-        return self.count
+    def __len__(self) -> int:
+        return self._count
 
-    def reserve(self, digest, maximum):
+    def reserve(self, digest: str, maximum: int) -> None:
         raw = bytes.fromhex(digest)
         b.require(
-            len(raw) == 32 and self.count < min(512, maximum),
+            len(raw) == 32 and self._count < min(512, maximum),
             "B2_GRAPH_GENERATED_RECORD_BOUND",
         )
         index = 0
-        while index < self.count:
+        while index < self._count:
             current = self.backing[index * 32 : (index + 1) * 32]
             b.require(current != raw, "B2_GRAPH_GENERATED_RECORD_BOUND")
             if current > raw:
                 break
             index += 1
         # Fixed backing and one fixed32-byte move; no population path list.
-        for position in range(self.count, index, -1):
+        for position in range(self._count, index, -1):
             self.backing[position * 32 : (position + 1) * 32] = self.backing[
                 (position - 1) * 32 : position * 32
             ]
         self.backing[index * 32 : (index + 1) * 32] = raw
-        self.count += 1
+        self._count += 1
 
-    def __getitem__(self, index):
-        b.require(type(index) is int and 0 <= index < self.count, "B2_RA_FINISH_INDEX")
+    @overload
+    def __getitem__(self, index: int) -> dict[str, Any]: ...
+    @overload
+    def __getitem__(self, index: slice) -> NoReturn: ...
+    def __getitem__(self, index: int | slice) -> dict[str, Any]:
+        b.require(type(index) is int and 0 <= index < self._count, "B2_RA_FINISH_INDEX")
+        assert type(index) is int
         digest = self.backing[index * 32 : (index + 1) * 32].hex()
         return {"path": str(self.root / (digest + ".json")), "sha256": digest}
 
-    def __iter__(self):
-        for index in range(self.count):
+    def __iter__(self) -> Generator[Any, None, None]:
+        for index in range(self._count):
             yield self[index]
 
-    def close(self):
+    def close(self) -> None:
         if hasattr(self, "lease"):
             self.lease.close()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
 
-class RootStrings(Sequence):
+class RootStrings(Sequence[str]):
     """At most16 selected root objects; serialize a single path at a time."""
 
-    def __init__(self, roots):
+    def __init__(self, roots: Iterable[Path]) -> None:
         self.lease = HistoryLease(131072)
         self.lease.__enter__()
         b.require(type(roots) is list and 0 < len(roots) <= 16, "B2_RA_FINISH_ROOTS")
         self.roots = sorted(roots)
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.roots)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int | slice) -> str:
         return str(self.roots[index])
 
-    def __iter__(self):
+    def __iter__(self) -> Generator[Any, None, None]:
         for index in range(len(self)):
             yield self[index]
 
-    def __del__(self):
+    def __del__(self) -> None:
         if hasattr(self, "lease"):
             self.lease.close()
 
 
-class StreamRecord(dict):
+class StreamRecord(dict[str, Any]):
+    original_sha256: str
+    original_size: int
+    original_signature: tuple[Any, ...]
+
     """Closed scalar header plus bounded original array views, never whole bytes."""
 
     pass
 
 
 @_history_codec
-def read_finish(path, *, check=lambda: None):
+def read_finish(path: Path, *, check: Callable[[], None]=lambda: None) -> Any:
     path = Path(path)
     signature = _private_file(path)
     b.require(signature[6] <= MAX_FINISH_BYTES, "B2_RA_FINISH_SIZE")
@@ -559,7 +583,7 @@ def read_finish(path, *, check=lambda: None):
     return row
 
 
-def canonical_parts(value):
+def canonical_parts(value: Any) -> Generator[Any, None, None]:
     if isinstance(value, dict):
         yield b"{"
         for index, key in enumerate(sorted(value)):
@@ -581,13 +605,13 @@ def canonical_parts(value):
         yield b.canonical(value)[:-1]
 
 
-def encoded_parts(value):
+def encoded_parts(value: Any) -> Generator[Any, None, None]:
     yield from canonical_parts(value)
     yield b"\n"
 
 
 @_history_codec
-def digest_stream(value):
+def digest_stream(value: Any) -> str:
     h = hashlib.sha256()
     for block in encoded_parts(value):
         h.update(block)
@@ -595,7 +619,7 @@ def digest_stream(value):
 
 
 @_history_codec
-def write_finish(path, row, *, check=lambda: None):
+def write_finish(path: Path, row: Any, *, check: Callable[[], None]=lambda: None) -> Any:
     """Preflight the complete encoding before exclusive write; keep failed bytes."""
     from . import s12_b2_ra_g1_graph as graph
 
@@ -660,7 +684,7 @@ def write_finish(path, row, *, check=lambda: None):
     return result.original_sha256
 
 
-def configuration_scope(config, *, plan=None):
+def configuration_scope(config: dict[str, Any], *, plan: dict[str, Any] | None=None) -> str:
     selected = command_scope_record(
         config,
         plan_binding=workload_binding(plan)
@@ -672,6 +696,7 @@ def configuration_scope(config, *, plan=None):
         type(paths) is dict and set(paths) == {"output_path", "scratch_path"},
         "B2_RA_CONFIGURATION_SCOPE",
     )
+    assert paths is not None
     selected["command_paths"] = dict(paths)
     selected["member_plan_binding_sha256"] = (
         None if plan is None else workload_binding(plan)
@@ -681,7 +706,7 @@ def configuration_scope(config, *, plan=None):
     return b.digest(selected)
 
 
-def prepare_runtime(port):
+def prepare_runtime(port: runtime.RuntimePort) -> None:
     """Read genuine successor control metadata; create no service authority."""
     from . import s12_ra_g1_assurance as assurance
     from . import s12_b2_ra_g1_contract as contract
@@ -699,6 +724,7 @@ def prepare_runtime(port):
         profile, plan = port._profile_plan(spec)
         b.require(profile["schema_version"] == contract.PROFILE, "B2_RA_MIXED_METHOD")
         digest = profile["sampling_runtime_bound_sha256"]
+        assert spec is not None
         start = contract.parse(port.records.raw(spec["start_sha256"]), contract.START)
     binding_raw = port.records.raw(digest)
     path = Path(port.config["resource_paths"]["bindings_path"])
@@ -800,7 +826,7 @@ def prepare_runtime(port):
     verify_prepared_runtime(port)
 
 
-def verify_prepared_runtime(port):
+def verify_prepared_runtime(port: runtime.RuntimePort) -> None:
     from . import s12_ra_g1_assurance as assurance
 
     profile, plan, start = port.ra_runtime_subject
@@ -832,7 +858,7 @@ SETUP_COUNTER_PREFIX_SCHEMA = dict(
 )
 
 
-def monitor_charge(port, size, creations):
+def monitor_charge(port: runtime.RuntimePort, size: int, creations: int) -> None:
     port.check_resource_deadline()
     b.uint(size)
     b.uint(creations)
@@ -854,7 +880,7 @@ def monitor_charge(port, size, creations):
     current_capacity(port, next_write_bytes=size, next_creations=creations)
 
 
-def start_protected_setup(port):
+def start_protected_setup(port: runtime.RuntimePort) -> None:
     """Start the resource-only role before source/native/history verification."""
     from . import s12_ra_g1_execution as execution
     from . import s12_ra_g1_assurance as assurance
@@ -930,6 +956,7 @@ def start_protected_setup(port):
             callable(factory) and port.population_scope == b.SYNTHETIC,
             "B2_RA_TEST_CONTEXT",
         )
+        assert callable(factory)
         setup = factory(port, port.ra_phase_charge, setup_root, deadline)
         b.require(
             isinstance(setup, execution.AdministrativePhaseSession) and setup.test_only,
@@ -997,7 +1024,7 @@ def start_protected_setup(port):
     io.write(setup.root / "binding.record", b.canonical(setup.binding))
 
 
-def finish_protected_setup(port):
+def finish_protected_setup(port: runtime.RuntimePort) -> None:
     setup = port.ra_setup_session
     frozen = b.digest(
         dict(
@@ -1007,7 +1034,7 @@ def finish_protected_setup(port):
         )
     )
 
-    def open_setup():
+    def open_setup() -> Any:
         port._source_check()
         verify_prepared_runtime(port)
         return frozen
@@ -1019,7 +1046,7 @@ def finish_protected_setup(port):
     port.ra_active_scope_deadline = None
 
 
-def current_capacity(port, *, next_write_bytes, next_creations):
+def current_capacity(port: Any, *, next_write_bytes: int, next_creations: int) -> Any:
     from . import s12_ra_g1_assurance as assurance
 
     port.check_resource_deadline()
@@ -1048,10 +1075,11 @@ def current_capacity(port, *, next_write_bytes, next_creations):
     return current
 
 
-def runtime_prewrite(port, *, next_write_bytes, next_creations):
+def runtime_prewrite(port: runtime.RuntimePort, *, next_write_bytes: int, next_creations: int) -> Any:
     """Fresh actual shared snapshot and prior acknowledged resource barrier."""
     port.check_deadline()
     b.require(port.ra_monitor is not None, "B2_RA_MONITOR_REQUIRED")
+    assert port.ra_monitor is not None
     port.ra_monitor.barrier(
         next_write_bytes=next_write_bytes, next_creations=next_creations
     )
@@ -1060,7 +1088,7 @@ def runtime_prewrite(port, *, next_write_bytes, next_creations):
     )
 
 
-def inventory_roots(values):
+def inventory_roots(values: Iterable[Any]) -> Any:
     b.require(
         isinstance(values, (list, PathArray)) and 0 < len(values) <= 16,
         "B2_RA_INVENTORY_BOUND",
@@ -1068,7 +1096,7 @@ def inventory_roots(values):
     return old.inventory_roots(list(values))
 
 
-def prior_root_attempts(port):
+def prior_root_attempts(port: runtime.RuntimePort) -> int:
     """Derive prior charges from original per-member terminal snapshots.
 
     This metadata pass does not authorize a protected read. The graph performs
@@ -1093,7 +1121,7 @@ def prior_root_attempts(port):
     previous = None
     current_binding = None
     terminals = {}
-    counts = {}
+    counts: dict[str, Any] = {}
     for index in range(1, total_records + 1):
         path = root / f"{index:06d}.json"
         if not path.exists():
@@ -1119,6 +1147,7 @@ def prior_root_attempts(port):
                     and current_binding["slot_id"] == row["slot_id"],
                     "B2_RA_COUNTER_ORIGINAL_REQUIRED",
                 )
+                assert current_binding is not None
                 config = io.metadata(
                     port.records.raw(current_binding["configuration_scope_sha256"])
                 )
@@ -1142,6 +1171,7 @@ def prior_root_attempts(port):
                     and attempts >= counts.get(member, 0),
                     "B2_RA_COUNTER_ORIGINAL_REQUIRED",
                 )
+                assert member is not None
                 counts[member] = attempts
         elif row["schema_version"] == graph.SKIP:
             terminals[row["slot_id"]] = row
@@ -1168,7 +1198,7 @@ APPLICATION_FILES = (
 )
 
 
-def monitor_counters(port):
+def monitor_counters(port: runtime.RuntimePort) -> dict[str, Any]:
     """Real immutable scheduler tuple; no sampler/writer safety lock or I/O."""
     from . import s12_ra_g1_monitor as monitor
 
@@ -1184,7 +1214,7 @@ def monitor_counters(port):
         # engine. Monitor bootstrap has its separately charged writer counters.
         from . import s12_b2_ra_g1_allocation as allocations
 
-        usage = {
+        usage: dict[str, Any] = {
             "invocations": dict.fromkeys(allocations.ROLES, 0),
             "python_reserved_bytes": 0,
         }
@@ -1209,7 +1239,7 @@ def monitor_counters(port):
         entry = port.ra_coordinator_entry_attempts
         b.require(current >= entry >= current_prior, "B2_RA_COUNTER_ORIGINAL_REQUIRED")
         segment = current - entry
-    counts = dict(usage["invocations"])
+    counts: dict[str, Any] = dict(usage["invocations"])
     writer = getattr(getattr(port, "ra_monitor", None), "writer", None)
     counts.update(
         application_write_reserved_bytes=add(
@@ -1231,10 +1261,11 @@ def monitor_counters(port):
         root_attempts=add(base - current_prior, current),
     )
     b.require(set(counts) == set(monitor.COUNTERS), "B2_RA_COUNTER_ORIGINAL_REQUIRED")
-    return counts
+    validated_result: dict[str, Any] = (counts)
+    return validated_result
 
 
-def validate_capacity_originals(value, records):
+def validate_capacity_originals(value: Any, records: evidence.Records) -> dict[str, Any]:
     """Reopen original units, filesystem counters and root identity."""
     from . import s12_ra_g1_assurance as assurance
 
@@ -1282,17 +1313,18 @@ def validate_capacity_originals(value, records):
         "restrictions_inventory_sha256",
     ):
         records.raw(value[field])
-    return value
+    validated_result: dict[str, Any] = (value)
+    return validated_result
 
 
-def result_digest(result):
+def result_digest(result: dict[str, Any] | bytes) -> str:
     if type(result) is bytes:
         b.require(len(result) == 32, "B2_RA_RESULT_IDENTITY")
         return result.hex()
     return b.digest(result)
 
 
-def phase_source_inventory(phase, session, result, *, persist=False):
+def phase_source_inventory(phase: str, session: Any, result: dict[str, Any], *, persist: bool=False) -> str:
     """Actual immutable scientific outputs, distinct from charged scratch/tail."""
     p = session.port
     roots = []
@@ -1335,14 +1367,14 @@ def phase_source_inventory(phase, session, result, *, persist=False):
     return digest
 
 
-def _readonly_records(port):
+def _readonly_records(port: runtime.RuntimePort) -> Any:
     """Existing scientific constructors may compare originals, never recreate one."""
 
     class Originals:
         raw = port.records.raw
         get = port.records.get
 
-        def put(self, raw, *, owner, secret_guard):
+        def put(self, raw: bytes, *, owner: Callable[[], None], secret_guard: Callable[[bytes], None]) -> Any:
             owner()
             secret_guard(raw)
             digest = b.sha(raw).hex()
@@ -1352,14 +1384,14 @@ def _readonly_records(port):
     return Originals()
 
 
-def actual_phase_opener(phase, session, result):
+def actual_phase_opener(phase: str, session: Any, result: dict[str, Any]) -> Any:
     """Invoke original complete readers/algorithms under the current phase gate."""
     from contextlib import ExitStack
     from .. import stage12_development_cli as cli
     from . import s12_b2_planning as planning
     from . import s12_b2_phase_io as phase_io
     from . import s12_b2_calibration as calibration
-    from . import s12_b2_catalog as catalogs
+    pass
     from . import s12_b2_recovery as recovery
     from . import s12_b2_publication as publication
     from . import s12_b2_evidence as evidence
@@ -1490,6 +1522,10 @@ def actual_phase_opener(phase, session, result):
             profile, plan, start, science, admission, works = p.campaign_inputs()
 
             class Receipts:
+                segment: Path
+                plan: dict[str, Any]
+                rules: pipeline.ResponseRules
+                control_adapters: dict[int, Any]
                 # The original receipt and predecessor-location algorithms are
                 # reused without constructing a complete-only campaign index.
                 locate = phase_io.CampaignReader.locate
@@ -1517,7 +1553,7 @@ def actual_phase_opener(phase, session, result):
         elif phase == "close-campaign":
             p.verify_campaign()
             profile, plan, start, science, admission, works = p.campaign_inputs()
-            closures = []
+            closures: list[Any] = []
             from . import s12_public_journal as journal
 
             node = p.segment
@@ -1645,12 +1681,13 @@ PENDING_ORIGINAL_SCHEMA = {
 }
 
 
-def validate_pending(row):
+def validate_pending(row: Any) -> dict[str, Any]:
     from . import s12_b2_ra_g1_graph as graph
 
     schema = PENDING_ORIGINAL_SCHEMA if row.get("schema_version") == PENDING_ORIGINAL else PENDING_SCHEMA
     graph.shape(row, schema)
-    return row
+    validated_result: dict[str, Any] = (row)
+    return validated_result
 
 
 SUCCESS_SCHEMA = {
@@ -1680,12 +1717,12 @@ SUPERVISOR_RETURN_SCHEMA = {
 }
 
 
-def completion_root(output_parent, model_hash):
+def completion_root(output_parent: Path, model_hash: str) -> Path:
     b.validate_type(model_hash, "D")
     return Path(output_parent) / ("ra_g1_completion_" + model_hash)
 
 
-def begin_worker_pending(port):
+def begin_worker_pending(port: runtime.RuntimePort) -> Any:
     pointer = port.resource_binding
     root = completion_root(port.settings["output_parent"], pointer["model_sha256"])
     if not root.exists():
@@ -1730,7 +1767,7 @@ def begin_worker_pending(port):
     return row
 
 
-def require_worker_success(port, slot_id, binding=None, *, historical_model=None):
+def require_worker_success(port: Any, slot_id: int, binding: dict[str, Any] | None=None, *, historical_model: dict[str, Any] | None=None) -> Any:
     """FINISH alone is never RA closure or permission for the next command."""
     from . import s12_b2_ra_g1_graph as graph
     from . import s12_ra_g1_monitor as monitor
@@ -1748,6 +1785,7 @@ def require_worker_success(port, slot_id, binding=None, *, historical_model=None
         require_pending_configuration(pending,port.config,test_only=port.test_only)
         require_pending_resource_binding(pending,port.config,port.charge_ra_original_read)
         from . import s12_b2_ra_g1_allocation as allocation
+        assert binding is not None
         selection = allocation.parse(port.records.raw(binding["allocation_limits_sha256"]))
         b.require(selection["resource_assurance_binding_sha256"] == pending["binding_sha256"]
                   and Path(value["phase_terminal_path"]) == Path(pending["resource_evidence_root"])/"phase_terminal.record"
@@ -1760,8 +1798,9 @@ def require_worker_success(port, slot_id, binding=None, *, historical_model=None
         if historical_model is not None or getattr(port, "integrated_plan", False):
             from . import s12b_integrated_plan as integrated
             from .s12a_handoff_v1 import MonitorRole
-            b.require(binding and binding["slot_id"] == slot_id
+            b.require(binding is not None and binding["slot_id"] == slot_id
                       and pending["slot_binding_sha256"] == b.digest(binding), "S12B_PLAN_PREFIX")
+            assert binding is not None
             projection = io.metadata(port.records.raw(binding["configuration_scope_sha256"]))
             reference = projection["handoff"]
             role_id = reference["monitor_role_sha256"]
@@ -1844,7 +1883,7 @@ def require_worker_success(port, slot_id, binding=None, *, historical_model=None
     return value
 
 
-def require_pending_configuration(pending_record, expected_configuration, *, test_only):
+def require_pending_configuration(pending_record: dict[str, Any], expected_configuration: dict[str, Any] | None, *, test_only: bool) -> None:
     if expected_configuration is not None:
         from . import s12_b2_ra_g1_contract as configuration
         from . import s12a_handoff_v1 as handoff
@@ -1884,7 +1923,7 @@ def require_pending_configuration(pending_record, expected_configuration, *, tes
 
         require_goethe_nhr_slurm("Stage 12A successor supervisor return")
 
-def require_pending_resource_binding(pending, config, read_charge):
+def require_pending_resource_binding(pending: dict[str, Any], config: dict[str, Any], read_charge: Callable[[int, int], None]) -> None:
     from . import s12_ra_g1_assurance as assurance
 
     path = Path(config["resource_paths"]["bindings_path"])
@@ -1899,21 +1938,21 @@ def require_pending_resource_binding(pending, config, read_charge):
 
 def finalize_worker_pending(
     *,
-    output_parent,
-    pending_record,
-    phase_terminal_path,
-    child_result_path,
-    supervisor_return_path,
-    actual_supervisor_returncode,
-    expected_supervisor_pid,
-    check,
-    clock_ns,
-    clock_utc,
-    charge,
-    read_charge,
-    test_only=False,
-    expected_configuration=None,
-):
+    output_parent: Path,
+    pending_record: dict[str, Any],
+    phase_terminal_path: Path,
+    child_result_path: Path,
+    supervisor_return_path: Path,
+    actual_supervisor_returncode: int,
+    expected_supervisor_pid: int,
+    check: Callable[[], None],
+    clock_ns: Callable[[], int],
+    clock_utc: Callable[[], str],
+    charge: Callable[..., Any],
+    read_charge: Callable[[int, int], None],
+    test_only: bool=False,
+    expected_configuration: dict[str, Any] | None=None,
+) -> Any:
     """Seal only freshly verified source-owned supervisor return/tail originals.
 
     The reviewed parent calls this after its genuine wait. This function cannot
@@ -1932,6 +1971,8 @@ def finalize_worker_pending(
         and clock_utc() < pending_record["phase_until"],
         "B2_RA_SUPERVISOR_RETURN_REQUIRED",
     )
+    assert callable(charge)
+    assert callable(clock_utc)
     b.require(
         type(actual_supervisor_returncode) is int
         and actual_supervisor_returncode == 0
@@ -1943,7 +1984,7 @@ def finalize_worker_pending(
     root = completion_root(output_parent, pending_record["model_sha256"])
     pending_path = root / f"{pending_record['slot_id']:06d}.pending.json"
 
-    def read_original(path, limit=8192):
+    def read_original(path: Path, limit: int=8192) -> Any:
         check()
         read_charge(1, limit + 1)
         return io.metadata(io.read(Path(path), limit=limit))
@@ -2003,6 +2044,7 @@ def finalize_worker_pending(
     if pending_record["schema_version"] == PENDING_ORIGINAL:
         from .s12a_handoff_v1 import MonitorRole, check_precharge
 
+        assert expected_configuration is not None
         b.require(str(output_parent) == expected_configuration["runtime"]["output_parent"],
                   "S12A_MONITOR_PENDING_BINDING")
         require_pending_resource_binding(pending_record, expected_configuration, read_charge)
@@ -2012,7 +2054,7 @@ def finalize_worker_pending(
                   "B2_RA_RESOURCE_TERMINAL_BINDING")
         directory = Path(pending_record["selection_record_path"]).parent
 
-        def read_control(digest):
+        def read_control(digest: str) -> Any:
             b.validate_type(digest, "D")
             check()
             read_charge(1, 65537)
@@ -2088,7 +2130,7 @@ REGISTERED_ORIGINAL_PATHS_SCHEMA = {
 }
 
 
-def registered_paths(port):
+def registered_paths(port: runtime.RuntimePort) -> tuple[Any, ...]:
     from . import s12_b2_ra_g1_graph as graph
     from . import s12a_handoff_v1 as handoff
 
@@ -2129,7 +2171,7 @@ def registered_paths(port):
     return roots, paths
 
 
-def execute_phase(phase, session):
+def execute_phase(phase: str, session: DevelopmentSession) -> Any:
     """RA worker lifecycle: original phase, real opener, FINAL, no fake wait0."""
     command_entry_ns = session.port.clock.now_ns()
     from contextlib import ExitStack
@@ -2156,8 +2198,10 @@ def execute_phase(phase, session):
         p.ra_binding is not None and p.ra_selection is not None,
         "B2_RA_ASSURANCE_REQUIRED",
     )
+    assert p.ra_binding is not None
+    assert p.ra_selection is not None
 
-    def charge(size, creations):
+    def charge(size: int, creations: int) -> None:
         monitor_charge(p, size, creations)
 
     p.ra_phase_charge = charge
@@ -2195,6 +2239,7 @@ def execute_phase(phase, session):
                 callable(factory) and p.population_scope == b.SYNTHETIC,
                 "B2_RA_TEST_CONTEXT",
             )
+            assert callable(factory)
             monitor_session = factory(p, charge)
             b.require(
                 isinstance(monitor_session, execution.PhaseSession)
@@ -2232,7 +2277,7 @@ def execute_phase(phase, session):
             result = cli._execute(phase, session, resources)
         frozen = phase_source_inventory(phase, session, result, persist=True)
 
-        def actual_open():
+        def actual_open() -> Any:
             actual_phase_opener(phase, session, result)
             b.require(
                 phase_source_inventory(phase, session, result) == frozen,
@@ -2261,7 +2306,7 @@ def execute_phase(phase, session):
         raise
 
 
-def _terminal_guard(pending, selected, child, check, clock_ns):
+def _terminal_guard(pending: dict[str, Any], selected: dict[str, Any], child: dict[str, Any], check: Callable[[], None], clock_ns: Callable[[], int]) -> Any:
     from . import s12_ra_g1_assurance as assurance
 
     assurance.validate_selection(selected)
@@ -2276,38 +2321,41 @@ def _terminal_guard(pending, selected, child, check, clock_ns):
         + selected["limits"]["stages"][2]["deadline_ms"] * 1000000,
     )
 
-    def guard():
+    def guard() -> None:
         check()
         b.require(clock_ns() < deadline, "B2_RA_TERMINAL_DEADLINE")
 
     return guard
 
 
-def verify_setup_tail(pending, child, **kwargs):
+def verify_setup_tail(pending: dict[str, Any], child: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     """Check the resource-only prefix against the genuine worker return."""
-    return _verify_protected_tail(pending, child, **kwargs)
+    validated_result: dict[str, Any] = (_verify_protected_tail(pending, child, **kwargs))
+    return validated_result
 
 
-def verify_registered_tail(pending, child, *, expected_configuration, **kwargs):
+def verify_registered_tail(pending: dict[str, Any], child: dict[str, Any], *, expected_configuration: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     """Check the selected original-role phase from the independent supervisor."""
     b.require(expected_configuration is not None, "S12A_MONITOR_PENDING_BINDING")
-    return _verify_protected_tail(pending, child, expected_configuration=expected_configuration, **kwargs)
+    assert expected_configuration is not None
+    validated_result: dict[str, Any] = (_verify_protected_tail(pending, child, expected_configuration=expected_configuration, **kwargs))
+    return validated_result
 
 
 def _verify_protected_tail(
-    pending,
-    child,
+    pending: dict[str, Any],
+    child: dict[str, Any],
     *,
-    check,
-    clock_ns,
-    charge,
-    read_charge,
-    current_counter_sha256,
-    genuine_wait_status,
-    expected_child_pid,
-    test_only=False,
-    expected_configuration=None,
-):
+    check: Callable[[], None],
+    clock_ns: Callable[[], int],
+    charge: Callable[..., Any],
+    read_charge: Callable[[int, int], None],
+    current_counter_sha256: str,
+    genuine_wait_status: int,
+    expected_child_pid: int,
+    test_only: bool=False,
+    expected_configuration: dict[str, Any] | None=None,
+) -> Any:
     """Verify the resource-only prefix or its separately selected successor phase."""
     validate_pending(pending)
     original_role = None
@@ -2337,7 +2385,7 @@ def _verify_protected_tail(
         binding_sha256 = pending["binding_sha256"]
         phase_id = pending["phase_id"]
 
-    def read(name):
+    def read(name: str) -> Any:
         read_charge(1, 8193)
         return io.metadata(io.read(root / (name + ".record"), limit=8192))
 
@@ -2378,7 +2426,7 @@ def _verify_protected_tail(
         clock_ns=clock_ns,
     )
 
-    def persist(value, guard):
+    def persist(value: Any, guard: Any) -> Any:
         guard()
         charge(8192, 1)
         path = root / "phase_terminal.record"
@@ -2422,11 +2470,11 @@ def _verify_protected_tail(
     return result
 
 
-def _monitor_history(function):
+def _monitor_history(function: Callable[..., Any]) -> Any:
     from functools import wraps
 
     @wraps(function)
-    def bounded(*args, **kwargs):
+    def bounded(*args: Any, **kwargs: Any) -> Any:
         with HistoryLease(4 * 2**20):
             return function(*args, **kwargs)
 
@@ -2435,8 +2483,8 @@ def _monitor_history(function):
 
 @_monitor_history
 def reopen_prior_resource_stream(
-    port, pending, phase_terminal, child, returned, administrative=False, *, process_roster=None
-):
+    port: runtime.RuntimePort, pending: dict[str, Any], phase_terminal: dict[str, Any], child: dict[str, Any], returned: dict[str, Any], administrative: bool=False, *, process_roster: dict[str, Any] | None=None
+) -> Any:
     """Fresh historical originals, charged to this entry's current deadline.
 
     Historical acquisition times are checked against their original deadline;
@@ -2487,13 +2535,13 @@ def reopen_prior_resource_stream(
 
 
 def replay_resource_stream(
-    root, pending, phase_terminal, child, returned, selected, *,
-    original_role, check, charge_read, test_only, process_roster=None,
-):
+    root: Path, pending: dict[str, Any], phase_terminal: dict[str, Any], child: dict[str, Any], returned: dict[str, Any], selected: dict[str, Any], *,
+    original_role: Any, check: Callable[[], None], charge_read: Callable[[int, int], None], test_only: bool, process_roster: dict[str, Any] | None=None,
+) -> Any:
     from . import s12_ra_g1_execution as execution
     from . import s12_ra_g1_monitor as monitor
 
-    def read_record(name):
+    def read_record(name: str) -> Any:
         path = root / (name + ".record")
         charge_read(1, 8193)
         return io.metadata(io.read(path, limit=8192))
@@ -2565,7 +2613,7 @@ def replay_resource_stream(
     )
     # Bounded digest/name membership fits the selected 8MiB history allowance;
     # no observation or original JSON row is retained beyond its own read.
-    allowed = set()
+    allowed: set[Any] = set()
     path = root / "observations.bin"
     if original_role is not None:
         stream_hash = hashlib.sha256()
@@ -2653,7 +2701,7 @@ def replay_resource_stream(
     return phase_terminal
 
 
-def verify_local_assurance(port, *, verify_inventory):
+def verify_local_assurance(port: runtime.RuntimePort, *, verify_inventory: bool) -> None:
     from . import s12_ra_g1_assurance as assurance
 
     assurance.verify_runtime(
@@ -2672,13 +2720,13 @@ def verify_local_assurance(port, *, verify_inventory):
         port.ra_local_runtime_inventory_sha256 = actual
 
 
-def authority_scope(config):
+def authority_scope(config: dict[str, Any]) -> str:
     from . import s12_b2_runtime as runtime
 
     return runtime.scope_hash(config)
 
 
-def bounded_source_digest(port, path, check):
+def bounded_source_digest(port: runtime.RuntimePort, path: Path, check: Callable[[], None]) -> str:
     """4096-byte shared hash lease, all reads/EOF/failures charged before I/O."""
     from . import s12_wf_ap2_scratch as scratch
 

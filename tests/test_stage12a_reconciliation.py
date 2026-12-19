@@ -1,5 +1,7 @@
 """Synthetic exact reconciliation and fresh publication of a retained catalog."""
 
+from __future__ import annotations
+from typing import Any, cast
 from contextlib import closing
 from copy import deepcopy
 import os
@@ -8,6 +10,7 @@ import sqlite3
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_contract
 from test_stage12a_operating_successor import successor
 from test_stage12a_catalog_lineage import population  # noqa: F401, F811
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -22,13 +25,13 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 
 class ContextAuthority:
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: Any, context: Any) -> None:
         assert purpose == "lineage_context" and digest == context["origin_sha256"]
         assert context["channels"] == []
 
 
 @pytest.fixture
-def lineage_rows(population):  # noqa: F811
+def lineage_rows(population: Any) -> tuple[Any, list[Any], list[Any]]:  # noqa: F811
     built, _, sources = population
     sources = sorted(sources, key=lambda row: row["stable_source_row_id_v1"])
     contexts = [
@@ -66,7 +69,7 @@ def lineage_rows(population):  # noqa: F811
         "unmatched_channel",
     ],
 )
-def test_exact_lineage_both_directions(lineage_rows, damage):
+def test_exact_lineage_both_directions(lineage_rows: tuple[Any, list[Any], list[Any]], damage: str) -> None:
     built = lineage_rows[0]
     sources, contexts = deepcopy(lineage_rows[1:])
     # The input projections are independent expected streams. Mutations here
@@ -112,7 +115,7 @@ def test_exact_lineage_both_directions(lineage_rows, damage):
             repair.compare_lineage(built.db, sources, contexts, ContextAuthority())
 
 
-def test_independent_read_only_copy_and_reopen(population, tmp_path, monkeypatch):  # noqa: F811
+def test_independent_read_only_copy_and_reopen(population: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     built, _, _ = population
     monkeypatch.setattr(retained, "ROOT", tmp_path)
     out = tmp_path / "run"
@@ -120,7 +123,7 @@ def test_independent_read_only_copy_and_reopen(population, tmp_path, monkeypatch
     config = {"input_binding": built.binding}
     with closing(retained.BoundFile(built.path, anchor=tmp_path)) as bound:
         original = bound.expected.copy()
-        expected = catalog.s11.sha256_file(built.path)
+        expected = s11_semantic_contract.sha256_file(built.path)
         with pytest.raises(contract.Stage12Error, match="S12A_RECONCILE_COPY"):
             repair.publish(
                 out,
@@ -144,6 +147,7 @@ def test_independent_read_only_copy_and_reopen(population, tmp_path, monkeypatch
             lambda: None,
             expected,
         )
+        assert bound.fd is not None
         assert retained.identity(os.fstat(bound.fd)) == original
         copy = clean / "artifact" / "catalog.sqlite"
         assert copy.stat().st_ino != original["inode"]
@@ -170,7 +174,7 @@ def test_independent_read_only_copy_and_reopen(population, tmp_path, monkeypatch
                 reader.execute("delete from main.mapping")
 
 
-def test_stage11_contents_even_when_counts_match(population):  # noqa: F811
+def test_stage11_contents_even_when_counts_match(population: Any) -> None:  # noqa: F811
     built, _, _ = population
     semantics = list(built.semantics())
     mapping = [
@@ -191,8 +195,8 @@ def test_stage11_contents_even_when_counts_match(population):  # noqa: F811
 
 
 def test_native_entry_requires_actual_guard_before_config(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     assert (
@@ -205,7 +209,7 @@ def test_native_entry_requires_actual_guard_before_config(
     assert not list(tmp_path.iterdir())
 
 
-def test_retained_deadline_matches_launcher_and_authorization(tmp_path):
+def test_retained_deadline_matches_launcher_and_authorization(tmp_path: Path) -> None:
     original = successor(tmp_path)
     config = {
         **original,
@@ -292,6 +296,6 @@ def test_retained_deadline_matches_launcher_and_authorization(tmp_path):
     assert '--signal=USR1 --kill-after=1800s "${remaining}s"' in shell
 
 
-def test_timeout_signal_is_a_sanitized_runtime_failure():
+def test_timeout_signal_is_a_sanitized_runtime_failure() -> None:
     with pytest.raises(contract.Stage12Error, match="^S12A_RUNTIME_LIMIT$"):
-        repair.stop_at_deadline(None, None)
+        repair.stop_at_deadline(cast(Any, None), None)

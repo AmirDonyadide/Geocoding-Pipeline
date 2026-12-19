@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import copy
 import json
 import socket
@@ -20,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch):
-    def forbidden(*args, **kwargs):
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("offline warning validation attempted network access")
 
     monkeypatch.setattr(socket, "create_connection", forbidden)
@@ -29,7 +30,7 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", forbidden)
 
 
-def request(**changes):
+def request(**changes: Any) -> Any:
     value = core(text="Berlin")
     value.update(changes)
     semantic = s11.semantic_id(s11.core_bytes(value))
@@ -39,7 +40,7 @@ def request(**changes):
     )
 
 
-def review():
+def review() -> dict[str, Any]:
     return {
         "scope": v2.TEST_SCOPE,
         "deployment_content_sha256": c.sha(b"invented deployment test binding").hex(),
@@ -60,7 +61,7 @@ def review():
     }
 
 
-def warning_object():
+def warning_object() -> dict[str, Any]:
     f = feature()
     f["properties"].update(layer="locality", gid="synthetic:locality:0001")
     return {
@@ -78,11 +79,11 @@ def warning_object():
     }
 
 
-def raw(obj):
+def raw(obj: Any) -> bytes:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def arguments(size=1):
+def arguments(size: int=1) -> dict[str, Any]:
     return {
         "size": size,
         "http_status": 200,
@@ -94,7 +95,7 @@ def arguments(size=1):
     }
 
 
-def assess(obj=None, *, binding=None, facts=None, **overrides):
+def assess(obj: Any=None, *, binding: Any=None, facts: Any=None, **overrides: Any) -> Any:
     args = arguments()
     args.update(overrides)
     return v2.validate_offline(
@@ -105,7 +106,7 @@ def assess(obj=None, *, binding=None, facts=None, **overrides):
     )
 
 
-def test_v1_unchanged_rejection_v2_synthetic_conditional_assessment():
+def test_v1_unchanged_rejection_v2_synthetic_conditional_assessment() -> None:
     payload = raw(warning_object())
     with pytest.raises(c.Stage12Error, match="^RESPONSE_CONTRACT_INVALID$"):
         v1.extract(payload, HASH, **arguments())
@@ -141,8 +142,8 @@ def test_v1_unchanged_rejection_v2_synthetic_conditional_assessment():
 @pytest.mark.parametrize("with_empty_warnings", [False, True])
 @pytest.mark.parametrize("count", [0, 1, 2])
 def test_warning_free_retains_v1_validation_without_exception_bindings(
-    count, with_empty_warnings
-):
+    count: int, with_empty_warnings: bool
+) -> None:
     obj = json.loads(body([feature()] * count))
     if with_empty_warnings:
         obj.update(warnings=[], errors=[], geocoding={"warnings": [], "errors": []})
@@ -169,7 +170,7 @@ def test_warning_free_retains_v1_validation_without_exception_bindings(
     )
 
 
-def test_order_and_duplicate_preservation_ordinary_path():
+def test_order_and_duplicate_preservation_ordinary_path() -> None:
     first, second = feature(), feature()
     second["properties"]["source_id"] = "0002"
     payload = body([first, second, first])
@@ -200,7 +201,7 @@ def test_order_and_duplicate_preservation_ordinary_path():
         1,
     ],
 )
-def test_unknown_additional_or_malformed_warnings_rejected(warning):
+def test_unknown_additional_or_malformed_warnings_rejected(warning: Any) -> None:
     obj = warning_object()
     obj["geocoding"]["warnings"] = warning
     with pytest.raises(c.Stage12Error, match="RESPONSE_CONTRACT_INVALID"):
@@ -209,7 +210,7 @@ def test_unknown_additional_or_malformed_warnings_rejected(warning):
 
 @pytest.mark.parametrize("location", ["top_warning", "top_error", "geo_error"])
 @pytest.mark.parametrize("value", [[v2.WARNING], None, "", {}, ["other"]])
-def test_no_exception_for_errors_or_top_level_warnings(location, value):
+def test_no_exception_for_errors_or_top_level_warnings(location: str, value: Any) -> None:
     obj = warning_object()
     if location == "geo_error":
         obj["geocoding"]["errors"] = value
@@ -234,7 +235,7 @@ def test_no_exception_for_errors_or_top_level_warnings(location, value):
         {"core_json": b"invalid"},
     ],
 )
-def test_request_guard_rejection(change):
+def test_request_guard_rejection(change: dict[str, Any]) -> None:
     with pytest.raises(c.Stage12Error):
         assess(facts=replace(request(), **change))
 
@@ -243,12 +244,12 @@ def test_request_guard_rejection(change):
     "text,country",
     [("Paris", "DE"), ("Berlin ", "DE"), ("berlin", "DE"), ("Berlin", "FR")],
 )
-def test_no_broader_query_or_country_eligibility(text, country):
+def test_no_broader_query_or_country_eligibility(text: str, country: str) -> None:
     with pytest.raises(c.Stage12Error):
         assess(facts=request(text=text, boundary_country=country))
 
 
-def test_structured_and_other_size_rejected():
+def test_structured_and_other_size_rejected() -> None:
     value = core(structured=True, text="Berlin")
     semantic = s11.semantic_id(s11.core_bytes(value))
     target, _ = c.materialize(value, semantic, c.policy(1), target_limit=4096)
@@ -263,7 +264,7 @@ def test_structured_and_other_size_rejected():
 
 
 @pytest.mark.parametrize("field", sorted(v2.REVIEW_KEYS))
-def test_each_missing_binding_fails_closed(field):
+def test_each_missing_binding_fails_closed(field: str) -> None:
     binding = review()
     del binding[field]
     with pytest.raises(c.Stage12Error, match="IDENTITY_UNVERIFIABLE"):
@@ -291,14 +292,14 @@ def test_each_missing_binding_fails_closed(field):
         ("echo_adapter", {}),
     ],
 )
-def test_invalid_or_unapproved_binding_fails_closed(field, value):
+def test_invalid_or_unapproved_binding_fails_closed(field: str, value: Any) -> None:
     binding = review()
     binding[field] = value
     with pytest.raises(c.Stage12Error, match="IDENTITY_UNVERIFIABLE"):
         assess(binding=binding)
 
 
-def test_no_real_activation_and_no_synthetic_authority_over_unmarked_response():
+def test_no_real_activation_and_no_synthetic_authority_over_unmarked_response() -> None:
     obj = warning_object()
     with pytest.raises(c.Stage12Error, match="IDENTITY_UNVERIFIABLE"):
         v2.validate_offline(raw(obj), **arguments(), request=request())
@@ -317,7 +318,7 @@ def test_no_real_activation_and_no_synthetic_authority_over_unmarked_response():
     assert v2.descriptor()["exception"]["real_approved_bindings"] == []
 
 
-def test_unknown_review_fields_and_invalid_review_encoding_fail_closed():
+def test_unknown_review_fields_and_invalid_review_encoding_fail_closed() -> None:
     binding = review()
     binding["invented_extra_authority"] = True
     with pytest.raises(c.Stage12Error, match="IDENTITY_UNVERIFIABLE"):
@@ -346,7 +347,7 @@ def test_unknown_review_fields_and_invalid_review_encoding_fail_closed():
         ("layers", ["locality"]),
     ],
 )
-def test_invalid_echo_adapter_never_grants_exception(key, value):
+def test_invalid_echo_adapter_never_grants_exception(key: str, value: Any) -> None:
     binding = review()
     binding["echo_adapter"][key] = value
     with pytest.raises(c.Stage12Error, match="IDENTITY_UNVERIFIABLE"):
@@ -354,7 +355,7 @@ def test_invalid_echo_adapter_never_grants_exception(key, value):
 
 
 @pytest.mark.parametrize("key", ["text", "size", "boundary.country", "lang"])
-def test_missing_echo_adapter_requirement_fails_closed(key):
+def test_missing_echo_adapter_requirement_fails_closed(key: str) -> None:
     binding = review()
     del binding["echo_adapter"][key]
     with pytest.raises(c.Stage12Error, match="IDENTITY_UNVERIFIABLE"):
@@ -363,7 +364,7 @@ def test_missing_echo_adapter_requirement_fails_closed(key):
 
 @pytest.mark.parametrize("key", ["text", "size", "boundary.country", "lang", "layers"])
 @pytest.mark.parametrize("operation", ["missing", "inconsistent"])
-def test_metadata_required_and_consistent(key, operation):
+def test_metadata_required_and_consistent(key: str, operation: str) -> None:
     obj = warning_object()
     if operation == "missing":
         del obj["geocoding"]["query"][key]
@@ -373,7 +374,7 @@ def test_metadata_required_and_consistent(key, operation):
         assess(obj)
 
 
-def test_parsed_city_never_substitutes_for_bindings_or_claims_no_address_evidence():
+def test_parsed_city_never_substitutes_for_bindings_or_claims_no_address_evidence() -> None:
     obj = warning_object()
     obj["geocoding"]["query"]["parsed_text"] = {"city": "berlin", "house_number": "123"}
     a = assess(obj)
@@ -408,7 +409,7 @@ def test_parsed_city_never_substitutes_for_bindings_or_claims_no_address_evidenc
         ("bbox", [0, 20, 1, 10]),
     ],
 )
-def test_downstream_candidate_checks_still_fail_whole_response(path, value):
+def test_downstream_candidate_checks_still_fail_whole_response(path: str, value: Any) -> None:
     obj = warning_object()
     target = obj["features"][0]
     parts = path.split(".")
@@ -429,12 +430,12 @@ def test_downstream_candidate_checks_still_fail_whole_response(path, value):
         {"expected_hash": HASH},
     ],
 )
-def test_http_and_raw_hash_checks(overrides):
+def test_http_and_raw_hash_checks(overrides: dict[str, Any]) -> None:
     with pytest.raises(c.Stage12Error):
         assess(**overrides)
 
 
-def test_count_zero_overflow_and_invalid_later_feature_never_filtered():
+def test_count_zero_overflow_and_invalid_later_feature_never_filtered() -> None:
     obj = warning_object()
     obj["features"] = []
     assert (
@@ -451,11 +452,11 @@ def test_count_zero_overflow_and_invalid_later_feature_never_filtered():
         v2.validate_offline(body([feature(), bad, feature()]), **arguments(3))
 
 
-def test_rejected_response_emits_no_limitation_audit(monkeypatch):
+def test_rejected_response_emits_no_limitation_audit(monkeypatch: pytest.MonkeyPatch) -> None:
     emitted = []
     canonical = c.canonical
 
-    def observe(value):
+    def observe(value: Any) -> Any:
         if isinstance(value, dict) and value.get("assessment_scope") == "OFFLINE_ONLY":
             emitted.append(value)
         return canonical(value)
@@ -486,7 +487,7 @@ def test_rejected_response_emits_no_limitation_audit(monkeypatch):
         {"errors": ""},
     ],
 )
-def test_ordinary_envelope_failures_match_v1(patch):
+def test_ordinary_envelope_failures_match_v1(patch: dict[str, Any]) -> None:
     obj = json.loads(body([]))
     obj.update(patch)
     payload = raw(obj)
@@ -512,14 +513,14 @@ def test_ordinary_envelope_failures_match_v1(patch):
         b'{"type":"FeatureCollection","features":[]} trailing',
     ],
 )
-def test_strict_json_validation_matches_v1(payload):
+def test_strict_json_validation_matches_v1(payload: bytes) -> None:
     with pytest.raises(c.Stage12Error):
         v1.extract(payload, HASH, **arguments(3))
     with pytest.raises(c.Stage12Error):
         v2.validate_offline(payload, **arguments(3))
 
 
-def test_ordinary_echo_and_optional_fields_match_v1():
+def test_ordinary_echo_and_optional_fields_match_v1() -> None:
     f = feature()
     f["properties"].update(
         name="",
@@ -539,7 +540,7 @@ def test_ordinary_echo_and_optional_fields_match_v1():
         v2.validate_offline(raw(obj), **args)
 
 
-def test_exception_candidate_metadata_remains_descriptive():
+def test_exception_candidate_metadata_remains_descriptive() -> None:
     obj = warning_object()
     a = assess(obj)
     fragment = raw(obj)[a.feature_slices[0][0] : sum(a.feature_slices[0])]
@@ -549,7 +550,7 @@ def test_exception_candidate_metadata_remains_descriptive():
     assert json.loads(a.audit_json)["harmlessness_established"] is False
 
 
-def test_exact_raw_bytes_round_trip_and_no_side_effects():
+def test_exact_raw_bytes_round_trip_and_no_side_effects() -> None:
     obj = warning_object()
     before = copy.deepcopy(obj)
     payload = raw(obj)
@@ -580,7 +581,7 @@ def test_exact_raw_bytes_round_trip_and_no_side_effects():
     assert json.loads(second.audit_json)["geocoding_warnings"] == [v2.WARNING]
 
 
-def test_descriptor_rule_and_binding_changes_participate_in_identity():
+def test_descriptor_rule_and_binding_changes_participate_in_identity() -> None:
     base = v2.descriptor()
     for field in (
         "geocoding_warnings",
@@ -616,7 +617,7 @@ def test_descriptor_rule_and_binding_changes_participate_in_identity():
     )
 
 
-def test_versioned_assets_and_v1_binding():
+def test_versioned_assets_and_v1_binding() -> None:
     assets = ROOT / "docs/scientific_assets"
     assert (
         c.sha((assets / "stage12_response_validation_v1.json").read_bytes()).hex()
@@ -636,7 +637,7 @@ def test_versioned_assets_and_v1_binding():
     )
 
 
-def test_existing_runtime_has_no_successor_import():
+def test_existing_runtime_has_no_successor_import() -> None:
     source = ROOT / "src/safe_geocoding_pipeline/preprocessing"
     for file in source.rglob("*.py"):
         if file.name != "s12_warning_policy.py":

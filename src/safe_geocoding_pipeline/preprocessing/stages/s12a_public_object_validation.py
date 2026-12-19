@@ -5,6 +5,8 @@ checks. This owner additionally rehashes all original object files through
 fresh no-follow descriptors; no prior filesystem observation authorizes reuse.
 """
 
+from typing import Any, Callable, Iterable, TYPE_CHECKING
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_publication
 import hashlib
 import os
 from pathlib import Path
@@ -15,6 +17,11 @@ import unicodedata
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+if TYPE_CHECKING:
+    from typing import Any, Callable, Iterable
+    from pathlib import Path
+    import os
 
 from ...execution_policy import require_goethe_nhr_slurm
 from . import s09_reference_contract as s9
@@ -27,7 +34,7 @@ VERSION = "stage12a_public_object_logical_reuse_v1"
 _SCOPE = "PINNED_PUBLIC_REFERENCE_OBJECT_ONLY"
 
 
-def _stamp(function):
+def _stamp(function: 'Callable[..., Any]') -> 'tuple[Any, ...]':
     return (
         function,
         getattr(function, "__code__", None),
@@ -35,7 +42,7 @@ def _stamp(function):
     )
 
 
-def _runtime():
+def _runtime() -> 'tuple[Any, ...]':
     return (
         tuple(sys.version_info[:3]),
         unicodedata.unidata_version,
@@ -57,7 +64,7 @@ def _runtime():
     )
 
 
-def _identity(info, directory=False):
+def _identity(info: 'os.stat_result', directory: bool=False) -> 'tuple[Any, ...]':
     b.require(
         (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))
         and info.st_uid == os.geteuid()
@@ -81,7 +88,7 @@ def _identity(info, directory=False):
 class PublicObjectValidation:
     """One invocation owner; only a successful whole consumer may commit a value."""
 
-    def __init__(self, source_git_sha):
+    def __init__(self, source_git_sha: 'str') -> None:
         b.require(
             type(source_git_sha) is str
             and len(source_git_sha) == 40
@@ -89,13 +96,14 @@ class PublicObjectValidation:
             "S12A_PUBLIC_OBJECT_BINDING",
         )
         self.source_git_sha = source_git_sha
-        self.public_manifest = inputs.PUBLIC_MANIFEST
+        self.public_manifest: str | dict[str, Any] = inputs.PUBLIC_MANIFEST
         self._reader = inputs.consume_inputs
         self._synthetic = False
-        self._ready = self._pending = None
+        self._ready: Any = None
+        self._pending: Any = None
         self._active = self._poisoned = self._closed = False
         self._failed = False
-        self._held, self._observed = [], []
+        self._held, self._observed = [], []  # type: tuple[list[Any], list[Any]]
         self._pass_files = self._pass_bytes = 0
         self.stats = dict(
             successful_consumer_passes=0,
@@ -106,14 +114,14 @@ class PublicObjectValidation:
         )
 
     @classmethod
-    def synthetic(cls, public_manifest, reader):
+    def synthetic(cls, public_manifest: 'dict[str, Any]', reader: 'Any') -> 'Any':
         """Fixed invented-fixture factory; never selected by native configuration."""
         value = cls("0" * 40)
         value._synthetic = True
         value.public_manifest, value._reader = public_manifest, reader
         return value
 
-    def _teardown(self):
+    def _teardown(self) -> None:
         failure = None
         while self._held:
             fd = self._held.pop()
@@ -126,10 +134,11 @@ class PublicObjectValidation:
         if failure is not None:
             raise failure
 
-    def invalidate(self, *, failed=True):
+    def invalidate(self, *, failed: bool=True) -> None:
         self._failed = self._failed or failed
         self._poisoned = True
-        self._ready = self._pending = None
+        self._ready = None
+        self._pending = None
         self._active = False
         try:
             self._teardown()
@@ -137,11 +146,11 @@ class PublicObjectValidation:
             self._failed = True
             raise
 
-    def close(self):
+    def close(self) -> None:
         self._closed = True
         self.invalidate(failed=False)
 
-    def _finish(self):
+    def _finish(self) -> None:
         for path, fd, expected, directory in self._observed:
             b.require(
                 path.resolve(strict=True) == path
@@ -150,7 +159,7 @@ class PublicObjectValidation:
                 "S12A_PUBLIC_OBJECT_IDENTITY",
             )
 
-    def consume(self, stage08_root, stage09_root, stage06_root):
+    def consume(self, stage08_root: 'Path', stage09_root: 'Path', stage06_root: 'Path') -> 'Any':
         b.require(
             not self._active and not self._poisoned and not self._closed,
             "S12A_PUBLIC_OBJECT_STATE",
@@ -178,6 +187,7 @@ class PublicObjectValidation:
                 and self._pending is not None,
                 "S12A_PUBLIC_OBJECT_BINDING",
             )
+            assert self._pending is not None
             self._finish()
             key, digest, identities, reused = self._pending
             if self._ready is not None:
@@ -215,7 +225,7 @@ class PublicObjectValidation:
                     self._ready = self._pending = None
                     raise
 
-    def fingerprint(self, root, expected, manifest, record, group, compute):
+    def fingerprint(self, root: 'Path', expected: 'Any', manifest: 'dict[str, Any]', record: 'dict[str, Any]', group: 'Iterable[Path]', compute: 'Callable[..., Any]') -> 'Any':
         if not self._synthetic:
             require_goethe_nhr_slurm("scientific12A public object fingerprint reuse")
         b.require(
@@ -223,7 +233,7 @@ class PublicObjectValidation:
             and not self._poisoned
             and self._pending is None
             and expected == self.public_manifest == inputs.PUBLIC_MANIFEST
-            and manifest["kind"] == inputs.publication9.PUBLIC
+            and manifest["kind"] == s09_reference_publication.PUBLIC
             and record["name"] == "reference_object"
             and (
                 manifest.get("synthetic_only") is True
@@ -249,15 +259,18 @@ class PublicObjectValidation:
             s9.schema_fingerprint("reference_object"),
             s9.relation_schema("reference_object").serialize().to_pybytes(),
         )
-        directories = {}
+        directories: 'dict[Path, Any]' = {}
 
-        def directory(path, parent=None, name=None):
+        def directory(path: 'Path', parent: 'int | None'=None, name: 'str | None'=None) -> 'Any':
             if path in directories:
                 return directories[path]
+            if parent is not None:
+                assert name is not None
+            options: dict[str, Any] = {"dir_fd": parent} if parent is not None else {}
             fd = os.open(
-                path if parent is None else name,
+                path if parent is None else str(name),
                 os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                **({"dir_fd": parent} if parent is not None else {}),
+                **options,
             )
             self._held.append(fd)
             identity = _identity(os.fstat(fd), True)
@@ -317,15 +330,16 @@ class PublicObjectValidation:
         self._pending = key, digest, tuple(identities), reused
         return digest
 
-    def report(self, provenance):
+    def report(self, provenance: 'dict[str, Any]') -> 'dict[str, Any]':
         b.require(not self._active and not self._failed, "S12A_PUBLIC_OBJECT_STATE")
         value = dict(
             schema_version=VERSION, scope=_SCOPE, no_persistent_cache=True, **self.stats
         )
-        return validate_report(value, provenance)
+        validated_result: 'dict[str, Any]' = (validate_report(value, provenance))
+        return validated_result
 
 
-def validate_report(value, provenance):
+def validate_report(value: 'Any', provenance: 'dict[str, Any]') -> 'Any':
     """Pure successful12A report check, derived from accepted original provenance."""
     record = next(
         row

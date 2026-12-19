@@ -1,6 +1,8 @@
 """Fresh test-only process bootstrap. No DEVELOPMENT port or live issuer."""
 
 # ruff: noqa: E402 -- start the role clock and deny network before importing native modules.
+from __future__ import annotations
+from typing import Any
 import time
 
 entry = time.monotonic_ns()
@@ -19,7 +21,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root / name) for name in ("src", "tests")]
 
 
-def audit(event, args):
+def audit(event: str, args: Any) -> None:
     if event == "os.posix_spawn" and role == "supervisor":
         assert args[0] == sys.executable and args[1][1:5] == ["-I", "-B", __file__, "worker"]
         return
@@ -32,7 +34,7 @@ def audit(event, args):
         raise AssertionError(event)
 
 
-def safe_failure(kind, value, trace):
+def safe_failure(kind: type[BaseException], value: Any, trace: Any) -> None:
     # Only the synthetic diagnostic code crosses the child boundary.
     label = str(value)
     safe = (
@@ -46,6 +48,7 @@ def safe_failure(kind, value, trace):
 sys.excepthook = safe_failure
 sys.addaudithook(audit)
 import pytest
+from safe_geocoding_pipeline.preprocessing.stages import s12b_integrated_plan
 from test_stage12_public_sampling_integration import RealClock
 from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_contract as b,
@@ -69,8 +72,8 @@ args = command.arguments(argv)
 cfg = command._configuration(args)
 r = cfg["runtime"]
 assert r["population_scope"] == b.SYNTHETIC
-if command.integrated.selected(cfg):
-    facts = command.integrated.process_context(cfg)
+if s12b_integrated_plan.selected(cfg):
+    facts = s12b_integrated_plan.process_context(cfg)
     if role == "binder":
         assert facts["parent"] == os.getppid() and facts["collector"] != os.getpid()
         from safe_geocoding_pipeline.preprocessing.stages import s12_b2_ra_g1_graph as graph, s12_b2_runtime
@@ -81,12 +84,12 @@ if command.integrated.selected(cfg):
         pointer = r["resource_retention"]
         model = io.metadata(records.raw(pointer["model_sha256"]))
         graph.validate_model(model)
-        command.integrated.slot_evidence(model,1,cfg,records)
+        s12b_integrated_plan.slot_evidence(model,1,cfg,records)
         root_dir = Path(r["output_parent"])/("ra_g1_acceptance_"+pointer["model_sha256"])
         head = io.metadata(io.read(root_dir/"000001.json",limit=65536))
         assert b.digest(head) == pointer["slot_binding_sha256"]
         assert head["configuration_scope_sha256"] == graph.configuration_scope(cfg)
-        command.integrated.namespace(cfg,empty=True)
+        s12b_integrated_plan.namespace(cfg,empty=True)
         os.write(1,b.canonical(dict(binder=os.getpid(), config=b.digest(cfg), facts=b.digest(facts))))
         raise SystemExit(0)
     if role == "supervisor":
@@ -130,8 +133,8 @@ else:
     from test_stage12_b2_ra_g1 import fictional_context
 
     records = evidence.Records(Path(r["records_root"]))
-    trust = io.metadata(records.raw(r["authority_sha256"]))
-    guarded = {item["evidence_sha256"] for item in trust["grants"]}
+    authority_data = io.metadata(records.raw(r["authority_sha256"]))
+    guarded = {item["evidence_sha256"] for item in authority_data["grants"]}
     selected = io.metadata(records.raw(r["phase_monitor_selection_sha256"]))
     authority = io.metadata(records.raw(r["local_preparation_authority_sha256"]))
     binding = io.metadata(records.raw(authority["resource_assurance_binding_sha256"]))

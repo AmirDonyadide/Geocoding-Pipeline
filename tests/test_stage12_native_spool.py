@@ -1,14 +1,20 @@
 """Source resolution only. No submitted script is executed."""
 
+from __future__ import annotations
+import stage12_ra_g1_allocation
+import stage12_ra_g1_nonwaiting_submit
+from pathlib import Path
+from typing import Any
 import subprocess
 import sys
 import pytest
 
-from test_stage12_ra_g1_native import ROOT, n, paths, package
+from test_stage12_ra_g1_native import ROOT as ROOT, paths, package as package
+import stage12_ra_g1_native as n
 
 
 @pytest.mark.parametrize("role", ["B", "POST_B"])
-def test_spool_command_resolution(tmp_path, role):
+def test_spool_command_resolution(tmp_path: Path, role: str) -> None:
     # Execute only extracted cd and command expansion in Bash. No site exports,
     # runtime, clocks, Git or scheduler clients. Parse only the argparse block.
     root = tmp_path.resolve()
@@ -105,7 +111,7 @@ assert not getattr(args,"offline_invented",False)
 """
 
 
-def test_native_record_parser_and_no_restart(tmp_path):
+def test_native_record_parser_and_no_restart(tmp_path: Path) -> None:
     """Use a tiny local pipe child and production record codec only."""
     from copy import deepcopy
     import time
@@ -117,20 +123,20 @@ def test_native_record_parser_and_no_restart(tmp_path):
     root.chmod(0o700)
     original = (time.monotonic_ns(), time.time_ns())
     owner = parent.Control(original[0], original[1] + 20 * n.S, 20)
-    bank = n.wire.new_query_bank(normal_slots=16, cancellation_slots=0)
+    bank = stage12_ra_g1_nonwaiting_submit.new_query_bank(normal_slots=16, cancellation_slots=0)
     charges = []
 
-    def record(label, value):
+    def record(label: str, value: Any) -> Any:
         return owner.record(root / label, value)
 
-    def charge(label, units):
+    def charge(label: str, units: Any) -> None:
         charges.append((label, units))
 
     # The local child stamps its own frame. Keep the fixture's old rows
     # separately to exercise rejection of a correctly parsed stale original.
     from datetime import datetime, timezone
 
-    def stamp(offset):
+    def stamp(offset: int) -> bytes:
         return (
             datetime.fromtimestamp(original[1] // n.S - offset, timezone.utc)
             .strftime("%Y-%m-%dT%H:%M:%S")
@@ -144,9 +150,9 @@ def test_native_record_parser_and_no_restart(tmp_path):
         "import os,time;t=time.time_ns()//1000;ts=('%d.%06d'%divmod(t,1000000)).encode();"
         "os.write(1," + repr(payload) + ".replace(b'1794470000.123456',ts))"
     )
-    facts = n.wire.run_query(
+    facts = stage12_ra_g1_nonwaiting_submit.run_query(
         [sys.executable, "-IB", "-c", child],
-        n.wire.QueryParser(JOB, NONCE, UID),
+        stage12_ra_g1_nonwaiting_submit.QueryParser(JOB, NONCE, UID),
         owner,
         record,
         "TERMINAL_QUERY_01",
@@ -155,7 +161,7 @@ def test_native_record_parser_and_no_restart(tmp_path):
     )
     wall = time.time_ns()
     path = root / "TERMINAL_QUERY_01.record"
-    row = n.allocation.parse(n.allocation.read(path))
+    row = stage12_ra_g1_allocation.parse(stage12_ra_g1_allocation.read(path))
     closed = (time.monotonic_ns(), time.time_ns())
     assert charges == [("TERMINAL_QUERY_01", 4)] and bank["used"] == 1 and owner.creations == 2
     inputs = dict(job=JOB, nonce=NONCE, uid=UID, entry=original, closed=closed, charges=charges)
@@ -190,7 +196,7 @@ def test_native_record_parser_and_no_restart(tmp_path):
                 post.check_observations([item], b_job=b, **dict(inputs, **{key: val}))
     import base64
 
-    parser = n.wire.QueryParser(JOB, NONCE, UID)
+    parser = stage12_ra_g1_nonwaiting_submit.QueryParser(JOB, NONCE, UID)
     parser.feed(wire())
     changed = deepcopy(row)
     changed["stdout_b64"] = base64.b64encode(wire()).decode()
@@ -216,7 +222,7 @@ def test_native_record_parser_and_no_restart(tmp_path):
     # Prefix replay on copies only. No second process or scheduled wait.
     pending = deepcopy(row)
     prefix = base64.b64decode(row["stdout_b64"]).splitlines(keepends=True)[0]
-    parser = n.wire.QueryParser(JOB, NONCE, UID)
+    parser = stage12_ra_g1_nonwaiting_submit.QueryParser(JOB, NONCE, UID)
     parser.feed(prefix)
     partial = parser.finish(0)
     partial["observed_epoch_ns"] = row["facts"]["observed_epoch_ns"]
@@ -254,7 +260,7 @@ def test_native_record_parser_and_no_restart(tmp_path):
 from test_stage12_ra_g1_shell_records import produced  # noqa: F401,E402
 
 
-def test_environment_gate_shell_and_receipts(produced):  # noqa: F811
+def test_environment_gate_shell_and_receipts(produced: Any) -> None:  # noqa: F811
     import hashlib
     from pathlib import Path
 

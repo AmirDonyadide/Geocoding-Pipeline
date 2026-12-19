@@ -7,10 +7,19 @@ reused. This module creates no institution/operator attestations.
 
 from __future__ import annotations
 
+from typing import Any, Callable, Generator, TYPE_CHECKING
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_input
 from contextlib import contextmanager
 from pathlib import Path
 
 from copy import deepcopy
+if TYPE_CHECKING:
+    import os
+    from . import s12_b2_lineage as lineage_module
+    from . import s12_b2_runtime as runtime
+    from . import s12_b2_catalog as catalog_module
+    from ..stage12_development_cli import Session as DevelopmentSession
+
 from . import s12_b2_local_preparation as strict
 from . import s12_b2_contract as b
 from . import s12_b2_calibration as calibration
@@ -82,7 +91,7 @@ REFERENCES = (
 BOUNDS = tuple(ASSET["authority_schema"]["bounds"])
 
 
-def scope_hash(config):
+def scope_hash(config: dict[str, Any]) -> str:
     value = deepcopy(config)
     for key in ("authority_sha256", "local_preparation_authority_sha256"):
         value["runtime"].pop(key, None)
@@ -91,7 +100,7 @@ def scope_hash(config):
     return b.digest(value)
 
 
-def workload_parameters_hash(config):
+def workload_parameters_hash(config: dict[str, Any]) -> str:
     return b.digest(
         {
             k: v
@@ -101,19 +110,19 @@ def workload_parameters_hash(config):
     )
 
 
-def accepted_manifest_hashes():
+def accepted_manifest_hashes() -> dict[str, Any]:
     from . import s10_query_input as accepted
     from . import s12_b2_catalog as catalogs
 
     return {
         "stage06": accepted.STAGE06_MANIFEST,
-        "stage08": accepted.accepted8.STAGE08_MANIFEST_SHA256,
+        "stage08": s09_reference_input.STAGE08_MANIFEST_SHA256,
         "stage09": accepted.STAGE09_MANIFEST,
         "stage11": catalogs.ACCEPTED["manifest_sha256"],
     }
 
 
-def validate_config(config):
+def validate_config(config: dict[str, Any]) -> None:
     from . import s12_b2_ra_g1_contract as contract
 
     contract.validate_runtime_configuration(config)
@@ -144,7 +153,7 @@ def validate_config(config):
             b.require(layout["intent_ordinal"] == index, "LP1_DISPATCH_LAYOUT")
 
 
-def required_source_paths():
+def required_source_paths() -> frozenset[str]:
     """Closed static internal import graph for every LP-1 entry point.
 
     The graph is derived by the already hash-bound LP-1 validator and every
@@ -213,7 +222,7 @@ def required_source_paths():
     return frozenset(paths)
 
 
-def validate_source_closure(source_files):
+def validate_source_closure(source_files: list[dict[str, Any]]) -> None:
     paths = [x["path"] for x in source_files]
     b.require(
         len(paths) == len(set(paths)) and required_source_paths() <= set(paths),
@@ -224,12 +233,12 @@ def validate_source_closure(source_files):
 class Gate:
     """Exact local authority and real denial must precede original input access."""
 
-    def __init__(self, port):
+    def __init__(self, port: runtime.RuntimePort) -> None:
         self.port, self.records, self.authority = port, port.records, port.authority
         self.scope = port.population_scope
         self.local_only = True
 
-    def check(self):
+    def check(self) -> Any:
         p, r, config = self.port, self.port.settings, self.port.config
         p.check_deadline()
         validate_config(config)
@@ -239,6 +248,7 @@ class Gate:
             and p._key is None,
             "LP1_DENIAL_NOT_ACTIVE",
         )
+        assert p.offline_guard is not None
         # Denial remains active in every thread; no provider is instantiated.
         p.offline_guard.assert_active()
         p._source_check()
@@ -352,7 +362,7 @@ class Gate:
         io.private_directory(Path(r["scratch_parent"]))
         return a
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: str, context: dict[str, Any]) -> None:
         b.require(
             purpose
             in {
@@ -372,13 +382,13 @@ class Gate:
         self.check()
         self.authority.require(purpose, digest, context)
 
-    def before_dispatch(self, *args, **kwargs):
+    def before_dispatch(self, *args: Any, **kwargs: Any) -> None:
         b.require(False, "LP1_SERVICE_AUTHORITY_DENIED")
 
     admit = emitted = validate_campaign = segment_closure = before_dispatch
 
 
-def local_authority_check(port, purpose, digest, context):
+def local_authority_check(port: runtime.RuntimePort, purpose: str, digest: str, context: dict[str, Any]) -> bool:
     """Deny service uses even if a forged registry includes such a grant.
 
     Derived contexts are authorized only while the reviewed original projection
@@ -392,6 +402,7 @@ def local_authority_check(port, purpose, digest, context):
             and port._local_context == (digest, b.digest(context)),
             "LP1_LINEAGE_SCOPE",
         )
+        assert port._local_context is not None
         return True
     allowed = {
         "local_preparation",
@@ -442,11 +453,11 @@ def local_authority_check(port, purpose, digest, context):
 
 
 @contextmanager
-def lineage_scope(port, projection):
+def lineage_scope(port: runtime.RuntimePort, projection: lineage_module.LineageProjection) -> Generator[Any, None, None]:
     """Bound one producer row at a time, without storing its protected content."""
     original = projection.rows
 
-    def rows():
+    def rows() -> Generator[Any, None, None]:
         for row in original():
             metadata = {**row, "channels": []}
             port._local_context = (row["origin_sha256"], b.digest(metadata))
@@ -456,16 +467,16 @@ def lineage_scope(port, projection):
                 port._local_context = None
 
     port.gate.check()
-    projection.rows = rows
+    setattr(projection, "rows", rows)
     try:
         yield
     finally:
-        projection.rows = original
+        setattr(projection, "rows", original)
         port._local_context = None
         port.gate.check()
 
 
-def core_selection(port, catalog, scratch):
+def core_selection(port: runtime.RuntimePort, catalog: catalog_module.Catalog, scratch: Path) -> tuple[Any, ...]:
     """Recompute full retained selection before generating any unbound workload."""
     h = port.config["calibration_plan_sha256"]
     core = port.records.get(h, "calibration_plan")
@@ -515,7 +526,7 @@ def core_selection(port, catalog, scratch):
     return core, selected
 
 
-def execute_metadata(phase, session, resources, catalog_for):
+def execute_metadata(phase: str, session: DevelopmentSession, resources: Any, catalog_for: Callable[..., Any]) -> Any:
     """No window, admission, transmission or scientific publication is produced."""
     p, config = session.port, session.configuration
     p.gate.check()
@@ -630,8 +641,10 @@ def execute_metadata(phase, session, resources, catalog_for):
     io.write(session.output / "local_result.json", b.canonical(result))
     # Fresh read of original generated files after write; no cached evidence token.
     for item in inventories:
+        inventory_name = item["name"]
+        assert isinstance(inventory_name, str)
         h = hashlib.sha256()
-        with (session.output / item["name"]).open("rb") as stream:
+        with (session.output / inventory_name).open("rb") as stream:
             while chunk := stream.read(65536):
                 p.check_deadline()
                 h.update(chunk)
@@ -644,7 +657,7 @@ def execute_metadata(phase, session, resources, catalog_for):
 Denial = strict.Denial
 
 
-def reopen_metadata(port, config, output, result, scratch, catalog_factory):
+def reopen_metadata(port: runtime.RuntimePort, config: dict[str, Any], output: Path, result: dict[str, Any], scratch: Path, catalog_factory: Callable[..., Any]) -> Any:
     """Fresh original LP1 output/selection/WorkFile validation, with denials live."""
     import hashlib
     import os
@@ -705,7 +718,7 @@ def reopen_metadata(port, config, output, result, scratch, catalog_factory):
         count = 0
         with os.fdopen(fd, "rb") as stream:
 
-            def rows():
+            def rows() -> Generator[Any, None, None]:
                 while True:
                     port.check_deadline()
                     port.charge_ra_original_read(1, 4097)
@@ -730,9 +743,11 @@ def reopen_metadata(port, config, output, result, scratch, catalog_factory):
                     },
                     "LP1_WORK_TOTALITY",
                 )
+                assert row is not None
+                assert q is not None
             after = os.fstat(stream.fileno())
 
-        def identity(info):
+        def identity(info: os.stat_result) -> tuple[Any, ...]:
             return (
                 info.st_dev,
                 info.st_ino,
@@ -758,6 +773,7 @@ def reopen_metadata(port, config, output, result, scratch, catalog_factory):
                 receipt["name"] == f"work_{index:02}.jsonl", "LP1_DISPATCH_BINDING"
             )
             expected_names.add(receipt["name"])
+            assert layouts is not None
             assembly.reopen(
                 output / receipt["name"],
                 item,

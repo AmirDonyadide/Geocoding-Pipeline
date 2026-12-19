@@ -23,8 +23,13 @@ import sys
 import threading
 import time
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from typing import Any, Callable, Generator
+    from . import s12_public_scheduler as scheduler
+    from . import s12_b2_runtime as runtime
+
 from . import s12_b2_contract as b
-from . import s12_b2_catalog as catalogs  # noqa: F401 - public catalogue and SQLite instrumentation hook
 from . import s12_b2_evidence as evidence
 from . import s12_b2_inventory as inventory
 from . import s12_b2_local_preparation as local
@@ -66,14 +71,14 @@ _AUDIT_INSTALLED = False
 _PHASE_LOCK = threading.Lock()
 
 
-def object_at(path, expected=None, limit=b.MAX_METADATA):
+def object_at(path: Path, expected: Any=None, limit: int=b.MAX_METADATA) -> Any:
     raw = io.read(Path(path), limit=limit)
     if expected is not None:
         b.require(b.sha(raw).hex() == expected, "B2_RUNTIME_INPUT_CHANGED")
     return io.metadata(raw)
 
 
-def absolute(path):
+def absolute(path: str) -> Path:
     b.require(
         type(path) is str and Path(path).is_absolute() and ".." not in Path(path).parts,
         "B2_RUNTIME_PATH",
@@ -81,7 +86,7 @@ def absolute(path):
     return Path(path)
 
 
-def under(path, parent):
+def under(path: Path, parent: Path) -> Path:
     p, root = absolute(str(path)), absolute(str(parent))
     b.require(p != root and p.is_relative_to(root), "B2_RUNTIME_PATH")
     io.private_directory(root)
@@ -89,7 +94,7 @@ def under(path, parent):
     return p
 
 
-def scope_hash(config):
+def scope_hash(config: dict[str, Any]) -> str:
     """Break only the explicit registry/configuration hash cycle, not work scope."""
     value = dict(config)
     value["runtime"] = dict(config["runtime"])
@@ -97,7 +102,7 @@ def scope_hash(config):
     return b.digest(value)
 
 
-def permission_current(path, permission_hash, now):
+def permission_current(path: Path, permission_hash: str, now: str) -> str:
     x = object_at(path)
     b.require(
         set(x)
@@ -115,10 +120,11 @@ def permission_current(path, permission_hash, now):
         and x["valid_from"] <= now < x["valid_until"],
         "PERMISSION_REVOKED",
     )
-    return x["evidence_sha256"]
+    validated_result: str = (x["evidence_sha256"])
+    return validated_result
 
 
-def runtime_secret():
+def runtime_secret() -> transport.Secret:
     b.require(
         os.environ.get("SAFE_PELIAS_API_KEY_FILE")
         == str(Path.home() / ".config/safe-geocoding/pelias_api_key")
@@ -128,7 +134,7 @@ def runtime_secret():
     return transport.Secret.runtime()
 
 
-def read_window_state(path, window_hash, records):
+def read_window_state(path: Path, window_hash: str, records: evidence.Records) -> dict[str, Any]:
     marker = Path(path).parent / (window_hash + "_CLOSED.json")
     if marker.exists():
         closed = object_at(marker)
@@ -151,13 +157,13 @@ def read_window_state(path, window_hash, records):
 
 
 class Clock:
-    def now_ns(self):
+    def now_ns(self) -> int:
         return time.monotonic_ns()
 
-    def utc(self):
+    def utc(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    def wait_until(self, deadline):
+    def wait_until(self, deadline: int) -> None:
         while (left := deadline - self.now_ns()) > 0:
             time.sleep(min(left / 1e9, 0.05))
 
@@ -165,12 +171,12 @@ class Clock:
 class OfflineGuard:
     """Process-wide audit denial during an offline port lifetime, including threads."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         global _AUDIT_INSTALLED, _AUDIT_ACTIVE
         with _AUDIT_LOCK:
             if not _AUDIT_INSTALLED:
 
-                def audit(event, args):
+                def audit(event: Any, args: Any) -> None:
                     if not _AUDIT_ACTIVE:
                         return
                     if event.startswith(
@@ -195,13 +201,13 @@ class OfflineGuard:
             _AUDIT_ACTIVE += 1
         self.closed = False
 
-    def assert_active(self):
+    def assert_active(self) -> None:
         b.require(
             not self.closed and _AUDIT_ACTIVE > 0 and _AUDIT_INSTALLED,
             "LP1_DENIAL_NOT_ACTIVE",
         )
 
-    def close(self):
+    def close(self) -> None:
         global _AUDIT_ACTIVE
         with _AUDIT_LOCK:
             if not self.closed:
@@ -218,7 +224,7 @@ class WorkFile:
     actual row content hash, not an mtime or a cached validation boolean.
     """
 
-    def __init__(self, path, expected, plan, check=lambda: None):
+    def __init__(self, path: Path, expected: Any, plan: dict[str, Any], check: Callable[[], None]=lambda: None) -> None:
         self.path, self.expected, self.plan, self.check = (
             Path(path),
             expected,
@@ -227,10 +233,10 @@ class WorkFile:
         )
         b.validate_type(expected, "D")
         self.offsets, self.hashes = array("Q"), bytearray()
-        self.identity = None
+        self.identity: tuple[int, int, int] | None = None
         self.verify(build=True)
 
-    def _open(self):
+    def _open(self) -> Any:
         io.private_directory(self.path.parent)
         fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
         try:
@@ -256,7 +262,7 @@ class WorkFile:
             os.close(fd)
             raise
 
-    def rows(self, *, build=False):
+    def rows(self, *, build: bool=False) -> Generator[Any, None, None]:
         hasher, count = hashlib.sha256(), 0
         with self._open() as stream:
             while True:
@@ -294,7 +300,7 @@ class WorkFile:
             )
             self._assert_path()
 
-    def _assert_path(self):
+    def _assert_path(self) -> None:
         io.private_directory(self.path.parent)
         info = self.path.stat(follow_symlinks=False)
         b.require(
@@ -306,17 +312,17 @@ class WorkFile:
             "B2_RUNTIME_WORK_CHANGED",
         )
 
-    def verify(self, *, build=False):
+    def verify(self, *, build: bool=False) -> None:
         first = True
 
-        def factory():
+        def factory() -> Any:
             nonlocal first
             construction, first = build and first, False
             return self.rows(build=construction)
 
         operations.verify_work_manifest(factory, self.plan)
 
-    def row(self, work_id):
+    def row(self, work_id: int) -> Any:
         b.require(
             type(work_id) is int and 1 <= work_id <= len(self.offsets),
             "B2_RUNTIME_WORK_ORDER",
@@ -336,6 +342,10 @@ class WorkFile:
 
 
 class Authority:
+    port: Any
+    configuration_scope_sha256: str
+    test_only: bool
+    registered_plan_processes: dict[str, Any]
     """A pinned local trust root; every grant is exact and re-read on use.
 
     Independently reviewed control-plane records may be added exclusively to
@@ -344,25 +354,25 @@ class Authority:
     competence; genuine source/delegation/review records are required inputs.
     """
 
-    def __init__(self, records, digest, config, clock):
+    def __init__(self, records: evidence.Records, digest: str, config: dict[str, Any], clock: scheduler.Clock) -> None:
         self.records, self.digest, self.config, self.clock = (
             records,
             digest,
             config,
             clock,
         )
-        self.port = None
-        self.pending_nonsecret = set()
+        self.port: Any = None
+        self.pending_nonsecret: set[str] = set()
         self._runtime_inventory_checks = 0
         self._runtime_inventory_record_sha256 = None
         self._sampling_bound_record_sha256 = None
         self._enforcement_checks = 0
-        self._enforcement_record_sha256 = None
+        self._enforcement_record_sha256: str | None = None
         self._enforcement_lock = threading.Lock()
         self._ra_identity_checks = self._ra_read_calls = self._ra_read_bytes = 0
         self._root()
 
-    def _root(self):
+    def _root(self) -> Any:
         root = io.metadata(self.records.raw(self.digest))
         fields = {
             "version",
@@ -423,7 +433,7 @@ class Authority:
                       and "dispatch" not in root["dynamic_purposes"], "S12B_PHASE_SCOPE")
         return root
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: str, context: dict[str, Any]) -> None:
         if self.port is not None and purpose in {
             "protected_input",
             "dispatch",
@@ -472,6 +482,7 @@ class Authority:
                 and self.port.mode == "EXACT_AUTHORIZED_DISPATCH",
                 "B2_RUNTIME_DISPATCH_UNISSUED",
             )
+            assert self.port is not None
             profile, plan, start, _, _, works = (
                 self.port._campaign
                 if self.port._campaign is not None
@@ -529,7 +540,7 @@ class Authority:
         )
         self.records.raw(grant["review_record_sha256"])
 
-    def charge_enforcement_check(self, record):
+    def charge_enforcement_check(self, record: dict[str, Any]) -> None:
         if self.port is not None:
             self.port.check_deadline()
         digest = b.digest(record)
@@ -545,10 +556,11 @@ class Authority:
                 "WF_AP2_ENFORCEMENT_BUDGET",
             )
 
-    def charge_runtime_inventory_check(self):
+    def charge_runtime_inventory_check(self) -> None:
         b.require(
             self._sampling_bound_record_sha256 is not None, "WF_AP2_RUNTIME_BUDGET"
         )
+        assert self._sampling_bound_record_sha256 is not None
         record = io.metadata(self.records.raw(self._sampling_bound_record_sha256))
         if record.get("method") == "LOGICAL_LIMITS_AND_SCOPED_MONITORING":
             self.charge_identity_check(record)
@@ -569,7 +581,7 @@ class Authority:
                 "WF_AP2_RUNTIME_BUDGET",
             )
 
-    def sampling_bound(self, profile, start):
+    def sampling_bound(self, profile: dict[str, Any], start: dict[str, Any]) -> dict[str, Any]:
         contract = operations.for_profile(profile)
         value = io.metadata(self.records.raw(profile["sampling_runtime_bound_sha256"]))
         contract.validate_bound(
@@ -581,7 +593,7 @@ class Authority:
         self._sampling_bound_record_sha256 = profile["sampling_runtime_bound_sha256"]
         return value
 
-    def charge_identity_check(self,record):
+    def charge_identity_check(self,record: dict[str, Any]) -> None:
         with self._enforcement_lock:
             self._ra_identity_checks += 1
             if getattr(self.port, "monitored_handoff", False) and self.port.ra_selection:
@@ -591,38 +603,43 @@ class Authority:
                           <= stage["check_calls"], "S12B_PHASE_BUDGET")
             b.require(self._ra_identity_checks <= record["maximum_identity_checks"],"B2_RA_IDENTITY_BUDGET")
 
-    def initial_resource_facts(self,record):
+    def initial_resource_facts(self,record: dict[str, Any]) -> dict[str, Any]:
         from . import s12_ra_g1_assurance as assurance
         facts=io.metadata(self.records.raw(record["initial_environment_observation_sha256"]))
         originals=io.metadata(self.records.raw(facts["observation_inventory_sha256"]))
         validate=getattr(assurance,"validate_environment_originals",None)
         b.require(callable(validate),"B2_RA_INITIAL_ORIGINALS_REQUIRED")
+        assert callable(validate)
         validate(facts,originals)
         return facts
 
-    def resource_facts(self,record):
+    def resource_facts(self,record: dict[str, Any]) -> dict[str, Any]:
         from . import s12_ra_g1_assurance as assurance
         if self.port._test is not None:
             provider=self.port._test.get("resource_facts")
             b.require(callable(provider),"B2_RA_CURRENT_FACTS_REQUIRED")
-            return provider(record)
+            assert callable(provider)
+            validated_result: dict[str, Any] = (provider(record))
+            return validated_result
         facts,originals=assurance.observe_current_facts(check=self.port.check_deadline,
             read_charge=self.port.charge_ra_original_read)
         self.port.ra_current_environment_originals=originals
-        return facts
+        validated_result_2: dict[str, Any] = (facts)
+        return validated_result_2
 
-    def resource_selection(self,record):
+    def resource_selection(self,record: dict[str, Any]) -> dict[str, Any]:
         return io.metadata(self.records.raw(record["selection_sha256"]))
 
-    def capacity_observation(self,record):
+    def capacity_observation(self,record: dict[str, Any]) -> Any:
         from . import s12_b2_ra_g1_resources as resources
         value=io.metadata(self.records.raw(self.port.settings["phase_capacity_observation_sha256"]))
         resources.validate_capacity_originals(value,self.records)
         return value
 
-    def register_coordinator(self,coordinator):
+    def register_coordinator(self,coordinator: Any) -> None:
         b.require(self.port is not None and self.port.ra_enabled and
                   getattr(self.port,"ra_coordinator",None) in (None,coordinator),"B2_RA_COORDINATOR_CHANGED")
+        assert self.port is not None
         if getattr(self.port,"ra_coordinator",None) is coordinator:
             return
         snapshot=coordinator.ra_charged_snapshot
@@ -635,11 +652,12 @@ class Authority:
         self._ra_work_ids=bytearray(1208*8)
         self._ra_work_counts=[0,0]
 
-    def _resource_dispatch(self,context):
+    def _resource_dispatch(self,context: dict[str, Any]) -> None:
         import struct
         p=self.port
         coordinator=getattr(p,"ra_coordinator",None)
         b.require(coordinator is not None and set(context) == {"work","attempt","state"},"B2_RA_COUNTER_ORIGINAL_REQUIRED")
+        assert coordinator is not None
         current=tuple(coordinator.ra_charged_snapshot)
         entry=p.ra_coordinator_entry_snapshot
         kind=0 if context["work"]["kind"] == "DATA" else 1
@@ -661,20 +679,24 @@ class Authority:
             struct.pack_into("<Q",self._ra_work_ids,(offset+count)*8,work)
             self._ra_work_counts[kind]+=1
 
-    def resource_prewrite(self,*,next_write_bytes,next_creations):
+    def resource_prewrite(self,*,next_write_bytes: int,next_creations: int) -> dict[str, Any]:
         from . import s12_b2_ra_g1_resources as resources
-        return resources.runtime_prewrite(self.port,next_write_bytes=next_write_bytes,next_creations=next_creations)
+        validated_result: dict[str, Any] = (resources.runtime_prewrite(self.port,next_write_bytes=next_write_bytes,next_creations=next_creations))
+        return validated_result
 
-    def enforcement_facts(self, record):
+    def enforcement_facts(self, record: dict[str, Any]) -> dict[str, Any]:
         from . import s12_wf_ap2_assurance as assurance
 
         if self.port is not None and self.port._test is not None:
             adapter = self.port._test.get("enforcement_facts")
             b.require(callable(adapter), "WF_AP2_ENFORCEMENT_REQUIRED")
-            return adapter(record)
-        return assurance.observe_linux_domain(record["domain"])
+            assert callable(adapter)
+            validated_result: dict[str, Any] = (adapter(record))
+            return validated_result
+        validated_result_2: dict[str, Any] = (assurance.observe_linux_domain(record["domain"]))
+        return validated_result_2
 
-    def supported_size(self, digest):
+    def supported_size(self, digest: str) -> int:
         value = io.metadata(self.records.raw(digest))
         b.require(
             set(value)
@@ -694,13 +716,14 @@ class Authority:
         self.records.raw(value["source_evidence_sha256"])
         self.records.raw(value["review_sha256"])
         self.require("supported_size", digest, value)
-        return value["supported_size"]
+        validated_result: int = (value["supported_size"])
+        return validated_result
 
 
 class PreparationGate:
     """Pre-window core DAG: exact scientific/input/privacy authority, no dispatch."""
 
-    def __init__(self, port):
+    def __init__(self, port: runtime.RuntimePort) -> None:
         self.port = port
         self.records, self.authority, self.scope = (
             port.records,
@@ -708,7 +731,7 @@ class PreparationGate:
             port.population_scope,
         )
 
-    def check(self):
+    def check(self) -> Any:
         p = self.port
         p.check_deadline()
         decision = self.records.get(
@@ -732,7 +755,7 @@ class PreparationGate:
             revocation=p.revocation,
         )
 
-    def require(self, purpose, digest, context):
+    def require(self, purpose: str, digest: str, context: dict[str, Any]) -> None:
         b.require(
             purpose not in {"dispatch", "emission", "segment_open", "publication"},
             "B2_RUNTIME_DISPATCH_UNISSUED",
@@ -744,11 +767,11 @@ class PreparationGate:
 class RuntimeRecords(evidence.Records):
     """Every new record gets the port's real secret check before authority use."""
 
-    def __init__(self, root, port):
+    def __init__(self, root: Path, port: Any) -> None:
         super().__init__(root)
         self.port = port
 
-    def raw(self,digest):
+    def raw(self,digest: str) -> bytes:
         if getattr(self.port,"ra_enabled",False):
             b.validate_type(digest,"D")
             path=self.root/(digest+".json")
@@ -756,7 +779,7 @@ class RuntimeRecords(evidence.Records):
             self.port.charge_ra_original_read(1,size+1)
         return super().raw(digest)
 
-    def put(self, raw, *, owner, secret_guard):
+    def put(self, raw: bytes, *, owner: Callable[[], None], secret_guard: Callable[[bytes], None]) -> Any:
         self.port.check_deadline()
         self.port.secret_guard(raw)
         digest = b.sha(raw).hex()
@@ -789,7 +812,7 @@ class RuntimeRecords(evidence.Records):
 class ExactControl:
     """Explicit reviewed byte-hash control; no DATA projection or state attestation."""
 
-    def __init__(self, record, recipe):
+    def __init__(self, record: dict[str, Any], recipe: dict[str, Any]) -> None:
         b.require(
             set(record)
             == {
@@ -822,11 +845,12 @@ class ExactControl:
             b.validate_type(h, "D")
         self.record, self.recipe = record, recipe
 
-    def target(self, recipe):
+    def target(self, recipe: dict[str, Any]) -> bytes:
         b.require(recipe == self.recipe, "B2_CONTROL_ADAPTER_REQUIRED")
-        return self.record["target_ascii"].encode("ascii")
+        validated_result: bytes = (self.record["target_ascii"].encode("ascii"))
+        return validated_result
 
-    def validate(self, recipe, raw):
+    def validate(self, recipe: dict[str, Any], raw: bytes) -> Any:
         self.target(recipe)
         h = b.sha(raw).hex()
         b.require(
@@ -843,10 +867,54 @@ class ExactControl:
 
 
 class RuntimePort:
+    ra_coordinator_entry_snapshot: Any
+    ra_selection: Any
+    ra_binding: Any
+    resource_model: Any
+    resource_command: Any
+    resource_ledger: Any
+    allocation_limits: Any
+    ra_phase_charge: Any
+    ra_monitor: Any
+    ra_setup_session: Any
+    output: Any
+    scratch: Any
+    runtime_inventory: Any
+    _generation_roots: Any
+    _key: Any
+    prior_success_slot: int
+    ra_active_scope_deadline: Any
+    ra_coordinator_entry_attempts: int
+    ra_current_member_id: Any
+    ra_initial_capacity: Any
+    ra_local_runtime_inventory_sha256: str
+    ra_monitor_creations: int
+    ra_monitor_rows_prior: int
+    ra_monitor_write_bytes: int
+    ra_original_invocation: Any
+    ra_pending_record: Any
+    ra_prior_member_attempts: dict[str, int]
+    ra_prior_root_attempts: int
+    ra_resource_finalized: Any
+    ra_resource_session: Any
+    ra_runtime_subject: tuple[Any, Any, Any]
+    ra_setup_counter_prefix: Any
+    ra_setup_running: Any
+    ra_current_environment_originals: dict[str, bytes]
+    work: WorkFile | None
+    segment: Path | None
+    predecessor: Path | None
+    _campaign: Any
+    _reader: Any
+    _catalog: Any
+    response_rules: Any
+    _local_context: tuple[Any, str] | None
+    _sampling_runtime_inventory_sha256: str | None
+    control_adapters: dict[int, Any]
     population_scope = b.DEVELOPMENT
     test_only = False
 
-    def __init__(self, config, *, _test=None,resource_role_entry_ns=None):
+    def __init__(self, config: dict[str, Any], *, _test: Any=None,resource_role_entry_ns: int | None=None) -> None:
         direct_entry_ns=_test["clock"].now_ns() if _test is not None else time.monotonic_ns()
         try:
             self._initialize(config,_test=_test,resource_role_entry_ns=resource_role_entry_ns,
@@ -868,7 +936,7 @@ class RuntimePort:
                     pass
             raise
 
-    def _initialize(self, config, *, _test=None,resource_role_entry_ns=None,direct_entry_ns=None):
+    def _initialize(self, config: dict[str, Any], *, _test: Any=None,resource_role_entry_ns: int | None=None,direct_entry_ns: int | None=None) -> None:
         self.config, self.settings = config, config["runtime"]
         r = self.settings
         self.ra_enabled = r.get("version") in (RA_VERSION,"stage12_development_runtime_lp1_ra_g1_v1")
@@ -887,15 +955,17 @@ class RuntimePort:
             if _test is None:
                 verify.require_release()
         if self.ra_enabled:
-            b.require(type(direct_entry_ns) is int and 0 <= direct_entry_ns <= (_test["clock"].now_ns() if _test is not None else time.monotonic_ns()),
+            b.require(type(direct_entry_ns) is int and direct_entry_ns is not None and 0 <= direct_entry_ns <= (_test["clock"].now_ns() if _test is not None else time.monotonic_ns()),
                       "B2_RA_ROLE_ENTRY_REQUIRED")
             if _test is None:
-                b.require(type(resource_role_entry_ns) is int and 0 < resource_role_entry_ns <= direct_entry_ns,
+                assert direct_entry_ns is not None
+                b.require(type(resource_role_entry_ns) is int and resource_role_entry_ns is not None and 0 < resource_role_entry_ns <= direct_entry_ns,
                           "B2_RA_ROLE_ENTRY_REQUIRED")
             elif resource_role_entry_ns is None:
                 resource_role_entry_ns=direct_entry_ns
+            assert resource_role_entry_ns is not None
             self.ra_role_entry_ns=resource_role_entry_ns
-        self.local_contract=local
+        self.local_contract: Any = local
         if self.ra_enabled:
             from . import s12_b2_ra_g1_local as ra_local
             from . import s12_b2_ra_g1_contract as ra_contract
@@ -1034,7 +1104,7 @@ class RuntimePort:
             ra_resources.prepare_runtime(self)
         self._source_check()
         if self.local_only:
-            self.gate = self.local_contract.Gate(self)
+            self.gate: Any = self.local_contract.Gate(self)
         elif self.phase in PREPARATION:
             b.require(
                 self.mode == "OFFLINE_ONLY"
@@ -1071,7 +1141,7 @@ class RuntimePort:
         if self.ra_enabled:
             ra_resources.finish_protected_setup(self)
 
-    def check_resource_deadline(self):
+    def check_resource_deadline(self) -> None:
         # The source-owned resource suffix continues after scientific readers
         # close. It cannot reopen a closed port or grant dispatch/input access.
         now=self.clock.now_ns()
@@ -1081,11 +1151,11 @@ class RuntimePort:
                   self.clock.utc() < self.phase_until and
                   (self.ra_binding is None or self.ra_binding["valid_from"] <= self.clock.utc() < self.ra_binding["valid_until"]),"B2_RA_RESOURCE_DEADLINE")
 
-    def resource_monitor_counters(self):
+    def resource_monitor_counters(self) -> dict[str, Any]:
         from . import s12_b2_ra_g1_resources as resources
         return resources.monitor_counters(self)
 
-    def charge_ra_original_read(self,calls,size):
+    def charge_ra_original_read(self,calls: int,size: int) -> None:
         if not getattr(self,"ra_enabled",False):
             return
         self.ra_original_read_calls+=b.uint(calls)
@@ -1103,7 +1173,7 @@ class RuntimePort:
             b.require(self.ra_original_read_calls <= binding["maximum_original_read_calls"] and
                       self.ra_original_read_bytes <= binding["maximum_original_read_bytes"],"B2_RA_ORIGINAL_READ_BUDGET")
 
-    def _source_check(self):
+    def _source_check(self: Any) -> None:
         self.check_deadline()
         r = self.settings
         b.require(
@@ -1134,7 +1204,7 @@ class RuntimePort:
                     h = hashlib.file_digest(f, "sha256").hexdigest()
             b.require(h == entry["sha256"], "B2_RUNTIME_INPUT_CHANGED")
 
-    def check_deadline(self):
+    def check_deadline(self) -> None:
         now = self.clock.now_ns()
         b.require(
             not self._closed
@@ -1177,7 +1247,7 @@ class RuntimePort:
         ):
             self.reconcile_generation()
 
-    def bind_session(self, phase, config, output, scratch, authority_hash):
+    def bind_session(self, phase: str, config: dict[str, Any], output: Path, scratch: Path, authority_hash: str) -> None:
         b.require(
             phase == self.phase and config == self.config, "B2_RUNTIME_PHASE_SCOPE"
         )
@@ -1201,7 +1271,7 @@ class RuntimePort:
             self._closed = True
             raise
 
-    def _bind_session_owned(self, phase, config, output, scratch, authority_hash):
+    def _bind_session_owned(self, phase: str, config: dict[str, Any], output: Path, scratch: Path, authority_hash: str) -> None:
         self.output = under(output, self.settings["output_parent"])
         self.scratch = under(scratch, self.settings["scratch_parent"])
         if (
@@ -1252,6 +1322,7 @@ class RuntimePort:
                 and int(mem) * 2**20 >= (6*2**30 if self.ra_enabled else self.settings["phase_memory_bytes"]),
                 "B2_RUNTIME_MEMORY_ALLOCATION",
             )
+            assert mem is not None
         if self.ra_enabled:
             self.authority.resource_prewrite(next_write_bytes=0,next_creations=0)
         else:
@@ -1331,14 +1402,14 @@ class RuntimePort:
         self._stack.callback(db.close)
         previous = db.execute("pragma temp_store_directory").fetchone()
 
-        def set_temp(path):
+        def set_temp(path: str | Path) -> None:
             db.execute(
                 "pragma temp_store_directory='" + str(path).replace("'", "''") + "'"
             )
 
         prior_python_temp = tempfile.tempdir
 
-        def restore_temp():
+        def restore_temp() -> None:
             try:
                 set_temp(previous[0] if previous else "")
             finally:
@@ -1376,12 +1447,12 @@ class RuntimePort:
                 "B2_RUNTIME_DISPATCH_UNISSUED",
             )
 
-    def revocation(self, permission_hash, now):
+    def revocation(self, permission_hash: str, now: str) -> Any:
         return permission_current(
             self.settings["permission_current_path"], permission_hash, now
         )
 
-    def observe_ordering(self, force=False):
+    def observe_ordering(self, force: bool=False) -> Any:
         """Physical ordering spill checks in ALL phases, including reopen.
 
         Ordinary checks respect the selected interval. Creation/pre-commit/
@@ -1399,7 +1470,7 @@ class RuntimePort:
             return self.reconcile_generation()
         return None
 
-    def reconcile_generation(self):
+    def reconcile_generation(self) -> dict[str, Any] | None:
         """Bounded original filesystem accounting; never a physical reservation.
 
         Preparation checks occur only at the selected bounded interval and on
@@ -1408,12 +1479,12 @@ class RuntimePort:
         A failing check preserves partial files and cannot return phase success.
         """
         if self._generation_roots is None:
-            return
+            return None
         self._checking_generation = True
         total, files = self._record_generated_bytes, self._record_generated_files
         try:
 
-            def visit(path, depth=0):
+            def visit(path: Path, depth: int=0) -> None:
                 nonlocal total, files
                 self.check_deadline()
                 b.require(depth <= 64, "B2_RUNTIME_GENERATION_BOUND")
@@ -1486,7 +1557,7 @@ class RuntimePort:
         finally:
             self._checking_generation = False
 
-    def _generation_paths(self):
+    def _generation_paths(self) -> Any:
         # Include SQLite -journal/-wal/-shm and the existing algorithms' named
         # reopen/index siblings. These namespaces must be empty at phase open.
         found = set()
@@ -1511,12 +1582,12 @@ class RuntimePort:
             p for p in found if not any(p != q and p.is_relative_to(q) for q in found)
         )
 
-    def window_state(self, window_hash):
+    def window_state(self, window_hash: str) -> Any:
         return read_window_state(
             self.settings["window_state_path"], window_hash, self.records
         )
 
-    def register_closed_window(self, closure_hash):
+    def register_closed_window(self, closure_hash: str) -> None:
         # Closing authority registry is separate from the campaign writer.
         self.authority.require(
             "register_closed_window",
@@ -1540,7 +1611,7 @@ class RuntimePort:
         self._record_generated_files += 1
         self.gate.closed = True
 
-    def assert_administrative_owner(self):
+    def assert_administrative_owner(self) -> None:
         self.check_deadline()
         self.authority.require(
             "administrative_writer",
@@ -1551,7 +1622,7 @@ class RuntimePort:
             },
         )
 
-    def secret_guard(self, raw):
+    def secret_guard(self, raw: bytes) -> None:
         b.require(
             type(raw) is bytes and len(raw) <= b.MAX_METADATA, "B2_METADATA_LIMIT"
         )
@@ -1574,7 +1645,7 @@ class RuntimePort:
             "SECRET_ECHO_DETECTED",
         )
 
-    def runtime_key(self):
+    def runtime_key(self) -> bytes:
         b.require(
             self.mode == "EXACT_AUTHORIZED_DISPATCH" and self.phase in DISPATCH,
             "B2_RUNTIME_PROVIDER_UNAUTHORIZED",
@@ -1586,9 +1657,10 @@ class RuntimePort:
                 self._key = self._test["key_provider"]()
             else:
                 self._key = runtime_secret()
-        return self._key.value
+        validated_result: bytes = (self._key.value)
+        return validated_result
 
-    def free_bytes(self):
+    def free_bytes(self) -> int:
         self.check_deadline()
         p = (
             self.output.parent
@@ -1598,7 +1670,7 @@ class RuntimePort:
         st = os.statvfs(p)
         return st.f_bavail * st.f_frsize
 
-    def campaign_inputs(self):
+    def campaign_inputs(self) -> Any:
         self.check_deadline()
         spec = self.settings["campaign"]
         b.require(
@@ -1656,9 +1728,11 @@ class RuntimePort:
         )
         b.require(self.runtime_inventory == actual_inventory, "B2_RUNTIME_INVENTORY")
         if "resource_retention_model" in profile:
-            from . import s12_b2_resources as resources
+            from . import s12_b2_resources as resources_classic
+            resources: Any = resources_classic
             if self.ra_enabled:
-                from . import s12_b2_ra_g1_resources as resources
+                from . import s12_b2_ra_g1_resources as resources_ra
+                resources = resources_ra
 
             model = profile["resource_retention_model"]
             b.require(
@@ -1667,6 +1741,7 @@ class RuntimePort:
                 and self.resource_binding["model_sha256"] == b.digest(model),
                 "B2_RS1_COMMAND_BINDING",
             )
+            assert self.resource_ledger is not None
             resources.validate_plan_model(model, plan)
         else:
             b.require(
@@ -1706,12 +1781,12 @@ class RuntimePort:
         self._rules()
         return self._campaign
 
-    def _ra_backend_digest(self,name,path,check):
+    def _ra_backend_digest(self,name: str,path: Path,check: Callable[[], None]) -> Any:
         from . import s12_b2_ra_g1_resources as resources
         b.require(name in ("_hashlib","_ssl","_sqlite3","_duckdb","pyarrow.lib"),"B2_RA_BACKEND_SOURCE")
         return resources.bounded_source_digest(self,Path(path),check)
 
-    def _actual_runtime_inventory(self, *, successor=None):
+    def _actual_runtime_inventory(self, *, successor: bool | None=None) -> dict[str, Any]:
         value = {
             "version": "stage12_development_runtime_inventory_v1",
             "population_scope": self.population_scope,
@@ -1744,9 +1819,11 @@ class RuntimePort:
                 )
             )
         if successor:
-            from . import s12_wf_ap2_assurance as assurance
+            from . import s12_wf_ap2_assurance as _assurance_0
+            assurance: Any = _assurance_0
             if getattr(self,"ra_enabled",False):
-                from . import s12_ra_g1_assurance as assurance
+                from . import s12_ra_g1_assurance as _assurance_1
+                assurance = _assurance_1
 
             if hasattr(self, "authority"):
                 self.authority.charge_runtime_inventory_check()
@@ -1759,13 +1836,13 @@ class RuntimePort:
             )
         return value
 
-    def _profile_plan(self, spec):
+    def _profile_plan(self, spec: Any) -> tuple[Any, ...]:
         return (
             operations.parse_selected(self.records.raw(spec["profile_sha256"])),
             operations.parse_selected(self.records.raw(spec["plan_sha256"])),
         )
 
-    def verify_sampling_assurance(self, *, verify_inventory=True):
+    def verify_sampling_assurance(self, *, verify_inventory: bool=True) -> Any:
         """Fail before protected readers/provider access, with fresh domain facts."""
         if self.ra_enabled and self.local_only:
             from . import s12_b2_ra_g1_resources as ra
@@ -1787,9 +1864,11 @@ class RuntimePort:
         contract = operations.for_profile(profile)
         if not getattr(contract, "AP_ENABLED", False):
             return
-        from . import s12_wf_ap2_assurance as assurance
+        from . import s12_wf_ap2_assurance as _assurance_0
+        assurance: Any = _assurance_0
         if self.ra_enabled:
-            from . import s12_ra_g1_assurance as assurance
+            from . import s12_ra_g1_assurance as _assurance_1
+            assurance = _assurance_1
 
         start = contract.parse(self.records.raw(spec["start_sha256"]), contract.START)
         self.authority.configuration_scope_sha256 = assurance.configuration_scope(
@@ -1825,7 +1904,7 @@ class RuntimePort:
             record, self.authority, {"profile": profile, "plan": plan, "start": start}
         )
 
-    def _bind_resource_command(self):
+    def _bind_resource_command(self) -> Any:
         """Reserve the reviewed command before any derived namespace exists."""
         if self.resource_binding is None:
             return
@@ -1929,7 +2008,7 @@ class RuntimePort:
             self.allocation_limits = limits.Controls(value, check=self.check_deadline)
             self._stack.enter_context(io.allocation_controls(self.allocation_limits))
 
-    def _rules(self):
+    def _rules(self) -> None:
         if self.response_rules is not None:
             return
         x = io.metadata(self.records.raw(self.settings["response_rules_sha256"]))
@@ -1963,7 +2042,7 @@ class RuntimePort:
             "B2_INTERPRETATION_INVALID",
         )
 
-        def expected(work):
+        def expected(work: dict[str, Any]) -> Any:
             if self._catalog is None:
                 self._catalog_for_verify()
             core = self._catalog.core(work["query_semantic_id"])
@@ -1998,7 +2077,7 @@ class RuntimePort:
             self.settings["response_rules_sha256"],
         )
 
-    def dispatch(self, work, target, hooks):
+    def dispatch(self, work: dict[str, Any], target: bytes, hooks: Any) -> Any:
         b.require(
             self.mode == "EXACT_AUTHORIZED_DISPATCH" and self.phase in DISPATCH,
             "B2_RUNTIME_DISPATCH_UNISSUED",
@@ -2011,20 +2090,21 @@ class RuntimePort:
         owner = self
 
         class Hooks:
-            def started(self, ns):
+            def started(self, ns: int) -> None:
                 hooks.started(ns)
 
-            def signal(self, *args):
+            def signal(self, *args: Any) -> None:
                 hooks.signal(*args)
 
-            def completed(self, value):
+            def completed(self, value: Any) -> None:
                 hooks.completed(value)
 
-            def attempt_deadline_ns(self, started, maximum):
-                return min(owner.deadline, hooks.attempt_deadline_ns(started, maximum))
+            def attempt_deadline_ns(self, started: int, maximum: int) -> int:
+                validated_result: int = (min(owner.deadline, hooks.attempt_deadline_ns(started, maximum)))
+                return validated_result
 
-            def emit(self, write, deadline):
-                def check():
+            def emit(self, write: Callable[..., Any], deadline: Callable[[], None]) -> None:
+                def check() -> None:
                     owner.check_deadline()
                     deadline()
 
@@ -2035,7 +2115,7 @@ class RuntimePort:
             target, profile, self._key, transport_operations.Operations(), hooks=Hooks()
         )
 
-    def _transport_profile(self):
+    def _transport_profile(self) -> transport.TransportProfile:
         """Read the exact reviewed transport bytes before provider access/emission."""
         p = self.settings["transport"]
         b.require(
@@ -2051,6 +2131,7 @@ class RuntimePort:
             "B2_RUNTIME_TRANSPORT",
         )
         b.require(self._campaign is not None, "B2_RUNTIME_CAMPAIGN")
+        assert self._campaign is not None
         digest = self._campaign[0]["transport_profile_sha256"]
         b.require(
             self.records.raw(digest) == b.canonical(p), "B2_RUNTIME_TRANSPORT_BINDING"
@@ -2070,7 +2151,7 @@ class RuntimePort:
         )
         return profile
 
-    def postflight_records(self, close_info):
+    def postflight_records(self, close_info: Any) -> tuple[Callable[[dict[str, Any]], Any], ...]:
         self.check_deadline()
         x = object_at(self.settings["postflight_bundle_path"])
         b.require(
@@ -2080,6 +2161,7 @@ class RuntimePort:
             "CLOSURE_MISSING",
         )
         self.authority.require("postflight_bundle", x["authority_sha256"], x)
+        assert self._campaign is not None
         bounds = pipeline.acquisition_bounds(
             self.records, self._campaign[0], "postflight"
         )
@@ -2100,7 +2182,7 @@ class RuntimePort:
                 "B2_ADMIN_BOUND",
             )
 
-            def load(item=item):
+            def load(item: dict[str, Any]=item) -> Any:
                 self.check_deadline()
                 raw = io.read(absolute(item["path"]), limit=item["bytes"])
                 b.require(
@@ -2113,7 +2195,7 @@ class RuntimePort:
             loaders.append(load)
         return tuple(loaders)
 
-    def prepare_bootstrap(self):
+    def prepare_bootstrap(self) -> str:
         """Finite local preflight acquisition; returns the real future admission input."""
         b.require(
             self.phase == "prepare-bootstrap" and self.mode == "OFFLINE_ONLY",
@@ -2163,7 +2245,7 @@ class RuntimePort:
                 "B2_ADMIN_BOUND",
             )
 
-            def load(item=item):
+            def load(item: dict[str, Any]=item) -> Any:
                 self.check_deadline()
                 raw = io.read(absolute(item["path"]), limit=item["bytes"])
                 b.require(
@@ -2194,7 +2276,7 @@ class RuntimePort:
         self.check_deadline()
         return value
 
-    def verify_campaign(self):
+    def verify_campaign(self) -> Any:
         self.campaign_inputs()
         if self._reader is None:
             self._reader = phase_io.CampaignReader(
@@ -2209,7 +2291,7 @@ class RuntimePort:
             self._stack.callback(self._reader.close)
         return self._reader.validate()
 
-    def _catalog_for_verify(self):
+    def _catalog_for_verify(self) -> Any:
         self.gate.check()
         binding = self.records.get(
             self.config["input_binding_sha256"], "stage11_input_binding"
@@ -2227,7 +2309,7 @@ class RuntimePort:
         self._catalog.verify()
         return self._catalog
 
-    def open_catalog(self):
+    def open_catalog(self) -> Any:
         """Explicit synthetic constructor tests still use the real catalog reader."""
         b.require(self.test_only, "B2_ACCEPTED_POPULATION_REQUIRED")
         self.gate.check()
@@ -2237,7 +2319,7 @@ class RuntimePort:
         self.authority.require("protected_input", b.digest(binding), binding)
         return self._catalog_for_verify()
 
-    def pause_requested(self):
+    def pause_requested(self) -> bool:
         self.check_deadline()
         return (
             self.phase in DISPATCH
@@ -2245,7 +2327,7 @@ class RuntimePort:
             >= self.settings["campaign"]["pause_after_ms"] * 1000000
         )
 
-    def notice(self):
+    def notice(self) -> Any:
         if isinstance(self.gate, PreparationGate):
             return None
         path = Path(self.settings["window_state_path"]).parent / (
@@ -2256,7 +2338,7 @@ class RuntimePort:
         state = self.window_state(self.gate.window_hash)
         return state["evidence_sha256"] if state["state"] != "OPEN" else None
 
-    def close(self):
+    def close(self) -> None:
         if not self._closed:
             primary = None
             try:
@@ -2330,5 +2412,5 @@ class RuntimePort:
                 raise primary
 
 
-def create_port(config,*,resource_role_entry_ns=None):
+def create_port(config: dict[str, Any],*,resource_role_entry_ns: int | None=None) -> Any:
     return RuntimePort(config,resource_role_entry_ns=resource_role_entry_ns)

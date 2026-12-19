@@ -8,9 +8,13 @@ coverage or grants authority to change campaign acceptance.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
+import types
+from pathlib import Path
 import time
 
 from . import s12_public_checkpoints as cp
+from typing import Any, Protocol, TYPE_CHECKING
 
 MAX_FILES = 1500
 MAX_BYTES = 32768
@@ -31,7 +35,7 @@ _METRICS = frozenset(
 _FIELDS = frozenset(cp.PUBLIC_FIELDS)
 
 
-def safe_call(observer, method, *args):
+def safe_call(observer: object, method: str, *args: Any) -> Any:
     """A supplementary failure must never replace an authoritative outcome."""
     if observer is None:
         return None
@@ -39,10 +43,18 @@ def safe_call(observer, method, *args):
         return getattr(observer, method)(*args)
     except BaseException:
         try:
-            observer.note_failure()
+            getattr(observer, "note_failure")()
         except BaseException:
             pass
         return None
+
+
+if TYPE_CHECKING:
+    from . import s12_wf_ap2_timing as compact
+
+
+class TimingClock(Protocol):
+    def now_ns(self) -> int: ...
 
 
 class Trace:
@@ -50,19 +62,19 @@ class Trace:
 
     __slots__ = ("clock", "values", "lock", "finished", "owner")
 
-    def __init__(self, phase_id, cause, clock, owner=None):
+    def __init__(self, phase_id: int, cause: str, clock: TimingClock, owner: PublicTiming | None = None) -> None:
         self.owner = owner
         self.clock = clock
-        self.values = dict.fromkeys(cp.PUBLIC_FIELDS)
+        self.values: dict[str, Any] = dict.fromkeys(cp.PUBLIC_FIELDS)
         self.values.update(phase_id=phase_id, cause=cause, outcome="FAILED")
         self.lock = threading.Lock()
         self.finished = False
         self.mark("collector_enter_ns")
 
-    def note_failure(self):
+    def note_failure(self) -> None:
         safe_call(self.owner, "note_failure")
 
-    def mark(self, name, value=None):
+    def mark(self, name: str, value: int | None = None) -> None:
         if name not in _FIELDS or name in ("phase_id", "cause", "outcome"):
             raise cp.CheckpointError("CHECKPOINT_ROW_INVALID")
         value = self.clock.now_ns() if value is None else value
@@ -73,14 +85,14 @@ class Trace:
             if not self.finished:
                 self.values[name] = value
 
-    def outcome(self, value):
+    def outcome(self, value: str) -> None:
         if value not in ("COMPLETE", "FAILED", "CANCELLED", "UNCERTAIN"):
             raise cp.CheckpointError("CHECKPOINT_ROW_INVALID")
         with self.lock:
             if not self.finished:
                 self.values["outcome"] = value
 
-    def take(self):
+    def take(self) -> tuple[Any, ...] | None:
         with self.lock:
             if self.finished:
                 return None
@@ -105,19 +117,19 @@ class PublicTiming:
 
     def __init__(
         self,
-        root,
+        root: Path,
         *,
-        phase_count,
-        budget_charge=lambda size: None,
-        _sampling_schema=False,
-        timing_schema=None,
-        timing_binding=None,
-        timing_policy_version=None,
-        phase_windows=None,
-        cumulative_deadline_ns=None,
-        clock_ns=time.monotonic_ns,
-        **limits,
-    ):
+        phase_count: int,
+        budget_charge: Callable[[int], None] = lambda size: None,
+        _sampling_schema: bool = False,
+        timing_schema: str | None = None,
+        timing_binding: dict[str, Any] | None = None,
+        timing_policy_version: str | None = None,
+        phase_windows: list[dict[str, Any]] | None = None,
+        cumulative_deadline_ns: int | None = None,
+        clock_ns: Callable[[], int] = time.monotonic_ns,
+        **limits: Any,
+    ) -> None:
         if type(phase_count) is not int or not 1 <= phase_count <= 32:
             raise cp.CheckpointError("CHECKPOINT_LIMIT_INVALID")
         if (
@@ -142,6 +154,8 @@ class PublicTiming:
         if timing_schema in (cp.WF_SCHEMA, cp.RA_SCHEMA):
             from . import s12_wf_ap2_timing as compact
 
+            if timing_binding is None:
+                raise cp.CheckpointError("CHECKPOINT_BINDING_INVALID")
             timing_policy_version = compact.validate_policy_binding(
                 (
                     compact.RA_POLICY
@@ -159,13 +173,13 @@ class PublicTiming:
         self.phase_count, self.phase_id = phase_count, 1
         self.failures = 0
         self.closed = False
-        self.samples = {}
+        self.samples: dict[int, dict[str, Any]] = {}
         self.charged_bytes = self.charged_creations = 0
         self.outstanding = self.completed_rows = self.partial_rows = 0
-        self.checkpoints = None
-        self.reservation = None
+        self.checkpoints: cp.Checkpoints | compact.Checkpoints | None = None
+        self.reservation: dict[str, int] | None = None
 
-        def charge(size):
+        def charge(size: int) -> None:
             # Reserve first; a failure retains its uncertain charge.
             with self.lock:
                 self.charged_bytes += size
@@ -175,6 +189,8 @@ class PublicTiming:
         try:
             charge(0)
             if timing_schema in (cp.WF_SCHEMA, cp.RA_SCHEMA):
+                assert timing_binding is not None and timing_policy_version is not None
+                assert phase_windows is not None and cumulative_deadline_ns is not None
                 self.checkpoints = compact.Checkpoints(
                     root,
                     budget_charge=charge,
@@ -197,25 +213,28 @@ class PublicTiming:
         except BaseException:
             self.note_failure()
 
-    def note_failure(self):
+    def note_failure(self) -> None:
         with self.lock:
             self.failures = min(2**64 - 1, self.failures + 1)
 
-    def set_phase(self, phase_id):
+    def set_phase(self, phase_id: int) -> None:
         if type(phase_id) is not int or not 1 <= phase_id <= self.phase_count:
             raise cp.CheckpointError("CHECKPOINT_LABEL_INVALID")
         with self.lock:
             self.phase_id = phase_id
         if self.checkpoints and self.timing_schema is None:
+            assert isinstance(self.checkpoints, cp.Checkpoints)
             self.checkpoints.set_phase("PUBLIC_PHASE", "RESOURCE_PATH")
 
-    def phase_open(self, phase_id, *, phase_deadline_ns=None, timeout_seconds=5):
+    def phase_open(self, phase_id: int, *, phase_deadline_ns: int | None = None, timeout_seconds: float = 5) -> dict[str, Any]:
         """WF-AP2 opt-in; selected producer windows are opened explicitly."""
         if (
             self.timing_schema not in (cp.WF_SCHEMA, cp.RA_SCHEMA)
             or self.checkpoints is None
         ):
             raise cp.CheckpointError("CHECKPOINT_PHASE_INVALID")
+        from .s12_wf_ap2_timing import Checkpoints
+        assert isinstance(self.checkpoints, Checkpoints)
         self.set_phase(phase_id)
         return self.checkpoints.phase_open(
             phase_id,
@@ -223,7 +242,7 @@ class PublicTiming:
             timeout_seconds=timeout_seconds,
         )
 
-    def phase_close(self, phase_id, *, quiescent=True, timeout_seconds=5):
+    def phase_close(self, phase_id: int, *, quiescent: bool = True, timeout_seconds: float = 5) -> dict[str, Any]:
         """Disable timers, then drain the one reserved quiescent boundary cut."""
         if (
             self.timing_schema not in (cp.WF_SCHEMA, cp.RA_SCHEMA)
@@ -234,13 +253,15 @@ class PublicTiming:
             raise cp.CheckpointError("CHECKPOINT_PHASE_INVALID")
         with self.lock:
             quiescent = quiescent and self.outstanding == 0
+        from .s12_wf_ap2_timing import Checkpoints
+        assert isinstance(self.checkpoints, Checkpoints)
         return self.checkpoints.phase_close(
             phase_id,
             quiescent=quiescent,
             timeout_seconds=timeout_seconds,
         )
 
-    def begin(self, cause, clock):
+    def begin(self, cause: str, clock: TimingClock) -> Trace | None:
         if cause not in ("PERIODIC", "START_RESERVE"):
             return None
         with self.lock:
@@ -250,7 +271,7 @@ class PublicTiming:
             self.outstanding += 1
         return Trace(phase_id, cause, clock, self)
 
-    def finish(self, trace):
+    def finish(self, trace: Trace | None) -> None:
         if trace is not None:
             row = trace.take()
             if row is not None:
@@ -263,7 +284,7 @@ class PublicTiming:
                 if self.checkpoints is not None:
                     self.checkpoints.record(row)
 
-    def sampling(self, metrics):
+    def sampling(self, metrics: dict[str, Any]) -> None:
         if (
             not isinstance(metrics, dict)
             or set(metrics) != _METRICS
@@ -280,17 +301,17 @@ class PublicTiming:
                 name: list(cell) for name, cell in metrics.items()
             }
 
-    def boundary(self):
+    def boundary(self) -> None:
         if self.checkpoints is not None:
             self.checkpoints.flush(timeout_seconds=5)
 
-    def close(self, *, timeout_seconds=5):
+    def close(self, *, timeout_seconds: float = 5) -> dict[str, Any]:
         if self.checkpoints is not None:
             self.checkpoints.close(timeout_seconds=timeout_seconds)
         self.closed = True
         return self.snapshot()
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         checkpoint = self.checkpoints.snapshot() if self.checkpoints else None
         with self.lock:
             return {
@@ -328,7 +349,7 @@ class PublicTiming:
             }
 
 
-def for_task(config, output):
+def for_task(config: dict[str, Any], output: Path) -> PublicTiming:
     """Pre-reserve supplementary maxima within the selected task envelope.
 
     The file bound reserves all selected events plus 24 creations per attempted
@@ -371,7 +392,7 @@ def for_task(config, output):
     return observer
 
 
-def verify_association(row, event, *, phase_id):
+def verify_association(row: object, event: dict[str, Any], *, phase_id: int) -> dict[str, Any]:
     """Match one supplementary row to an exact freshly reopened original event.
 
     A mismatch is diagnostic only; this does not validate an event chain or turn
@@ -402,7 +423,7 @@ class SamplingTiming(PublicTiming):
     No observation waits for telemetry persistence.
     """
 
-    def __init__(self, root, *, phase_count, budget_charge=lambda n: None, **limits):
+    def __init__(self, root: Path, *, phase_count: int, budget_charge: Callable[[int], None] = lambda n: None, **limits: Any) -> None:
         self.ap_rows = 0
         super().__init__(
             root,
@@ -412,7 +433,7 @@ class SamplingTiming(PublicTiming):
             **limits,
         )
 
-    def begin(self, cause, clock):
+    def begin(self, cause: str, clock: TimingClock) -> Trace | None:
         if cause != "START_RESERVE":
             return None
         with self.lock:
@@ -421,7 +442,7 @@ class SamplingTiming(PublicTiming):
             self.outstanding += 1
         return Trace(self.phase_id, cause, clock, self)
 
-    def finish(self, trace):
+    def finish(self, trace: Trace | None) -> None:
         if trace is None:
             return
         row = trace.take()
@@ -436,7 +457,7 @@ class SamplingTiming(PublicTiming):
         if self.checkpoints:
             self.checkpoints.record({"row_kind": "HARD_SYNC", "legacy_row": list(row)})
 
-    def periodic(self, row):
+    def periodic(self, row: dict[str, Any]) -> None:
         from .s12_public_sampling_contract import validate_timing
 
         validate_timing(row)
@@ -448,7 +469,7 @@ class SamplingTiming(PublicTiming):
         if self.checkpoints:
             self.checkpoints.record(row)
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         value = super().snapshot()
         value["schema"] = (
             "stage12_public_path_timing_summary_ra_g1_v1"
@@ -460,7 +481,7 @@ class SamplingTiming(PublicTiming):
         return value
 
 
-def verify_sampling_association(row, event, *, phase_id, ack_event=None, contract=None):
+def verify_sampling_association(row: dict[str, Any], event: dict[str, Any], *, phase_id: int, ack_event: dict[str, Any] | None = None, contract: types.ModuleType | None = None) -> dict[str, Any]:
     if contract is None:
         from . import s12_public_sampling_contract as a
     else:
@@ -498,6 +519,7 @@ def verify_sampling_association(row, event, *, phase_id, ack_event=None, contrac
         a.require(row[key] == observation[source])
     if row["outcome"] == "COMPLETE" or ack_event is not None:
         a.require(ack_event is not None)
+        assert ack_event is not None
         body = ack_event["body"]
         a.require(
             ack_event["kind"] == "SAMPLE_ACK"

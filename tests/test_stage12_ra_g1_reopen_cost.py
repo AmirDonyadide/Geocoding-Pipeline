@@ -1,15 +1,24 @@
 """Exercise direct codec readers on bounded fictional originals under denied networking."""
 
+from __future__ import annotations
+from typing import Any, cast
+import stage12_ra_g1_terminal_parent
+from pathlib import Path
 import os
 
 import pytest
 
 from test_stage12_native_post_costs import role
-from test_stage12_direct_recovery import case, exported, recover, put, direct, tc
+from test_stage12_direct_recovery import case, exported, recover, put
+import stage12_ra_g1_direct_recovery as direct
+import stage12_ra_g1_terminal_collect as tc
 import stage12_ra_g1_resource_proof as r5
 
 
-def test_exact_two_root_reopen_and_publication_interruption(tmp_path, monkeypatch):
+def test_exact_two_root_reopen_and_publication_interruption(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, plan = case(tmp_path)
     plan.update(purpose="POST_B", originals=plan["originals"][:1])
     plan["software"]["source_git_sha"] = plan["originals"][0]["source_git_sha"]
@@ -31,7 +40,7 @@ def test_exact_two_root_reopen_and_publication_interruption(tmp_path, monkeypatc
     seen = []
     original = direct._ReadBudget.read
 
-    def meter(self, fd, amount):
+    def meter(self: Any, fd: int, amount: int) -> Any:
         result = original(self, fd, amount)
         seen.append((len(result), amount))
         return result
@@ -51,15 +60,15 @@ def test_exact_two_root_reopen_and_publication_interruption(tmp_path, monkeypatc
 
     # A failed result readback must leave both originals and a failed operation.
     target = root / "interrupted"
-    original_read = direct.parent.read_original
+    original_read = stage12_ra_g1_terminal_parent.read_original
 
-    def interrupt(path, *args, **kwargs):
+    def interrupt(path: Path, *args: Any, **kwargs: Any) -> Any:
         raw = original_read(path, *args, **kwargs)
         if path == target / "DIRECT_REOPEN.record":
             raise InterruptedError("TEST_ONLY")
         return raw
 
-    monkeypatch.setattr(direct.parent, "read_original", interrupt)
+    monkeypatch.setattr(stage12_ra_g1_terminal_parent, "read_original", interrupt)
     with pytest.raises(InterruptedError):
         direct.reopen_recovery(plan, proof, root / "local", target, offline=True, test_root=root)
     final = target / "DIRECT_REOPEN.record"
@@ -72,7 +81,10 @@ def test_exact_two_root_reopen_and_publication_interruption(tmp_path, monkeypatc
     print("INTERRUPTED REOPEN", price)
 
 
-def test_source_and_mirror_short_reads_exhaust_at_same_stop(tmp_path, monkeypatch):
+def test_source_and_mirror_short_reads_exhaust_at_same_stop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from hashlib import sha256
 
     root = tmp_path.resolve()
@@ -80,7 +92,7 @@ def test_source_and_mirror_short_reads_exhaust_at_same_stop(tmp_path, monkeypatc
     path = root / "original"
     put(path, data)
 
-    def readshort(fd, n):
+    def readshort(fd: int, n: int) -> Any:
         return original(fd, min(n, 2))
 
     original = os.read
@@ -90,9 +102,9 @@ def test_source_and_mirror_short_reads_exhaust_at_same_stop(tmp_path, monkeypatc
             r = role()
             r.budget.read_calls = 131072 - remaining
 
-            def check():
+            def check() -> Any:
                 if kind == "source":
-                    return direct.parent.source_hash(path, sha256(data).hexdigest(), r)
+                    return stage12_ra_g1_terminal_parent.source_hash(path, sha256(data).hexdigest(), r)
                 parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
                 fd = os.open(path, os.O_RDONLY)
                 try:
@@ -110,24 +122,27 @@ def test_source_and_mirror_short_reads_exhaust_at_same_stop(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("name,limit", [("export", 65536), ("transfer", 2**20), ("reopen", 65536)])
-def test_both_suffixes(name, limit):
+def test_both_suffixes(name: str, limit: int) -> None:
     price = r5.publication_suffix(name, limit, 2048)
     assert price["read_bytes"] == limit + 1 and price["write_bytes"] == limit + 2048
     for bad in (None, 0, limit + 1):
         with pytest.raises(RuntimeError, match="R5_SUFFIX"):
-            r5.publication_suffix(name, bad, 2048)
+            r5.publication_suffix(name, cast(Any, bad), 2048)
     with pytest.raises(RuntimeError, match="R5_SUFFIX"):
         r5.publication_suffix(name, limit, None)
 
 
-def test_uncertain_supplemental_source_can_consume_all_64_calls(tmp_path, monkeypatch):
+def test_uncertain_supplemental_source_can_consume_all_64_calls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _, plan = case(tmp_path)
     r = role()
     original = os.read
     rows = plan["software"]["consumer_inventory"]
     mandatory = sum((row["bytes"] + 65535) // 65536 + 1 for row in rows)
 
-    def growth(fd, size):
+    def growth(fd: int, size: int) -> Any:
         if r.read_calls > mandatory:
             assert size == 65536
             return b"x" * size

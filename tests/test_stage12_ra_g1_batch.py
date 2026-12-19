@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 import os
 from typing import Any
 import sys
@@ -13,15 +14,18 @@ from datetime import datetime, timezone
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / p) for p in ("scripts", "src", "tests")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import stage12_ra_g1_nonwaiting_submit
 import stage12_ra_g1_batch as b
 import stage12_ra_g1_batch_rules as rules
 import stage12_ra_g1_batch_evidence as ev
 import stage12_ra_g1_batch_post as post
 import stage12_ra_g1_diagnostic as diagnostic
 import stage12_ra_g1_environment_launch as launch
-from stage12_ra_g1_batch import CAN, S, M, get, put, digest, sha, record, allocation, read
+from stage12_ra_g1_batch import CAN, S, M, get, put, digest, sha, record, read
+import stage12_ra_g1_allocation as allocation
 from test_stage12_ra_g1_production_binding import production, private_source  # noqa: F401
 from test_stage12_rep_coverage_producer import coverage_upgrade
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -30,6 +34,8 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s12_ra_g1_rep_coverage_contract as ap,
     s12_public_sampling as sampling,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 T = 2_000_000_000 * S
 JOB = 877001
@@ -64,16 +70,16 @@ def timetable() -> dict[str, dict[str, Any]]:
     }
 
 
-def original_stream(raw):
+def original_stream(raw: str) -> dict[str, Any]:
     return dict(joined=True, exit=0, stdout_eof=True, stderr_eof=True, stdout=raw, stderr="")
 
 
-def submit_frame(nonce, end, job, reserve):
+def submit_frame(nonce: Any, end: Any, job: Any, reserve: Any) -> dict[str, Any]:
     return original_stream(f"S12SUB3|BEGIN|{nonce}|{end}|{reserve}|5.2.1\n{job}\n")
 
 
-def query_frame(nonce, job, at, start=98, end=612, steps=3):
-    def stamp(n):
+def query_frame(nonce: Any, job: Any, at: Any, start: int=98, end: int=612, steps: int=3) -> dict[str, Any]:
+    def stamp(n: int) -> Any:
         return datetime.fromtimestamp(T // S + n, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
     return original_stream(
@@ -85,7 +91,7 @@ def query_frame(nonce, job, at, start=98, end=612, steps=3):
     )
 
 
-def boot(case, s, resource):
+def boot(case: Any, s: Any, resource: Any) -> dict[str, Any]:
     t = timetable()
     ctx = dict(
         schema_version=ex.SUPERVISOR_CONTEXT,
@@ -174,7 +180,7 @@ def boot(case, s, resource):
 
 
 @pytest.fixture
-def prepared(production):  # noqa: F811
+def prepared(production: SimpleNamespace) -> Any:  # noqa: F811
     case = production
     for name in (
         *launch.DIRECT_CONSUMER_PATHS,
@@ -193,7 +199,7 @@ def prepared(production):  # noqa: F811
         release=str(case.root / "exact"),
     )
 
-    def utc(n):
+    def utc(n: int) -> Any:
         return datetime.fromtimestamp(T // S + n, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
     s.update(valid_from=utc(0), valid_until=utc(20000), intent_id=digest([b.VERSION, NONCE]))
@@ -327,7 +333,7 @@ def prepared(production):  # noqa: F811
     return b.Batch(root, ledger, review)
 
 
-def original_client(frame):
+def original_client(frame: Any) -> dict[str, Any]:
     # No shell, stdin commands, scheduler, session environment or inherited endpoint.
     proc = subprocess.run(
         [
@@ -347,7 +353,7 @@ def original_client(frame):
     )
 
 
-def submit(x):
+def submit(x: Any) -> Any:
     return x.submit(
         point(1),
         point(2),
@@ -355,12 +361,12 @@ def submit(x):
     )
 
 
-def collector(x):
+def collector(x: Any) -> None:
     raw = get(x.root.parent / "kernel")
     record(x.root / "collector", dict(raw, receipt=digest(get(x.root / "receipt"))))
 
 
-def test_vetoes(prepared):
+def test_vetoes(prepared: Any) -> None:
     x = prepared
     assert submit(x) == JOB
     collector(x)
@@ -376,7 +382,7 @@ def test_vetoes(prepared):
         diagnostic.enter_batch_worker(x)
 
 
-def test_worker_uses_only_bound_bytes(prepared, monkeypatch):
+def test_worker_uses_only_bound_bytes(prepared: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     x = prepared
     submit(x)
     collector(x)
@@ -402,7 +408,7 @@ def test_worker_uses_only_bound_bytes(prepared, monkeypatch):
         assert data["selection"]["status"] == "UNISSUED"
 
 
-def ap_stream(item, phase, first, last, gap):
+def ap_stream(item: Any, phase: Any, first: Any, last: Any, gap: Any) -> Any:
     """Deterministic raw AP records, with a single optional late acquisition."""
     start = phase["start"]
     profile = item["profile"]
@@ -417,10 +423,10 @@ def ap_stream(item, phase, first, last, gap):
         reserved_bytes=0,
         selected_state_id=1,
     )
-    events = []
+    events: list[Any] = []
     previous = None
 
-    def add(kind, at, **payload):
+    def add(kind: str, at: Any, **payload: Any) -> Any:
         nonlocal previous
         event = dict(
             prefix,
@@ -530,7 +536,7 @@ def ap_stream(item, phase, first, last, gap):
     return zlib.compress(b"".join(events), 1)
 
 
-def resource_trace(x):
+def resource_trace(x: Any) -> None:
     from test_s12_ra_g1_core import observation, original_observation
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_monitor as m
 
@@ -577,7 +583,7 @@ def resource_trace(x):
     put(work / "resource.bin", zlib.compress(b"".join(out), 1))
 
 
-def worker(x, gap, data):
+def worker(x: Any, gap: Any, data: Any) -> None:
     out = x.root / "work"
     out.mkdir(mode=0o700)
     native = get(x.root / "collector")["times"]["start"]
@@ -636,7 +642,7 @@ def worker(x, gap, data):
     record(out / "release", result)
 
 
-def child(x, role, expected=0):
+def child(x: Any, role: str, expected: int=0) -> None:
     import time
     import select
 
@@ -656,16 +662,20 @@ def child(x, role, expected=0):
         if packet:
             transcript = bytearray()
             try:
+                assert proc.stdin is not None
                 proc.stdin.write(packet)
                 proc.stdin.flush()
                 for _ in range(106):
                     left = 120 - (time.monotonic_ns() - start) / S
                     assert left > 0 and select.select([proc.stdout], [], [], left)[0]
+                    assert proc.stdout is not None
                     request = proc.stdout.readline(128)
+                    assert proc.stderr is not None
                     assert request, proc.stderr.read()[-1500:]
                     instant = b.parse(request)
                     x.active(instant, 2840)
                     transcript.extend(request)
+                    assert proc.stdin is not None
                     proc.stdin.write(b"Y")
                     proc.stdin.flush()
                 tail, stderr = proc.communicate(timeout=120 - (time.monotonic_ns() - start) / S)
@@ -687,7 +697,7 @@ def child(x, role, expected=0):
         x.spend("workload", get(x.root / "work/release"))
 
 
-def disconnected(x, gap):
+def disconnected(x: Any, gap: Any) -> dict[str, Any]:
     child(x, "submit")
     assert x.receipt()[0] == JOB
     child(x, "binder")
@@ -712,7 +722,7 @@ def disconnected(x, gap):
     )
 
 
-def fictional_controller(x, plan):
+def fictional_controller(x: Any, plan: dict[str, Any]) -> None:
     base = x.root.parent
     # Fictional custodian inputs only. No real grant or native issuer format.
     scope = dict(
@@ -758,7 +768,7 @@ def fictional_controller(x, plan):
     )
 
 
-def ready_for_export(x):
+def ready_for_export(x: Any) -> Any:
     trigger = disconnected(x, False)
     x.capture(
         trigger, point(9000), lambda: (query_frame(NONCE, JOB, 9001), point(9002), point(9003))
@@ -772,12 +782,12 @@ def ready_for_export(x):
 
 
 @pytest.mark.parametrize("cut", ["post_response", "read0"])
-def test_observation_needs_current_scope(prepared, monkeypatch, cut):
+def test_observation_needs_current_scope(prepared: Any, monkeypatch: pytest.MonkeyPatch, cut: str) -> None:
     x = prepared
     plan = ready_for_export(x)
     spent = x.spent
 
-    def unavailable(key):
+    def unavailable(key: str) -> Any:
         if key == "post_scope" and (x.ledger / cut).exists():
             raise FileNotFoundError("test controller permission absent")
         return spent(key)
@@ -801,7 +811,7 @@ def test_observation_needs_current_scope(prepared, monkeypatch, cut):
         export(x)
 
 
-def test_interrupted_export(prepared, monkeypatch):
+def test_interrupted_export(prepared: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     x = prepared
     plan = ready_for_export(x)
     real = x.spent
@@ -830,10 +840,10 @@ def test_interrupted_export(prepared, monkeypatch):
     assert not (x.ledger / "inspected").exists()
 
 
-def main():
+def main() -> None:
     checking_worker = False
 
-    def deny(event, args):
+    def deny(event: str, args: Any) -> None:
         if event.startswith("socket.") or event in ("os.system", "os.exec"):
             raise AssertionError("OFFLINE")
         if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
@@ -885,14 +895,14 @@ def main():
         raise ValueError(role)
 
 
-def export(x, lost=False):
+def export(x: Any, lost: bool=False) -> None:
     base = x.root.parent
     plan = get(base / "plan")
 
-    def submit_export():
+    def submit_export() -> tuple[dict[str, Any], list[int]]:
         return original_client(submit_frame(plan["nonce"], x.window.end, EXPORT, 2820)), point(9021)
 
-    def run_export():
+    def run_export() -> tuple[dict[str, Any], list[int]]:
         if lost:
             os._exit(51)
         cli = ROOT / "scripts/stage12_ra_g1_direct_recovery.py"
@@ -939,7 +949,7 @@ def export(x, lost=False):
     )
 
 
-def inspect(x):
+def inspect(x: Any) -> None:
     base = x.root.parent
     summary, manifest = post.independent(
         x, get(base / "plan"), get(base / "proof"), point(9300), point(9390)
@@ -948,7 +958,7 @@ def inspect(x):
     put(base / "manifest", manifest)
 
 
-def readers(x, summary, manifest):
+def readers(x: Any, summary: Any, manifest: Any) -> None:
     import stage12_prepare_ra_g1_public as preparer
     import stage12_ra_g1_public_workflow as workflow
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_public as runtime
@@ -1020,17 +1030,17 @@ def readers(x, summary, manifest):
         service_authority = False
         test_only = True
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.git_sha = result["source"]
             self.config = dict(representative_validation_sha256=digest(outcome))
             self.review = dict(resource_evidence=dict(representative_outcomes=[digest(outcome)]))
             self.bundle = base
             self.used = 0
 
-        def _deadline_check(self):
+        def _deadline_check(self) -> None:
             assert self.used <= 9 * M
 
-        def charge_original(self, calls, size):
+        def charge_original(self, calls: Any, size: int) -> None:
             self.used += size
             self._deadline_check()
 
@@ -1067,7 +1077,7 @@ def readers(x, summary, manifest):
 
 
 @pytest.mark.parametrize("gap", [False, True, "interrupt"])
-def test_chain(prepared, gap, monkeypatch):
+def test_chain(prepared: Any, gap: bool | str, monkeypatch: pytest.MonkeyPatch) -> None:
     from test_stage12_direct_recovery import endpoints
 
     x = prepared
@@ -1108,7 +1118,7 @@ def test_chain(prepared, gap, monkeypatch):
 
 
 @pytest.mark.parametrize("seconds", [11220, 2840, 2820, 1020, 120])
-def test_exclusive_reserves(seconds):
+def test_exclusive_reserves(seconds: int) -> None:
     win = b.Window(0, 20000 * S, 73)
     edge = win.end - seconds * S - win.overhead
     win.check([edge - 100, edge - 1], seconds)
@@ -1120,7 +1130,7 @@ def test_exclusive_reserves(seconds):
 
 
 @pytest.mark.parametrize("late", [0, 1])
-def test_queue_and_watch(late):
+def test_queue_and_watch(late: int) -> None:
     x = type(
         "Clock",
         (),
@@ -1156,7 +1166,7 @@ def test_queue_and_watch(late):
         ("closed", 708),
     ],
 )
-def test_nested_veto(prepared, key, offset):
+def test_nested_veto(prepared: Any, key: str, offset: int) -> None:
     t = timetable()
     t[key] = {"utc": point(offset + 90), "ns": offset * S, "uptime": offset * 100, "boot": BOOT}
     with pytest.raises(ValueError):
@@ -1184,7 +1194,7 @@ def test_nested_veto(prepared, key, offset):
         "reserve",
     ],
 )
-def test_before_work(prepared, kind):
+def test_before_work(prepared: Any, kind: str) -> None:
     x = prepared
     if kind == "missing":
         with pytest.raises(FileNotFoundError):
@@ -1250,7 +1260,7 @@ def test_before_work(prepared, kind):
 @pytest.mark.parametrize(
     "path", ["factual", "exact", "prepared/input.json", "prepared/binding/owner.record", "handoff"]
 )
-def test_substitution(prepared, path):
+def test_substitution(prepared: Any, path: str) -> None:
     x = prepared
     submit(x)
     collector(x)
@@ -1264,7 +1274,7 @@ def test_substitution(prepared, path):
     assert not (x.ledger / "worker").exists()
 
 
-def test_no_legacy_or_forged_review(prepared):
+def test_no_legacy_or_forged_review(prepared: Any) -> None:
     x = prepared
     with pytest.raises((ValueError, RuntimeError)):
         allocation.validate_selection(x.selected)
@@ -1282,14 +1292,14 @@ def test_no_legacy_or_forged_review(prepared):
 
 
 @pytest.mark.parametrize("steps", [0, 1, 2])
-def test_missing_steps(steps):
+def test_missing_steps(steps: int) -> None:
     assert not b.accounting(
         query_frame(NONCE, JOB, 1000, steps=steps), JOB, 501, NONCE, T, point(1000), 8400
     )
 
 
 @pytest.mark.parametrize("mutation", ["CANCELLED", "TIMEOUT", "FAILED", "nonzero", "unknown"])
-def test_failed_accounting(mutation):
+def test_failed_accounting(mutation: str) -> None:
     q = query_frame(NONCE, JOB, 1000)
     if mutation == "nonzero":
         q["stdout"] = q["stdout"].replace("|0:0|", "|1:0|")
@@ -1297,11 +1307,11 @@ def test_failed_accounting(mutation):
         q["stdout"] = q["stdout"].replace(".extern", ".other")
     else:
         q["stdout"] = q["stdout"].replace("|COMPLETED|", "|" + mutation + "|")
-    with pytest.raises((ValueError, b.wire.Stop)):
+    with pytest.raises((ValueError, stage12_ra_g1_nonwaiting_submit.Stop)):
         b.accounting(q, JOB, 501, NONCE, T, point(1000), 8400)
 
 
-def test_one_capture_after_partial(prepared):
+def test_one_capture_after_partial(prepared: Any) -> None:
     x = prepared
     trigger = disconnected(x, True)
     from unittest.mock import patch
@@ -1323,7 +1333,7 @@ def test_one_capture_after_partial(prepared):
     assert x.spent("capture")["units"] == 4 and not (x.ledger / "terminal").exists()
 
 
-def test_monitor_negative_and_unknown():
+def test_monitor_negative_and_unknown() -> None:
     rows = [["START", 0, JOB], ["FINAL", S, JOB]]
     ev.monitor(rows, 0, S, JOB)
     for bad in (rows[:1], [rows[0], ["FINAL", S + 1, JOB]], [rows[0], ["REGULAR", S, JOB]]):
@@ -1336,7 +1346,7 @@ def test_monitor_negative_and_unknown():
 
 
 @pytest.mark.parametrize("kind", ["uid", "cgroup", "origin", "pid"])
-def test_monitor_identity(kind):
+def test_monitor_identity(kind: str) -> None:
     from test_s12_ra_g1_core import original_observation
 
     raw = original_observation(dict(enter_mono_ns=S, counters={}))
@@ -1354,7 +1364,7 @@ def test_monitor_identity(kind):
         ev.process_scope(raw, ctx, 123)
 
 
-def test_concurrent_and_early_admissions():
+def test_concurrent_and_early_admissions() -> None:
     rows = [dict(start=i * S, done=i * S + 10, emit=i * S, admission=0) for i in range(4)]
     with pytest.raises(ValueError, match="ADMISSION"):
         ev.admission(rows, 0)
@@ -1362,7 +1372,7 @@ def test_concurrent_and_early_admissions():
         ev.admission(rows[:1], 1)
 
 
-def test_batch_step_enclosure():
+def test_batch_step_enclosure() -> None:
     original = query_frame(NONCE, JOB, 1000)
     lines = original["stdout"].splitlines()
     fields = lines[2].split("|")
@@ -1375,7 +1385,7 @@ def test_batch_step_enclosure():
 
 
 @pytest.mark.parametrize("kind", ["context", "capacity", "kernel"])
-def test_collector_clock(prepared, kind):
+def test_collector_clock(prepared: Any, kind: str) -> None:
     x = prepared
     submit(x)
     obj = get(x.root.parent / "kernel")
@@ -1396,16 +1406,16 @@ def test_collector_clock(prepared, kind):
 
 
 @pytest.mark.parametrize("late", [False, True])
-def test_precharge_originals(prepared, late, monkeypatch):
+def test_precharge_originals(prepared: Any, late: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     x = prepared
 
-    def change():
+    def change() -> None:
         (x.root / "package").write_bytes(b"{}")
 
     if late:
         spend = x.spend
 
-        def charged(*args):
+        def charged(*args: Any) -> None:
             spend(*args)
             change()
 
@@ -1418,7 +1428,7 @@ def test_precharge_originals(prepared, late, monkeypatch):
     assert not (x.root / "receipt").exists()
 
 
-def test_impossible_offset():
+def test_impossible_offset() -> None:
     t = timetable()
     for i, stamp in enumerate(list(t.values())[1:]):
         stamp["utc"] = [stamp["utc"][i % 2]] * 2

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 import ctypes
 import errno
 import os
@@ -8,10 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract
+from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io
+import sys
 from safe_geocoding_pipeline.preprocessing import stage09_filesystem_diagnostic as d
 
 
-def test_real_local_synthetic_probe_preserves_collision_sentinels(tmp_path):
+def test_real_local_synthetic_probe_preserves_collision_sentinels(tmp_path: Path) -> None:
     root = tmp_path / "new"
     report = d.collect_synthetic(root, "f" * 40, "SYNTHETIC")
     assert report["all_observed_effects_consistent"]
@@ -27,7 +31,7 @@ def test_real_local_synthetic_probe_preserves_collision_sentinels(tmp_path):
         assert record["source_retained_intact"]
         assert record["original_target_unchanged"]
     before = (root / d.REPORT_NAME).read_bytes()
-    with pytest.raises(d.c.Stage09Error, match="TARGET_EXISTS"):
+    with pytest.raises(s09_reference_contract.Stage09Error, match="TARGET_EXISTS"):
         d.collect_synthetic(root, "f" * 40, "SYNTHETIC")
     assert (root / d.REPORT_NAME).read_bytes() == before
 
@@ -36,11 +40,11 @@ def test_real_local_synthetic_probe_preserves_collision_sentinels(tmp_path):
     "number", [errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EACCES]
 )
 def test_unavailable_operation_is_recorded_not_hidden_by_successful_baseline(
-    tmp_path, monkeypatch, number
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: Any
+) -> None:
     original = d.native_call
 
-    def call(source, target, operation):
+    def call(source: Any, target: Any, operation: str) -> Any:
         if operation == "NOREPLACE":
             return {
                 "api": "SYNTHETIC_RENAMEAT2",
@@ -69,15 +73,15 @@ def test_unavailable_operation_is_recorded_not_hidden_by_successful_baseline(
     ],
 )
 def test_exact_native_signature_and_immediate_errno(
-    monkeypatch, tmp_path, platform, name, operation, flags
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, name: str, operation: str, flags: int | None
+) -> None:
     from types import SimpleNamespace
 
     class Function:
         argtypes = None
         restype = None
 
-        def __call__(self, *args):
+        def __call__(self, *args: Any) -> int:
             if flags is not None:
                 assert args[-1] == flags
             if name == "renameat2":
@@ -86,9 +90,9 @@ def test_exact_native_signature_and_immediate_errno(
             return -1
 
     function = Function()
-    monkeypatch.setattr(d.sys, "platform", platform)
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(
-        d.ctypes, "CDLL", lambda *_args, **_kwargs: SimpleNamespace(**{name: function})
+        ctypes, "CDLL", lambda *_args, **_kwargs: SimpleNamespace(**{name: function})
     )
     outcome = d.native_call(tmp_path / "source", tmp_path / "target", operation)
     assert outcome["errno"] == errno.EOPNOTSUPP
@@ -97,7 +101,11 @@ def test_exact_native_signature_and_immediate_errno(
     assert function.restype == ctypes.c_int
 
 
-def test_guard_fails_before_any_directory_is_opened(monkeypatch, tmp_path, capsys):
+def test_guard_fails_before_any_directory_is_opened(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     monkeypatch.delenv("SAFE_EXECUTION_SITE", raising=False)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.setattr(d, "collect_synthetic", lambda *_: pytest.fail("guard bypass"))
@@ -115,11 +123,14 @@ def test_guard_fails_before_any_directory_is_opened(monkeypatch, tmp_path, capsy
     assert "sensitive-canary" not in capsys.readouterr().err
 
 
-def test_fsync_error_keeps_exact_errno_without_exception_payload(tmp_path, monkeypatch):
-    def failure(_):
+def test_fsync_error_keeps_exact_errno_without_exception_payload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failure(_: Any) -> None:
         raise OSError(errno.EIO, "sensitive sentinel")
 
-    monkeypatch.setattr(d.io, "fsync_directory", failure)
+    monkeypatch.setattr(s09_reference_io, "fsync_directory", failure)
     assert d._fsync_probe(tmp_path) == {
         "ok": False,
         "errno": errno.EIO,
@@ -127,34 +138,34 @@ def test_fsync_error_keeps_exact_errno_without_exception_payload(tmp_path, monke
     }
 
 
-def test_baseline_is_never_run_against_an_existing_target(tmp_path):
-    with pytest.raises(d.c.Stage09Error, match="BASELINE_COLLISION_PROHIBITED"):
+def test_baseline_is_never_run_against_an_existing_target(tmp_path: Path) -> None:
+    with pytest.raises(s09_reference_contract.Stage09Error, match="BASELINE_COLLISION_PROHIBITED"):
         d.probe_case(tmp_path, "case", "POSIX_BASELINE", "EMPTY_DIRECTORY")
     assert not (tmp_path / "case").exists()
 
 
-def test_cli_path_allowlist_precedes_git_check(monkeypatch, tmp_path):
+def test_cli_path_allowlist_precedes_git_check(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(d, "require_goethe_nhr_slurm", lambda *_: None)
     monkeypatch.setattr(
-        d.subprocess,
+        subprocess,
         "check_output",
         lambda *_args, **_kwargs: pytest.fail("outside scope"),
     )
-    with pytest.raises(d.c.Stage09Error, match="SCOPE_PATH_REQUIRED"):
+    with pytest.raises(s09_reference_contract.Stage09Error, match="SCOPE_PATH_REQUIRED"):
         d.validate_cli_target(tmp_path / "other", "f" * 40)
 
 
-def test_synthetic_scopes_reject_links_and_existing_directories(tmp_path):
+def test_synthetic_scopes_reject_links_and_existing_directories(tmp_path: Path) -> None:
     parent = tmp_path / "private"
     parent.mkdir(mode=0o700)
     root = tmp_path / "linked"
     root.symlink_to(parent)
-    with pytest.raises(d.c.Stage09Error, match="TARGET_EXISTS"):
+    with pytest.raises(s09_reference_contract.Stage09Error, match="TARGET_EXISTS"):
         d.collect_synthetic(root, "f" * 40, "SYNTHETIC")
     assert root.is_symlink()
 
 
-def test_launcher_is_synthetic_only_no_requeue_and_syntax_valid():
+def test_launcher_is_synthetic_only_no_requeue_and_syntax_valid() -> None:
     path = (
         Path(__file__).resolve().parents[1]
         / "cluster/goethe_nhr/stage09_filesystem_diagnostic.sbatch"
@@ -175,7 +186,7 @@ def test_launcher_is_synthetic_only_no_requeue_and_syntax_valid():
         assert excluded not in body
 
 
-def test_errno_success_is_not_stale(monkeypatch, tmp_path):
+def test_errno_success_is_not_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     source = tmp_path / "source"
     source.mkdir()
     ctypes.set_errno(errno.EACCES)
@@ -185,8 +196,8 @@ def test_errno_success_is_not_stale(monkeypatch, tmp_path):
 
 
 def test_claimed_success_without_rename_does_not_validate_capability(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         d,
         "native_call",
@@ -205,9 +216,9 @@ def test_claimed_success_without_rename_does_not_validate_capability(
 
 
 def test_missing_native_symbol_is_reported_without_arbitrary_exception(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setattr(d.ctypes, "CDLL", lambda *_args, **_kwargs: object())
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_args, **_kwargs: object())
     result = d.native_call(tmp_path / "source", tmp_path / "target", "NOREPLACE")
     assert result["return_code"] is None and result["errno"] is None
     assert result["errno_symbol"] == "SYMBOL_UNAVAILABLE"

@@ -16,14 +16,23 @@ import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Callable, Iterable, Generator
+    from . import s12_b2_runtime as runtime
+    from . import s12_b2_catalog as catalog_module
+    from . import s12_b2_evidence as evidence
+    from . import s12_public_operations as public
+    from . import s12_b2_pipeline as pipeline
 
 from . import s12_b2_acceptance_graph as strict
-from . import s12_b2_resources as strict_resources
+from . import s12_b2_resources as _export_strict_resources
 from . import s12_b2_contract as b
 from . import s12_b2_ra_g1_resources as rs
 from . import s12_b2_ra_g1_allocation as limits
 from . import s12_storage as io
+strict_resources = _export_strict_resources
 
 MODEL = "stage12_development_resource_retention_acceptance_b2_ra_g1_v1"
 MEMBER = "stage12_resource_member_binding_b2_ra_g1_v1"
@@ -65,7 +74,7 @@ PREREQUISITES = (
 _LOCK = threading.Lock()
 
 
-def _ledger_file_identity(info):
+def _ledger_file_identity(info: os.stat_result) -> tuple[Any, ...]:
     return (
         info.st_dev,
         info.st_ino,
@@ -79,7 +88,7 @@ def _ledger_file_identity(info):
     )
 
 
-def enum(*values):
+def enum(*values: Any) -> dict[str, Any]:
     return {"enum": list(values)}
 
 
@@ -325,7 +334,7 @@ b.require(
 )
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return (
         rs.digest_stream(value)
         if isinstance(value, rs.StreamRecord)
@@ -340,19 +349,19 @@ def digest(value):
     )
 
 
-def _row(raw):
+def _row(raw: bytes) -> Any:
     return raw if isinstance(raw, rs.StreamRecord) else io.metadata(raw)
 
 
-def _raw_hash(raw):
+def _raw_hash(raw: bytes) -> str:
     return raw.original_sha256 if isinstance(raw, rs.StreamRecord) else b.sha(raw).hex()
 
 
-def _raw_size(raw):
+def _raw_size(raw: bytes) -> int:
     return raw.original_size if isinstance(raw, rs.StreamRecord) else len(raw)
 
 
-def _read_original(path, limit, check):
+def _read_original(path: Path, limit: int, check: Callable[[], None]) -> Any:
     # Canonical FINISH starts with the closed completed_utc key. Read only a
     # fixed header before choosing the path-array stream; never materialize the
     # complete row even when short paths happen to fit below 64 KiB.
@@ -378,17 +387,17 @@ def _read_original(path, limit, check):
     return io.read(path, limit=limit)
 
 
-def parse_finish(path, *, check=lambda: None):
+def parse_finish(path: Path, *, check: Callable[[], None]=lambda: None) -> Any:
     value = rs.read_finish(path, check=check)
     shape(value, FINISH_SCHEMA)
     return value
 
 
-def is_model(value):
+def is_model(value: Any) -> bool:
     return type(value) is dict and value.get("schema_version") == MODEL
 
 
-def shape(value, schema):
+def shape(value: Any, schema: Any) -> None:
     if type(schema) is list:
         b.require(
             isinstance(value, (list, rs.PathArray, rs.GeneratedRecords, rs.RootStrings))
@@ -410,7 +419,7 @@ def shape(value, schema):
         b.validate_type(value, schema)
 
 
-def parse(raw, expected=None):
+def parse(raw: bytes, expected: Any=None) -> dict[str, Any]:
     b.require(type(raw) is bytes and len(raw) <= b.MAX_METADATA, "B2_METADATA_LIMIT")
     value = io.metadata(raw)
     version = value.get("schema_version")
@@ -421,13 +430,15 @@ def parse(raw, expected=None):
     b.require(
         len(raw) <= (b.MAX_METADATA if version == MODEL else 65536), "B2_RA_RECORD_SIZE"
     )
+    assert SCHEMAS is not None
+    assert version is not None
     shape(value, SCHEMAS[version])
     if version == MODEL:
         validate_model(value)
     return value
 
 
-def envelope_workload_hash(model):
+def envelope_workload_hash(model: dict[str, Any]) -> str:
     return digest(
         {
             "population_scope": model["population_scope"],
@@ -436,7 +447,7 @@ def envelope_workload_hash(model):
     )
 
 
-def runtime_model(port):
+def runtime_model(port: runtime.RuntimePort) -> dict[str, Any]:
     from . import s12b_verify_contract as verify
 
     raw = port.records.raw(port.resource_binding["model_sha256"])
@@ -907,7 +918,7 @@ def validate_plan_model(model: dict[str, Any], plan: dict[str, Any]) -> dict[str
     return matches[0]
 
 
-def configuration_scope_record(config):
+def configuration_scope_record(config: dict[str, Any]) -> dict[str, Any]:
     """Only the two adopted exclusions; every other byte remains in scope."""
     value = deepcopy(config)
     value["runtime"].pop("authority_sha256", None)
@@ -915,11 +926,11 @@ def configuration_scope_record(config):
     return value
 
 
-def configuration_scope(config):
+def configuration_scope(config: dict[str, Any]) -> str:
     return digest(configuration_scope_record(config))
 
 
-def command_scope(config, *, plan_binding=None):
+def command_scope(config: dict[str, Any], *, plan_binding: str | None=None) -> str:
     """Preserved RS1 projection plus the actual successor command paths.
 
     Bootstrap has an actual plan before an admission exists. Its real plan and
@@ -933,6 +944,7 @@ def command_scope(config, *, plan_binding=None):
             "scratch_path": {"primitive": "absolute_path"},
         },
     )
+    assert paths is not None
     rs.inventory_roots([paths["output_path"], paths["scratch_path"]])
     bootstrap = None
     campaign = config["runtime"]["campaign"]
@@ -965,7 +977,7 @@ def command_scope(config, *, plan_binding=None):
     )
 
 
-def authority_check(model, records, authority, *, now, source_hash, runtime_hash):
+def authority_check(model: dict[str, Any], records: evidence.Records, authority: public.Authority, *, now: str, source_hash: str, runtime_hash: str) -> None:
     validate_model(model)
     b.require(model["valid_from"] <= now < model["valid_until"], "B2_RS1_EXPIRED")
     b.require(
@@ -1010,7 +1022,7 @@ def authority_check(model, records, authority, *, now, source_hash, runtime_hash
     authority.require("resource_retention", digest(model), model)
 
 
-def validate_ceiling(value, ceiling, model, slot):
+def validate_ceiling(value: Any, ceiling: dict[str, Any], model: dict[str, Any], slot: dict[str, Any]) -> Any:
     shape(ceiling, CEILING_SCHEMA)
     b.require(
         digest(ceiling) == slot["allocation_limit_ceiling_sha256"], "B2_GRAPH_CEILING"
@@ -1042,15 +1054,15 @@ class ScientificOriginals:
 
     def __init__(
         self,
-        records,
-        authority,
+        records: evidence.Records,
+        authority: public.Authority,
         *,
-        member_source,
-        calibration_source,
-        campaign_source,
-        publication_source,
-        check,
-    ):
+        member_source: Callable[..., Any] | None,
+        calibration_source: Callable[..., Any] | None,
+        campaign_source: Callable[..., Any] | None,
+        publication_source: Callable[..., Any] | None,
+        check: Callable[[], None],
+    ) -> None:
         self.records, self.authority = records, authority
         self.member_source, self.calibration_source = member_source, calibration_source
         self.campaign_source, self.publication_source = (
@@ -1059,7 +1071,7 @@ class ScientificOriginals:
         )
         self.check = check
 
-    def _protected_guard(self, model):
+    def _protected_guard(self, model: dict[str, Any]) -> None:
         self.check()
         if model["population_scope"] == b.DEVELOPMENT:
             from ...execution_policy import require_goethe_nhr_slurm
@@ -1068,13 +1080,14 @@ class ScientificOriginals:
                 "stage12 acceptance graph original scientific validation"
             )
 
-    def member(self, row, model):
+    def member(self, row: Any, model: dict[str, Any]) -> Any:
         from . import s12_b2_operations as operations
         from . import s12_b2_planning as planning
         from . import s12_b2_runtime as runtime
         from . import s12_b2_catalog as catalogs
 
         self._protected_guard(model)
+        assert self.member_source is not None
         source = self.member_source(row)
         profile, plan, work, catalog, selection, admission = source
         b.require(
@@ -1130,10 +1143,11 @@ class ScientificOriginals:
         self.check()
         return plan
 
-    def branch(self, row, model):
+    def branch(self, row: Any, model: dict[str, Any]) -> Any:
         from . import s12_b2_calibration as calibration
 
         self._protected_guard(model)
+        assert self.calibration_source is not None
         catalog, selection, observations = self.calibration_source(row)
         result = calibration.evaluate(
             catalog,
@@ -1191,7 +1205,7 @@ class ScientificOriginals:
         )
         return result
 
-    def prerequisite(self, kind, digest, *, config, member, branch):
+    def prerequisite(self, kind: str, digest: str, *, config: dict[str, Any], member: dict[str, Any] | None, branch: dict[str, Any] | None) -> Any:
         raw = self.records.raw(digest)
         names = {
             "CALIBRATION_SELECTION": "calibration_selection",
@@ -1256,6 +1270,7 @@ class ScientificOriginals:
                 and value["window_plan_sha256"] == branch["window_plan_sha256"],
                 "B2_GRAPH_PREREQUISITE_BINDING",
             )
+            assert branch is not None
         if member is not None and kind == "CAMPAIGN_CLOSURE":
             b.require(
                 value["workload_sha256"] == member["exact_plan_sha256"]
@@ -1270,9 +1285,10 @@ class ScientificOriginals:
                 and value["result_limit"] == branch["N"],
                 "B2_GRAPH_PREREQUISITE_BINDING",
             )
+            assert branch is not None
         return value
 
-    def skip(self, row, slot, member, branch, proofs):
+    def skip(self, row: Any, slot: dict[str, Any], member: dict[str, Any] | None, branch: dict[str, Any] | None, proofs: Any) -> None:
         self.check()
         model = io.metadata(self.records.raw(row["envelope_sha256"]))
         self._protected_guard(model)
@@ -1298,6 +1314,7 @@ class ScientificOriginals:
                 ],
                 "B2_GRAPH_SKIP_PROOF",
             )
+            assert branch is not None
             return
         if row["reason"] == "CAMPAIGN_ALREADY_COMPLETE":
             from . import s12_b2_phase_io as phase_io
@@ -1306,6 +1323,8 @@ class ScientificOriginals:
                 slot["condition"] == "CONTINUATION_CAPACITY" and member is not None,
                 "B2_GRAPH_SKIP_PROOF",
             )
+            assert member is not None
+            assert self.campaign_source is not None
             reader = self.campaign_source(member)
             b.require(
                 isinstance(
@@ -1337,6 +1356,8 @@ class ScientificOriginals:
             and member is not None,
             "B2_GRAPH_SKIP_PROOF",
         )
+        assert branch is not None
+        assert member is not None
         reviews = [x for x in proofs if x["record_kind"] == "REVIEW_COMPLETION"]
         b.require(len(reviews) == 1, "B2_GRAPH_SKIP_PROOF")
         review = io.metadata(self.records.raw(reviews[0]["sha256"]))
@@ -1366,6 +1387,7 @@ class ScientificOriginals:
         self.authority.require(
             "resource_graph_independent_review", reviews[0]["sha256"], review
         )
+        assert self.publication_source is not None
         reader = self.publication_source(review)
         from . import s12_b2_publication as publication
 
@@ -1401,17 +1423,17 @@ class CompletedCampaignOriginal:
 
     def __init__(
         self,
-        segment,
+        segment: Any,
         *,
-        population_scope,
-        catalog,
-        rules,
-        gate,
-        control_adapters,
-        scratch_factory,
-        max_validations,
-        check,
-    ):
+        population_scope: str,
+        catalog: catalog_module.Catalog,
+        rules: pipeline.ResponseRules,
+        gate: Any,
+        control_adapters: Any,
+        scratch_factory: Callable[..., Any],
+        max_validations: int,
+        check: Callable[[], None],
+    ) -> None:
         b.require(
             population_scope in (b.SYNTHETIC, b.DEVELOPMENT), "B2_POPULATION_SCOPE"
         )
@@ -1446,14 +1468,14 @@ class CompletedCampaignOriginal:
             self.plan["population_scope"] == population_scope, "B2_POPULATION_SCOPE"
         )
 
-    def works(self):
+    def works(self) -> Any:
         from . import s12_b2_inventory as inventory
 
         return inventory.read_role(
             self.segment, "work.json", self.plan, check=self.check
         )
 
-    def locate(self, work_id, ordinal):
+    def locate(self, work_id: int, ordinal: int) -> Any:
         from . import s12_b2_inventory as inventory
 
         found = None
@@ -1466,14 +1488,15 @@ class CompletedCampaignOriginal:
                 b.require(found is None, "B2_DUPLICATE_RECEIPT")
                 found = unit
         b.require(found is not None, "B2_RECEIPT_MISSING")
+        assert found is not None
         return found
 
-    def receipt(self, work, event):
+    def receipt(self, work: dict[str, Any], event: Any) -> Any:
         from . import s12_b2_phase_io as phase_io
 
         return phase_io.CampaignReader.receipt(self, work, event)
 
-    def validate(self):
+    def validate(self) -> Any:
         from . import s12_b2_recovery as recovery
 
         self.check()
@@ -1507,7 +1530,7 @@ class CompletedCampaignOriginal:
         return result
 
 
-def required_prerequisites(slot, branch):
+def required_prerequisites(slot: dict[str, Any], branch: dict[str, Any] | None) -> set[str]:
     phase = slot["phase"]
     required = {"LOCAL_AUTHORITY"}
     if slot["member_role"] != "NONE":
@@ -1546,6 +1569,7 @@ def required_prerequisites(slot, branch):
 
 
 class LedgerRows:
+    lease: Any
     """Two fixed uint32 slot maps; original rows are reread one at a time.
 
     The maps hold at most 2*644*4 logical bytes across bindings and terminals,
@@ -1553,30 +1577,30 @@ class LedgerRows:
     carry original record positions, never successful validation tokens.
     """
 
-    def __init__(self, root, index_provider, check):
+    def __init__(self, root: Path, index_provider: Callable[[], int], check: Callable[[], None]) -> None:
         from array import array
 
-        self.positions = array("I", [0]) * (MAX_SLOTS + 1)
+        self.positions: Any = array("I", [0]) * (MAX_SLOTS + 1)
         b.require(self.positions.itemsize == 4, "B2_RA_LEDGER_MAP_BOUND")
         self.root, self.current_index, self.check = root, index_provider, check
         self.count = 0
 
-    def close(self):
+    def close(self) -> None:
         if getattr(self, "lease", None) is not None:
             self.positions = None
             self.lease.close()
             self.lease = None
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self.count
 
-    def __contains__(self, key):
+    def __contains__(self, key: Any) -> bool:
         return type(key) is int and 1 <= key <= MAX_SLOTS and bool(self.positions[key])
 
-    def __setitem__(self, key, row):
+    def __setitem__(self, key: Any, row: Any) -> None:
         b.require(
             type(key) is int and 1 <= key <= MAX_SLOTS and not self.positions[key],
             "B2_RA_LEDGER_MAP_BOUND",
@@ -1586,7 +1610,7 @@ class LedgerRows:
         self.positions[key] = position
         self.count += 1
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: Any) -> Any:
         if key not in self:
             raise KeyError(key)
         self.check()
@@ -1596,16 +1620,17 @@ class LedgerRows:
             )
         )
 
-    def get(self, key, default=None):
+    def get(self, key: Any, default: Any=None) -> Any:
         return self[key] if key in self else default
 
-    def values(self):
+    def values(self) -> Generator[Any, None, None]:
         for key in range(1, MAX_SLOTS + 1):
             if key in self:
                 yield self[key]
 
 
 class AcceptanceLedger:
+    controls: limits.Controls
     """One closed graph, exclusive mutation/active claims, no reset or salvage.
 
     Every API starts with a fresh directory, chain, evidence and output reopen.
@@ -1614,17 +1639,17 @@ class AcceptanceLedger:
 
     def __init__(
         self,
-        root,
-        model,
+        root: Path,
+        model: dict[str, Any],
         *,
-        records,
-        authority,
-        originals,
-        check,
-        now,
-        expected_head=None,
-        history_charge=None,
-    ):
+        records: evidence.Records,
+        authority: public.Authority,
+        originals: Any,
+        check: Callable[[], None],
+        now: Callable[[], str],
+        expected_head: str | None=None,
+        history_charge: Callable[..., Any] | None=None,
+    ) -> None:
         validate_model(model)
         self.history_charge = history_charge or getattr(getattr(originals,"port",None), "charge_ra_original_read",None)
         self.root, self.model = Path(root), model
@@ -1636,7 +1661,8 @@ class AcceptanceLedger:
         )
         self.check, self.now = check, now
         self.model_hash, self.finished, self.poisoned = digest(model), False, False
-        self.command = self.begin_record = None
+        self.command: Any = None
+        self.begin_record: dict[str, Any] | None = None
         self.generated_records = rs.GeneratedRecords(self.records.root)
         self.expected_head = expected_head
         io.private_directory(self.root.parent)
@@ -1662,7 +1688,7 @@ class AcceptanceLedger:
             self._release_mutation()
         self.reopen()
 
-    def _root_check(self):
+    def _root_check(self) -> None:
         b.require(not self.poisoned, "B2_GRAPH_BLOCKED")
         self.check()
         authority_check(
@@ -1678,14 +1704,14 @@ class AcceptanceLedger:
             "B2_RS1_MODEL_CHANGED",
         )
 
-    def _sync(self):
+    def _sync(self) -> None:
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
 
-    def _release_mutation(self):
+    def _release_mutation(self) -> None:
         claim = self.root / "MUTATING.json"
         raw = io.read(claim)
         claim.unlink()
@@ -1698,7 +1724,7 @@ class AcceptanceLedger:
             self.poisoned = True
             raise
 
-    def _inventory(self, digest):
+    def _inventory(self, digest: str) -> Any:
         raw = self.records.raw(digest)
         ll = self.model["ledger_record_limits"]
         b.require(
@@ -1721,12 +1747,13 @@ class AcceptanceLedger:
         )
         return value
 
-    def _member_for(self, slot, members, branch):
+    def _member_for(self, slot: dict[str, Any], members: Any, branch: dict[str, Any] | None) -> Any:
         if slot["member_role"] == "NONE":
             return None
         if slot["member_role"] == "FIXED_MEMBER":
             return members.get(slot["member_id"])
         b.require(branch is not None, "B2_GRAPH_N_UNSELECTED")
+        assert branch is not None
         kind = "FULL_C" if branch["branch"] == "REUSE_FULL_C" else "DIRECT_N"
         candidates = [
             x
@@ -1741,7 +1768,7 @@ class AcceptanceLedger:
         b.require(len(candidates) == 1, "B2_GRAPH_FINAL_BASIS")
         return candidates[0]
 
-    def _branch_members(self, row, members):
+    def _branch_members(self, row: Any, members: Any) -> None:
         expected = {
             x["member_id"]
             for x in self.model["member_envelopes"]
@@ -1777,11 +1804,12 @@ class AcceptanceLedger:
             "B2_GRAPH_CALIBRATION_MEMBERS",
         )
 
-    def _validate_binding(self, row, slot, members, branch, config=None):
+    def _validate_binding(self, row: Any, slot: dict[str, Any], members: Any, branch: dict[str, Any] | None, config: dict[str, Any] | None=None) -> tuple[Any, ...]:
         member = self._member_for(slot, members, branch)
         from .s12b_integrated_plan import MODEL as planning_model
         if self.model["schema_version"] == planning_model and slot["member_role"] == "FIXED_MEMBER":
             b.require(member is not None, "B2_GRAPH_SLOT_MEMBER")
+            assert member is not None
         b.require(
             row["member_binding_sha256"]
             == (None if member is None else digest(member)),
@@ -1920,8 +1948,10 @@ class AcceptanceLedger:
                 )
             else:
                 b.require(branch is not None, "B2_GRAPH_N_UNSELECTED")
+                assert branch is not None
         if slot["member_role"] == "SELECTED_FINAL":
             b.require(branch is not None, "B2_GRAPH_N_UNSELECTED")
+            assert branch is not None
             calibration = json.loads(
                 self.records.raw(branch["calibration_inventory_sha256"])
             )
@@ -1986,7 +2016,7 @@ class AcceptanceLedger:
         # an in-place change to an earlier ledger record during those callbacks.
         source = hashlib.sha256()
 
-        def original(name, limit):
+        def original(name: str, limit: int) -> tuple[Any, ...]:
             self.check()
             path = self.root / name
             first = _ledger_file_identity(path.stat(follow_symlinks=False))
@@ -1997,7 +2027,7 @@ class AcceptanceLedger:
             )
             return raw, b.canonical([name, first, _raw_hash(raw)])
 
-        def bound_original(name, limit):
+        def bound_original(name: str, limit: int) -> Any:
             raw, binding = original(name, limit)
             source.update(binding)
             return raw
@@ -2013,7 +2043,7 @@ class AcceptanceLedger:
             ),
             "B2_GRAPH_ROOT_CHANGED",
         )
-        actual = set()
+        actual: set[Any] = set()
         ll = self.model["ledger_record_limits"]
         with os.scandir(self.root) as entries:
             for entry in entries:
@@ -2023,7 +2053,7 @@ class AcceptanceLedger:
         b.require("MUTATING.json" not in actual, "B2_GRAPH_BLOCKED")
         expected = {"model.json", "OWNER.json"}
         previous = None
-        members, branch = {}, None
+        members, branch = {}, None  # type: tuple[dict[int, Any], Any]
         bindings = LedgerRows(self.root, lambda: index, self.check)
         terminals = LedgerRows(self.root, lambda: index, self.check)
         active, total = None, 0
@@ -2056,6 +2086,7 @@ class AcceptanceLedger:
                 None,
             )
             b.validate_type(timestamp, "Z")
+            assert timestamp is not None
             b.require(
                 last_time <= timestamp <= self.now()
                 and timestamp < self.model["valid_until"],
@@ -2079,6 +2110,7 @@ class AcceptanceLedger:
                     and slot["member_role"] != "NONE",
                     "B2_GRAPH_MEMBER_ORDER",
                 )
+                assert slot is not None
                 plan = self.originals.member(row, self.model)
                 self.authority.require("resource_graph_binding", digest(row), row)
                 b.require(
@@ -2094,6 +2126,7 @@ class AcceptanceLedger:
                         and plan["result_limit"] == branch["N"],
                         "B2_GRAPH_N_BRANCH",
                     )
+                    assert branch is not None
                 if members:
                     first = next(iter(members.values()))
                     b.require(
@@ -2114,14 +2147,14 @@ class AcceptanceLedger:
                     branch is None
                     and active is None
                     and not bindings.get(slot_id)
-                    and terminals
+                    and bool(terminals)
                     and self.model["slots"][slot_id - 2]["phase"]
                     == "evaluate-calibration"
                     and terminals[slot_id - 1]["schema_version"] == FINISH,
                     "B2_GRAPH_BRANCH_CHECKPOINT",
                 )
                 b.require(
-                    members
+                    bool(members)
                     and all(
                         (x["window_plan_sha256"], x["calibration_selection_sha256"])
                         == (
@@ -2145,11 +2178,13 @@ class AcceptanceLedger:
                     and active is None,
                     "B2_GRAPH_BINDING_ORDER",
                 )
+                assert slot is not None
                 if slot["condition"] == "DIRECT_N_BRANCH":
                     b.require(
                         branch is not None and branch["branch"] == "DIRECT_N",
                         "B2_GRAPH_N_UNSELECTED",
                     )
+                    assert branch is not None
                 self._validate_binding(row, slot, members, branch)
                 from .s12b_integrated_plan import check_history
                 check_history(self,row,bindings,terminals)
@@ -2164,6 +2199,7 @@ class AcceptanceLedger:
                     and slot["condition"] != "REQUIRED",
                     "B2_GRAPH_SKIP_UNTOUCHED",
                 )
+                assert slot is not None
                 member = self._member_for(slot, members, branch)
                 proofs = self._inventory(row["proof_inventory_sha256"])
                 self._skip_proof_shape(row, slot, branch, proofs)
@@ -2180,6 +2216,7 @@ class AcceptanceLedger:
                     and row["slot_binding_sha256"] == digest(bindings[slot_id]),
                     "B2_GRAPH_BEGIN_ORDER",
                 )
+                assert slot is not None
                 original_config = io.metadata(
                     self.records.raw(bindings[slot_id]["configuration_scope_sha256"])
                 )
@@ -2228,6 +2265,8 @@ class AcceptanceLedger:
                     and row["slot_binding_sha256"] == digest(bindings[slot_id]),
                     "B2_GRAPH_FINISH_ORDER",
                 )
+                assert slot is not None
+                assert active is not None
                 elapsed = datetime.strptime(
                     row["completed_utc"], "%Y-%m-%dT%H:%M:%S.%fZ"
                 ) - datetime.strptime(active["begun_utc"], "%Y-%m-%dT%H:%M:%S.%fZ")
@@ -2267,6 +2306,7 @@ class AcceptanceLedger:
                 == b.canonical(active),
                 "B2_GRAPH_BLOCKED",
             )
+            assert active is not None
         else:
             b.require(active is None, "B2_GRAPH_BLOCKED")
         # Fresh original-content and inode/private-identity pass AFTER every
@@ -2283,7 +2323,7 @@ class AcceptanceLedger:
         if "ACTIVE.json" in actual:
             _, binding = original("ACTIVE.json", ll["max_record_bytes"])
             final.update(binding)
-        final_names = set()
+        final_names: set[Any] = set()
         with os.scandir(self.root) as entries:
             for entry in entries:
                 self.check()
@@ -2338,7 +2378,7 @@ class AcceptanceLedger:
             "owner_acceptance": "NOT_ESTABLISHED",
         }
 
-    def _append(self, row, *, active=False):
+    def _append(self, row: Any, *, active: bool=False) -> Any:
         self.reopen(allow_active=active)
         b.require(row["previous_ledger_sha256"] == self.head, "B2_GRAPH_CHAIN")
         raw = None if row["schema_version"] == FINISH else b.canonical(row)
@@ -2351,6 +2391,7 @@ class AcceptanceLedger:
             None,
         )
         b.validate_type(timestamp, "Z")
+        assert timestamp is not None
         b.require(
             self.model["valid_from"]
             <= timestamp
@@ -2360,7 +2401,7 @@ class AcceptanceLedger:
         )
         b.require(
             row["schema_version"] == FINISH
-            or len(raw) <= self.model["ledger_record_limits"]["max_record_bytes"],
+            or (raw is not None and len(raw) <= self.model["ledger_record_limits"]["max_record_bytes"]),
             "B2_GRAPH_LEDGER_BOUND",
         )
         b.require(_LOCK.acquire(blocking=False), "B2_GRAPH_OWNER_BUSY")
@@ -2374,15 +2415,16 @@ class AcceptanceLedger:
                     }
                 ),
             )
-            (
+            if row["schema_version"] == FINISH:
                 rs.write_finish(
                     self.root / f"{self.next_record:06d}.json", row, check=self.check
                 )
-                if row["schema_version"] == FINISH
-                else io.write(self.root / f"{self.next_record:06d}.json", raw)
-            )
+            else:
+                assert raw is not None
+                io.write(self.root / f"{self.next_record:06d}.json", raw)
             self.check()
             if row["schema_version"] == BEGIN:
+                assert raw is not None
                 io.write(self.root / "ACTIVE.json", raw)
                 self.check()
             if row["schema_version"] == FINISH:
@@ -2424,7 +2466,7 @@ class AcceptanceLedger:
             raise
         return digest(row)
 
-    def append_member(self, row):
+    def append_member(self, row: Any) -> Any:
         b.require(
             not isinstance(self.originals, RuntimeOriginals), "B2_GRAPH_BINDER_REQUIRED"
         )
@@ -2470,7 +2512,7 @@ class AcceptanceLedger:
         result: str = self._append(row)
         return result
 
-    def append_branch(self, row):
+    def append_branch(self, row: Any) -> Any:
         b.require(
             not isinstance(self.originals, RuntimeOriginals), "B2_GRAPH_BINDER_REQUIRED"
         )
@@ -2489,7 +2531,7 @@ class AcceptanceLedger:
         self.authority.require("resource_graph_branch", digest(row), row)
         return self._append(row)
 
-    def skip(self, row):
+    def skip(self, row: Any) -> Any:
         b.require(
             not isinstance(self.originals, RuntimeOriginals), "B2_GRAPH_BINDER_REQUIRED"
         )
@@ -2515,7 +2557,7 @@ class AcceptanceLedger:
         self.authority.require("resource_graph_skip", digest(row), row)
         return self._append(row)
 
-    def _skip_proof_shape(self, row, slot, branch, proofs):
+    def _skip_proof_shape(self, row: Any, slot: dict[str, Any], branch: dict[str, Any] | None, proofs: Any) -> None:
         reason = row["reason"]
         expected = {
             "N_EQUALS_C": {"N_DECISION"},
@@ -2536,7 +2578,7 @@ class AcceptanceLedger:
             "B2_GRAPH_SKIP_PROOF",
         )
 
-    def begin(self, config, binding_sha256):
+    def begin(self, config: dict[str, Any], binding_sha256: str) -> tuple[Any, ...]:
         self.reopen()
         b.require(
             self.next_slot in self.bindings
@@ -2581,13 +2623,14 @@ class AcceptanceLedger:
         self.begin_record = row
         return self.command, selected
 
-    def observe(self, *, physical_bytes, inodes):
+    def observe(self, *, physical_bytes: int, inodes: int) -> None:
         """Retain observed linked allocation without relabelling it a maximum."""
         try:
             self.check()
             b.uint(physical_bytes)
             b.uint(inodes)
             b.require(self.command is not None, "B2_RA_COMMAND_UNBOUND")
+            assert self.command is not None
             controls = getattr(self, "controls", None)
             if controls is not None:
                 usage = controls.usage()
@@ -2605,14 +2648,14 @@ class AcceptanceLedger:
             self.poisoned = True
             raise
 
-    def reserve_record(self, path, digest, *, size):
+    def reserve_record(self, path: Path, digest: str, *, size: int) -> Any:
         try:
             return self._reserve_record(path, digest, size=size)
         except BaseException:
             self.poisoned = True
             raise
 
-    def _reserve_record(self, path, digest, *, size):
+    def _reserve_record(self, path: Path, digest: str, *, size: int) -> None:
         """Register one shared-store output before creation, with no disk write."""
         self.check()
         b.uint(size)
@@ -2627,6 +2670,7 @@ class AcceptanceLedger:
             and len(str(path).encode("utf8")) <= 4096,
             "B2_GRAPH_GENERATED_RECORD",
         )
+        assert self.begin_record is not None
         b.require(
             io.read(self.root / "ACTIVE.json") == b.canonical(self.begin_record),
             "B2_GRAPH_BLOCKED",
@@ -2642,7 +2686,7 @@ class AcceptanceLedger:
         )
         self.generated_records.reserve(digest, maximum)
 
-    def _observed(self, roots, *, max_entries, records, slot):
+    def _observed(self, roots: Iterable[Path], *, max_entries: int, records: Iterable[dict[str, Any]], slot: dict[str, Any]) -> dict[str, Any]:
         generated = rs.generation_inventory(
             roots, max_entries=max_entries, check=self.check
         )
@@ -2694,7 +2738,7 @@ class AcceptanceLedger:
             ),
         }
 
-    def prepare_finish(self):
+    def prepare_finish(self) -> None:
         """Reserve post-report finalization without erasing any counter charge."""
         if getattr(self, "controls", None) is not None and not hasattr(
             self, "finalization_controls"
@@ -2702,7 +2746,7 @@ class AcceptanceLedger:
             self.reopen(allow_active=True)
             self.finalization_controls = self.controls.reserve_remaining()
 
-    def finish(self, *, roots, max_entries):
+    def finish(self, *, roots: Iterable[Path], max_entries: int) -> Any:
         try:
             if hasattr(self, "finalization_controls"):
                 with io.allocation_controls(self.finalization_controls):
@@ -2712,11 +2756,12 @@ class AcceptanceLedger:
             self.poisoned = True
             raise
 
-    def _finish(self, *, roots, max_entries):
+    def _finish(self, *, roots: Iterable[Path], max_entries: int) -> Any:
         b.require(
             not self.finished and self.begin_record is not None,
             "B2_RS1_ALREADY_FINISHED",
         )
+        assert self.begin_record is not None
         self.reopen(allow_active=True)
         b.require(self.active == self.begin_record, "B2_GRAPH_BLOCKED")
         roots = rs.inventory_roots(roots)
@@ -2725,6 +2770,7 @@ class AcceptanceLedger:
             roots, max_entries=max_entries, records=records, slot=self.command
         )
         self.observe(physical_bytes=observed["bytes"], inodes=observed["entries"])
+        assert self.active is not None
         row = {
             "schema_version": FINISH,
             "envelope_sha256": self.model_hash,
@@ -2755,7 +2801,7 @@ class RuntimeOriginals(ScientificOriginals):
     selection and publication science with its charged scratch before service.
     """
 
-    def __init__(self, port, root):
+    def __init__(self, port: runtime.RuntimePort, root: Path) -> None:
         self.port, self.root = port, Path(root)
         self.records, self.authority, self.check = (
             port.records,
@@ -2763,7 +2809,7 @@ class RuntimeOriginals(ScientificOriginals):
             port.check_deadline,
         )
 
-    def configurations(self):
+    def configurations(self) -> Generator[Any, None, None]:
         yield self.port.config
         maximum = self.port.resource_model["ledger_record_limits"]["max_entries"]
         for index in range(1, maximum + 1):
@@ -2774,7 +2820,7 @@ class RuntimeOriginals(ScientificOriginals):
             if row.get("schema_version") == BINDING:
                 yield io.metadata(self.records.raw(row["configuration_scope_sha256"]))
 
-    def member(self, row, model):
+    def member(self, row: Any, model: dict[str, Any]) -> Any:
         from . import s12_b2_runtime as runtime
         from . import s12_b2_operations as operations
         from . import s12_b2_planning as planning
@@ -2788,7 +2834,7 @@ class RuntimeOriginals(ScientificOriginals):
             )
             == row["exact_plan_sha256"]
         ]
-        b.require(candidates, "B2_GRAPH_ORIGINAL_PLAN")
+        b.require(bool(candidates), "B2_GRAPH_ORIGINAL_PLAN")
         cfg = candidates[0]
         campaign = cfg["runtime"]["campaign"]
         spec = campaign if campaign is not None else cfg["bootstrap"]
@@ -2914,7 +2960,7 @@ class RuntimeOriginals(ScientificOriginals):
         )
         return plan
 
-    def branch(self, row, model):
+    def branch(self, row: Any, model: dict[str, Any]) -> Any:
         result = self.records.get(row["adequacy_report_sha256"], "calibration_result")
         decision = self.records.get(row["N_decision_sha256"], "n_decision")
         selection = self.records.get(
@@ -2954,6 +3000,7 @@ class RuntimeOriginals(ScientificOriginals):
             type(specs) is list and 1 <= len(specs) <= 10, "B2_CALIBRATION_TOTALITY"
         )
         inventory = []
+        assert specs is not None
         for spec in specs:
             self.check()
             b.require(set(spec) == {"path", "manifest_sha256"}, "B2_ARTIFACT_SPEC")
@@ -2996,7 +3043,7 @@ class RuntimeOriginals(ScientificOriginals):
         )
         return result
 
-    def skip(self, row, slot, member, branch, proofs):
+    def skip(self, row: Any, slot: dict[str, Any], member: dict[str, Any] | None, branch: dict[str, Any] | None, proofs: Any) -> Any:
         if row["reason"] == "N_EQUALS_C":
             return super().skip(row, slot, member, branch, proofs)
         # Original inventory of every completed command was reopened by the
@@ -3023,7 +3070,7 @@ class RuntimeOriginals(ScientificOriginals):
             self.records.raw(proof["sha256"])
 
 
-def bind_runtime(port):
+def bind_runtime(port: runtime.RuntimePort) -> None:
     """Bind selected logical controls without passing through strict capacity gates."""
     pointer = port.resource_binding
     shape(

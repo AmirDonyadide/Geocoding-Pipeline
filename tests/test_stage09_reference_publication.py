@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 import copy
 import errno
 import hashlib
@@ -12,6 +14,7 @@ from threading import Barrier, Event
 
 import pytest
 
+import sys
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_contract as c
 from safe_geocoding_pipeline.preprocessing.stages import s09_reference_io as io
 from safe_geocoding_pipeline.preprocessing.stages import (
@@ -21,7 +24,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 PAYLOAD = b"synthetic public fixture\n"
 
 
-def build(root):
+def build(root: Any) -> dict[str, Any]:
     io.write_exclusive(root / "synthetic.txt", PAYLOAD)
     return {
         "kind": pub.DEVELOPMENT,
@@ -49,7 +52,7 @@ def build(root):
     }
 
 
-def validate(root, digest, state):
+def validate(root: Any, digest: Any, state: Any) -> Any:
     manifest = io.validate_terminal(root, digest, state)
     c.require(manifest["synthetic_only"] is True, "SYNTHETIC_ONLY")
     c.require(
@@ -58,7 +61,7 @@ def validate(root, digest, state):
     return manifest
 
 
-def snapshot(root):
+def snapshot(root: Any) -> dict[Any, Any]:
     return {
         p.relative_to(root).as_posix(): (p.lstat().st_mode, p.read_bytes())
         for p in root.rglob("*")
@@ -66,7 +69,7 @@ def snapshot(root):
     }
 
 
-def test_success_reopens_and_exact_existing_success_is_adopted(tmp_path):
+def test_success_reopens_and_exact_existing_success_is_adopted(tmp_path: Path) -> None:
     final = tmp_path / "published"
     first = io.publish(final, build, validate)
     assert first.disposition == "PASS"
@@ -89,10 +92,14 @@ def test_success_reopens_and_exact_existing_success_is_adopted(tmp_path):
 @pytest.mark.parametrize(
     "phase", ["reserved", "data", "manifest", "prepared_record", "before_commit"]
 )
-def test_precommit_failure_preserves_unaccepted_attempt(tmp_path, monkeypatch, phase):
+def test_precommit_failure_preserves_unaccepted_attempt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
     final = tmp_path / "published"
 
-    def injected(actual, root):
+    def injected(actual: Any, root: Any) -> None:
         if actual == phase:
             raise ValueError("private sentinel must not escape")
 
@@ -109,13 +116,17 @@ def test_precommit_failure_preserves_unaccepted_attempt(tmp_path, monkeypatch, p
 
 
 @pytest.mark.parametrize("phase", ["reserved", "before_commit", "after_commit"])
-def test_uncatchable_death_leaves_exact_persistent_state(tmp_path, monkeypatch, phase):
+def test_uncatchable_death_leaves_exact_persistent_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
     class Death(BaseException):
         pass
 
     final = tmp_path / "published"
 
-    def injected(actual, root):
+    def injected(actual: Any, root: Any) -> None:
         if actual == phase:
             raise Death()
 
@@ -133,11 +144,15 @@ def test_uncatchable_death_leaves_exact_persistent_state(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("effect", [False, True, "false-success"])
-def test_uncertain_seal_result_is_reconciled_once(tmp_path, monkeypatch, effect):
+def test_uncertain_seal_result_is_reconciled_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    effect: bool | str,
+) -> None:
     real = pub.create_seal
     calls = []
 
-    def uncertain(root, fd):
+    def uncertain(root: Any, fd: int) -> None:
         calls.append(root)
         if effect is True:
             real(root, fd)
@@ -160,11 +175,11 @@ def test_uncertain_seal_result_is_reconciled_once(tmp_path, monkeypatch, effect)
 
 @pytest.mark.parametrize("phase", ["after_commit", "reopen", "last_check"])
 def test_transient_postcommit_error_adopts_without_demotion(
-    tmp_path, monkeypatch, phase
-):
-    calls = []
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    calls: list[Any] = []
 
-    def once(actual, root):
+    def once(actual: Any, root: Any) -> None:
         if actual == phase and not calls:
             calls.append(actual)
             raise OSError("synthetic one-shot")
@@ -177,9 +192,9 @@ def test_transient_postcommit_error_adopts_without_demotion(
 
 
 def test_persistent_postcommit_error_preserves_seal_for_later_adoption(
-    tmp_path, monkeypatch
-):
-    def broken(actual, root):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(actual: Any, root: Any) -> None:
         if actual == "reopen":
             raise OSError()
 
@@ -209,10 +224,10 @@ def test_persistent_postcommit_error_preserves_seal_for_later_adoption(
         "manifest",
     ],
 )
-def test_identity_mismatch_never_adopts(tmp_path, slot):
+def test_identity_mismatch_never_adopts(tmp_path: Path, slot: str) -> None:
     result = io.publish(tmp_path / "published", build, validate)
     expected = result.manifest_sha256
-    altered = copy.deepcopy(result.manifest)
+    altered = copy.deepcopy(dict(result.manifest))
     if slot == "executable":
         altered["operational_provenance"]["execution_git_sha"] = "a" * 40
     elif slot == "reference":
@@ -231,7 +246,7 @@ def test_identity_mismatch_never_adopts(tmp_path, slot):
 @pytest.mark.parametrize(
     "kind", ["empty", "progress", "prepared", "old", "file", "symlink"]
 )
-def test_existing_incomplete_or_foreign_reservation_never_taken_over(tmp_path, kind):
+def test_existing_incomplete_or_foreign_reservation_never_taken_over(tmp_path: Path, kind: str) -> None:
     final = tmp_path / "published"
     if kind == "file":
         io.write_exclusive(final, b"other owner")
@@ -258,7 +273,7 @@ def test_existing_incomplete_or_foreign_reservation_never_taken_over(tmp_path, k
 @pytest.mark.parametrize(
     "slot", [io.SUCCESS_NAME, pub.SEAL, io.MANIFEST_NAME, "synthetic.txt"]
 )
-def test_corruption_and_symlink_slots_fail_closed(tmp_path, slot):
+def test_corruption_and_symlink_slots_fail_closed(tmp_path: Path, slot: Any) -> None:
     result = io.publish(tmp_path / "published", build, validate)
     path = result.path / slot
     path.write_bytes(b"corrupt")
@@ -273,8 +288,8 @@ def test_corruption_and_symlink_slots_fail_closed(tmp_path, slot):
     assert referent.read_bytes() == b"do not touch"
 
 
-def test_preexisting_seal_is_never_overwritten(tmp_path, monkeypatch):
-    def inject(phase, root):
+def test_preexisting_seal_is_never_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def inject(phase: str, root: Any) -> None:
         if phase == "before_commit":
             io.write_exclusive(root / pub.SEAL, b"foreign")
 
@@ -284,11 +299,11 @@ def test_preexisting_seal_is_never_overwritten(tmp_path, monkeypatch):
     assert (tmp_path / "published" / pub.SEAL).read_bytes() == b"foreign"
 
 
-def test_concurrent_duplicate_publishers_do_not_write_into_reservation(tmp_path):
+def test_concurrent_duplicate_publishers_do_not_write_into_reservation(tmp_path: Path) -> None:
     final = tmp_path / "published"
     held, release = Event(), Event()
 
-    def owner(root):
+    def owner(root: Any) -> dict[str, Any]:
         held.set()
         assert release.wait(10)
         return build(root)
@@ -308,11 +323,11 @@ def test_concurrent_duplicate_publishers_do_not_write_into_reservation(tmp_path)
     )
 
 
-def test_concurrent_commit_creators_have_one_winner(tmp_path):
+def test_concurrent_commit_creators_have_one_winner(tmp_path: Path) -> None:
     barrier = Barrier(4)
     fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
-    def contender(_):
+    def contender(_: Any) -> Any:
         barrier.wait(timeout=10)
         try:
             pub.create_seal(tmp_path, fd)
@@ -329,7 +344,7 @@ def test_concurrent_commit_creators_have_one_winner(tmp_path):
     assert pub.read_private(tmp_path / pub.SEAL, limit=0) == b""
 
 
-def test_no_persistent_inode_gate_and_key_cannot_change(tmp_path):
+def test_no_persistent_inode_gate_and_key_cannot_change(tmp_path: Path) -> None:
     result = io.publish(tmp_path / "published", build, validate)
     parent = tmp_path / "other-anchor"
     parent.mkdir(mode=0o700)
@@ -346,7 +361,7 @@ def test_no_persistent_inode_gate_and_key_cannot_change(tmp_path):
 
 
 @pytest.mark.parametrize("target", ["parent", "run", "file", "hardlink"])
-def test_private_topology_enforced(tmp_path, target):
+def test_private_topology_enforced(tmp_path: Path, target: str) -> None:
     result = io.publish(tmp_path / "published", build, validate)
     if target == "hardlink":
         os.link(result.path / "synthetic.txt", tmp_path / "extra-link")
@@ -361,7 +376,10 @@ def test_private_topology_enforced(tmp_path, target):
         pub.adopt(result.path, result.manifest_sha256, validate)
 
 
-def test_synthetic_preflight_has_no_rename_dependency(tmp_path, monkeypatch):
+def test_synthetic_preflight_has_no_rename_dependency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         io, "_atomic_rename", lambda *args: pytest.fail("old primitive")
     )
@@ -370,7 +388,7 @@ def test_synthetic_preflight_has_no_rename_dependency(tmp_path, monkeypatch):
     assert result.commit_record_id and result.registration_sha256
 
 
-def test_inventory_hash_matches_canonical_and_rejects_escaping_paths(tmp_path):
+def test_inventory_hash_matches_canonical_and_rejects_escaping_paths(tmp_path: Path) -> None:
     root = tmp_path / "fixture"
     root.mkdir(mode=0o700)
     manifest = build(root)
@@ -382,10 +400,14 @@ def test_inventory_hash_matches_canonical_and_rejects_escaping_paths(tmp_path):
 
 
 @pytest.mark.parametrize("slot", [io.MANIFEST_NAME, io.SUCCESS_NAME])
-def test_incomplete_metadata_write_is_not_committed(tmp_path, monkeypatch, slot):
+def test_incomplete_metadata_write_is_not_committed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    slot: Any,
+) -> None:
     real = io.write_exclusive
 
-    def partial(path, payload):
+    def partial(path: Path, payload: Any) -> None:
         if path.name == slot:
             real(path, payload[:4])
             raise OSError("invented partial write")
@@ -400,10 +422,13 @@ def test_incomplete_metadata_write_is_not_committed(tmp_path, monkeypatch, slot)
 
 
 @pytest.mark.parametrize("state", [False, "prepared", True])
-def test_scientific_validation_failure_cannot_be_overruled_by_markers(tmp_path, state):
+def test_scientific_validation_failure_cannot_be_overruled_by_markers(
+    tmp_path: Path,
+    state: bool | str,
+) -> None:
     final = tmp_path / "published"
 
-    def invalid(root, digest, observed):
+    def invalid(root: Any, digest: Any, observed: Any) -> Any:
         if observed is state or observed == state:
             raise c.Stage09Error("SYNTHETIC_SCIENTIFIC_FAILURE")
         return validate(root, digest, observed)
@@ -415,11 +440,11 @@ def test_scientific_validation_failure_cannot_be_overruled_by_markers(tmp_path, 
 
 @pytest.mark.parametrize("after_effect", [False, True])
 def test_uncertain_reservation_does_not_grant_ownership(
-    tmp_path, monkeypatch, after_effect
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after_effect: bool
+) -> None:
     real = os.mkdir
 
-    def uncertain(*args, **kwargs):
+    def uncertain(*args: Any, **kwargs: Any) -> None:
         if after_effect:
             real(*args, **kwargs)
         raise OSError(errno.EIO, "invented mkdir uncertainty")
@@ -434,13 +459,13 @@ def test_uncertain_reservation_does_not_grant_ownership(
 
 @pytest.mark.parametrize("directory", ["run", "parent"])
 def test_close_after_effect_failure_after_commit_reconciles(
-    tmp_path, monkeypatch, directory
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str
+) -> None:
     real = os.close
     final = tmp_path / "published"
-    calls = []
+    calls: list[Any] = []
 
-    def close(fd):
+    def close(fd: int) -> None:
         info = os.fstat(fd)
         target = final if directory == "run" else tmp_path
         selected = target.exists() and pub.identity(info) == pub.identity(
@@ -459,12 +484,12 @@ def test_close_after_effect_failure_after_commit_reconciles(
 
 @pytest.mark.parametrize("postcommit", [False, True])
 def test_persistent_fsync_failure_is_not_false_success(
-    tmp_path, monkeypatch, postcommit
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, postcommit: bool
+) -> None:
     real = os.fsync
     final = tmp_path / "published"
 
-    def sync(fd):
+    def sync(fd: int) -> None:
         if (final / pub.SEAL).exists() == postcommit:
             raise OSError("invented sync failure")
         real(fd)
@@ -475,12 +500,15 @@ def test_persistent_fsync_failure_is_not_false_success(
     assert (final / pub.SEAL).exists() == postcommit
 
 
-def test_final_ownership_swap_cannot_adopt_foreign_equal_content(tmp_path, monkeypatch):
+def test_final_ownership_swap_cannot_adopt_foreign_equal_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     final = tmp_path / "published"
     moved = tmp_path / "retained-original"
-    calls = []
+    calls: list[Any] = []
 
-    def swap(phase, root):
+    def swap(phase: str, root: Any) -> None:
         if phase == "last_check" and not calls:
             calls.append(phase)
             # Deliberate fault injection only, never a publication primitive.
@@ -493,7 +521,7 @@ def test_final_ownership_swap_cannot_adopt_foreign_equal_content(tmp_path, monke
     assert (moved / pub.SEAL).is_file() and (final / pub.SEAL).is_file()
 
 
-def test_symlink_ancestor_is_not_resolved_by_publication(tmp_path):
+def test_symlink_ancestor_is_not_resolved_by_publication(tmp_path: Path) -> None:
     link = tmp_path / "alias"
     link.symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(c.Stage09Error):
@@ -501,7 +529,7 @@ def test_symlink_ancestor_is_not_resolved_by_publication(tmp_path):
     assert not (tmp_path / "published").exists()
 
 
-def test_registration_bytes_match_approved_design_model(tmp_path):
+def test_registration_bytes_match_approved_design_model(tmp_path: Path) -> None:
     import stage09_publication_protocol_model as model
 
     result = io.publish(tmp_path / "published", build, validate)
@@ -511,7 +539,10 @@ def test_registration_bytes_match_approved_design_model(tmp_path):
     )
 
 
-def test_postcommit_presentation_failure_does_not_demote(tmp_path, monkeypatch):
+def test_postcommit_presentation_failure_does_not_demote(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage09_cli as cli
 
     result = io.publish(tmp_path / "published", build, validate)
@@ -519,11 +550,11 @@ def test_postcommit_presentation_failure_does_not_demote(tmp_path, monkeypatch):
     writes = []
 
     class Broken:
-        def write(self, value):
+        def write(self, value: Any) -> None:
             writes.append(True)
             raise OSError("synthetic stdout failure")
 
-    monkeypatch.setattr(cli.sys, "stdout", Broken())
+    monkeypatch.setattr(sys, "stdout", Broken())
     cli._present(result)
     assert writes == [True]
     assert snapshot(result.path) == before
@@ -534,13 +565,13 @@ def test_postcommit_presentation_failure_does_not_demote(tmp_path, monkeypatch):
 
 
 def test_cli_preserves_explicit_uncertain_commit_diagnostic(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     from safe_geocoding_pipeline.preprocessing import stage09_cli as cli
 
     monkeypatch.setattr(cli, "require_goethe_nhr_slurm", lambda *args: None)
 
-    def fail(config):
+    def fail(config: Any) -> None:
         raise c.Stage09Error("FAIL_CLOSED_COMMIT_OUTCOME_REQUIRES_RECONCILIATION")
 
     monkeypatch.setattr(cli, "materialize_stage09", fail)
@@ -560,7 +591,7 @@ def test_cli_preserves_explicit_uncertain_commit_diagnostic(
     )
 
 
-def test_canonical_relations_ignore_physical_layout_but_guard_collisions(tmp_path):
+def test_canonical_relations_ignore_physical_layout_but_guard_collisions(tmp_path: Path) -> None:
     name = "reference_match_member"
     rows = [
         {
@@ -597,7 +628,7 @@ def test_canonical_relations_ignore_physical_layout_but_guard_collisions(tmp_pat
     io.validate_relation(tmp_path, first)
 
 
-def test_umask_restored_on_success_and_failure(tmp_path):
+def test_umask_restored_on_success_and_failure(tmp_path: Path) -> None:
     original = os.umask(0o077)
     try:
         io.publish(tmp_path / "success", build, validate)

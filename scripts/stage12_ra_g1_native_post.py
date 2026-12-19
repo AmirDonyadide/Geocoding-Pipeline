@@ -1,14 +1,19 @@
 """Native POST_B joins. Inspection only, without transport, grant or outcome writer."""
+from __future__ import annotations
 
 import hashlib
 import base64
 from pathlib import Path
-import stage12_ra_g1_direct_recovery as direct
+import stage12_ra_g1_direct_recovery as _direct
 from stage12_ra_g1_native import BOUNDED, check_terms
 from stage12_ra_g1_native import M, NATIVE, S, allocation, can, digest, interval, joined, need, wire
 
 
-def terminal_rows(stream, *, job, uid, nonce, observed, earliest, first, last, scheduler_s):
+from typing import Any
+from collections.abc import Sequence
+
+direct = _direct
+def terminal_rows(stream: Any, *, job: int, uid: int, nonce: str, observed: Any, earliest: Any, first: Any, last: Any, scheduler_s: Any) -> Any:
     """Require the actual job, batch and extern originals. Preserve one-second cells."""
     parser = wire.QueryParser(job, nonce, uid)
     parser.feed(joined(stream))
@@ -45,7 +50,7 @@ def terminal_rows(stream, *, job, uid, nonce, observed, earliest, first, last, s
     return result["rows"]
 
 
-def observation_due(origin, previous, start, persisted, index):
+def observation_due(origin: Any, previous: Any, start: int, persisted: Any, index: int) -> None:
     """Absolute watch. No fresh 1,800 s horizon at submit, export or return."""
     need(
         all(type(n) is int and n >= 0 for n in (origin, start, persisted, index))
@@ -66,13 +71,13 @@ def observation_due(origin, previous, start, persisted, index):
     )
 
 
-def watch_offsets(first):
+def watch_offsets(first: Any) -> list[Any]:
     """Earliest possible starts under exact cadence. Does not schedule reads."""
     need(type(first) is int and first >= 0, "POST_WATCH")
     return [t for i in range(16) if (t := first + i * 120 * S) + 15 * S < 1800 * S]
 
 
-def post_join(plan, selected, *, source, job, terminal_sha256, validity, now):
+def post_join(plan: dict[str, Any], selected: Any, *, source: Any, job: int, terminal_sha256: str, validity: Any, now: Any) -> None:
     """Shared constructor and transaction veto. Caller must separately reopen custody.
 
     Bind a proposed plan to exact B and all seven direct readers. No plan is issued.
@@ -81,7 +86,7 @@ def post_join(plan, selected, *, source, job, terminal_sha256, validity, now):
     cohort(plan, selected, source=source, job=job, terminal_sha256=terminal_sha256, validity=validity)
 
 
-def cohort(plan, selected, *, source, job, terminal_sha256, validity):
+def cohort(plan: dict[str, Any], selected: Any, *, source: Any, job: int, terminal_sha256: str, validity: Any) -> None:
     """Repeat the same immutable join at actual export, without a new transaction clock."""
     check_terms(selected, validity)
     need(
@@ -117,7 +122,7 @@ def cohort(plan, selected, *, source, job, terminal_sha256, validity):
         ],
         "NATIVE_EXPORT_PATH",
     )
-    original = dict(
+    original: dict[str, Any] = dict(
         role="B",
         job_id=job,
         source_git_sha=source,
@@ -151,7 +156,7 @@ def cohort(plan, selected, *, source, job, terminal_sha256, validity):
     )
 
 
-def _direct_prefixes(proof, review, files, cap, summary):
+def _direct_prefixes(proof: dict[str, Any], review: dict[str, Any], files: Any, cap: Any, summary: dict[str, Any]) -> Any:
     """Reconcile the direct writers up to their immutable counter snapshots."""
     members = summary["members"]
     manifest = summary["manifest_bytes"]
@@ -210,7 +215,7 @@ def _direct_prefixes(proof, review, files, cap, summary):
     return expected
 
 
-def publication_costs(proof, review):
+def publication_costs(proof: dict[str, Any], review: dict[str, Any]) -> Any:
     """Necessary costs only. Prefix counters cannot attest actual final closure.
 
     The direct writers serialize their counters BEFORE _write and read_original.
@@ -238,7 +243,7 @@ def publication_costs(proof, review):
     # open_retained_archive has four distinct buffered readers, each with EOF.
     # It reads before twice and after once. The mirror then rehashes its files
     # and compares against another before.original. No credit for buffering.
-    def reads(size):
+    def reads(size: int) -> Any:
         return (size + 65535) // 65536 + 1
 
     archive_calls = reads(archive) + 3 * reads(manifest)
@@ -348,19 +353,19 @@ def publication_costs(proof, review):
 
 
 def check_publications(
-    plan,
-    proof,
+    plan: dict[str, Any],
+    proof: dict[str, Any],
     *,
-    export_job,
-    source,
-    selection_sha256,
-    input_sha256,
-    report,
-    manifest,
-    outcome,
-    review,
-    review_sha256,
-):
+    export_job: Any,
+    source: Any,
+    selection_sha256: str,
+    input_sha256: str,
+    report: Any,
+    manifest: bytes,
+    outcome: dict[str, Any],
+    review: dict[str, Any],
+    review_sha256: str,
+) -> None:
     """Necessary final joins, not a substitute for direct.reopen_recovery or review."""
     need(
         all(type(blob) is bytes and 0 < len(blob) <= 4 * M for blob in (report, manifest)),
@@ -427,34 +432,34 @@ def check_publications(
     )
 
 
-def check_observations(operations, **params):
+def check_observations(operations: Any, **params: Any) -> None:
     """Complete join requires independent, in-step producer anchors."""
     need(params["first"] is not None and params["last"] is not None,"NATIVE_STEP_TIME")
     _observations(operations, **params)
 
 
-def check_export_accounting(operations, **params):
+def check_export_accounting(operations: Any, **params: Any) -> None:
     """Transaction only. Exporter observations arrive with the original at discovery."""
     need(params["role"] in ("POST_B","POST_RETURN") and params["first"] is params["last"] is None, "NATIVE_JOB")
     _observations(operations, **params)
 
 
 def _observations(
-    operations,
+    operations: Any,
     *,
-    job,
-    nonce,
-    uid,
-    entry,
-    closed,
-    b_job,
-    charges,
-    role,
-    earliest,
-    joined_by,
-    first,
-    last,
-):
+    job: int,
+    nonce: str,
+    uid: int,
+    entry: Sequence[int],
+    closed: Any,
+    b_job: Any,
+    charges: Any,
+    role: Any,
+    earliest: Any,
+    joined_by: Any,
+    first: Any,
+    last: Any,
+) -> None:
     """Replay the existing run_query originals and separately recorded persistence.
 
     Entry and closure are independent ledger anchors in (monotonic, UTC) ns.
@@ -479,7 +484,7 @@ def _observations(
         and 1 <= len(operations) == len(charges) <= (1 if once else 15),
         "NATIVE_CLOSURE",
     )
-    schedule = dict(
+    schedule: dict[str, Any] = dict(
         entry_mono_ns=origin,
         entry_epoch_ns=epoch,
         deadline_mono_ns=origin + horizon,
@@ -590,13 +595,13 @@ def _observations(
         last_m, last_e = persisted, wall
 
 
-def _one_shot(origin, epoch, persisted, wall, close_m, close_e):
+def _one_shot(origin: Any, epoch: int, persisted: Any, wall: int, close_m: Any, close_e: Any) -> None:
     need(persisted + wire.QUERY_CLEANUP_NS < origin + 15 * S
          and wall + wire.QUERY_CLEANUP_NS < epoch + 15 * S
          and close_m - persisted < 5 * S and close_e - wall < 5 * S, "NATIVE_CAPTURE")
 
 
-def check_phase_evidence(actual):
+def check_phase_evidence(actual: Any) -> None:
     """Check the native terminal verifier's own row grammar, never offline rows."""
     import stage12_ra_g1_diagnostic as diagnostic
 

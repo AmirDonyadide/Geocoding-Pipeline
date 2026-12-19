@@ -1,5 +1,8 @@
 """All authority, permission and operator bytes below are invented test fixtures."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from copy import deepcopy
 import pytest
 from stage12_b2_synthetic import World, H, offline
@@ -11,7 +14,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract 
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 
 
-def gate_fixture(world):
+def gate_fixture(world: World) -> tuple[Any, Any, Any, dict[str, Any]]:
     put = world.put
     now = world.clock.utc()
     records = world.records
@@ -189,7 +192,7 @@ def gate_fixture(world):
     return gate, pre, nonce, state
 
 
-def test_actual_gate_keeps_point_observations_and_first_emission_age(tmp_path):
+def test_actual_gate_keeps_point_observations_and_first_emission_age(tmp_path: Path) -> None:
     world = World(tmp_path)
     gate, pre, nonce, state = gate_fixture(world)
     gate.admit(pre, nonce)
@@ -205,7 +208,7 @@ def test_actual_gate_keeps_point_observations_and_first_emission_age(tmp_path):
     )
 
 
-def test_actual_gate_window_closed_and_notice_block(tmp_path):
+def test_actual_gate_window_closed_and_notice_block(tmp_path: Path) -> None:
     world = World(tmp_path)
     gate, pre, nonce, state = gate_fixture(world)
     gate.admit(pre, nonce)
@@ -233,7 +236,7 @@ def test_actual_gate_window_closed_and_notice_block(tmp_path):
         "borrowed_attribution",
     ],
 )
-def test_permission_failures_are_not_scientific_approval(tmp_path, failure):
+def test_permission_failures_are_not_scientific_approval(tmp_path: Path, failure: str) -> None:
     world = World(tmp_path)
     gate, pre, nonce, state = gate_fixture(world)
     if failure == "borrowed_attribution":
@@ -274,7 +277,7 @@ def test_permission_failures_are_not_scientific_approval(tmp_path, failure):
         "late_review",
     ],
 )
-def test_closure_requires_exact_available_records(tmp_path, mutation):
+def test_closure_requires_exact_available_records(tmp_path: Path, mutation: str) -> None:
     world = World(tmp_path)
     gate, pre, nonce, _ = gate_fixture(world)
     gate.admit(pre, nonce)
@@ -324,7 +327,7 @@ def test_closure_requires_exact_available_records(tmp_path, mutation):
         )
 
 
-def test_separately_verified_closure_is_observational_only(tmp_path):
+def test_separately_verified_closure_is_observational_only(tmp_path: Path) -> None:
     world = World(tmp_path)
     gate, pre, nonce, _ = gate_fixture(world)
     gate.admit(pre, nonce)
@@ -365,7 +368,7 @@ def test_separately_verified_closure_is_observational_only(tmp_path):
     )
 
 
-def test_real_gate_algorithms_end_to_end_with_only_synthetic_authorities(tmp_path):
+def test_real_gate_algorithms_end_to_end_with_only_synthetic_authorities(tmp_path: Path) -> None:
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_planning as planning
     from test_stage12_b2_publication import publish_world
 

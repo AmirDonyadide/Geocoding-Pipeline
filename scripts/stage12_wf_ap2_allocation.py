@@ -22,6 +22,9 @@ import stat
 import sys
 import time
 
+from typing import Any
+from collections.abc import Callable, Sequence
+
 VERSION = "stage12_wf_ap2_allocation_selection_v1"
 SCOPE = "WF_AP2_REPRESENTATIVE_DIAGNOSTIC_TEST_ONLY_NO_SERVICE"
 PROJECT = Path("/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline")
@@ -78,12 +81,12 @@ class AllocationError(RuntimeError):
     """Static categories only; callers never print arbitrary exceptions."""
 
 
-def need(condition, code="AP2_ALLOCATION_INVALID"):
+def need(condition: object, code: str="AP2_ALLOCATION_INVALID") -> None:
     if not condition:
         raise AllocationError(code)
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (
         json.dumps(
             value,
@@ -96,19 +99,19 @@ def canonical(value):
     ).encode("ascii")
 
 
-def sha(raw):
+def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return sha(canonical(value))
 
 
-def fields(value, names):
+def fields(value: Any, names: Any) -> None:
     need(type(value) is dict and set(value) == set(names))
 
 
-def hash_value(value, size=64):
+def hash_value(value: Any, size: int=64) -> bool:
     return (
         type(value) is str
         and re.fullmatch("[0-9a-f]{%d}" % size, value) is not None
@@ -116,12 +119,12 @@ def hash_value(value, size=64):
     )
 
 
-def uint(value, positive=False):
+def uint(value: Any, positive: bool=False) -> Any:
     need(type(value) is int and int(positive) <= value < 2**64)
     return value
 
 
-def utc(value):
+def utc(value: Any) -> Any:
     need(
         type(value) is str
         and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", value)
@@ -131,11 +134,11 @@ def utc(value):
     )
 
 
-def now_utc():
+def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def identity(info):
+def identity(info: os.stat_result) -> tuple[int, ...]:
     return (
         info.st_dev,
         info.st_ino,
@@ -149,7 +152,7 @@ def identity(info):
     )
 
 
-def private_directory(path):
+def private_directory(path: Path) -> None:
     path = Path(path)
     need(
         path.is_absolute() and ".." not in path.parts and path.resolve() == path,
@@ -164,7 +167,7 @@ def private_directory(path):
     )
 
 
-def original(path, *, limit=MAX_READ, private=True):
+def original(path: Path, *, limit: int=MAX_READ, private: bool=True) -> bytes:
     path = Path(path)
     if private:
         private_directory(path.parent)
@@ -196,8 +199,8 @@ def original(path, *, limit=MAX_READ, private=True):
         os.close(fd)
 
 
-def parse(raw):
-    def unique(pairs):
+def parse(raw: bytes) -> Any:
+    def unique(pairs: Any) -> Any:
         value = {}
         for key, cell in pairs:
             need(key not in value, "AP2_ALLOCATION_DUPLICATE")
@@ -209,13 +212,13 @@ def parse(raw):
     return value
 
 
-def selection_scope(value):
+def selection_scope(value: Any) -> str:
     selected = deepcopy(value)
     selected["anchors"].pop("owner")
     return digest(selected)
 
 
-def validate_selection(value, *, paths=True):
+def validate_selection(value: Any, *, paths: bool=True) -> None:
     fields(
         value,
         (
@@ -322,7 +325,7 @@ def validate_selection(value, *, paths=True):
     need(REQUIRED_SOURCE_FILES <= set(names), "AP2_ALLOCATION_SOURCE_INVENTORY")
 
 
-def load_selection(path, expected):
+def load_selection(path: Path, expected: Any) -> Any:
     raw = original(path)
     need(sha(raw) == expected, "AP2_ALLOCATION_SELECTION_CHANGED")
     result = parse(raw)
@@ -331,28 +334,28 @@ def load_selection(path, expected):
 
 
 class Records:
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         self.root = Path(root)
         private_directory(self.root)
 
-    def raw(self, token, *, structured=True):
+    def raw(self, token: Any, *, structured: bool=True) -> Any:
         need(hash_value(token), "AP2_ALLOCATION_MISSING_EVIDENCE")
         raw = original(self.root / (token + (".json" if structured else ".evidence")))
         need(sha(raw) == token, "AP2_ALLOCATION_EVIDENCE_CHANGED")
         return raw
 
-    def get(self, token):
+    def get(self, token: Any) -> Any:
         return parse(self.raw(token))
 
 
-def check_window(selection, now):
+def check_window(selection: dict[str, Any], now: Any) -> None:
     need(
         selection["valid_from"] <= now < selection["valid_until"],
         "AP2_ALLOCATION_EXPIRED",
     )
 
 
-def owner(selection, records, now):
+def owner(selection: dict[str, Any], records: Any, now: Any) -> Any:
     row = records.get(selection["anchors"]["owner"])
     fields(
         row,
@@ -392,7 +395,7 @@ def owner(selection, records, now):
     return row
 
 
-def capacity(selection, records, stage, now):
+def capacity(selection: dict[str, Any], records: Any, stage: Any, now: Any) -> Any:
     row = records.get(
         selection["anchors"]["a_capacity" if stage == "A" else "b_capacity"]
     )
@@ -464,7 +467,7 @@ def capacity(selection, records, stage, now):
     return row
 
 
-def ready(selection, records, now):
+def ready(selection: dict[str, Any], records: Records, now: Any) -> dict[str, Any]:
     """Metadata-only pre-submission gate. No future kernel identity is required."""
     validate_selection(selection)
     check_window(selection, now)
@@ -480,16 +483,18 @@ def ready(selection, records, now):
 class Budget:
     """One owner, precharge, exclusive writes, no refunds after uncertainty."""
 
+    inventory: list[Any]
+    directories: list[Any]
     def __init__(
         self,
-        root,
+        root: Path,
         *,
-        max_bytes,
-        max_creations,
-        deadline,
-        clock=time.monotonic_ns,
-        check=lambda: None,
-    ):
+        max_bytes: int,
+        max_creations: Any,
+        deadline: int,
+        clock: Callable[[], int]=time.monotonic_ns,
+        check: Callable[[], None]=lambda: None,
+    ) -> None:
         self.root = Path(root)
         private_directory(self.root.parent)
         self.max_bytes, self.max_creations = max_bytes, max_creations
@@ -506,12 +511,12 @@ class Budget:
             self.poisoned = True
             raise
 
-    def check(self):
+    def check(self) -> None:
         need(not self.poisoned, "AP2_ALLOCATION_UNCERTAIN_IO")
         need(self.clock() < self.deadline, "AP2_ALLOCATION_DEADLINE")
         self.extra_check()
 
-    def charge(self, size):
+    def charge(self, size: int) -> None:
         self.check()
         need(
             self.bytes + size <= self.max_bytes
@@ -521,15 +526,14 @@ class Budget:
         self.bytes += size
         self.creations += 1
 
-    @staticmethod
-    def sync(path):
+    def sync(self, path: Path) -> None:
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
 
-    def path(self, name):
+    def path(self, name: Any) -> Any:
         need(type(name) is str and len(name) <= 256, "AP2_ALLOCATION_PATH")
         parts = name.split("/")
         need(
@@ -542,7 +546,7 @@ class Budget:
         )
         return self.root / name
 
-    def mkdir(self, name):
+    def mkdir(self, name: str) -> None:
         path = self.path(name)
         private_directory(path.parent)
         self.charge(0)
@@ -555,10 +559,10 @@ class Budget:
             raise
         self.directories.append(name)
 
-    def write(self, name, obj):
+    def write(self, name: str, obj: Any) -> Any:
         return self.write_raw(name, canonical(obj))
 
-    def write_raw(self, name, raw):
+    def write_raw(self, name: str, raw: bytes) -> str:
         path = self.path(name)
         private_directory(path.parent)
         need(type(raw) is bytes)
@@ -587,7 +591,7 @@ class Budget:
         self.inventory.append({"name": name, "bytes": len(raw), "sha256": sha(raw)})
         return sha(raw)
 
-    def close(self, status):
+    def close(self, status: str) -> Any:
         return self.write(
             "manifest.json",
             {
@@ -601,7 +605,9 @@ class Budget:
         )
 
 
-def verify_stage(root, expected=None, *, expected_status=None):
+def verify_stage(root: str | Path, expected: Any=None, *, expected_status: Any=None) -> Any:
+    observed_files: set[Any]
+    observed_dirs: set[Any]
     raw = original(Path(root) / "manifest.json")
     if expected is not None:
         need(sha(raw) == expected, "AP2_ALLOCATION_MANIFEST_CHANGED")
@@ -669,7 +675,7 @@ def verify_stage(root, expected=None, *, expected_status=None):
     return obj
 
 
-def verify_source(selection, check=lambda: None):
+def verify_source(selection: dict[str, Any], check: Callable[..., Any]=lambda: None) -> None:
     root = Path(selection["paths"]["source"])
     for row in selection["source_files"]:
         check()
@@ -680,10 +686,11 @@ def verify_source(selection, check=lambda: None):
         )
 
 
-def _module(source, filename, name):
+def _module(source: Any, filename: Any, name: str) -> Any:
     spec = importlib.util.spec_from_file_location(
         name, Path(source) / "scripts" / filename
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -691,16 +698,16 @@ def _module(source, filename, name):
 
 def observe_kernel(
     *,
-    read_root=Path("/proc/self"),
-    cgroup_root=Path("/sys/fs/cgroup"),
-    check=lambda: None,
-):
+    read_root: Any=Path("/proc/self"),
+    cgroup_root: Any=Path("/sys/fs/cgroup"),
+    check: Callable[..., Any]=lambda: None,
+) -> dict[str, Any]:
     """Bounded originals; no qualification from namespace links alone."""
     total = 0
     errors = []
-    reads = []
+    reads: list[Any] = []
 
-    def read(path, limit=65536):
+    def read(path: Path, limit: int=65536) -> Any:
         nonlocal total
         check()
         need(len(reads) < 256, "AP2_ALLOCATION_KERNEL_READ_COUNT")
@@ -738,7 +745,7 @@ def observe_kernel(
             )
             return None
 
-    def ident(path):
+    def ident(path: Path) -> dict[str, int]:
         info = Path(path).stat(follow_symlinks=False)
         return {
             "device": info.st_dev,
@@ -763,11 +770,12 @@ def observe_kernel(
         and "\n" not in membership,
         "AP2_ALLOCATION_CGROUP_V2",
     )
+    assert membership is not None
     relative = membership[3:]
     need(".." not in Path(relative).parts, "AP2_ALLOCATION_CGROUP_V2")
     node = cgroup_root / relative.lstrip("/")
     before = ident(node)
-    ancestors = []
+    ancestors: list[Any] = []
     current = node
     while True:
         check()
@@ -775,7 +783,7 @@ def observe_kernel(
             len(ancestors) < 32 and current.is_relative_to(cgroup_root),
             "AP2_ALLOCATION_ANCESTOR_BOUND",
         )
-        row = {"path": str(current), "identity": ident(current)}
+        row: dict[str, Any] = {"path": str(current), "identity": ident(current)}
         for name in (
             "memory.max",
             "memory.high",
@@ -827,7 +835,7 @@ def observe_kernel(
     }
 
 
-def domain_from_kernel(value):
+def domain_from_kernel(value: Any) -> dict[str, Any]:
     """Derive known values, never turn unavailability/max into zero."""
     need(value["origin"] == "ACTUAL_READ_ONLY_KERNEL_OBSERVATION")
     need(value["boot_id"] is not None and value["mountinfo"] is not None)
@@ -891,11 +899,11 @@ def domain_from_kernel(value):
     }
 
 
-def same_domain(a, b):
+def same_domain(a: Any, b: Any) -> None:
     need(a == b, "AP2_ALLOCATION_DOMAIN_CHANGED")
 
 
-def collection_guard(source, output, records, selection_path, *, extra_reads=()):
+def collection_guard(source: Any, output: Path, records: Path, selection_path: Path, *, extra_reads: Sequence[Any]=()) -> None:
     """Read-only collector scope; no native-isolation claim or privilege change."""
     diagnostic = _module(
         source, "stage12_wf_ap2_diagnostic.py", "ap2_collection_policy"
@@ -908,10 +916,10 @@ def collection_guard(source, output, records, selection_path, *, extra_reads=())
         root: identity(root.stat(follow_symlinks=False)) for root in extra_reads
     }
 
-    def deny(*args, **kwargs):
+    def deny(*args: Any, **kwargs: Any) -> None:
         raise AllocationError("AP2_ALLOCATION_ACCESS_DENIED")
 
-    def descriptor_path(fd):
+    def descriptor_path(fd: int) -> Any:
         if sys.platform == "linux":
             need(proc.current(), "AP2_ALLOCATION_PROCESS_CHANGED")
             return os.readlink("/proc/self/fd/" + str(fd))
@@ -921,7 +929,7 @@ def collection_guard(source, output, records, selection_path, *, extra_reads=())
             fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
         )
 
-    def allowed(path, write, flags=0):
+    def allowed(path: Any, write: Any, flags: int=0) -> None:
         if type(path) is int:
             path = descriptor_path(path)
         path = Path(os.fsdecode(path))
@@ -963,7 +971,7 @@ def collection_guard(source, output, records, selection_path, *, extra_reads=())
             "AP2_ALLOCATION_ACCESS_DENIED",
         )
 
-    def audit(event, args):
+    def audit(event: str, args: tuple[Any, ...]) -> None:
         if event.startswith(
             ("socket.", "subprocess.", "os.exec", "os.spawn")
         ) or event in ("os.system", "os.fork", "os.posix_spawn"):
@@ -1004,10 +1012,11 @@ def collection_guard(source, output, records, selection_path, *, extra_reads=())
     sys.addaudithook(audit)
     from safe_geocoding_pipeline.preprocessing.stages import s12_transport
 
-    s12_transport.Secret.runtime = s12_transport.Secret.private_file = deny
+    setattr(s12_transport.Secret, 'runtime', deny)
+    setattr(s12_transport.Secret, 'private_file', deny)
 
 
-def native_threads():
+def native_threads() -> int:
     with Path("/proc/self/status").open("rb", buffering=0) as stream:
         raw = stream.read(8193)
     need(len(raw) <= 8192, "AP2_ALLOCATION_PROCESS_STATUS_BOUND")
@@ -1017,15 +1026,15 @@ def native_threads():
 
 
 def collect(
-    selection,
-    selection_path,
-    selection_hash,
+    selection: dict[str, Any],
+    selection_path: Path,
+    selection_hash: Any,
     *,
-    clock=time.monotonic_ns,
-    kernel_reader=observe_kernel,
-    inventory_reader=None,
-    thread_reader=native_threads,
-):
+    clock: Callable[[], int]=time.monotonic_ns,
+    kernel_reader: Callable[..., Any]=observe_kernel,
+    inventory_reader: Callable[..., Any] | None=None,
+    thread_reader: Callable[..., Any]=native_threads,
+) -> dict[str, Any]:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("WF-AP2 bounded metadata bootstrap")
@@ -1034,7 +1043,7 @@ def collect(
     ready(selection, records, now_utc())
     selected = selection["limits"]["stages"]["A"]
     deadline = start + selected["seconds"] * 10**9
-    watermarks = {
+    watermarks: dict[str, Any] = {
         "checks": 0,
         "maximum_observed_rss_bytes": 0,
         "maximum_observed_native_threads": 0,
@@ -1042,7 +1051,7 @@ def collect(
         "last_check_mono_ns": None,
     }
 
-    def check():
+    def check() -> None:
         tick = clock()
         need(tick < deadline, "AP2_ALLOCATION_DEADLINE")
         check_window(selection, now_utc())
@@ -1141,8 +1150,8 @@ def collect(
 
 
 def verify_release(
-    selection, records, bootstrap, review, *, now, kernel_reader=observe_kernel
-):
+    selection: dict[str, Any], records: Any, bootstrap: str | Path, review: dict[str, Any], *, now: Any, kernel_reader: Callable[..., Any]=observe_kernel
+) -> tuple[Any, Any, Any, Any]:
     """Only verify supplied original authority/facts; create no assertion here."""
     own = owner(selection, records, now)
     need(own["conditional_B"] is True, "AP2_ALLOCATION_B_NOT_AUTHORIZED")
@@ -1312,18 +1321,19 @@ def verify_release(
 
 
 def materialize(
-    selection,
-    facts,
-    domain,
-    logical,
-    runtime_inventory,
-    review,
-    records,
-    budget,
+    selection: dict[str, Any],
+    facts: dict[str, Any],
+    domain: Any,
+    logical: Any,
+    runtime_inventory: Any,
+    review: dict[str, Any],
+    records: Any,
+    budget: Any,
     *,
-    for_review=False,
-):
+    for_review: bool=False,
+) -> dict[str, Any] | tuple[Any, Any, Any, Any, Any, Any, Any]:
     """Derive UNISSUED review subjects or bind independently verified facts."""
+    from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract
     source = Path(selection["paths"]["source"])
     diagnostic = _module(
         source, "stage12_wf_ap2_diagnostic.py", "ap2_binding_diagnostic"
@@ -1357,7 +1367,7 @@ def materialize(
         for role in ("owner", "operator", "policy_freeze", "selection", "transport")
     }
     role_hashes = {role: digest(value) for role, value in roles.items()}
-    resources = {
+    resources: dict[str, Any] = {
         "admission_memory_bytes": 4 * 2**30,
         "capacity_basis_sha256": selection["anchors"]["b_capacity"],
         "process_overhead_bytes": 2**30,
@@ -1370,7 +1380,7 @@ def materialize(
         "scheduler_guard_ms": 100,
         "writer_guard_ms": 5000,
     }
-    transport = {"scope": SCOPE, "authority": "TEST_ONLY_NO_NETWORK"}
+    transport: dict[str, Any] = {"scope": SCOPE, "authority": "TEST_ONLY_NO_NETWORK"}
     preserved = s12_assets.hashes()
     campaigns, phases = [], []
     # The temporary nonzero pointer is removed by the adopted acyclic scope;
@@ -1391,14 +1401,14 @@ def materialize(
         observations = (duration + 49) // 50 + 2
         f = 4 * observations + 8
         sample_bytes = 4096 * f + 8 * (512 * f + 4096)
-        profile = {
+        profile: dict[str, Any] = {
             "schema_version": a.PROFILE,
             "scope": a.SCOPE,
             "rule_bundle_sha256": a.RULE_BUNDLE,
             "policy_freeze_record_sha256": role_hashes["policy_freeze"],
             "preserved": {
                 "operations_v1_sha256": preserved[s12_operations.VERSION].hex(),
-                "materialization_sha256": preserved[a.c.MATERIALIZATION].hex(),
+                "materialization_sha256": preserved[s12_retrieval_contract.MATERIALIZATION].hex(),
                 "response_validation_sha256": preserved[s12_response.VALIDATION].hex(),
                 "public_audit_source_sha256": "b43134525b99b60767d9661d334ccf743d101f06e85be42350483048a1c9d8f4",
             },
@@ -1428,7 +1438,7 @@ def materialize(
             "sampling_runtime_bound_sha256": pending_pointer,
             **a.assurance_fields(),
         }
-        budget_row = {
+        budget_row: dict[str, Any] = {
             "data_observations": data,
             "required_control_observations": controls,
             "reserved_control_observations": 0,
@@ -1440,7 +1450,7 @@ def materialize(
             "storage_bytes": (5 * count + 1) * 2**27 + sample_bytes,
             "event_count": 19 * 5 * count + 40 + 2 * observations + 4,
         }
-        plan = {
+        plan: dict[str, Any] = {
             "schema_version": a.PLAN,
             "scope": a.SCOPE,
             "operations_profile_sha256": digest(profile),
@@ -1496,7 +1506,7 @@ def materialize(
                 "hold_regular_acks": hold,
             }
         )
-    config = {
+    config: dict[str, Any] = {
         "version": diagnostic.CONFIG_VERSION,
         "window_start": window_start,
         "window_end": window_end,
@@ -1515,7 +1525,7 @@ def materialize(
             )
         },
     }
-    graph = {
+    graph: dict[str, Any] = {
         "version": "stage12_wf_ap2_allocation_graph_v1",
         "scope": SCOPE,
         "source_sha": selection["source_sha"],
@@ -1526,7 +1536,7 @@ def materialize(
         "python_invocations": ["COLLECT", "BIND", "DENIED_DIAGNOSTIC"],
         "no_protected_graph": True,
     }
-    enforcement = {
+    enforcement: dict[str, Any] = {
         "version": "stage12_wf_ap2_actual_enforcement_v1",
         "scope": SCOPE,
         "bootstrap_manifest_sha256": review["bootstrap_manifest_sha256"],
@@ -1539,7 +1549,7 @@ def materialize(
         fields(row, ("name", "bytes"))
         need(row["name"] == name)
         allocations.append({**row, "evidence_sha256": selection["anchors"]["logical"]})
-    bound = {
+    bound: dict[str, Any] = {
         "schema_version": m.BOUND,
         "scope": a.SCOPE,
         "method": m.METHOD,
@@ -1570,7 +1580,7 @@ def materialize(
     }
     subject = dict(bound)
     subject.pop("technical_review_record_sha256")
-    technical = {
+    technical: dict[str, Any] = {
         "version": "stage12_wf_ap2_bound_review_v1",
         "scope": a.SCOPE,
         "disposition": "PASS",
@@ -1610,14 +1620,14 @@ def materialize(
         "AP2_ALLOCATION_DERIVED_REVIEW_MISMATCH",
     )
 
-    integration_text = {
+    integration_text: dict[str, Any] = {
         "version": "stage12_wf_ap2_delegated_binding_review_v1",
         "independent_fact_review_sha256": digest(review),
         "mechanical_binding_under_owner_delegation": True,
         "owner_review_of_future_hashes_claimed": False,
         "operator_or_capacity_attestation_created": False,
     }
-    sampling_evidence = {
+    sampling_evidence: dict[str, Any] = {
         "runtime_bounds": [digest(bound)],
         "technical_reviews": [digest(technical)],
         "enforcement": [digest(enforcement)],
@@ -1632,7 +1642,7 @@ def materialize(
         ),
         "logical": [selection["anchors"]["logical"]],
     }
-    binding_review = {
+    binding_review: dict[str, Any] = {
         "version": diagnostic.REVIEW_VERSION,
         "scope": SCOPE,
         "disposition": "PASS",
@@ -1686,7 +1696,7 @@ def materialize(
         "runtime_inventory": runtime_inventory,
         "responses": replay["responses"],
     }
-    resources_record = {
+    resources_record: dict[str, Any] = {
         "version": "stage12_wf_ap2_diagnostic_resources_v1",
         "scope": SCOPE,
         "source_sha": selection["source_sha"],
@@ -1696,7 +1706,7 @@ def materialize(
         "capacity_entitlement_verified": True,
     }
     data["selection"]["resource_review_sha256"] = digest(resources_record)
-    selection_record = {
+    selection_record: dict[str, Any] = {
         "version": "stage12_wf_ap2_diagnostic_selection_v1",
         "scope": SCOPE,
         "status": "ISSUED",
@@ -1726,8 +1736,8 @@ def materialize(
 
 
 def bind(
-    selection, selection_hash, *, clock=time.monotonic_ns, kernel_reader=observe_kernel
-):
+    selection: dict[str, Any], selection_hash: Any, *, clock: Callable[[], int]=time.monotonic_ns, kernel_reader: Callable[..., Any]=observe_kernel
+) -> dict[str, Any]:
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 
     require_goethe_nhr_slurm("WF-AP2 delegated factual binding")
@@ -1767,6 +1777,7 @@ def bind(
     result = materialize(
         selection, facts, domain, logical, inventory, review, records, budget
     )
+    assert isinstance(result, tuple)
     (
         data,
         roles,
@@ -1844,7 +1855,7 @@ def bind(
     return {"input_sha256": input_hash, "review_binding_sha256": digest(binding_review)}
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("ready", "collect", "bind"))
     parser.add_argument("--selection", type=Path, required=True)

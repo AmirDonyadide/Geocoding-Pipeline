@@ -1,9 +1,13 @@
 """Offline synthetic timing boundaries; no protected bytes, keys or services."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 import threading
 
 import pytest
 
+import os
 from safe_geocoding_pipeline.preprocessing import stage12_probe_cli as cli
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_checkpoints as cp
 from safe_geocoding_pipeline.preprocessing.stages import s12_public_journal as journal
@@ -23,7 +27,7 @@ from test_stage12_public_scheduler import (
 )
 
 
-def rows(observer):
+def rows(observer: Any) -> list[dict[str, Any]]:
     records = []
     result = cp.read_prefix(
         observer.checkpoints.root, record_consumer=lambda n, row: records.append(row)
@@ -34,24 +38,25 @@ def rows(observer):
 
 @pytest.mark.parametrize("cause", ["PERIODIC", "START_RESERVE"])
 def test_real_resource_boundaries_and_exact_original_association(
-    tmp_path, cause, monkeypatch
-):
+    tmp_path: Path, cause: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     observer = timing.PublicTiming(
         tmp_path / "telemetry", phase_count=2, interval_seconds=60
     )
     observer.set_phase(2)
     ctl.timing_observer = observer
+    assert observer.checkpoints is not None
     original = observer.checkpoints.record
 
-    def record(row):
+    def record_sample(row: Any) -> None:
         assert not ctl.safety._is_owned()
         if cause == "PERIODIC":
             assert not ctl.sample_slot.locked()
         assert threading.current_thread() is not ctl.writer.thread
         original(row)
 
-    monkeypatch.setattr(observer.checkpoints, "record", record)
+    monkeypatch.setattr(observer.checkpoints, "record", record_sample)
     try:
         clock.advance(50_000_000)
         ctl.resource(cause)
@@ -86,7 +91,7 @@ def test_real_resource_boundaries_and_exact_original_association(
         ctl.writer.abort()
 
 
-def test_append_action_return_and_future_postaction_are_separate(tmp_path):
+def test_append_action_return_and_future_postaction_are_separate(tmp_path: Path) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     observer = timing.PublicTiming(
         tmp_path / "telemetry", phase_count=1, interval_seconds=60
@@ -96,9 +101,14 @@ def test_append_action_return_and_future_postaction_are_separate(tmp_path):
     old_guard = ctl.writer.storage_guard
     traces = []
     begin = observer.begin
-    observer.begin = lambda *a: traces.append(begin(*a)) or traces[-1]
+    def record_begin(*args: Any) -> Any:
+        trace = begin(*args)
+        traces.append(trace)
+        return trace
 
-    def guard():
+    setattr(observer, "begin", record_begin)
+
+    def guard() -> None:
         entered.set()
         assert release.wait(2)
         clock.advance(7)
@@ -107,7 +117,7 @@ def test_append_action_return_and_future_postaction_are_separate(tmp_path):
     ctl.writer.storage_guard = guard
     errors = []
 
-    def collect():
+    def collect() -> None:
         try:
             ctl.resource("PERIODIC")
         except BaseException as error:
@@ -118,6 +128,7 @@ def test_append_action_return_and_future_postaction_are_separate(tmp_path):
         worker.start()
         assert entered.wait(2)
         trace = traces[0]
+        assert trace is not None
         assert trace.values["append_complete_ns"] is not None
         assert trace.values["writer_action_return_ns"] is not None
         assert trace.values["post_action_complete_ns"] is None
@@ -141,8 +152,8 @@ def test_append_action_return_and_future_postaction_are_separate(tmp_path):
 
 @pytest.mark.parametrize("failure", ["action", "postaction", "timeout", "free"])
 def test_failure_partial_rows_do_not_invent_later_completion(
-    tmp_path, failure, monkeypatch
-):
+    tmp_path: Path, failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ctl, clock, start = sampling_controller(
         tmp_path, lambda: 2**42, writer_guard_ms=100
     )
@@ -176,6 +187,7 @@ def test_failure_partial_rows_do_not_invent_later_completion(
             assert record["writer_action_return_ns"] is None
         if failure in ("timeout", "free"):
             assert record["future_completion_ns"] is None
+        assert observer.checkpoints is not None
         raw = b"".join(p.read_bytes() for p in observer.checkpoints.root.iterdir())
         assert b"UNSAFE_SYNTHETIC" not in raw
         # A late writer's completion cannot revise the frozen uncertain row.
@@ -189,8 +201,8 @@ def test_failure_partial_rows_do_not_invent_later_completion(
 
 
 def test_supplementary_failure_never_poisons_authoritative_writer(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ctl, clock, start = sampling_controller(tmp_path, lambda: 2**42)
     observer = timing.PublicTiming(
         tmp_path / "telemetry", phase_count=1, interval_seconds=60
@@ -212,7 +224,10 @@ def test_supplementary_failure_never_poisons_authoritative_writer(
         ctl.writer.abort()
 
 
-def test_charged_caps_uncertainty_and_truncation_remain_explicit(tmp_path, monkeypatch):
+def test_charged_caps_uncertainty_and_truncation_remain_explicit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     observer = timing.PublicTiming(
         tmp_path / "telemetry",
         phase_count=1,
@@ -236,7 +251,7 @@ def test_charged_caps_uncertainty_and_truncation_remain_explicit(tmp_path, monke
         tmp_path / "broken", phase_count=1, interval_seconds=60
     )
     monkeypatch.setattr(
-        cp.os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("private"))
+        os, "fsync", lambda *_: (_ for _ in ()).throw(OSError("private"))
     )
     with pytest.raises(cp.CheckpointError):
         broken.close()
@@ -246,7 +261,7 @@ def test_charged_caps_uncertainty_and_truncation_remain_explicit(tmp_path, monke
     assert state["checkpoint"]["reserved_files"] == 1
 
 
-def test_enabled_and_disabled_full_synthetic_path_keep_authoritative_behavior(tmp_path):
+def test_enabled_and_disabled_full_synthetic_path_keep_authoritative_behavior(tmp_path: Path) -> None:
     reports = []
     for enabled in (False, True):
         root = tmp_path / str(enabled)
@@ -287,8 +302,8 @@ def test_enabled_and_disabled_full_synthetic_path_keep_authoritative_behavior(tm
         assert reports[0]["blocks"][0][key] == reports[1]["blocks"][0][key]
 
 
-def test_reservation_fits_selected_task_budget_and_real_adapter(tmp_path):
-    config = {
+def test_reservation_fits_selected_task_budget_and_real_adapter(tmp_path: Path) -> None:
+    config: dict[str, Any] = {
         "resources": {"allocated_disk_bytes": 512 * 2**30},
         "campaigns": [
             {
@@ -318,7 +333,7 @@ def test_reservation_fits_selected_task_budget_and_real_adapter(tmp_path):
     assert not (tmp_path / "never-created").exists()
 
 
-def test_100_fully_populated_20hz_rows_fit_default_chunk_losslessly(tmp_path):
+def test_100_fully_populated_20hz_rows_fit_default_chunk_losslessly(tmp_path: Path) -> None:
     writer = cp.Checkpoints(
         tmp_path / "compact", row_schema=cp.PUBLIC_SCHEMA, interval_seconds=60
     )
@@ -341,7 +356,7 @@ def test_100_fully_populated_20hz_rows_fit_default_chunk_losslessly(tmp_path):
     assert writer.snapshot()["persisted_bytes"] <= 32768
 
 
-def test_outstanding_shutdown_is_explicit_without_waiting_for_blocked_sampler(tmp_path):
+def test_outstanding_shutdown_is_explicit_without_waiting_for_blocked_sampler(tmp_path: Path) -> None:
     observer = timing.PublicTiming(
         tmp_path / "telemetry", phase_count=1, interval_seconds=60
     )
@@ -357,8 +372,8 @@ def test_outstanding_shutdown_is_explicit_without_waiting_for_blocked_sampler(tm
 
 @pytest.mark.parametrize("observer_fails", [False, True])
 def test_runtime_failure_retains_sampler_aggregates_and_primary_reason(
-    tmp_path, monkeypatch, observer_fails
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observer_fails: bool
+) -> None:
     from test_stage12_public_runtime import (
         test_actual_coordinator_capture_report_reopen_and_failure_honesty as exercise,
     )
@@ -374,7 +389,7 @@ def test_runtime_failure_retains_sampler_aggregates_and_primary_reason(
             observer, "close", lambda: (_ for _ in ()).throw(OSError("private"))
         )
 
-    def injected(*a, **kw):
+    def injected(*a: Any, **kw: Any) -> Any:
         summary = execute(*a, **kw, timing_observer=observer)
         summaries.append(summary)
         return summary
@@ -398,8 +413,8 @@ def test_runtime_failure_retains_sampler_aggregates_and_primary_reason(
 
 @pytest.mark.parametrize("disabled", [False, True])
 def test_actual_matrix_execute_default_enable_and_explicit_false_optout(
-    tmp_path, monkeypatch, disabled
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disabled: bool
+) -> None:
     from test_stage12_public_matrix import (
         test_matrix_runtime_gates_reconciliation_and_shared_budget as exercise,
     )
@@ -407,7 +422,7 @@ def test_actual_matrix_execute_default_enable_and_explicit_false_optout(
     execute = runtime.execute
     summaries = []
 
-    def observed(*a, **kw):
+    def observed(*a: Any, **kw: Any) -> Any:
         if disabled:
             kw["timing_observer"] = False
         result = execute(*a, **kw)

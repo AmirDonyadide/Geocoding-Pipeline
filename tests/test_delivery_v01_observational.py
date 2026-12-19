@@ -1,5 +1,8 @@
 """Exact local observational grants, synthetic operator evidence, and no network."""
 
+from __future__ import annotations
+from pathlib import Path
+from typing import Any
 from dataclasses import replace
 import json
 
@@ -9,7 +12,6 @@ import pytest
 from safe_geocoding_pipeline.delivery_v01 import (
     response_capture,
     response_snapshot,
-    responses,
     run,
 )
 from safe_geocoding_pipeline.preprocessing import stage12_development_cli as cli
@@ -29,7 +31,15 @@ from test_stage12_b2_runtime import Grants
 
 
 class ObservationalFixture:
-    def __init__(self, path, monkeypatch, capsys, failure=None):
+    fake_grants: Grants
+
+    def __init__(
+        self,
+        path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        failure: str | None=None,
+    ) -> None:
         self.base = base = Fixture(path, monkeypatch, capsys)
         self.world = w = base.world
         self.records = w.records
@@ -40,10 +50,10 @@ class ObservationalFixture:
         self.base.output = self.output
         self.gate = base.fixture_gate
         self.gate.scope = b.SYNTHETIC
-        self.calls = []
-        self.emit_times = []
+        self.calls: list[Any] = []
+        self.emit_times: list[int] = []
         self.capsys = capsys
-        self.closure = None
+        self.closure: str | None = None
         self.uncertain = False
         self.interrupt = False
         profile, profile_record = self._profile(failure)
@@ -188,8 +198,9 @@ class ObservationalFixture:
         }
         self.window_grants = Grants()
 
-    def _profile(self, failure):
+    def _profile(self, failure: str | None) -> tuple[Any, Any]:
         w, gate = self.world, self.gate
+        assert gate.preflight_hash is not None
         pre = w.records.get(gate.preflight_hash, "window_observation")
         view = w.put(
             {
@@ -251,7 +262,7 @@ class ObservationalFixture:
             record["service_view_record_sha256"] = H
         return profile, record
 
-    def invoke(self, phase):
+    def invoke(self, phase: Any) -> tuple[Any, Any]:
         result = cli.main(
             [
                 phase,
@@ -274,10 +285,10 @@ class ObservationalFixture:
         output = self.capsys.readouterr().out
         return result, json.loads(output) if not result else output
 
-    def _planner(self):
+    def _planner(self) -> Any:
         return obs.Planner(self.config, self.plan_root, self.base.scratch, H)
 
-    def prepare_fixture_grants(self):
+    def prepare_fixture_grants(self) -> Any:
         plan = self._planner().plan()
         binding = b.binding_id(
             self.gate.records.get(self.gate.binding_hash, "observation_binding")
@@ -331,7 +342,7 @@ class ObservationalFixture:
             )
         return plan
 
-    def authorize(self, purpose, digest, context):
+    def authorize(self, purpose: str, digest: Any, context: Any) -> None:
         exact = {
             "purpose": purpose,
             "evidence_sha256": digest,
@@ -341,7 +352,7 @@ class ObservationalFixture:
             exact in self.window_grants.items, "FIXTURE_OBSERVATIONAL_GRANT_MISMATCH"
         )
 
-    def record(self, target):
+    def record(self, target: Any) -> Any:
         self.calls.append(target)
         self.emit_times.append(self.clock.now_ns())
         if self.interrupt:
@@ -358,7 +369,7 @@ class ObservationalFixture:
             body([] if b"fixture%20no%20result" in target else [feature()] * 3)
         )
 
-    def run_phase(self, args):
+    def run_phase(self, args: Any) -> Any:
         assert args.phase == obs.RUN and args.output == self.output
         return exercise.FixtureRun(
             self._planner(),
@@ -369,7 +380,7 @@ class ObservationalFixture:
             self.record,
         ).execute(self.closure)
 
-    def close(self, *, future=False, mismatch=False):
+    def close(self, *, future: bool=False, mismatch: bool=False) -> None:
         digest = self.base.close(
             future=future, mismatch=mismatch, stop_name="stop.json"
         )
@@ -393,8 +404,8 @@ class ObservationalFixture:
 
 
 def test_observational_plan_then_fixture_dispatch_and_reviewed_map_back(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys)
     code, summary = fixture.invoke(obs.PREFLIGHT)
     assert (
@@ -446,7 +457,7 @@ def test_observational_plan_then_fixture_dispatch_and_reviewed_map_back(
     assert [tuple(link[k] for k in link_key) for link in links] == [
         tuple(link[k] for k in link_key) for link in original_links
     ]
-    by_execution = {}
+    by_execution: dict[str, Any] = {}
     for candidate in candidates:
         by_execution.setdefault(candidate["request_execution_id"], []).append(
             candidate["rank"]
@@ -512,7 +523,12 @@ def test_observational_plan_then_fixture_dispatch_and_reviewed_map_back(
         "echo",
     ],
 )
-def test_wrong_binding_never_opens_snapshot(tmp_path, monkeypatch, capsys, failure):
+def test_wrong_binding_never_opens_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys, failure=failure)
     monkeypatch.setattr(
         response_snapshot,
@@ -524,8 +540,8 @@ def test_wrong_binding_never_opens_snapshot(tmp_path, monkeypatch, capsys, failu
 
 
 def test_installed_dispatch_stops_before_configuration_read(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(
         storage, "read", lambda *_a, **_kw: pytest.fail("closed entry opened a file")
@@ -535,8 +551,8 @@ def test_installed_dispatch_stops_before_configuration_read(
 
 
 def test_reopen_after_local_revocation_never_reads_snapshot(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys)
     assert fixture.invoke(obs.PREFLIGHT)[0] == 0
     workload = fixture.plan_root / "workload.json"
@@ -555,8 +571,8 @@ def test_reopen_after_local_revocation_never_reads_snapshot(
 
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_unknown_first_attempt_cannot_be_resent(
-    tmp_path, monkeypatch, capsys, interrupt
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], interrupt: bool
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys)
     assert fixture.invoke(obs.PREFLIGHT)[0] == 0
     fixture.prepare_fixture_grants()
@@ -579,7 +595,12 @@ def test_unknown_first_attempt_cannot_be_resent(
 
 
 @pytest.mark.parametrize("failure", ["future", "mismatch"])
-def test_bad_postflight_cannot_publish(tmp_path, monkeypatch, capsys, failure):
+def test_bad_postflight_cannot_publish(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys)
     assert fixture.invoke(obs.PREFLIGHT)[0] == 0
     fixture.prepare_fixture_grants()
@@ -598,8 +619,8 @@ def test_bad_postflight_cannot_publish(tmp_path, monkeypatch, capsys, failure):
 
 
 def test_immutable_candidate_schema_cannot_be_adopted_on_reopen(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     fixture = ObservationalFixture(tmp_path, monkeypatch, capsys)
     assert fixture.invoke(obs.PREFLIGHT)[0] == 0
     fixture.prepare_fixture_grants()
@@ -608,13 +629,13 @@ def test_immutable_candidate_schema_cannot_be_adopted_on_reopen(
     fixture.close()
     publish = run._publish_once
 
-    def interrupt_manifest(path, record):
+    def interrupt_manifest(path: Path, record: Any) -> Any:
         if path == fixture.output / "manifest.json":
             raise RuntimeError("synthetic interruption before manifest publication")
         return publish(path, record)
 
     with monkeypatch.context() as monkey:
-        monkey.setattr(responses.run, "_publish_once", interrupt_manifest)
+        monkey.setattr(run, "_publish_once", interrupt_manifest)
         assert fixture.invoke(obs.RUN)[0] == 2
     marker = fixture.output / "candidate-index.json"
     receipt = json.loads(marker.read_bytes())

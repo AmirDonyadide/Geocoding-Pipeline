@@ -1,5 +1,7 @@
 """Actual monitor/writer diagnostics; synthetic observations confer no authority."""
 
+from __future__ import annotations
+from typing import Any, Iterator
 from copy import deepcopy
 import importlib.util
 import io
@@ -8,6 +10,7 @@ from types import SimpleNamespace
 import time
 
 import pytest
+import os
 from test_stage12_public_operations_v2 import offline  # noqa: F401
 from test_s12_ra_g1_core import H, selection, observation, original_observation
 from test_s12_ra_g1_bootstrap30 import bootstrap_inputs
@@ -20,26 +23,27 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_public_diagnostics 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load(name):
+def load(name: str) -> Any:
     spec = importlib.util.spec_from_file_location(
         "synthetic_monitor_diagnostics_" + name, ROOT / "scripts" / (name + ".py")
     )
+    assert spec is not None and spec.loader is not None
     value = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(value)
     return value
 
 
 @pytest.fixture
-def controller():
+def controller() -> Any:
     return load("stage12_ra_g1_allocation")
 
 
 @pytest.fixture
-def actual_failure(tmp_path, controller, monkeypatch):
+def actual_failure(tmp_path: Path, controller: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Real daemon monitor and writer, original retention and fsync/ACK path."""
     active = []
 
-    def run(mode):
+    def run(mode: str) -> SimpleNamespace:
         root = tmp_path / mode
         root.mkdir(mode=0o700)
         originals = root / "originals"
@@ -55,10 +59,10 @@ def actual_failure(tmp_path, controller, monkeypatch):
             original_root=originals, startup_trace=trace,
         )
         injected = []
-        actual_fsync = m.os.fsync
+        actual_fsync = os.fsync
         armed = [False]
 
-        def fsync(fd):
+        def fsync(fd: int) -> Any:
             if armed[0] and fd == writer.fd:
                 if mode == "writer_failure":
                     injected.append(("WRITER", 28, time.monotonic_ns()))
@@ -67,7 +71,7 @@ def actual_failure(tmp_path, controller, monkeypatch):
                     time.sleep(1.10)
             return actual_fsync(fd)
 
-        def observe(kind):
+        def observe(kind: str) -> dict[Any, Any]:
             if kind == "PERIODIC" and mode == "acquisition_failure":
                 injected.append(("MONITOR", 5, time.monotonic_ns()))
                 raise OSError(5, "PRIVATE_ADDRESS_SECRET_MUST_NOT_ECHO")
@@ -91,7 +95,7 @@ def actual_failure(tmp_path, controller, monkeypatch):
         trace.bind_monitor(resource)
         resource.start()
         armed[0] = True
-        monkeypatch.setattr(m.os, "fsync", fsync)
+        monkeypatch.setattr(os, "fsync", fsync)
         until = time.monotonic() + 4
         while time.monotonic() < until:
             if resource.failure is not None or mode == "delayed_ack" and resource.seq >= 2:
@@ -126,8 +130,8 @@ def actual_failure(tmp_path, controller, monkeypatch):
     ("acquisition_failure", 5, "MONITOR"), ("writer_failure", 28, "WRITER"),
 ])
 def test_actual_primary_is_retained_before_cleanup_and_safe_stdout(
-    actual_failure, controller, mode, errno, source, monkeypatch
-):
+    actual_failure: Any, controller: Any, mode: str, errno: int, source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     actual = actual_failure(mode)
     state = actual.before_cleanup
     fault = state["runtime_monitor"]["first_primary"]
@@ -154,7 +158,7 @@ def test_actual_primary_is_retained_before_cleanup_and_safe_stdout(
     assert actual.trace.snapshot()["primary_failure"]["errno"] == errno
     assert actual.trace.snapshot()["cleanup_failure"]["code"] == "RA_G1_DEADLINE"
 
-    def denied_failed_writer(*args, **kwargs):
+    def denied_failed_writer(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("diagnostic must never use failed monitor writer")
 
     monkeypatch.setattr(actual.writer, "append", denied_failed_writer)
@@ -170,8 +174,8 @@ def test_actual_primary_is_retained_before_cleanup_and_safe_stdout(
 
 @pytest.mark.parametrize("mode", ["acquisition_gap", "delayed_ack"])
 def test_genuine_acquisition_gap_and_delayed_ack_remain_gap_with_distinct_states(
-    actual_failure, mode
-):
+    actual_failure: Any, mode: str
+) -> None:
     actual = actual_failure(mode)
     assert actual.error.args == ("RA_G1_MONITOR_GAP",)
     state = actual.before_cleanup["runtime_monitor"]
@@ -187,7 +191,7 @@ def test_genuine_acquisition_gap_and_delayed_ack_remain_gap_with_distinct_states
         assert state["acquisition"]["exit_mono_ns"] - state["acquisition"]["enter_mono_ns"] < m.MAX_GAP_NS
 
 
-def worst_snapshot(controller):
+def worst_snapshot(controller: Any) -> dict[str, Any]:
     maximum = 2**64 - 1
     code = max(m.DIAGNOSTIC_CODES, key=len)
     stage = max(controller.StartupTrace.DIAGNOSTIC_STAGES, key=len)
@@ -203,7 +207,7 @@ def worst_snapshot(controller):
     )
 
 
-def test_full48_entry_and_uint64_diagnostic_remains_within_original8192(controller):
+def test_full48_entry_and_uint64_diagnostic_remains_within_original8192(controller: Any) -> None:
     maximum = 2**64 - 1
     trace = controller.StartupTrace(maximum, clock_ns=lambda: maximum)
     trace.enable_monitor_diagnostics()
@@ -222,7 +226,7 @@ def test_full48_entry_and_uint64_diagnostic_remains_within_original8192(controll
 
 
 @pytest.mark.parametrize("tamper", ["unsafe_stage", "unsafe_code", "unknown_field", "oversized_integer"])
-def test_invalid_diagnostic_scalar_is_never_retained_or_echoed(controller, tamper):
+def test_invalid_diagnostic_scalar_is_never_retained_or_echoed(controller: Any, tamper: str) -> None:
     trace = controller.StartupTrace()
     trace.enable_monitor_diagnostics()
     state = worst_snapshot(controller)
@@ -240,7 +244,7 @@ def test_invalid_diagnostic_scalar_is_never_retained_or_echoed(controller, tampe
     assert b"PRIVATE_ADDRESS_SECRET" not in trace.encoded_snapshot()
 
 
-def test_old_trace_v1_retains_original_shape_and_does_not_opt_in(controller):
+def test_old_trace_v1_retains_original_shape_and_does_not_opt_in(controller: Any) -> None:
     trace = controller.StartupTrace(10, clock_ns=lambda: 10)
     before = deepcopy(trace.snapshot())
     trace.monitor_failure(worst_snapshot(controller))
@@ -252,7 +256,7 @@ def test_old_trace_v1_retains_original_shape_and_does_not_opt_in(controller):
 
 
 # Request the imported fixture by its registered pytest name.
-def test_new_outer_requires_new_compiler_and_all_three_bootstrap_proofs(world):  # noqa: F811
+def test_new_outer_requires_new_compiler_and_all_three_bootstrap_proofs(world: Any) -> None:  # noqa: F811
     controller = world.m
     old = deepcopy(world.s)
     _, adoption, _ = bootstrap_inputs()
@@ -283,14 +287,14 @@ def test_new_outer_requires_new_compiler_and_all_three_bootstrap_proofs(world): 
 
 
 def test_phase_runner_stdout_bridge_runs_on_real_failure_snapshot(
-    actual_failure, monkeypatch, capsys
-):
+    actual_failure: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     actual = actual_failure("writer_failure")
     runner = load("stage12_ra_g1_diagnostic")
     runner.ACTIVE_DIAGNOSTIC_TRACE = actual.trace
     runner.ACTIVE_DIAGNOSTIC_CHECK = lambda: None
 
-    def fail_main():
+    def fail_main() -> None:
         raise actual.error
 
     monkeypatch.setattr(runner, "main", fail_main)
@@ -302,8 +306,8 @@ def test_phase_runner_stdout_bridge_runs_on_real_failure_snapshot(
 
 
 def test_phase_runner_stdout_is_charged_once_and_cannot_create_late_success(
-    controller, monkeypatch, capsys
-):
+    controller: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     from safe_geocoding_pipeline.preprocessing.stages.s12_ra_g1_public import ApplicationControls
 
     trace = controller.StartupTrace()
@@ -317,7 +321,7 @@ def test_phase_runner_stdout_is_charged_once_and_cannot_create_late_success(
     runner = load("stage12_ra_g1_diagnostic")
     runner.ACTIVE_DIAGNOSTIC_TRACE = trace
 
-    def expired():
+    def expired() -> None:
         raise RuntimeError("RA_G1_DEADLINE")
 
     runner.ACTIVE_DIAGNOSTIC_CHECK = expired
@@ -327,7 +331,7 @@ def test_phase_runner_stdout_is_charged_once_and_cannot_create_late_success(
     assert '"runtime_monitor"' in output
 
 
-def test_shared_input_is_distinct_without_changing_old_descriptor_bytes(controller):
+def test_shared_input_is_distinct_without_changing_old_descriptor_bytes(controller: Any) -> None:
     runner = load("stage12_ra_g1_diagnostic")
     assert runner.SHARED_LEASE_VERSION == "stage12_ra_g1_shared_lease_representative_input_v1"
     assert controller.SHARED_LEASE_VERSION == "stage12_ra_g1_shared_lease_allocation_selection_v1"
@@ -340,7 +344,10 @@ def test_shared_input_is_distinct_without_changing_old_descriptor_bytes(controll
 
 
 @pytest.mark.parametrize("code", ["WF_AP2_SCRATCH_LIMIT", "WF_AP2_SCRATCH_REENTRANT"])
-def test_exact_typed_core_scratch_code_is_retained_without_widening_outer_v1(controller, code):
+def test_exact_typed_core_scratch_code_is_retained_without_widening_outer_v1(
+    controller: Any,
+    code: str,
+) -> None:
     trace = controller.StartupTrace()
     trace.enable_monitor_diagnostics()
     state = worst_snapshot(controller)
@@ -356,7 +363,7 @@ def test_exact_typed_core_scratch_code_is_retained_without_widening_outer_v1(con
 
 
 @pytest.mark.parametrize("code", m.DIAGNOSTIC_CODES)
-def test_every_exact_core_code_survives_closed_v2_bridge_and_encoding(controller, code):
+def test_every_exact_core_code_survives_closed_v2_bridge_and_encoding(controller: Any, code: str) -> None:
     assert controller.StartupTrace.DIAGNOSTIC_CODES == frozenset(m.DIAGNOSTIC_CODES)
     trace = controller.StartupTrace()
     trace.enable_monitor_diagnostics()
@@ -377,7 +384,7 @@ def test_every_exact_core_code_survives_closed_v2_bridge_and_encoding(controller
 
 @pytest.mark.parametrize("family", ["BOOTSTRAP_VERSION", "SHARED_LEASE_VERSION"])
 # Request the imported fixture by its registered pytest name.
-def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, monkeypatch, family):  # noqa: F811
+def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world: Any, monkeypatch: pytest.MonkeyPatch, family: str) -> None:  # noqa: F811
     """Native install is synthetic; the policy closure and Run.original are real."""
     import os
     from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_assurance as assurance
@@ -417,7 +424,7 @@ def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, 
     membership.chmod(0o600)
     actual_open = os.open
 
-    def substitute_membership(path, flags, *args, **kwargs):
+    def substitute_membership(path: Path, flags: Any, *args: Any, **kwargs: Any) -> Any:
         if str(path) == f"/proc/{os.getpid()}/cgroup":
             return actual_open(membership, flags, *args, **kwargs)
         return actual_open(path, flags, *args, **kwargs)
@@ -425,10 +432,10 @@ def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, 
     monkeypatch.setattr(m.os, "open", substitute_membership)
     guard = SimpleNamespace()
 
-    def denied(*args, **kwargs):
+    def denied(*args: Any, **kwargs: Any) -> None:
         raise PermissionError("SYNTHETIC_INSTALLED_POLICY_DENIED")
 
-    def simulated_native_install(*args):
+    def simulated_native_install(*args: Any) -> tuple[SimpleNamespace, str, list[int], list[None], Any, Any]:
         assert callable(guard.open_allowed)
         return (
             SimpleNamespace(origin="SYNTHETIC_ONLY_NO_NATIVE_OR_SECCOMP_QUALIFICATION"),
@@ -443,7 +450,7 @@ def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, 
     with world.run("collect") as run:
         m.install_denials(world.s, check=run.check, read_charge=run.read_charge)
 
-        def allowed(path, write=False):
+        def allowed(path: Path | str, write: bool=False) -> Any:
             return guard.open_allowed(
                 path, write=write, source=world.source, output=world.root,
                 input_path=world.root / "input.record", evidence=world.records,
@@ -452,7 +459,7 @@ def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, 
 
         touched = []
 
-        def guarded_open(path, flags, *args, **kwargs):
+        def guarded_open(path: Path, flags: Any, *args: Any, **kwargs: Any) -> Any:
             write = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
             touched.append((str(path), write))
             if not allowed(path, write):
@@ -466,7 +473,7 @@ def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, 
         assert run.read_calls > before["source_read_calls"]
 
         # This is the actual production start_admin adoption-reader expression.
-        def adoption_reader(identity):
+        def adoption_reader(identity: Any) -> Any:
             return run.original(world.records / (identity + ".record"), limit=8192)
 
         returned = m.parse(adoption_reader(adoption_sha))
@@ -508,8 +515,8 @@ def test_exact_bootstrap_adoption_reader_under_actual_installed_callback(world, 
 
 @pytest.mark.parametrize("output_case", ["success", "phase_late", "global_late", "window_end"])
 def test_real_completed_session_actual_execute_tail_postemit_limits(
-    tmp_path, controller, output_case
-):
+    tmp_path: Path, controller: Any, output_case: str
+) -> None:
     """Execute the source's real completion tail; no full workload or authority."""
     import ast
     from copy import deepcopy as clone
@@ -522,6 +529,10 @@ def test_real_completed_session_actual_execute_tail_postemit_limits(
     tree = ast.parse(Path(runner.__file__).read_text())
     source_execute = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "execute")
     source_check = next(node for node in source_execute.body if isinstance(node, ast.FunctionDef) and node.name == "check")
+    source_closure = next(
+        node for node in source_execute.body
+        if isinstance(node, ast.FunctionDef) and node.name == "closure_mark"
+    )
     completion = next(
         node for node in ast.walk(source_execute)
         if isinstance(node, ast.If)
@@ -545,21 +556,21 @@ def test_real_completed_session_actual_execute_tail_postemit_limits(
     tail = ast.FunctionDef(
         name="actual_completed_tail", args=arguments,
         body=[ast.Global(names=["ACTIVE_DIAGNOSTIC_CHECK"]), clone(source_check),
-              *clone(completion.body), *clone(source_execute.body[precharge_index:])],
+              clone(source_closure), *clone(completion.body), *clone(source_execute.body[precharge_index:])],
         decorator_list=[], returns=None, type_comment=None,
     )
 
     class Clock:
-        def __init__(self):
+        def __init__(self) -> None:
             self.value = 10**9
             self.utc_value = None
             self.step = 1000
 
-        def now_ns(self):
+        def now_ns(self) -> Any:
             self.value += self.step
             return self.value
 
-        def utc(self):
+        def utc(self) -> Any:
             return self.utc_value
 
     clock = Clock()
@@ -590,8 +601,8 @@ def test_real_completed_session_actual_execute_tail_postemit_limits(
     trace.reserve_phase_stdout(controls)
     reads = []
 
-    def factory(retain):
-        def observe(kind):
+    def factory(retain: Any) -> Any:
+        def observe(kind: str) -> dict[Any, Any]:
             row = observation(selected, enter=clock.now_ns(), kind=kind)
             row["visible_identity_inventory_sha256"] = retain(original_observation(row))
             return {key: row[key] for key in (
@@ -617,13 +628,13 @@ def test_real_completed_session_actual_execute_tail_postemit_limits(
     value.start()
     opened = []
 
-    def actual_opener():
+    def actual_opener() -> Any:
         opened.append(storage.metadata(storage.read(marker)))
         return opened[-1]
 
     namespace = dict(runner.__dict__)
     namespace.update(
-        clock=clock, deadline=global_deadline,
+        clock=clock, deadline=global_deadline, bounded=False,
         limits={"rss_bytes": 768 * 2**20, "summary_reserve_bytes": 2**20},
         budget=SimpleNamespace(snapshot=lambda: {"exceeded": False, "scope": "SYNTHETIC_TAIL_ONLY"}),
         original=SimpleNamespace(allocation_controls=controls, counters=lambda: {"SYNTHETIC_TAIL_ONLY": 0}),
@@ -651,7 +662,7 @@ def test_real_completed_session_actual_execute_tail_postemit_limits(
         assert "final_resource" not in postcheck.__code__.co_freevars
 
         class Output(io.StringIO):
-            def write(self, raw):
+            def write(self, raw: str, /) -> int:
                 result = super().write(raw)
                 if output_case == "phase_late":
                     clock.value = phase_deadline

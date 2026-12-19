@@ -1,5 +1,7 @@
 """Guarded read-only Stage 11 review. Only static checks and aggregates exported."""
 
+from __future__ import annotations
+from typing import Any, TYPE_CHECKING
 import hashlib
 import json
 import os
@@ -16,9 +18,14 @@ import duckdb
 import pyarrow
 import pyarrow.parquet as pq
 
-import oracle as o
-import operations as ops
-import reconcile as r
+if TYPE_CHECKING:
+    from review.stage11_independent import oracle as o
+    from review.stage11_independent import operations as ops
+    from review.stage11_independent import reconcile as r
+else:
+    import oracle as o
+    import operations as ops
+    import reconcile as r
 
 EXE = "8dce0e1078e123748ae692fa824200fc3e646aa4"
 REPORTING = "d49e9340ef3ae9cb3caaec65d5ccf0c490ecf366"
@@ -55,7 +62,7 @@ DOCS = sorted(
         "STAGE11_DESIGN_REVIEW.md",
     ]
 )
-REPORT = {
+REPORT: dict[str, Any] = {
     "review_version": "stage11_independent_review_v1",
     "candidate_implementation_sha": EXE,
     "candidate_reporting_sha": REPORTING,
@@ -70,7 +77,7 @@ REPORT = {
 DENY_ALL_LOCAL = True
 
 
-def check(name, passed):
+def check(name: str, passed: Any) -> None:
     if re.fullmatch("[A-Za-z0-9_]+", name) is None:
         raise ValueError("NONSTATIC_CHECK_NAME")
     REPORT["checks"][name] = REPORT["checks"].get(name, True) and bool(passed)
@@ -81,20 +88,20 @@ def check(name, passed):
         )
 
 
-def require(name, condition):
+def require(name: str, condition: Any) -> None:
     check(name, condition)
     if not condition:
         raise ValueError("REVIEW_TRUST_BOUNDARY")
 
 
-def git(repo, *args):
+def git(repo: Any, *args: Any) -> Any:
     result = subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, check=True
     )
     return result.stdout
 
 
-def portable_failure(error, phase):
+def portable_failure(error: Any, phase: Any) -> dict[str, Any]:
     locations = []
     tb = error.__traceback__
     while tb is not None:
@@ -118,7 +125,7 @@ def portable_failure(error, phase):
     }
 
 
-def audit(event, args):
+def audit(event: str, args: Any) -> None:
     if event.startswith("socket.") and event not in ("socket.__new__",):
         raise PermissionError("REVIEW_NETWORK_PROHIBITED")
     if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
@@ -169,11 +176,11 @@ def audit(event, args):
                     raise PermissionError("REVIEW_CANDIDATE_MUTATION")
 
 
-def offline(*args, **kwargs):
+def offline(*args: Any, **kwargs: Any) -> None:
     raise PermissionError("REVIEW_NETWORK_PROHIBITED")
 
 
-def review_connection():
+def review_connection() -> Any:
     """Bounded DEVELOPMENT review only; no database or spill files anywhere."""
     db = duckdb.connect(":memory:")
     try:
@@ -189,7 +196,7 @@ def review_connection():
     return db
 
 
-def provenance(candidate, review):
+def provenance(candidate: Any, review: Any) -> None:
     require(
         "A_exact_candidate_checkout",
         git(candidate, "rev-parse", "HEAD").strip().decode() == EXE
@@ -248,6 +255,8 @@ def provenance(candidate, review):
         (o.CONSTANTS["contract_version"], contract),
         (o.CONSTANTS["semantic_policy_version"], profile),
     ):
+        if name is None:
+            raise ValueError("MISSING_ASSET_NAME")
         require(
             "A_machine_asset_exact",
             (asset_dir / (name + ".json")).read_bytes() == o.canonical(value),
@@ -312,7 +321,7 @@ def provenance(candidate, review):
     )
 
 
-def main():
+def main() -> int:
     global DENY_ALL_LOCAL
     from safe_geocoding_pipeline.execution_policy import require_goethe_nhr_slurm
 

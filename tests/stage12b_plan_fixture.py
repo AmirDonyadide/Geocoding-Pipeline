@@ -1,9 +1,11 @@
 """Fictional, zero-service LP-1 graph with unissued successor slots."""
 
+from __future__ import annotations
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_ra_g1_resources
 from safe_geocoding_pipeline.preprocessing import (
     stage12_development_runtime_port as loader,
 )
@@ -17,14 +19,15 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 if TYPE_CHECKING:
-    from test_stage12a_catalog_handoff import FixtureWorld
+    from stage12_b2_synthetic import World
+    from safe_geocoding_pipeline.preprocessing.stages.s12a_handoff_v1 import MonitorRole
 
 
 def roster(
     value: dict[str, Any],
     allocation: dict[str, Any],
     cfg: dict[str, Any],
-    world: "FixtureWorld",
+    world: World,
     data: dict[str, Any],
 ) -> None:
     cfg.update(
@@ -69,9 +72,9 @@ def roster(
                 ledger_rows=works + max(first["control_works"], works),
             )
         )
-    slots = []
+    slots: list[dict[str, Any]] = []
 
-    def add(phase, member=None, condition="REQUIRED"):
+    def add(phase: str, member: Any=None, condition: str="REQUIRED") -> None:
         role = (
             "SELECTED_FINAL"
             if member is None and phase in ("reopen", "publish")
@@ -86,7 +89,7 @@ def roster(
             member_role=role,
             member_id=member,
             max_memory_bytes=5 * 2**30,
-            allocations=dict.fromkeys(g.rs.COUNTS, 0),
+            allocations=dict.fromkeys(s12_b2_ra_g1_resources.COUNTS, 0),
         )
         slots.append(slot)
 
@@ -158,7 +161,7 @@ def roster(
         )
         for key in ("SQLITE_INDEX", "SQLITE_JOURNAL", "NATIVE_AUXILIARY"):
             a[key] = 7 if i == 0 else 20
-        for key, source in g.rs.COUNTS.items():
+        for key, source in s12_b2_ra_g1_resources.COUNTS.items():
             if key == "ACCOUNTING_LEDGER":
                 continue
             if source == "commands":
@@ -258,7 +261,7 @@ def roster(
     allocation["invocations"]["SQLITE"] = 7
 
 
-def setup(world, cfg, scratch, info):
+def setup(world: World, cfg: dict[str, Any], scratch: Any, info: Any) -> Any:
     scratch = info["roots"][0] / "selection.sqlite"
     work = io.metadata(world.records.raw(cfg["local_workload_sha256"]))
     cfg["local_workload_sha256"] = world.put(work | {"scratch_path": str(scratch)})
@@ -271,7 +274,7 @@ def setup(world, cfg, scratch, info):
     return scratch
 
 
-def observe(port, role, row, original):
+def observe(port: Any, role: MonitorRole | None, row: dict[str, Any], original: Any) -> tuple[Any, Any, Any]:
     import os
 
     ctx = port.authority.registered_plan_processes
@@ -337,8 +340,8 @@ def observe(port, role, row, original):
 
 
 def preauthorize(
-    world, cfg, trust, binding, model, slot, authority, current, allocation
-):
+    world: World, cfg: dict[str, Any], trust: Any, binding: Any, model: Any, slot: Any, authority: Any, current: Any, allocation: dict[str, Any]
+) -> None:
     """Compile the finite fictional grants before launch. The worker cannot mint grants."""
     from types import SimpleNamespace
     from safe_geocoding_pipeline.preprocessing.stages import s12_b2_runtime as runtime
@@ -346,7 +349,7 @@ def preauthorize(
     r = cfg["runtime"]
     scope = runtime.scope_hash(cfg)
 
-    def grant(purpose, digest, context):
+    def grant(purpose: str, digest: Any, context: Any) -> None:
         item = dict(
             purpose=purpose, evidence_sha256=digest, context_sha256=b.digest(context)
         )

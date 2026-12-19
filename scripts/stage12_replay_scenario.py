@@ -30,7 +30,9 @@ from safe_geocoding_pipeline.preprocessing.stages.s12_public_fresh_reads import 
 from safe_geocoding_pipeline.preprocessing.stages.s12_public_work_index import WorkIndex
 
 
-def parent_fsync_open(path, flags, output):
+from typing import Any
+from collections.abc import Iterable, Callable, Iterator
+def parent_fsync_open(path: Path, flags: int, output: Path) -> bool:
     forbidden = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
     required = os.O_DIRECTORY | os.O_NOFOLLOW
     return (
@@ -47,14 +49,14 @@ class AccessGuard:
     def __init__(
         self,
         *,
-        allowed,
-        output,
-        proc_self,
-        cgroup_root,
-        proc_names,
-        cgroup_names,
-        maximum_creations,
-    ):
+        allowed: Any,
+        output: Path,
+        proc_self: Any,
+        cgroup_root: Any,
+        proc_names: Any,
+        cgroup_names: Any,
+        maximum_creations: Any,
+    ) -> None:
         self.allowed = tuple(Path(p).resolve() for p in allowed)
         self.output = output.resolve()
         self.proc_self, self.cgroup_root = proc_self.resolve(), cgroup_root.resolve()
@@ -64,10 +66,10 @@ class AccessGuard:
         self.lock = threading.Lock()
 
     @staticmethod
-    def denied(*_a, **_kw):
+    def denied(*_a: Any, **_kw: Any) -> None:
         raise PermissionError("PUBLIC_REPLAY_ACCESS_DENIED")
 
-    def audit(self, event, values):
+    def audit(self, event: str, values: tuple[Any, ...]) -> None:
         if event.startswith(
             ("socket.", "subprocess.", "os.exec", "os.spawn")
         ) or event in ("os.system", "os.fork", "os.posix_spawn"):
@@ -97,8 +99,12 @@ class AccessGuard:
             creating = type(values[2]) is int and bool(values[2] & os.O_CREAT)
         else:
             creating = event == "os.mkdir"
-            path = Path(os.path.realpath(os.fsdecode(values[0]))) if creating else None
+            creation_path = Path(os.path.realpath(os.fsdecode(values[0]))) if creating else None
+            if creating:
+                assert creation_path is not None
+                path = creation_path
         if creating:
+            assert path is not None
             c.require(
                 path == self.output or path.is_relative_to(self.output),
                 "REPLAY_CREATION_SCOPE_INVALID",
@@ -110,10 +116,11 @@ class AccessGuard:
                 self.creations += 1
 
 
-def live_safety(ctl, *, root, isolation, check):
+def live_safety(ctl: Any, *, root: Path, isolation: Any, check: Callable[..., Any]) -> None:
     """Post-release ownership checks; a pre-release fence cannot be reused."""
     check()
     c.require(isolation is True and ctl is not None, "REPLAY_ISOLATION_UNVERIFIED")
+    assert ctl is not None
     writer = ctl.writer
     c.require(
         writer.root.absolute() == Path(root).absolute(), "REPLAY_ROOT_SCOPE_INVALID"
@@ -139,6 +146,7 @@ def live_safety(ctl, *, root, isolation, check):
         ),
         "REPLAY_WORKERS_UNJOINED",
     )
+    assert ctl.sample_thread is not None
     c.require(ctl.sample_slot.acquire(blocking=False), "REPLAY_SAMPLE_SLOT_BUSY")
     ctl.sample_slot.release()
     fence = writer.closure_fence
@@ -153,9 +161,10 @@ def live_safety(ctl, *, root, isolation, check):
         and stat.S_ISDIR(info.st_mode),
         "REPLAY_EXCLUSION_INVALID",
     )
+    assert fence is not None
 
 
-def binding(view):
+def binding(view: Any) -> tuple[str, Any, Any, int, str]:
     """A bounded identity over every freshly read member, checked again later."""
     digest = hashlib.sha256()
     for name, identity in sorted(view.directories.items()):
@@ -188,14 +197,14 @@ def binding(view):
     )
 
 
-def fresh_binding(root, *, check):
+def fresh_binding(root: Path, *, check: Callable[[], None]) -> Any:
     with io.cooperative_io(check), FreshReads(root, check=check) as view:
         result = binding(view)
     return result
 
 
-def bounded_rows(rows, limit, *, validate=lambda row: None):
-    result = []
+def bounded_rows(rows: Iterable[dict[str, Any]], limit: int, *, validate: Callable[..., Any]=lambda row: None) -> Any:
+    result: list[Any] = []
     for row in rows:
         c.require(len(result) < limit, "REPLAY_ROW_BOUND_EXCEEDED")
         validate(row)
@@ -203,7 +212,7 @@ def bounded_rows(rows, limit, *, validate=lambda row: None):
     return result
 
 
-def comparison_row(row):
+def comparison_row(row: dict[str, Any]) -> None:
     c.require(
         type(row) is dict and set(row) == {"first_work_id", "next_work_id", "equal"}
     )
@@ -216,25 +225,26 @@ def comparison_row(row):
 class ScenarioSequence:
     """Four independent diagnostic roots; never a live work scheduler."""
 
-    def __init__(self, scenarios):
+    rows: list[Any]
+    def __init__(self, scenarios: Any) -> None:
         c.require(
             0 < len(scenarios) <= 4
             and len({s["name"] for s in scenarios}) == len(scenarios)
         )
         self.scenarios, self.rows, self.first_failure = scenarios, [], None
 
-    def note(self, failure):
+    def note(self, failure: Any) -> None:
         if self.first_failure is None and failure is not None:
-            self.first_failure = dict(failure)
+            setattr(self, 'first_failure', dict(failure))
 
-    def pending(self):
+    def pending(self) -> Iterator[Any]:
         for index, scenario in enumerate(self.scenarios, 1):
             yield index, scenario
             c.require(len(self.rows) == index, "REPLAY_SCENARIO_RESULT_MISSING")
             if not self.rows[-1]["safe_to_continue"]:
                 break
 
-    def record(self, row):
+    def record(self, row: dict[str, Any]) -> None:
         c.require(
             len(self.rows) < len(self.scenarios)
             and row["name"] == self.scenarios[len(self.rows)]["name"],
@@ -248,14 +258,17 @@ class ScenarioSequence:
         self.rows.append(row)
 
 
-def measurement(events, *, maximum_events, period_ns):
+def measurement(events: Callable[..., Any], *, maximum_events: Any, period_ns: int) -> dict[str, Any]:
     """Prove hard rows/timings separately from actual periodic schedule gaps."""
+    timings: set[Any]
+    mutations: Any
+    gaps: list[Any]
     mutations, timings = Counter(), set()
     starts = finals = networks = segments = resource_count = periodic_count = 0
     prior = tail = None
     gaps, gap_count, maximum_gap = [], 0, 0
 
-    def gap(first, second, seq):
+    def gap(first: Any, second: Any, seq: Any) -> None:
         nonlocal gap_count, maximum_gap
         value = second - first
         maximum_gap = max(maximum_gap, value)
@@ -288,13 +301,14 @@ def measurement(events, *, maximum_events, period_ns):
             mutations[body["cause"]] += 1
             if body["cause"] == "PERIODIC":
                 c.require(prior is not None)
+                assert prior is not None
                 gap(prior, body["observed_mono_ns"], event["seq"])
                 prior = body["observed_mono_ns"]
                 periodic_count += 1
     c.require(
         segments == 1
-        and resource_count
-        and periodic_count
+        and bool(resource_count)
+        and bool(periodic_count)
         and tail is not None
         and tail["kind"] == "RESOURCE"
         and tail["body"]["cause"] == "PERIODIC"
@@ -306,6 +320,7 @@ def measurement(events, *, maximum_events, period_ns):
         and len(timings) == finals == networks,
         "REPLAY_HARD_RESOURCE_ROWS_INVALID",
     )
+    assert tail is not None
     return {
         "periodic_count": periodic_count,
         "schedule_gap_count": gap_count,
@@ -317,12 +332,13 @@ def measurement(events, *, maximum_events, period_ns):
     }
 
 
-def verify_closed(root, item, start, *, validation_sha256, check, expected_payload):
+def verify_closed(root: Path, item: Any, start: Any, *, validation_sha256: str, check: Callable[..., Any], expected_payload: Callable[..., Any]) -> dict[str, Any]:
     """Fresh original checks, including incomplete reports; no eligibility waiver.
 
     At most64 work/receipt identifiers and32 comparison rows are materialized.
     Event/inventory traversals stream. Actual completed opening remains separate.
     """
+    stops: list[Any]
     with io.cooperative_io(check), FreshReads(root, check=check) as view:
         adapter = runtime.validation_for(validation_sha256)
         profile, plan = item["profile"], item["plan"]
@@ -354,7 +370,7 @@ def verify_closed(root, item, start, *, validation_sha256, check, expected_paylo
             }
         )
 
-        def works():
+        def works() -> Any:
             return runtime.plan_work(root, plan)
 
         o.verify_work_manifest(works, plan)
@@ -363,13 +379,13 @@ def verify_closed(root, item, start, *, validation_sha256, check, expected_paylo
             lambda key: runtime.read_object(root / "work" / f"{key:020d}.json"),
             plan,
         )
-        rows = {}
+        rows: dict[str, Any] = {}
         for row in works():
             c.require(len(rows) < 64 and row["work_id"] not in rows)
             rows[row["work_id"]] = row
         c.require(list(rows.values()) == item["work"])
 
-        def events():
+        def events() -> Any:
             return journal.read_events(root, o.digest(start))
 
         state = recovery.replay(events())
@@ -393,7 +409,7 @@ def verify_closed(root, item, start, *, validation_sha256, check, expected_paylo
                 c.require(len(stops) < 4)
                 stops.append(event["body"])
 
-        def receipt(work, final):
+        def receipt(work: Any, final: dict[str, Any]) -> Any:
             check()
             name = audit.name_for(work["work_id"], final["attempt"])
             path = root / "attempts" / name
@@ -451,6 +467,7 @@ def verify_closed(root, item, start, *, validation_sha256, check, expected_paylo
             recovery.work_ledger(works, events, receipt, batch_size=128), ledgers
         ):
             c.require(actual is not None and actual == retained)
+            assert actual is not None
         remaining = bounded_rows(
             journal.read_array(root / "remaining_work_ledger.json", check=check),
             64,
@@ -471,7 +488,7 @@ def verify_closed(root, item, start, *, validation_sha256, check, expected_paylo
         )
         comparisons = []
         for first, second in index.pairs(1):
-            shapes = []
+            shapes: list[Any] = []
             for work in (first, second):
                 final = finals.get(work["work_id"])
                 if final is None or final["outcome"]["value"] not in c.SUCCESS:
@@ -580,7 +597,7 @@ def verify_closed(root, item, start, *, validation_sha256, check, expected_paylo
         }
 
 
-def assess(verified, *, negative, attempts, item, selection):
+def assess(verified: Any, *, negative: Any, attempts: Any, item: Any, selection: dict[str, Any]) -> dict[str, Any]:
     b, campaign, ledger = verified["block"], verified["campaign"], verified["ledger"]
     counts = {k: v["value"] for k, v in b["counts"].items()}
     c.require(
@@ -702,7 +719,7 @@ def assess(verified, *, negative, attempts, item, selection):
     }
 
 
-def expected_rejection(error, *, negative):
+def expected_rejection(error: BaseException, *, negative: Any) -> bool:
     """Whitelist the real eligibility gate, not a generic operations error.
 
     Inspect only code identity and a fixed source offset. Never read or retain
@@ -726,19 +743,19 @@ def expected_rejection(error, *, negative):
 
 def conclude(
     *,
-    row,
-    safety,
-    verify,
-    opener,
-    revalidate,
-    checkpoint,
-    persist,
-    classify,
-    on_failure=lambda value: None,
-    run_error=None,
-):
+    row: dict[str, Any],
+    safety: Callable[..., Any],
+    verify: Callable[..., Any],
+    opener: Callable[..., Any],
+    revalidate: Callable[..., Any],
+    checkpoint: Callable[..., Any],
+    persist: Callable[..., Any],
+    classify: Callable[..., Any],
+    on_failure: Callable[..., Any]=lambda value: None,
+    run_error: Any=None,
+) -> Any:
     """Persist pre-opener evidence even when the real opener must reject it."""
-    result = dict(
+    result: dict[str, Any] = dict(
         row,
         verdict="UNSAFE",
         safe_to_continue=False,

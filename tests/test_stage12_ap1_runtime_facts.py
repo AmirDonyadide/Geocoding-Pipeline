@@ -1,5 +1,8 @@
 """Standalone facts-harness contracts; no AP invocation or real network."""
 
+from __future__ import annotations
+from types import SimpleNamespace
+from typing import Any
 from pathlib import Path
 import importlib.util
 import subprocess
@@ -8,11 +11,12 @@ import pytest
 
 FILE = Path(__file__).resolve().parents[1] / "scripts/stage12_ap1_runtime_facts.py"
 spec = importlib.util.spec_from_file_location("ap_facts_test", FILE)
+assert spec is not None and spec.loader is not None
 facts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(facts)
 
 
-def selected():
+def selected() -> dict[str, Any]:
     return dict(
         version=facts.VERSION,
         scope="NO_SERVICE_CHARACTERIZATION_NOT_AP_WORKFLOW",
@@ -23,7 +27,7 @@ def selected():
     )
 
 
-def test_closed_input_and_fixed_caps():
+def test_closed_input_and_fixed_caps() -> None:
     assert facts.parse(facts.canonical(selected())) == selected()
     for mutate in ("extra", "memory", "source", "scope", "float", "bool"):
         obj = selected()
@@ -49,7 +53,7 @@ def test_closed_input_and_fixed_caps():
         )
 
 
-def test_budget_refuses_before_creation_and_never_refunds():
+def test_budget_refuses_before_creation_and_never_refunds() -> None:
     b = facts.Budget()
     b.charge(8)
     with pytest.raises(RuntimeError):
@@ -57,7 +61,7 @@ def test_budget_refuses_before_creation_and_never_refunds():
     assert b.bytes == 8 and b.creations == 1
 
 
-def test_owned_graph_deduplicates_but_is_not_native_bound():
+def test_owned_graph_deduplicates_but_is_not_native_bound() -> None:
     child = {"value": bytearray(16)}
     answer = facts.owned_graph([child, child])
     assert (
@@ -69,7 +73,7 @@ def test_owned_graph_deduplicates_but_is_not_native_bound():
         facts.owned_graph([child], maximum=1)
 
 
-def test_representation_rows_use_actual_closed_decoder():
+def test_representation_rows_use_actual_closed_decoder() -> None:
     from safe_geocoding_pipeline.preprocessing.stages import (
         s12_public_sampling_contract as c,
     )
@@ -84,7 +88,7 @@ def test_representation_rows_use_actual_closed_decoder():
     assert "sampling_runtime_bound_sha256" not in row
 
 
-def test_actual_installed_audit_hook_denies_without_real_dns_or_process(tmp_path):
+def test_actual_installed_audit_hook_denies_without_real_dns_or_process(tmp_path: Path) -> None:
     output = tmp_path / "allowed"
     output.mkdir()
     forbidden = tmp_path / "forbidden"
@@ -119,7 +123,7 @@ print('DENIAL_PASS_NO_REAL_DNS_OR_CHILD_LAUNCH')
     ).exists()
 
 
-def test_private_input_rejects_symlink_mode_and_extra_bytes(tmp_path):
+def test_private_input_rejects_symlink_mode_and_extra_bytes(tmp_path: Path) -> None:
     import hashlib
 
     raw = facts.canonical(selected())
@@ -141,7 +145,10 @@ def test_private_input_rejects_symlink_mode_and_extra_bytes(tmp_path):
         facts.read_input(path, digest)
 
 
-def test_read_identity_ignores_atime_but_not_actual_mode_change(tmp_path, monkeypatch):
+def test_read_identity_ignores_atime_but_not_actual_mode_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import hashlib
     import os
     from types import SimpleNamespace
@@ -153,7 +160,7 @@ def test_read_identity_ignores_atime_but_not_actual_mode_change(tmp_path, monkey
     digest = hashlib.sha256(raw).hexdigest()
     real = os.fstat
 
-    def atime(fd):
+    def atime(fd: int) -> SimpleNamespace:
         info = real(fd)
         values = {
             name: getattr(info, name)
@@ -178,7 +185,7 @@ def test_read_identity_ignores_atime_but_not_actual_mode_change(tmp_path, monkey
         assert facts.read_input(path, digest) == selected()
     original_read = os.read
 
-    def mutate(fd, n):
+    def mutate(fd: int, n: int) -> Any:
         result = original_read(fd, n)
         os.fchmod(fd, 0o644)
         return result

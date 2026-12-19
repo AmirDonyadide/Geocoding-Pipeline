@@ -4,6 +4,8 @@ The substituted output tests a producer/consumer representation boundary. It is
 not a four-scenario verifier,106-attempt result, native approval, or B PASS.
 Actual CLI/T3/report/reopen semantics are tested separately without substitution.
 """
+from __future__ import annotations
+from typing import Any
 from copy import deepcopy
 import ast
 import os
@@ -15,12 +17,13 @@ import time
 import pytest
 import stage12_ra_g1_direct_recovery as direct
 import stage12_ra_g1_terminal_collect as tc
+import stage12_ra_g1_terminal_verify
 from test_stage12_direct_recovery import ROOT, case, put, recover
 from safe_geocoding_pipeline.preprocessing.stages import s12_ra_g1_rep_coverage_contract as policy
 
 
-def scoped_proof():
-    return dict(schema=direct.verifier.COVERAGE_VERSION, complete=True,
+def scoped_proof() -> dict[str, Any]:
+    return dict(schema=stage12_ra_g1_terminal_verify.COVERAGE_VERSION, complete=True,
         scope="REPRESENTATIVE_NO_SERVICE", source_sha="a"*40,
         allocation_selection_sha256="1"*64,
         status="FRESH_ORIGINAL_CONTENT_AND_TIMED_RECORDS_VERIFIED",
@@ -35,11 +38,11 @@ def scoped_proof():
         data_phases=[], resource_phases=[], timing_prefix_sha256="1"*64)
 
 
-def test_constructed_shape_tracks_actual_source_owned_emitter_fields():
+def test_constructed_shape_tracks_actual_source_owned_emitter_fields() -> None:
     tree=ast.parse((ROOT/"scripts/stage12_ra_g1_terminal_verify.py").read_bytes())
     function=next(node for node in tree.body if isinstance(node,ast.FunctionDef)
         and node.name=="verify_original_workload")
-    emitted=set()
+    emitted: set[object]=set()
     for node in ast.walk(function):
         if isinstance(node,ast.Assign):
             if any(isinstance(t,ast.Name) and t.id=="result" for t in node.targets):
@@ -57,7 +60,10 @@ def test_constructed_shape_tracks_actual_source_owned_emitter_fields():
     direct._coverage_workload_shape(scoped_proof())
 
 
-def test_new_scoped_output_through_actual_export_transfer_and_reopening(tmp_path, monkeypatch):
+def test_new_scoped_output_through_actual_export_transfer_and_reopening(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, plan = case(tmp_path)
     original = dict(source_sha="a"*40, scope="REPRESENTATIVE_NO_SERVICE", version=direct.COVERAGE_ALLOCATION)
     raw = tc.canonical(original)
@@ -113,9 +119,9 @@ raise SystemExit(d.main(sys.argv[2:]))
 
 
 @pytest.mark.parametrize("change",["old_schema","missing_ap","admin_gap","combined_assertion","wrong_policy","half_input_binding"])
-def test_new_scoped_proof_rejects_mixed_or_ineligible_fields(change):
+def test_new_scoped_proof_rejects_mixed_or_ineligible_fields(change: str) -> None:
     value=scoped_proof()
-    if change=="old_schema":value["schema"]=direct.verifier.FAIR_VERSION
+    if change=="old_schema":value["schema"]=stage12_ra_g1_terminal_verify.FAIR_VERSION
     elif change=="missing_ap":value.pop("ap_coverage_complete")
     elif change=="admin_gap":value["administrative_monitor_coverage_complete"]=False
     elif change=="combined_assertion":value["sampling_and_monitor_coverage"]="COMPLETE_SELECTED_SCOPE"

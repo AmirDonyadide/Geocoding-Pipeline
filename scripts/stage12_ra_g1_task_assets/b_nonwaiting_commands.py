@@ -3,8 +3,12 @@
 Commands and parsed submission facts issue no execution, factual or input approval.
 The existing online handoff driver/tail is separate and remains unchanged.
 """
+from __future__ import annotations
 from pathlib import Path, PurePosixPath
 import hashlib, importlib.util, json, os, re, shlex, stat, time
+from typing import Any
+from collections.abc import Callable
+
 VERSION="stage12_b_coverage_first_terminal_operations_v1"
 SUBMISSION_RECORD="stage12_b_coverage_observed_submit_client_v1"
 LEGACY_SCHEDULE_VERSION="stage12_b_catalog_fixed_terminal_schedule_v3"
@@ -19,12 +23,12 @@ ORIGINAL_WATCH_SECONDS=8400
 WINDOW_END_NS=1794683601620987000
 NATIVE_PYTHON="/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/runtimes/stage06/stage06_development_20260828T223804Z_f39047cc825d/venv/bin/python"
 PROJECT="/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/"
-def need(value,code="B_NONWAITING_BINDING"):
+def need(value: object,code: str="B_NONWAITING_BINDING") -> None:
     if not value:raise RuntimeError(code)
-def sha(raw):return hashlib.sha256(raw).hexdigest()
-def canonical(value):return(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False)+"\n").encode()
-def ident(s):return(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
-def read_ref(value,maximum=4*2**20):
+def sha(raw: bytes) -> str:return hashlib.sha256(raw).hexdigest()
+def canonical(value: Any) -> bytes:return(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False)+"\n").encode()
+def ident(s: os.stat_result) -> tuple[int, ...]:return(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+def read_ref(value: Any,maximum: int=4*2**20) -> Any:
     need(type(value)is dict and set(value)=={"path","sha256"} and type(value["sha256"])is str and re.fullmatch("[0-9a-f]{64}",value["sha256"]))
     p=Path(value["path"]);need(not any(x in {".git",".ssh",".aws",".config","credentials","secrets","HOLDOUT"} or x.startswith(".env") for x in p.parts),"B_REFERENCE_SECRET_PATH");before=p.lstat()
     need(p.is_absolute() and p.resolve(strict=True)==p and stat.S_ISREG(before.st_mode) and before.st_nlink==1 and 0<=before.st_size<=maximum)
@@ -37,18 +41,19 @@ def read_ref(value,maximum=4*2**20):
     finally:os.close(fd)
     raw=bytes(out);need(sha(raw)==value["sha256"]);return raw
 
-def source_module(ref,source_dir,source_inventory):
+def source_module(ref: Any,source_dir: Path,source_inventory: Any) -> Any:
     source_dir=Path(source_dir);p=source_dir/"scripts/stage12_ra_g1_nonwaiting_submit.py"
     need(Path(ref["path"])==p)
     rows=[r for r in source_inventory if r["path"]=="scripts/stage12_ra_g1_nonwaiting_submit.py"]
     need(len(rows)==1 and rows[0]["sha256"]==ref["sha256"])
     raw=read_ref(ref,256*1024);need(len(raw)==rows[0]["bytes"])
     spec=importlib.util.spec_from_file_location("selected_b_nonwaiting_source",p)
+    assert spec is not None and spec.loader is not None
     result=importlib.util.module_from_spec(spec);exec(compile(raw,str(p),"exec"),result.__dict__)
     need(result.VERSION=="stage12_nonwaiting_submission_terminal_v1" and result.QUERY_PROCESS_UNITS==4 and result.MAX_QUERIES==16 and result.QUERY_SECONDS==15)
     return result
 
-def project_path(value):
+def project_path(value: Any) -> Any:
     need(type(value)is str);p=PurePosixPath(value)
     need(p.is_absolute() and str(p)==value and value.startswith(PROJECT) and ".." not in p.parts and not any(x in {"public","HOLDOUT",".git",".ssh",".aws",".config","credentials","secrets"} or x.startswith(".env") for x in p.parts))
     return p
@@ -56,7 +61,7 @@ def project_path(value):
 NATIVE_LAYOUT_VERSION="stage12_rep_direct_allocation_separate_records_v1"
 
 
-def selected_native_layout(paths):
+def selected_native_layout(paths: Any) -> dict[str, Any]:
     """Exact selected paths, with a direct allocation and disjoint records base."""
     need(type(paths) is dict,"B_NATIVE_LAYOUT")
     source,root,records=(project_path(paths[key]) for key in ("source","allocation_root","records"))
@@ -80,7 +85,7 @@ def selected_native_layout(paths):
         allocation_creation_owner="NATIVE_COLLECTOR_EXCLUSIVE")
 
 
-def render_submission(*,allocation,selection_sha256,gate_sha256,helper_sha256,nonce,shared,deadline_epoch_ns, handoff_stop_ns=None):
+def render_submission(*,allocation: Any,selection_sha256: str,gate_sha256: str,helper_sha256: str,nonce: str,shared: Any,deadline_epoch_ns: int, handoff_stop_ns: int | None=None) -> dict[str, Any]:
     # The caller has already run current canonical producer/selection/resource/gate validators.
     need(type(allocation)is dict and allocation.get("scope")=="REPRESENTATIVE_NO_SERVICE")
     need(type(nonce)is str and re.fullmatch("[0-9a-f]{32}",nonce))
@@ -97,7 +102,7 @@ def render_submission(*,allocation,selection_sha256,gate_sha256,helper_sha256,no
     p=allocation["paths"];layout=selected_native_layout(p);ns=project_path(p["source"]);records=project_path(p["records"])
     for key in ("allocation_root","input","binding","output","supervisor_state","worker_return"):project_path(p[key])
     selected=str(records/"FINAL_SELECTION.record")
-    env={"STAGE12_RA_SOURCE":str(ns),"STAGE12_RA_SHA":source,"STAGE12_RA_PYTHON":NATIVE_PYTHON,
+    env: dict[str, Any]={"STAGE12_RA_SOURCE":str(ns),"STAGE12_RA_SHA":source,"STAGE12_RA_PYTHON":NATIVE_PYTHON,
          "STAGE12_RA_SELECTION":selected,"STAGE12_RA_SELECTION_SHA":selection_sha256,
          "STAGE12_RA_ROOT":p["allocation_root"],"STAGE12_RA_INPUT":p["input"],"STAGE12_RA_BINDING":p["binding"],
          "STAGE12_RA_OUTPUT":p["output"],"STAGE12_RA_STATE":p["supervisor_state"],"STAGE12_RA_RETURN":p["worker_return"],
@@ -129,7 +134,7 @@ def render_submission(*,allocation,selection_sha256,gate_sha256,helper_sha256,no
         online_handoff_watch_seconds=8400,online_handoff_watch_changed=False,no_resubmission_on_uncertain_submission=True,
         raw_stdout_is_not_wait_result=True,submit_exit_zero_is_not_job_success=True)
 
-def legacy_terminal_schedule(*,entry_mono_ns,entry_epoch_ns,absolute_window_end_epoch_ns):
+def legacy_terminal_schedule(*,entry_mono_ns: int,entry_epoch_ns: int,absolute_window_end_epoch_ns: int) -> dict[str, Any]:
     need(type(entry_mono_ns)is int and entry_mono_ns>0 and type(entry_epoch_ns)is int and entry_epoch_ns>0)
     need(type(absolute_window_end_epoch_ns)is int and absolute_window_end_epoch_ns==WINDOW_END_NS)
     need(entry_epoch_ns+(NATIVE_SCHEDULER_SECONDS+FOLLOWON_AND_REVIEW_SECONDS)*10**9<absolute_window_end_epoch_ns,"B_WINDOW_INSUFFICIENT")
@@ -144,7 +149,7 @@ def legacy_terminal_schedule(*,entry_mono_ns,entry_epoch_ns,absolute_window_end_
         queue_and_full_scheduler_risk="EARLIER_CONTROLLER_EXHAUSTION_CAN_REMAIN_INCOMPLETE;NO_NATIVE_DEADLINE_RESET_OR_EXTENSION",
         native_processing_seconds=8160,native_scheduler_seconds=8400,online_handoff_watch_seconds=8400)
 
-def terminal_schedule(*,entry_mono_ns,entry_epoch_ns,absolute_window_end_epoch_ns):
+def terminal_schedule(*,entry_mono_ns: int,entry_epoch_ns: int,absolute_window_end_epoch_ns: int) -> Any:
     schedule=legacy_terminal_schedule(entry_mono_ns=entry_mono_ns,entry_epoch_ns=entry_epoch_ns,
         absolute_window_end_epoch_ns=absolute_window_end_epoch_ns)
     del schedule["final_authoritative_slots"]
@@ -153,7 +158,7 @@ def terminal_schedule(*,entry_mono_ns,entry_epoch_ns,absolute_window_end_epoch_n
         early_terminal_rule="FIRST_COMPLETE_AUTHORITATIVE_ORIGINAL_QUALIFIES_DRIVER_CLOSURE_SEPARATE")
     return schedule
 
-def final_not_before(schedule,first_terminal_query_start=None):
+def final_not_before(schedule: Any,first_terminal_query_start: Any=None) -> tuple[Any, Any]:
     need(schedule.get("version")==LEGACY_SCHEDULE_VERSION,"B_LEGACY_CONFIRMATION_POLICY")
     origin=schedule["entry_mono_ns"]
     if first_terminal_query_start is None:return origin+8260*10**9,origin+8380*10**9
@@ -162,7 +167,7 @@ def final_not_before(schedule,first_terminal_query_start=None):
     need(origin+offsets[1]+15*10**9<schedule["deadline_mono_ns"],"B_FINAL_OBSERVATIONS_DO_NOT_FIT")
     return origin+offsets[0],origin+offsets[1]
 
-def slot_bounds(schedule,index,*,first_terminal_query_start=None):
+def slot_bounds(schedule: Any,index: int,*,first_terminal_query_start: Any=None) -> tuple[Any, Any]:
     need(type(schedule)is dict and schedule.get("version")in(SCHEDULE_VERSION,LEGACY_SCHEDULE_VERSION) and schedule.get("offset_seconds")==list(OFFSETS) and schedule.get("maximum_observations")==16)
     need(type(index)is int and 0<=index<16)
     origin=schedule["entry_mono_ns"]
@@ -180,7 +185,7 @@ def slot_bounds(schedule,index,*,first_terminal_query_start=None):
     next_offset=OFFSETS[index+1]
     return earliest,origin+(next_offset-15)*10**9
 
-def run_observation(*,shared,schedule,index,job_id,nonce,owner,record,charge,service,bank,first_terminal_query_start=None,cleanup_only=False):
+def run_observation(*,shared: Any,schedule: Any,index: int,job_id: int,nonce: str,owner: Any,record: dict[str, Any],charge: Callable[[int], None],service: Callable[..., Any],bank: Any,first_terminal_query_start: Any=None,cleanup_only: bool=False) -> Any:
     need(type(owner)is ObservationOwner and bank is owner.bank,"B_OBSERVER_OWNER_BANK_IDENTITY")
     need(type(bank)is dict and bank.get("maximum")==16 and bank.get("normal_slots")==16 and bank.get("cancellation_slots")==0,"B_SHARED_QUERY_BANK_REQUIRED")
     need(type(cleanup_only)is bool)
@@ -197,7 +202,7 @@ def run_observation(*,shared,schedule,index,job_id,nonce,owner,record,charge,ser
     need(result["status"] in ("ACCOUNTING_PENDING","NONTERMINAL","AUTHORITATIVE_TERMINAL"))
     return result
 
-def final_terminal_disposition(first,second,*,job_id,nonce):
+def final_terminal_disposition(first: Any,second: Any,*,job_id: int,nonce: str) -> str:
     for row in (first,second):
         need(type(row)is dict and row.get("version")=="stage12_authoritative_terminal_query_v1" and row.get("job_id")==job_id and row.get("nonce")==nonce)
     need(first["query_entered_mono_ns"]<second["query_entered_mono_ns"] and first["query_completed_mono_ns"]<=second["query_entered_mono_ns"])
@@ -205,7 +210,7 @@ def final_terminal_disposition(first,second,*,job_id,nonce):
     if all(row["all_completed_zero"] is True for row in (first,second)):return "TERMINAL_METADATA_SUCCESS_NOT_B_ACCEPTANCE"
     return "TERMINAL_METADATA_FAILURE_NOT_B_ACCEPTANCE"
 
-def first_terminal_disposition(facts,*,job_id,nonce):
+def first_terminal_disposition(facts: dict[str, Any],*,job_id: int,nonce: str) -> Any:
     """No synthetic confirmation or driver/scientific-completion assertion."""
     need(type(facts)is dict and facts.get("version")=="stage12_authoritative_terminal_query_v1"
         and facts.get("job_id")==job_id and facts.get("nonce")==nonce)
@@ -213,7 +218,7 @@ def first_terminal_disposition(facts,*,job_id,nonce):
     need(type(facts.get("all_completed_zero"))is bool)
     return "TERMINAL_METADATA_SUCCESS_NOT_B_ACCEPTANCE"if facts["all_completed_zero"]else"TERMINAL_METADATA_FAILURE_NOT_B_ACCEPTANCE"
 
-def validate_submission(*,record,commands,stdout,stderr,shared):
+def validate_submission(*,record: dict[str, Any],commands: Any,stdout: Any,stderr: Any,shared: Any) -> Any:
     need(type(record)is dict and record.get("version")==SUBMISSION_RECORD and record.get("command_sha256")==sha(canonical(commands)))
     need(record.get("source_sha")==commands["source_sha"] and record.get("nonce")==commands["nonce"])
     need(record.get("actual_submit_client_exit")==0 and record.get("joined") is True and record.get("stdout_eof") is True and record.get("stderr_eof") is True and record.get("cleanup_uncertain") is False)
@@ -223,8 +228,8 @@ def validate_submission(*,record,commands,stdout,stderr,shared):
     need(facts["version"]==shared.SUBMIT_VERSION and facts["submit_client_exit"]==0 and facts["job_success"] is False)
     return facts
 
-def graph_quote():
-    rows=[dict(stage="PINNED_PRIVATE_GIT_CHECKOUT",units=6,invocations=["root-selected exact six-process Git checkout graph"]),dict(stage="METADATA_EXCLUSIVE_DESTINATION",units=8,invocations=["SSH","Bash","mkdir","stat before","stat after","filesystem stat","readlink before","readlink after"]),
+def graph_quote() -> dict[str, Any]:
+    rows: list[dict[str, Any]]=[dict(stage="PINNED_PRIVATE_GIT_CHECKOUT",units=6,invocations=["root-selected exact six-process Git checkout graph"]),dict(stage="METADATA_EXCLUSIVE_DESTINATION",units=8,invocations=["SSH","Bash","mkdir","stat before","stat after","filesystem stat","readlink before","readlink after"]),
           dict(stage="TRANSFER",units=4,invocations=["SCP","SSH transport","remote protocol shell/server","remote protocol worker"]),
           dict(stage="TRANSFER_VERIFY",units=11,invocations=["SSH","Bash","stat before","sha256sum","Git rev-parse substitution wrapper","git rev-parse","Git status substitution wrapper","git status","stat after","readlink before","readlink after"]),
           dict(stage="SUBMIT_ONCE",units=4,invocations=["SSH","Bash","env -u SBATCH_WAIT","sbatch --parsable"]),
@@ -239,7 +244,7 @@ def graph_quote():
         maximum_terminal_query_creations=16,query_record_limit_each=16384,no_native_descendant_or_memory_guarantee=True,
         native_execution_counters_are_separate=dict(python_invocations=5,utility_invocations=256),no_new_job_or_authority=True)
 
-def observe_submission(*,commands_ref,stdout_ref,stderr_ref,operation_ref,shared):
+def observe_submission(*,commands_ref: Any,stdout_ref: Any,stderr_ref: Any,operation_ref: Any,shared: Any) -> Any:
     commands_raw=read_ref(commands_ref,65536);commands=json.loads(commands_raw);need(canonical(commands)==commands_raw and commands.get("version")==VERSION)
     stdout=read_ref(stdout_ref,65536);stderr=read_ref(stderr_ref,65536)
     operation_raw=read_ref(operation_ref,65536);operation=json.loads(operation_raw)
@@ -248,20 +253,20 @@ def observe_submission(*,commands_ref,stdout_ref,stderr_ref,operation_ref,shared
     need(type(operation.get("actual_exit"))is int and operation["actual_exit"]==0 and operation.get("joined") is True and operation.get("eof")==["stderr","stdout"] and operation.get("cleanup_uncertain") is False and operation.get("within_deadline") is True and operation.get("first_safe_error") is None and operation.get("signals")==[])
     need(operation["entry_mono_ns"]<=operation["complete_mono_ns"]<=operation["deadline_mono_ns"] and time.monotonic_ns()<operation["deadline_mono_ns"],"B_SUBMISSION_OBSERVATION_LATE")
     need(operation.get("returned_bytes")==len(stdout)+len(stderr))
-    result=dict(version=SUBMISSION_RECORD,source_sha=commands["source_sha"],nonce=commands["nonce"],command_sha256=sha(commands_raw),commands=commands_ref,original_stdout=stdout_ref,original_stderr=stderr_ref,original_operation=operation_ref,
+    result: dict[str, Any]=dict(version=SUBMISSION_RECORD,source_sha=commands["source_sha"],nonce=commands["nonce"],command_sha256=sha(commands_raw),commands=commands_ref,original_stdout=stdout_ref,original_stderr=stderr_ref,original_operation=operation_ref,
         actual_submit_client_exit=operation["actual_exit"],joined=True,stdout_eof=True,stderr_eof=True,cleanup_uncertain=False,
         stdout_sha256=sha(stdout),stderr_sha256=sha(stderr),observed_mono_ns=time.monotonic_ns(),observed_epoch_ns=time.time_ns(),job_success=False,no_resubmission_if_lost_or_uncertain=True)
     result["parsed_submission"]=validate_submission(record=result,commands=commands,stdout=stdout,stderr=stderr,shared=shared)
     return result
 
-def materialize_owned_controls(*,commands,job_id,epoch_end_ns,cancel_module):
+def materialize_owned_controls(*,commands: Any,job_id: int,epoch_end_ns: int,cancel_module: Any) -> dict[str, Any]:
     need(type(job_id)is int and 0<job_id<10**20 and type(epoch_end_ns)is int and 0<epoch_end_ns<=WINDOW_END_NS)
     need(commands.get("version")==VERSION and cancel_module.VERSION=="stage12_task_owned_cancel_nonwaiting_v3")
     args=commands["raw_sbatch_argv"]
-    def option(prefix):
+    def option(prefix: Any) -> Any:
         rows=[s[len(prefix):] for s in args if s.startswith(prefix)];need(len(rows)==1);return rows[0]
     source=option("--chdir=");project_path(source)
-    expected=dict(JobId=str(job_id),uid=60099,Account="footprint",Partition="general1",Command=args[-1],WorkDir=source,
+    expected: dict[str, Any]=dict(JobId=str(job_id),uid=60099,Account="footprint",Partition="general1",Command=args[-1],WorkDir=source,
         StdOut=option("--output="),StdErr=option("--error="),Comment=commands["job_identity_comment"])
     need(expected["Command"]==source+"/cluster/goethe_nhr/stage12_ra_g1_allocation.sbatch")
     need(expected["Comment"]=="stage12-rep:"+commands["nonce"]+":"+commands["selection_sha256"])
@@ -271,7 +276,7 @@ def materialize_owned_controls(*,commands,job_id,epoch_end_ns,cancel_module):
         maximum_reads=128,maximum_return_bytes=81922,maximum_records=2,maximum_record_bytes_each=65536,
         terminal_verification="ONLY_EXISTING_REMAINING_SHARED_B_QUERY_BANK;NO_LEGACY_SACCT_CALLS",sacct_argv=None,no_request_without_exact_current_owner=True)
 
-def run_owned_cancel(*,controls,commands,cancel_module,owner,charge,persist,current_grant,mark_cancel_requested,first_failure_retained):
+def run_owned_cancel(*,controls: Any,commands: Any,cancel_module: Any,owner: Any,charge: Callable[[int], None],persist: Any,current_grant: Callable[..., Any],mark_cancel_requested: Callable[..., Any],first_failure_retained: Any) -> dict[str, Any]:
     need(first_failure_retained is True,"B_CANCEL_INITIATING_FAILURE_NOT_RETAINED")
     owner.check();scope=current_grant(controls["job_id"])
     need(scope.get("active")is True and scope.get("job_id")==controls["job_id"] and scope.get("nonce")==commands["nonce"] and scope.get("source_git_sha")==commands["source_sha"] and scope.get("selection_sha256")==commands["selection_sha256"]
@@ -279,7 +284,7 @@ def run_owned_cancel(*,controls,commands,cancel_module,owner,charge,persist,curr
     need(type(controls.get("epoch_end_ns"))is int and controls["epoch_end_ns"]<=owner.epoch_end,"B_CANCEL_ORIGINAL_EPOCH_CHANGED")
     expected_controls=materialize_owned_controls(commands=commands,job_id=controls["job_id"],epoch_end_ns=controls["epoch_end_ns"],cancel_module=cancel_module)
     need(controls==expected_controls,"B_CANCEL_MATERIALIZED_CONTROLS_CHANGED")
-    rows=[]
+    rows: list[Any]=[]
     raw,code,ownership_hash=cancel_module._run_bounded_child(argv=controls["scontrol_argv"],overall=owner,kind="SCONTROL",index=0,job_id=controls["job_id"],charge=charge,persist=persist,operation_rows=rows)
     need(code==0,"B_CANCEL_IDENTITY_QUERY_FAILED")
     state=cancel_module.parse_scontrol(raw,controls["expected_scontrol_identity"])
@@ -291,7 +296,7 @@ def run_owned_cancel(*,controls,commands,cancel_module,owner,charge,persist,curr
     need(code==0,"B_CANCEL_REQUEST_FAILED_OR_UNCERTAIN")
     return dict(status="ONE_CANCEL_REQUEST_REPORTED_NOT_TERMINATION_PROOF",operations=rows,cancel_request_consumed=True,terminal_verification=controls["terminal_verification"],native_role_closure="UNKNOWN")
 
-def materialize_preparation(*,prepared,allocation,source_tree,backend_inventory,output,write):
+def materialize_preparation(*,prepared: Any,allocation: Any,source_tree: Any,backend_inventory: Any,output: Path,write: Callable[..., Any]) -> dict[str, Any]:
     """Stage exact immutable control bytes and render bounded existing CLI interfaces."""
     need(prepared.get("status")=="CANONICAL_BINDINGS_GENERATED_NOT_NATIVE_READY_OR_SUBMISSION" and prepared["source_sha"]==allocation["source_sha"])
     need(re.fullmatch("[0-9a-f]{40}",source_tree) and type(backend_inventory)is list and len(backend_inventory)==5)
@@ -300,7 +305,7 @@ def materialize_preparation(*,prepared,allocation,source_tree,backend_inventory,
     uploads=json.loads(read_ref(prepared["record_uploads"],2**20));need(type(uploads)is list and len(uploads)<=127)
     selection_raw=read_ref(prepared["selection"],4*2**20);need(canonical(allocation)==selection_raw)
     uploads=list(uploads)+[dict(local=prepared["selection"]["path"],remote=str(records/"FINAL_SELECTION.record"),bytes=len(selection_raw),sha256=sha(selection_raw))]
-    staged=[];seen=set();total=0;output=Path(output);output.mkdir(mode=0o700)
+    staged: list[dict[str, Any]]=[];seen=set();total=0;output=Path(output);output.mkdir(mode=0o700)
     for row in uploads:
         need(type(row)is dict and set(row)=={"local","remote","bytes","sha256"})
         remote=project_path(row["remote"]);need(remote.parent==records and remote.name not in seen);seen.add(remote.name)
@@ -319,9 +324,9 @@ def materialize_preparation(*,prepared,allocation,source_tree,backend_inventory,
     after_paths=[str(source),str(parent),str(base),str(records)]+backend_paths
     fmt="%n|%d|%i|%f|%u|%g|%h|%s|%y|%z|%F"
     q=shlex.quote
-    def domain(tag):
+    def domain(tag: str) -> Any:
         return "printf '%s\\n' "+q(tag)+"\nIFS= read -r selected_boot < /proc/sys/kernel/random/boot_id\nprintf '%s|%s|%s|%s\\n' \"$HOSTNAME\" \"$selected_boot\" \"$BASHPID\" \"$EPOCHREALTIME\"\nreadlink -- /proc/self/ns/mnt\n"
-    def stats(paths):return "stat -c "+q(fmt)+" -- "+" ".join(map(q,paths))+"\n"
+    def stats(paths: Any) -> Any:return "stat -c "+q(fmt)+" -- "+" ".join(map(q,paths))+"\n"
     script="set -euo pipefail\numask 077\nexport LC_ALL=C TZ=UTC\ntest -d "+q(str(parent))+"\ntest ! -L "+q(str(parent))+"\ntest ! -e "+q(str(base))+"\ntest ! -L "+q(str(base))+"\n"
     script+="test ! -e "+q(str(allocation_root))+"\ntest ! -L "+q(str(allocation_root))+"\n"
     script+=domain("B_SETUP_BEFORE_DOMAIN")+"printf '%s\\n' B_SETUP_BEFORE\n"+stats(before_paths)
@@ -340,7 +345,7 @@ def materialize_preparation(*,prepared,allocation,source_tree,backend_inventory,
     setup_return=sum(len(x.encode())+256 for x in before_paths+after_paths)+8192
     verify_return=2*sum(len(x.encode())+256 for x in verify_paths)+8192
     need(max(setup_return,verify_return)<=65536,"B_METADATA_RETURN_BOUND")
-    ssh=lambda body:["/usr/bin/ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=15","goethe","exec bash -c "+shlex.quote(body)]
+    ssh: Callable[[str], list[str]]=lambda body:["/usr/bin/ssh","-T","-o","BatchMode=yes","-o","ConnectTimeout=15","goethe","exec bash -c "+shlex.quote(body)]
     return dict(version="stage12_b_direct_layout_materialized_preparation_v2",native_layout=layout,state="EXACT_COMMANDS_NOT_EXECUTION_AUTHORITY",source_sha=allocation["source_sha"],source_tree=source_tree,
         setup_argv=ssh(script),scp_argv=["/usr/bin/scp","-p"]+[r["local"] for r in staged]+["goethe:"+str(records)+"/"],verify_argv=ssh(verify),
         setup_process_units=8,transfer_process_units=4,verify_process_units=11,setup_before_paths=before_paths,setup_after_paths=after_paths,
@@ -356,12 +361,13 @@ class ObservationOwner:
     and at most32 small durable records including readback. They do not assert
     native allocator, descendant, physical-storage or timing enforcement bounds.
     """
+    _record_failure: Any
     MAX_RECORDS=32
     MAX_RECORD_BYTES=65536
     MAX_READ_CALLS=16*96+2*64+32*65
     MAX_READ_BYTES=16*(2*4097)+2*40961+32*(65536+1)
     MAX_WRITE_BYTES=32*65536
-    def __init__(self,*,schedule,directory,shared,job_id,nonce,source_sha,selection_sha256,service):
+    def __init__(self,*,schedule: Any,directory: Path,shared: Any,job_id: int,nonce: str,source_sha: str,selection_sha256: str,service: Any) -> None:
         need(type(schedule)is dict and schedule==terminal_schedule(entry_mono_ns=schedule["entry_mono_ns"],entry_epoch_ns=schedule["entry_epoch_ns"],absolute_window_end_epoch_ns=schedule["absolute_window_end_epoch_ns"]),"B_OBSERVER_SCHEDULE_CHANGED")
         need(type(job_id)is int and 0<job_id<10**20 and type(nonce)is str and re.fullmatch("[0-9a-f]{32}",nonce) and re.fullmatch("[0-9a-f]{40}",source_sha) and re.fullmatch("[0-9a-f]{64}",selection_sha256) and callable(service))
         need(time.monotonic_ns()>=schedule["entry_mono_ns"] and time.time_ns()>=schedule["entry_epoch_ns"],"B_OBSERVER_FUTURE_ORIGIN")
@@ -379,20 +385,20 @@ class ObservationOwner:
             maximum_read_calls=self.MAX_READ_CALLS,maximum_read_bytes=self.MAX_READ_BYTES,maximum_write_bytes=self.MAX_WRITE_BYTES,
             logical_buffer_quote="64KiB serialized record plus encoder/string copies,1KiB returned read block,hash/I/O scratch; no native-inclusive guarantee",no_job_or_scientific_acceptance=True))
     @property
-    def end(self):return self._end
+    def end(self) -> Any:return self._end
     @property
-    def epoch_end(self):return self._epoch_end
+    def epoch_end(self) -> Any:return self._epoch_end
     @property
-    def entered(self):return self._entry
+    def entered(self) -> Any:return self._entry
     @property
-    def bank(self):return self._bank
-    def _ancestor_chain(self):
+    def bank(self) -> Any:return self._bank
+    def _ancestor_chain(self) -> Any:
         parents=(self._directory,*self._directory.parents);need(len(parents)<=64 and sum(len(os.fsencode(p)) for p in parents)<=16384,"B_OBSERVER_ANCESTOR_BOUND")
         rows=[]
         for p in reversed(parents):
             s=p.lstat();need(stat.S_ISDIR(s.st_mode),"B_OBSERVER_ANCESTOR");rows.append((str(p),s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid))
         return tuple(rows)
-    def check(self):
+    def check(self) -> None:
         need(self._record_failure is None,"B_OBSERVER_WRITER_UNCERTAIN")
         need(time.monotonic_ns()<self._end and time.time_ns()<self._epoch_end,"B_OBSERVER_DEADLINE")
         if not self._busy:
@@ -400,17 +406,17 @@ class ObservationOwner:
             try:self._service()
             finally:self._busy=False
         need(time.monotonic_ns()<self._end and time.time_ns()<self._epoch_end,"B_OBSERVER_DEADLINE")
-    def read(self,fd,amount):
+    def read(self,fd: int,amount: int) -> Any:
         self.check();need(type(fd)is int and fd>=0 and type(amount)is int and 0<amount<=1024)
         need(self._read_calls<self.MAX_READ_CALLS,"B_OBSERVER_READ_CALL_LIMIT");self._read_calls+=1
         need(self._read_bytes+amount<=self.MAX_READ_BYTES,"B_OBSERVER_READ_BYTE_LIMIT")
         raw=os.read(fd,amount);self._read_bytes+=len(raw);self.check();return raw
-    def record(self,name,value):
+    def record(self,name: str,value: Any) -> Any:
         try:return self._record_original(name,value)
         except BaseException as error:
             if self._record_failure is None:self._record_failure=dict(operation="RECORD",safe_name=name if type(name)is str and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}\.record",name) else "UNKNOWN",error_kind="OS_ERROR" if isinstance(error,OSError) else "GUARD_OR_UNKNOWN",observed_mono_ns=time.monotonic_ns(),original_end_mono_ns=self.end)
             raise
-    def _record_original(self,name,value):
+    def _record_original(self,name: str,value: Any) -> str:
         self.check();need(self._ancestor_chain()==self._chain,"B_OBSERVER_ANCESTOR_CHANGED");need(type(name)is str and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}\.record",name),"B_OBSERVER_RECORD_NAME")
         raw=canonical(value);need(len(raw)<=self.MAX_RECORD_BYTES and self._write_bytes+len(raw)<=self.MAX_WRITE_BYTES,"B_OBSERVER_WRITE_LIMIT")
         need(self._records<self.MAX_RECORDS,"B_OBSERVER_RECORD_LIMIT");self._records+=1;self._creations+=1;self._write_bytes+=len(raw)
@@ -434,13 +440,13 @@ class ObservationOwner:
         finally:os.close(fd)
         after_parent=self._directory.lstat();need((before_parent.st_dev,before_parent.st_ino,before_parent.st_mode,before_parent.st_uid,before_parent.st_gid)==(after_parent.st_dev,after_parent.st_ino,after_parent.st_mode,after_parent.st_uid,after_parent.st_gid))
         need(self._ancestor_chain()==self._chain,"B_OBSERVER_ANCESTOR_CHANGED");self.check();return sha(raw)
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return dict(version="stage12_b_terminal_observer_owner_v1",entered_mono_ns=self.entered,end_mono_ns=self.end,end_epoch_ns=self.epoch_end,
             read_calls=self._read_calls,read_bytes=self._read_bytes,write_bytes=self._write_bytes,records=self._records,creations=self._creations,query_bank=dict(self._bank),
             child_processes_launched_by_owner=0,collection_Control_constructed=False,first_record_failure=self._record_failure,native_or_scientific_acceptance=False)
 
-def derive_three_column_scheduler(*,source_query_record_ref,observer_binding_ref,shared_module_ref,source_dir,source_inventory,
-                                  expected_job_id,expected_nonce,expected_source_sha,expected_selection_sha256,output,write):
+def derive_three_column_scheduler(*,source_query_record_ref: Any,observer_binding_ref: Any,shared_module_ref: Any,source_dir: Path,source_inventory: Any,
+                                  expected_job_id: Any,expected_nonce: str,expected_source_sha: str,expected_selection_sha256: str,output: Path,write: Callable[..., Any]) -> dict[str, Any]:
     """Closed compatibility projection; never a fresh scheduler query or raw-command claim."""
     import base64
     shared=source_module(shared_module_ref,source_dir,source_inventory)
@@ -467,9 +473,9 @@ def derive_three_column_scheduler(*,source_query_record_ref,observer_binding_ref
     need(len(projected)<=1024)
     output=Path(output);need(output.name.endswith(".derived-scheduler-3col.record"))
     projected_ref=write(output,projected)
-    if projected_ref is None:projected_ref=dict(path=str(output),sha256=sha(projected))
+    if projected_ref is None:projected_ref = dict(path=str(output),sha256=sha(projected))
     need(projected_ref==dict(path=str(output),sha256=sha(projected)))
-    provenance=dict(version="stage12_b_scheduler_three_column_projection_v1",source_query_record=source_query_record_ref,observer_binding=observer_binding_ref,actual_native_stdout_sha256=sha(native_raw),actual_native_stderr_sha256=sha(stderr),
+    provenance: dict[str, Any]=dict(version="stage12_b_scheduler_three_column_projection_v1",source_query_record=source_query_record_ref,observer_binding=observer_binding_ref,actual_native_stdout_sha256=sha(native_raw),actual_native_stderr_sha256=sha(stderr),
         native_format_columns=["JobIDRaw","State","ExitCode","Start","End","UID","Account","Partition"],derived_format_columns=["JobIDRaw","State","ExitCode"],row_order=ids,
         source_kind="DETERMINISTIC_CLOSED_COLUMN_PROJECTION_NOT_COMMAND_STDOUT",genuine_new_query_invocations=0,derived_scheduler=projected_ref,
         source_query_start_epoch_ns=facts["native_query_start_epoch_ns"],source_query_completed_epoch_ns=query["completed_epoch_ns"],original_job_id=expected_job_id,

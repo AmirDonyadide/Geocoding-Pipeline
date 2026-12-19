@@ -132,12 +132,19 @@ the committed summaries and links. The broader suite includes tests needing
 the historical production transfer payload, exact Python or the ICU build.
 Do not obtain protected inputs or weaken guards to run those on a laptop.
 
-For static checks, use `python3 -m ruff check src tests scripts`,
-`python3 -m ruff format --check src tests scripts` and `python3 -m mypy src`.
-The [Stage 10 validation record](stages/STAGE10_IMPLEMENTATION.md#validation-evidence-and-execution-boundary)
-documents earlier test typing failures in `mypy src tests` and root-wide
-Ruff findings in the preserved Stage 9 review archive. Check the revision
-and command scope before comparing with a new run.
+Run `python3 -m mypy` at the repository root for strict type checking of
+`src`, `scripts`, `tests`, `cluster` and `review`. For an independent check
+without cached results, run `python3 -m mypy --strict --no-incremental .`.
+The import roots in `pyproject.toml` let the standalone review packages keep
+their original module names. Git-ignored local evidence can contain copies
+of dependencies and is outside the source inventory.
+
+Run `python3 -m ruff check src tests scripts` and
+`python3 -m ruff format --check src tests scripts` separately. The
+[Stage 10 validation record](stages/STAGE10_IMPLEMENTATION.md#validation-evidence-and-execution-boundary)
+describes the checks at its original revision. Type annotations change
+source hashes. Use the recorded revisions to reproduce frozen inventories
+and review new source identities separately before operational use.
 
 ## Current production boundary
 
