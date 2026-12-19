@@ -14,6 +14,7 @@ from safe_geocoding_pipeline.delivery_v01.inputs import DeliveryError
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.scoring_v01 import development, policy, trace_join
 from safe_geocoding_pipeline.preprocessing.stages.s11_semantic_io import parquet_sql
+from safe_geocoding_pipeline.preprocessing.stages.s10_query_contexts import sql_rows
 from test_stage13_source_trace import fixture
 
 
@@ -160,3 +161,39 @@ def test_changed_original_relations(tmp_path: Path, damage: str) -> None:
     pq.write_table(pa.Table.from_pylist(records), path)
     with pytest.raises(DeliveryError):
         collect(lineage, rows, tmp_path / "out")
+
+
+def test_per_row_lookups_use_indexed_scratch_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lineage, rows = world(tmp_path)
+    queries: list[str] = []
+    original = sql_rows
+
+    def recorded(db: Any, sql: str, *args: Any) -> Any:
+        queries.append(sql)
+        return original(db, sql, *args)
+
+    monkeypatch.setattr(trace_join, "sql_rows", recorded)
+    assert len(collect(lineage, rows, tmp_path / "out")) == 3
+    # Everything after the single ordered source join is a per-row lookup.
+    per_row = queries[1:]
+    assert per_row and all("trace_" in q for q in per_row)
+    for view in ("stage08_occurrence", "candidate_evidence", "parser_component_evidence"):
+        assert not any(view in q for q in per_row)
+
+
+def test_duplicate_content_files_are_refused_before_output(tmp_path: Path) -> None:
+    # Accepted Stage 1 forbids duplicate stable IDs: identical file content at
+    # the same record number collides. That population belongs to the per-file
+    # path, so this join refuses it before yielding anything.
+    lineage, rows = world(tmp_path)
+    for name in ("source_candidate_map", "original_lines"):
+        path = tmp_path / (name + ".parquet")
+        records = pq.read_table(path).to_pylist()
+        copy = {**records[2], "source_file": "identical-copy.csv"}
+        pq.write_table(pa.Table.from_pylist([*records, copy]), path)
+    rows.append(replace(rows[2], source={**rows[2].source, "source_file": "identical-copy.csv"}))
+    stream = trace_join.attach(lineage, iter(rows), tmp_path / "out")
+    with pytest.raises(DeliveryError, match="DUPLICATE_SOURCE"):
+        next(stream)

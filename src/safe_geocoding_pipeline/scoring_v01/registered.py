@@ -6,7 +6,7 @@ or successful replay can issue protected input permission or a site release.
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from itertools import chain
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
@@ -31,7 +31,7 @@ from ..preprocessing.stages.s12_b2_evidence import Records
 from ..preprocessing.stages.s12_b2_lineage import LineageProjection
 from . import development, policy, source_trace
 
-VERSION = "stage13_registered_occurrences_v1"
+VERSION = "stage13_registered_occurrences_v2"
 MAX_FRAME = 16 * 1024 * 1024
 
 
@@ -274,26 +274,76 @@ def _frames(row: development.DevelopmentRow, dossier: Row) -> Iterator[bytes]:
     )
 
 
+Key = tuple[str, int, bytes]
+
+
+def occurrence_digests(row: development.DevelopmentRow) -> tuple[Key, bytes, bytes]:
+    """Full occurrence key with digests of its source row and its score.
+
+    Stage 13 records sorted totals of these at publication. Stage 14 recomputes
+    them from the packets it receives, so a source value or score changed by
+    the Stage 14 boundary fails the handoff instead of passing silently. Links,
+    executions and reference attempts are outside these totals.
+    """
+    source = row.source
+    key = (
+        source["source_file"],
+        source["source_logical_record_number"],
+        source["stable_source_row_id_v1"],
+    )
+    # One frame per candidate, as in the published records, so a large pool
+    # cannot exceed the frame limit.
+    score = hashlib.sha256()
+    for candidate in row.score.candidates:
+        score.update(_frame(asdict(candidate)))
+    score.update(
+        _frame(dict(convergence=row.score.convergence, agreements=row.score.agreements))
+    )
+    return key, hashlib.sha256(_frame(source)).digest(), score.digest()
+
+
+def handoff_totals(ordered: Iterable[tuple[Key, bytes, bytes]]) -> Row:
+    """Totals over occurrences in (file, record number, stable ID) order."""
+    sources, scores = hashlib.sha256(), hashlib.sha256()
+    previous: Key | None = None
+    for key, source, score in ordered:
+        _check(previous is None or previous < key, "HANDOFF_ORDER")
+        previous = key
+        frame = _frame(dict(file=key[0], n=key[1], sid=key[2]))
+        sources.update(hashlib.sha256(frame + source).digest())
+        scores.update(hashlib.sha256(frame + score).digest())
+    return dict(
+        occurrence_sources_sha256=sources.hexdigest(),
+        occurrence_scores_sha256=scores.hexdigest(),
+    )
+
+
 class _Inventory:
     """SQLite stores one fingerprint per request and occurrence, independent of fanout."""
 
     def __init__(self, path: Path) -> None:
         storage.write(path, b"")
         self.db = sqlite3.connect(path)
+        # Temporary structures stay in memory so nothing outside the
+        # controlled scratch is written; every query uses a key (tested).
         self.db.executescript("""
-            pragma temp_store=file;
-            pragma cache_size=-2048;
+            pragma temp_store=memory;
+            pragma cache_size=-2048;""")
+        _check(self.db.execute("pragma temp_store").fetchone() == (2,), "TEMP_STORE")
+        self.db.executescript("""
             create table requests(q blob primary key, execution text unique,
                 fingerprint blob, hits integer) without rowid;
-            create table sources(file text, n text, primary key(file,n)) without rowid;
+            create table sources(file text, n text, sid blob, source blob,
+                score blob, primary key(file,n)) without rowid;
         """)
         self.sources = self.associations = self.links = 0
 
     def add(self, row: development.DevelopmentRow) -> None:
-        source = row.source
+        (file, n, sid), source_digest, score_digest = occurrence_digests(row)
+        # Zero padding keeps text order equal to numeric record order.
         self.db.execute(
-            "insert into sources values (?,?)",
-            (source["source_file"], str(source["source_logical_record_number"])),
+            "insert into sources values (?,?,?,?,?)",
+            (file, f"{n:020d}", sid, source_digest, score_digest),
         )
         self.sources += 1
         self.associations += len(row.score.candidates)
@@ -354,12 +404,19 @@ class _Inventory:
             and self.links == projection.stage10.population["decisions"],
             "POPULATION",
         )
+        handoff = handoff_totals(
+            ((file, int(n), sid), source, score)
+            for file, n, sid, source, score in self.db.execute(
+                "select file,n,sid,source,score from sources order by file,n"
+            )
+        )
         return dict(
             sources=self.sources,
             requests=requests,
             candidates=candidates,
             associations=self.associations,
             family_links=self.links,
+            **handoff,
         )
 
 

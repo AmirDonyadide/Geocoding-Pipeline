@@ -149,7 +149,11 @@ def compare_stream(
     with closing(sqlite3.connect(scratch)) as db:
         db.execute('PRAGMA journal_mode=OFF')
         db.execute('PRAGMA cache_size=-2048')
-        db.execute('PRAGMA temp_store=FILE')
+        # Temporary structures stay in memory so nothing outside the
+        # controlled scratch is written; every query uses a key (tested).
+        db.execute('PRAGMA temp_store=MEMORY')
+        if db.execute('PRAGMA temp_store').fetchone() != (2,):
+            raise DeliveryError('STAGE13_EVAL_TEMP_STORE')
         db.execute('CREATE TABLE rankings(file TEXT, ordinal INTEGER, stable BLOB, v TEXT NOT NULL, PRIMARY KEY(file,ordinal,stable)) WITHOUT ROWID')
         universe = _Map[tuple[ev.SourceKey, ev.CandidateKey], ev.Hit](db, 'universe')
         truth = _Map[tuple[ev.SourceKey, ev.CandidateKey], str](db, 'truth')

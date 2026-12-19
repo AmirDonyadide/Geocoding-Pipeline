@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import json
+import os
 import sqlite3
 from contextlib import closing
 
@@ -215,7 +216,11 @@ def test_interrupted_part_preserved(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     def damaged(path: Path, *args: Any) -> Any:
         if path.name == "decision.parquet":
-            path.write_bytes(b"partial")
+            # Private like the real writer's file, whatever the caller's umask.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(b"partial")
             raise OSError("write failed")
         return original(path, *args)
 

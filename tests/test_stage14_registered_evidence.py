@@ -117,3 +117,37 @@ def test_company_metadata_preserves_decision_and_coordinate_outcome(tmp_path: Pa
         return {key: output[key] for key in ("decision_status", "granularity", "longitude", "latitude", "point_usable", "reasons")}
 
     assert result({}) == result({"company": "Invented", "occupancy": "unknown", "activity": "closed"})
+
+
+def stage13_totals(rows: list[model.Packet]) -> dict[str, str]:
+    from safe_geocoding_pipeline.scoring_v01.registered import handoff_totals, occurrence_digests
+
+    return handoff_totals(sorted(occurrence_digests(p.row) for p in rows))
+
+
+def test_received_sources_and_scores_must_match_stage13_totals(tmp_path: Path) -> None:
+    rows = list(packets())
+    published = {**counts(rows), **stage13_totals(rows)}
+    assert final_input._receipt(lambda: iter(rows), published, tmp_path) == final_input._receipt(
+        lambda: iter(rows), counts(rows), tmp_path
+    )
+    first = rows[0].row
+    changed_source = replace(first, source={**first.source, "postcode": "99999"})
+    changed_score = replace(first, score=replace(first.score, agreements={"changed": 1}))
+    for other in (changed_source, changed_score):
+        stage13 = {**counts(rows), **stage13_totals([replace(rows[0], row=other), *rows[1:]])}
+        with pytest.raises(ValueError, match="STAGE13_HANDOFF_MISMATCH"):
+            final_input._receipt(lambda: iter(rows), stage13, tmp_path)
+    missing = {**counts(rows), **stage13_totals(rows[1:])}
+    with pytest.raises(ValueError, match="STAGE13_HANDOFF_MISMATCH"):
+        final_input._receipt(lambda: iter(rows), missing, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_partial_stage13_totals_are_refused(tmp_path: Path) -> None:
+    rows = list(packets())
+    totals = stage13_totals(rows)
+    for key in totals:
+        with pytest.raises(ValueError, match="STAGE13_HANDOFF_TOTALS"):
+            final_input._receipt(lambda: iter(rows), {**counts(rows), key: totals[key]}, tmp_path)
+    assert not list(tmp_path.iterdir())

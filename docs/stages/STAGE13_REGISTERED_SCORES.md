@@ -14,15 +14,21 @@ so nothing here permits real execution.
 
 | Module | Responsibility |
 |---|---|
-| `scoring_v01/registered.py` | `FinalProjection` admits only a sealed SYNTHETIC final reader whose manifest, N decision, profile and result limit match external pins. `publish` writes `scores.jsonl` and `manifest.json`, regenerates every byte from the original reader, then seals with `_COMMITTED`. `reopen` and `VerifiedScores.rows` repeat that full regeneration on every traversal. |
+| `scoring_v01/registered.py` | `FinalProjection` admits only a sealed SYNTHETIC final reader whose manifest, N decision, profile and result limit match external pins. `publish` writes `scores.jsonl` and `manifest.json`, regenerates every byte from the original reader, then seals with `_COMMITTED`. `reopen` and `VerifiedScores.rows` repeat that full regeneration on every traversal. The manifest (`stage13_registered_occurrences_v2`) also records sorted totals of each occurrence's source row and score digests. |
 | `scoring_v01/source_trace.py` | Checks the Stage 6 original lines of each source row and gives each admitted Stage 8 parser component its literal half-open span in Unicode code points, or no span when it cannot be located exactly. |
-| `scoring_v01/trace_join.py` | Attaches those originals to every scored occurrence, including empty representations and rows without a query. Each parser component is compared with the raw Stage 7 array. |
+| `scoring_v01/trace_join.py` | Attaches those originals to every scored occurrence, including empty representations and rows without a query. Each parser component is compared with the raw Stage 7 array. The occurrence, candidate and component relations are copied once into the private scratch database, sorted and indexed, so per-row lookups stay cheap. |
 | `scoring_v01/stream_evaluation.py` | `compare_stream` runs the existing evaluator arithmetic with SQLite joins instead of in-memory maps and sends unit rows to the caller in the original order. |
-| `matching_v01/final_input.py` | `registered_feed` drains a reopened Stage 13 publication through a disk-backed inventory, checks source, request, candidate and association totals and binds the Stage 13 publication digest into every Stage 14 packet and manifest. |
+| `matching_v01/final_input.py` | `registered_feed` drains a reopened Stage 13 publication through a disk-backed inventory, checks source, request, candidate and association totals, recomputes the source and score totals from the packets it received and binds the Stage 13 publication digest into every Stage 14 packet and manifest. |
 
 No-query, zero-result, failed, uncertain and pending outcomes stay distinct
-throughout. Every source occurrence is kept, including two files with
-identical content. Company metadata travels with lineage only.
+throughout. Every source occurrence is kept and keyed by file, record number
+and stable ID. Company metadata travels with lineage only.
+
+The registered path inherits the accepted Stage 1 rule that stable IDs are
+unique. Two files with identical content would share stable IDs, so the
+trace join refuses them (`DUPLICATE_SOURCE`) before producing any output.
+Such files go through the separate per-file delivery path, which keeps every
+copy. See the [Stage 13 occurrence handoff](STAGE13_OCCURRENCE_HANDOFF_V1.md).
 
 ## Safety properties
 
@@ -39,7 +45,15 @@ identical content. Company metadata travels with lineage only.
   refuses it and publishing into the same directory fails. Keep it for
   diagnosis and publish again into a fresh directory.
 - A changed score byte, manifest pin, upstream reader or original line fails
-  verification.
+  verification. Stage 14 refuses a source row or score that differs from the
+  totals Stage 13 published (`STAGE13_HANDOFF_MISMATCH`). Both sides use the
+  same digest function, so the totals catch changes made inside the Stage 14
+  boundary. Links, executions and reference attempts are outside them.
+- The three SQLite stores of this package (the Stage 13 inventory, the Stage
+  14 receipt and the streaming evaluator) keep temporary data in memory and
+  read the setting back, failing if SQLite ignores it. A test records every
+  statement they run and refuses any plan that needs a temporary sort, an
+  automatic index or a materialized subquery, which keeps memory bounded.
 
 ## Running the tests
 
@@ -53,28 +67,31 @@ export PROJ_NETWORK=OFF PROJ_DATA="$geo/share/proj"
 export PYTHONPATH="src:scripts:tests:$project/lib/python3.14/site-packages:$geo/lib/python3.14/site-packages"
 "$project/bin/python" -m pytest -q tests/test_stage13_source_trace.py \
   tests/test_stage13_trace_join.py tests/test_stage13_stream_evaluation.py \
-  tests/test_stage13_score_recovery.py tests/test_stage14_registered_evidence.py
+  tests/test_stage13_score_recovery.py tests/test_stage13_sqlite_scratch.py \
+  tests/test_stage14_registered_evidence.py
 "$project/bin/python" -m pytest -q tests/test_stage13_registered.py \
   tests/test_stage13_development_handoff.py   # end to end, about 15 minutes
 ```
 
 ## Known limits
 
-- The source join requires unique stable source identities. Duplicate-content
-  files are verified through the Stage 13 ledger and the Stage 14 inventory
-  but not yet through a complete registered B2 world.
 - Accumulation in `compare_stream` is bounded. The fixture wrapper still loads
   the complete labels and plan JSON, so whole-workflow memory is unqualified.
-- `trace_join.attach` scans the original Parquet once per source and
-  representation. Replace it with a sorted merge or an index before the
-  35,000-row DEVELOPMENT population.
-- SQLite may spill temporary files to the system temporary directory rather
-  than the controlled scratch. They are private and unlinked at once, but can
-  hold source names and record numbers. Point `SQLITE_TMPDIR` at the
-  controlled scratch on the execution site.
-- `registered_feed` takes the Stage 14 source, score and packet fingerprints
-  from a first pass over the same feed. Only the counts come from the pinned
-  Stage 13 manifest, so the fingerprints prove repeatability, not independence.
+- The trace join is linear: about 1.2 ms per row on invented data, against
+  1.7, 8.1 and 19.4 s for 1,000, 4,000 and 8,000 rows before the indexed
+  copies. Real throughput on the accepted relations is unmeasured.
+- Stage 14's whole-packet fingerprint still comes from a first pass over the
+  same feed, because only Stage 14 builds the packet. The source and score
+  totals are the independent part of the check.
+- The older Stage 14 stores in `matching_v01/stream.py` and the per-file
+  delivery store still let SQLite spill temporary files to the system
+  temporary directory. Their grouped statements need a plan review before
+  moving to memory.
+- The trace join leaves its sorted copies of the Stage 8 relations in the
+  private scratch database after success. Delete the scratch with the run's
+  other controlled working files. Under the 64 MB DuckDB limit, building the
+  index needs more memory beyond roughly 400,000 distinct keys, far above
+  the 51,779 DEVELOPMENT candidates.
 - `FinalProjection.admit` locates the scoring contract relative to a source
   checkout and does not work from an installed package.
 - Real use needs the separately authorized Stage 12 retrieval, the accepted

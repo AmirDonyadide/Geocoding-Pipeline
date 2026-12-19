@@ -46,13 +46,45 @@ class _Components:
             raise
 
 
+# Lookup relations copied once into the private scratch database, sorted and
+# indexed on their lookup key. Per-row probes then avoid rescanning every
+# Parquet file and recomputing the Stage 8 occurrence view for each row.
+_LOOKUPS = (
+    (
+        "trace_occurrence",
+        "stage08_occurrence",
+        "stable_source_row_id_v1",
+        "stage08_representation, stage08_representation_ordinal",
+    ),
+    ("trace_candidate", "candidate_evidence", "stage06_exact_candidate_id", ""),
+    (
+        "trace_component",
+        "parser_component_evidence",
+        "stage06_exact_candidate_id",
+        "stage08_component_ordinal",
+    ),
+)
+
+
+def _materialize_lookups(db: Any) -> None:
+    for table, view, key, then in _LOOKUPS:
+        order = key + (", " + then if then else "")
+        db.execute(f"create table {table} as select * from {view} order by {order}")
+        db.execute(f"create index {table}_key on {table}({key})")
+        _need(
+            db.execute(f"select count(*) from {table}").fetchone()
+            == db.execute(f"select count(*) from {view}").fetchone(),
+            "LOOKUP_COPY",
+        )
+
+
 def _components(db: Any, exact: bytes) -> Iterator[Row]:
     for row in sql_rows(
         db,
         """
         select c.*, list_extract(e.stage07_libpostal_components,
             cast(c.stage08_component_ordinal as bigint)+1) as original_component
-        from parser_component_evidence c join candidate_evidence e
+        from trace_component c join trace_candidate e
             using(stage06_exact_candidate_id)
         where c.stage06_exact_candidate_id=?
         order by c.stage08_component_ordinal
@@ -98,6 +130,7 @@ def attach(
                 == (0,),
                 "DUPLICATE_SOURCE",
             )
+        _materialize_lookups(db)
         joined = sql_rows(
             db,
             """
@@ -133,7 +166,7 @@ def attach(
                     sql_rows(
                         db,
                         """
-                    select * from stage08_occurrence where stable_source_row_id_v1=?
+                    select * from trace_occurrence where stable_source_row_id_v1=?
                       and stage08_representation=? order by stage08_representation_ordinal
                 """,
                         [stable, role],
@@ -164,7 +197,7 @@ def attach(
                             """
                         select * exclude(stage07_libpostal_components),
                             len(stage07_libpostal_components) as original_component_count
-                        from candidate_evidence where stage06_exact_candidate_id=?
+                        from trace_candidate where stage06_exact_candidate_id=?
                     """,
                             [exact],
                         )

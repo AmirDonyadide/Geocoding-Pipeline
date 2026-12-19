@@ -68,9 +68,18 @@ class FinalInput:
 
 
 def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path) -> Receipt:
-    """Drain independently verified scoring through a disk-backed occurrence join."""
+    """Drain independently verified scoring through a disk-backed occurrence join.
+
+    When counts carry the Stage 13 handoff totals, the source rows and scores
+    received here must reproduce them exactly.
+    """
     from . import stream
     from ..preprocessing.stages import s12_storage as storage
+    from ..scoring_v01.registered import handoff_totals, occurrence_digests
+
+    handoff_keys = ("occurrence_sources_sha256", "occurrence_scores_sha256")
+    handoff = any(k in counts for k in handoff_keys)
+    check(not handoff or all(k in counts for k in handoff_keys), "STAGE13_HANDOFF_TOTALS")
 
     storage.private_directory(scratch)
     with TemporaryDirectory(prefix="stage14-inventory-", dir=scratch) as temporary:
@@ -78,10 +87,14 @@ def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
         # Create with private permissions before SQLite opens the existing file.
         storage.write(path, b"")
         with closing(sqlite3.connect(path)) as db:
+            # Temporary structures stay in memory so nothing outside the
+            # controlled scratch is written; every query uses a key (tested).
             db.executescript("""
-                pragma cache_size=-4096; pragma temp_store=file;
+                pragma cache_size=-4096; pragma temp_store=memory;""")
+            check(db.execute("pragma temp_store").fetchone() == (2,), "TEMP_STORE")
+            db.executescript("""
                 create table occurrences(name text,n text,sid blob,source blob,score blob,packet blob,
-                    primary key(name,n)) without rowid;
+                    source13 blob,score13 blob,primary key(name,n)) without rowid;
                 create table requests(q blob primary key) without rowid;
                 create table candidates(e blob,rank integer,primary key(e,rank)) without rowid;
             """)
@@ -99,8 +112,13 @@ def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
                     check(packet.row.binding == binding, "MIXED_BINDING")
                     boundary.validate(packet, binding)
                     name, ordinal, stable = packet.r
-                    db.execute("insert into occurrences values(?,?,?,?,?,?)", (
+                    source13 = score13 = None
+                    if handoff:
+                        key, source13, score13 = occurrence_digests(packet.row)
+                        check(key == packet.r, "STAGE13_HANDOFF_KEY")
+                    db.execute("insert into occurrences values(?,?,?,?,?,?,?,?)", (
                         name, f"{ordinal:020d}", stable, *stream.fingerprint(packet),
+                        source13, score13,
                     ))
                     for link in packet.row.links:
                         if link["query_semantic_id"] is not None:
@@ -123,6 +141,14 @@ def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
                     f"select name,n,sid,{field} from occurrences order by name,n"
                 )
             ) for field in ("source", "score", "packet")]
+            if handoff:
+                received = handoff_totals(
+                    ((name, int(n), sid), source13, score13)
+                    for name, n, sid, source13, score13 in db.execute(
+                        "select name,n,sid,source13,score13 from occurrences order by name,n"
+                    )
+                )
+                check(all(received[k] == counts[k] for k in received), "STAGE13_HANDOFF_MISMATCH")
             return Receipt("SYNTHETIC", binding, sources, *totals)
 
 
@@ -145,6 +171,10 @@ def registered_feed(scores: VerifiedScores, scratch: Path) -> Feed:
     originals = (scores.root.resolve(), *scores.projection.originals())
     check(scratch.resolve() == scratch and all(not scratch.is_relative_to(root)
           for root in originals), "INPUT_OVERLAP")
+    check(
+        all(k in scores.manifest for k in ("occurrence_sources_sha256", "occurrence_scores_sha256")),
+        "STAGE13_HANDOFF_TOTALS",
+    )
     storage.reserve(scratch)
     pin = scores.sha256
 
