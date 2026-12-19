@@ -27,6 +27,7 @@ from . import s12_storage as io
 
 VERSION = "stage12a_catalog_lineage_local_v1"
 OPERATION = "BUILD_VALIDATE_REOPEN"
+RETAINED_OPERATION = "RECONCILE_RETAINED_PUBLISH_REOPEN"
 CONTROLLED_ROOT = Path(
     "/panfs/vdura1/footprint/donyadidegan/safe_geocoding_pipeline/derived/controlled/stage12/12a"
 )
@@ -35,6 +36,9 @@ OWNER_INSTRUCTION_SHA256 = (
 )
 VALIDATED_PAYLOAD_BYTES = 1500838085
 OPERATING_POLICY = "stage12a_operating_43200_v1"
+RETAINED_OPERATING_POLICY = "stage12a_retained_operating_82800_v1"
+RETAINED_APPLICATION_SECONDS = 23 * 3600
+RETAINED_SCHEDULER_SECONDS = 24 * 3600
 CATALOG_LAYOUT = "stage12a_sqlite_8192_v1"
 REFERENCE_LOOKUP = "stage12a_frozen_object_lookup_v1"
 PUBLIC_OBJECT_VALIDATION = "stage12a_public_object_logical_reuse_v1"
@@ -118,11 +122,29 @@ def selected_operating_policy(config):
             "decision_record_path",
             "decision_record_sha256",
         }
-        and value["schema_version"] == OPERATING_POLICY
         and type(value["application_seconds"]) is int
-        and value["application_seconds"] == 43200
         and type(value["scheduler_seconds"]) is int
-        and value["scheduler_seconds"] == 44100
+        and (
+            (
+                value["schema_version"],
+                value["application_seconds"],
+                value["scheduler_seconds"],
+            )
+            == (OPERATING_POLICY, 43200, 44100)
+            or (
+                config.get("operation") == RETAINED_OPERATION
+                and (
+                    value["schema_version"],
+                    value["application_seconds"],
+                    value["scheduler_seconds"],
+                )
+                == (
+                    RETAINED_OPERATING_POLICY,
+                    RETAINED_APPLICATION_SECONDS,
+                    RETAINED_SCHEDULER_SECONDS,
+                )
+            )
+        )
         and value["progress_policy"] == PROGRESS_VERSION
         and value["decision_record_sha256"] == OPERATING_DECISION_SHA256
         and type(value["decision_record_path"]) is str,
@@ -138,11 +160,19 @@ def validate_operating_entry(config, environment):
             policy is None
             and "STAGE12A_OPERATING_POLICY" not in environment
             and "STAGE12A_SCHEDULER_SECONDS" not in environment
+            and "STAGE12A_APPLICATION_SECONDS" not in environment
         )
         or (
             policy is not None
-            and environment.get("STAGE12A_OPERATING_POLICY") == OPERATING_POLICY
-            and environment.get("STAGE12A_SCHEDULER_SECONDS") == "44100"
+            and environment.get("STAGE12A_OPERATING_POLICY") == policy["schema_version"]
+            and environment.get("STAGE12A_SCHEDULER_SECONDS")
+            == str(policy["scheduler_seconds"])
+            and (
+                environment.get("STAGE12A_APPLICATION_SECONDS")
+                == str(policy["application_seconds"])
+                if policy["schema_version"] == RETAINED_OPERATING_POLICY
+                else "STAGE12A_APPLICATION_SECONDS" not in environment
+            )
         ),
         "S12A_OPERATING_ENTRY",
     )
@@ -173,13 +203,19 @@ def validate_config(value):
         | ({"catalog_layout"} if "catalog_layout" in value else set())
         | ({"reference_lookup"} if "reference_lookup" in value else set())
         | ({"hot_path"} if "hot_path" in value else set())
+        | ({"retained_evidence"} if "retained_evidence" in value else set())
         | (
             {"public_object_validation"}
             if "public_object_validation" in value
             else set()
         )
         and value["schema_version"] == VERSION
-        and value["operation"] == OPERATION
+        and (
+            value["operation"] == OPERATION
+            and "retained_evidence" not in value
+            or value["operation"] == RETAINED_OPERATION
+            and "retained_evidence" in value
+        )
         and value["population_scope"] == b.DEVELOPMENT
         and value["network"] == "DENY_ALL"
         and value["holdout"] == "EXCLUDED",
@@ -315,7 +351,7 @@ def validate_config(value):
         and (
             resources["max_duration_seconds"] <= 7200
             if policy is None
-            else resources["max_duration_seconds"] == 43200
+            else resources["max_duration_seconds"] == policy["application_seconds"]
         )
         and resources["max_generated_disk_bytes"]
         >= max(64 * 2**30, 32 * VALIDATED_PAYLOAD_BYTES)
@@ -724,7 +760,13 @@ def input_graph(provenance):
 
 
 def reopen_artifact(
-    root, config, *, expected_counts=EXPECTED_COUNTS, check=lambda: None
+    root,
+    config,
+    *,
+    expected_counts=EXPECTED_COUNTS,
+    check=lambda: None,
+    expected_catalog_sha256=None,
+    configure_connection=None,
 ):
     """Read-only complete artifact opener, including original seal and binding."""
     root = Path(root)
@@ -765,6 +807,10 @@ def reopen_artifact(
     )
     seal = io.metadata(seal_raw)
     b.validate_type(seal.get("catalog_sha256"), "D")
+    if expected_catalog_sha256 is not None:
+        b.require(
+            seal["catalog_sha256"] == expected_catalog_sha256, "S12A_ARTIFACT_SEAL"
+        )
     b.require(
         seal_raw
         == b.canonical(
@@ -786,6 +832,8 @@ def reopen_artifact(
                 "S12A_CATALOG_LAYOUT",
             )
         opened.verify()
+        if configure_connection is not None:
+            configure_connection(opened.db)
         counts = opened.validate_relations(expected_counts)
         check()
         opened.verify()
@@ -809,6 +857,7 @@ def run(config, *, repository, profiling=None):
     _STAGE = "SITE_SOURCE_VALIDATE"
     require_goethe_nhr_slurm("scientific Stage12A catalog/lineage")
     config = validate_config(config)
+    b.require(config["operation"] == OPERATION, "S12A_LOCAL_SCOPE")
     policy = selected_operating_policy(config)
     repository = Path(repository)
     # Git is local/read-only and completes before process-wide process denial.

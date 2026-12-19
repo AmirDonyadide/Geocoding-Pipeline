@@ -24,10 +24,18 @@ before a separately authorized submission.
 | [Repair confirmation](stage10_repair_confirmation.sbatch), [final confirmation](stage10_final_confirmation.sbatch), [remediated DEVELOPMENT](stage10_remediated_development.sbatch) | [Accepted Stage 10 result](../../reports/development/stage10.md) and repair history |
 | [stage11_development.sbatch](stage11_development.sbatch) | [Accepted Stage 11 semantic catalog](../../docs/stages/STAGE11_OWNER_ACCEPTANCE.md), job `1788751` |
 
-For Stage 12A use the [pinned implementation reference](../../docs/DEVELOPMENT_PROGRESS.md#working-branches)
-and [recorded job history](../../reports/README.md#engineering-checkpoints).
-Follow the [batch submission and verification rules](../../docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
-A pending submission must be reconciled before any replacement.
+## Stage 12A reconciliation
+
+The [launcher in this revision](stage12a_reconcile_retained.sbatch) has a
+23-hour application deadline and a 24-hour Slurm limit. The earlier submission
+was cancelled before it started. Job `1830962` uses the
+[separate 48-hour launcher](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/f9252216fa2ade96842daf1d7491097647a89f6b/cluster/goethe_nhr/stage12a_reconcile_retained.sbatch)
+with a 47-hour application deadline. Use its exact revision to interpret that
+job. See the [recorded job history](../../reports/README.md#engineering-checkpoints)
+and [batch rules](../../docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
+Never submit a replacement while the existing submission is unresolved.
+
+## Historical evidence
 
 The historical Stage 7 resource-cap crashes, DeepParse closure and failed
 semantic-readiness rule remain distinct from accepted parser evidence. See the
