@@ -10,6 +10,7 @@ from pathlib import Path
 import stat
 import sys
 import time
+from typing import Any, TypedDict, Unpack
 
 import stage12_ra_g1_native as n
 from stage12_ra_g1_native import allocation as a, digest, need
@@ -21,49 +22,107 @@ _CURRENT = (
     Path("/private/etc" if sys.platform == "darwin" else "/etc")
     / "safe-geocoding/stage12-b.current"
 )
+# Optional reviewed installation setting: (absolute canonical path, publisher UID).
+# Provision this in the source release, then re-pin its inventory and revision.
+# No environment variable, command argument or caller binding selects a channel.
+SITE_RELEASE_CHANNEL: tuple[str, int] | None = None
 _LIMIT = 8192
 HEAD_READ = _LIMIT + 1
 _snapshot = None
 
 
-def _identity():
+class ReleaseBindings(TypedDict, total=False):
+    """Caller-supplied evidence. The installed record, clock and actor stay local."""
+
+    selection: dict[str, Any]
+    gate: dict[str, Any]
+    plan: dict[str, Any]
+    resource: dict[str, Any]
+    controller: dict[str, Any]
+    worker: tuple[str, str, str]
+    root: str | Path
+    clock: dict[str, Any]
+    node: bool
+    export_entry: int
+    submitting: bool
+    publication: dict[str, Any]
+
+
+def _channel() -> tuple[Path, int | None]:
+    configured = SITE_RELEASE_CHANNEL
+    if configured is None:
+        return _CURRENT, None
+    need(
+        type(configured) is tuple
+        and len(configured) == 2
+        and type(configured[0]) is str
+        and type(configured[1]) is int
+        and configured[1] >= 0,
+        DENIED,
+    )
+    path, publisher = Path(configured[0]), configured[1]
+    need(
+        path.is_absolute()
+        and path.anchor == "/"
+        and "\x00" not in configured[0]
+        and str(path) == configured[0]
+        and ".." not in path.parts
+        and path.name not in ("", ".", ".."),
+        DENIED,
+    )
+    return path, publisher
+
+
+def _identity() -> tuple[int, ...]:
     # A system-delegated application directory may have an independent
     # non-root owner. The controller cannot install, edit or replace the head.
-    publisher = _CURRENT.parent.lstat().st_uid
-    need(publisher != os.geteuid(), DENIED)
-    for parent in _CURRENT.parents:
+    current, installed_publisher = _channel()
+    publisher = current.parent.lstat().st_uid
+    need(
+        publisher != os.geteuid()
+        and (installed_publisher is None or publisher == installed_publisher),
+        DENIED,
+    )
+    for parent in current.parents:
         st = parent.lstat()
         need(
             stat.S_ISDIR(st.st_mode)
-            and st.st_uid == (publisher if parent == _CURRENT.parent else 0)
+            and (
+                st.st_uid == publisher
+                if parent == current.parent
+                else st.st_uid
+                in ({0, publisher} if installed_publisher is not None else {0})
+            )
             and not st.st_mode & 0o022,
             DENIED,
         )
         need(not os.access(parent, os.W_OK), DENIED)
-    st = _CURRENT.lstat()
+    st = current.lstat()
     need(
         stat.S_ISREG(st.st_mode)
         and st.st_uid == publisher
         and st.st_nlink == 1
         and not st.st_mode & 0o022
-        and not os.access(_CURRENT, os.W_OK)
+        and not os.access(current, os.W_OK)
         and 0 < st.st_size <= _LIMIT,
         DENIED,
     )
     return _key(st)
 
 
-def _key(st):
+def _key(st: os.stat_result) -> tuple[int, ...]:
     return st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size
 
 
-def _installed():
+def _installed() -> bytes:
     # One bounded read per role process, before worker isolation. Subsequent
     # gates recheck identity. A changed head invalidates this entire process.
     global _snapshot
+    current, publisher = _channel()
+    channel = (str(current), publisher)
     key = _identity()
     if _snapshot is None:
-        fd = os.open(_CURRENT, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = os.open(current, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         try:
             need(_key(os.fstat(fd)) == key, DENIED)
             raw = os.read(fd, key[-1] + 1)
@@ -72,9 +131,9 @@ def _installed():
             )
         finally:
             os.close(fd)
-        _snapshot = (key, raw)
-    need(_snapshot[0] == key, DENIED)
-    return _snapshot[1]
+        _snapshot = (channel, key, raw)
+    need(_snapshot[:2] == (channel, key), DENIED)
+    return _snapshot[2]
 
 
 def ledger(root):
@@ -128,24 +187,24 @@ def workload():
 
 
 def verify(
-    raw,
-    domain,
-    at,
+    raw: bytes,
+    domain: str,
+    at: int,
     *,
-    selection=None,
-    gate=None,
-    plan=None,
-    resource=None,
-    controller=None,
-    worker=None,
-    root=None,
-    clock=None,
-    actor=None,
-    node=False,
-    export_entry=None,
-    submitting=False,
-    publication=None,
-):
+    selection: dict[str, Any] | None = None,
+    gate: dict[str, Any] | None = None,
+    plan: dict[str, Any] | None = None,
+    resource: dict[str, Any] | None = None,
+    controller: dict[str, Any] | None = None,
+    worker: tuple[str, str, str] | None = None,
+    root: str | Path | None = None,
+    clock: dict[str, Any] | None = None,
+    actor: int | None = None,
+    node: bool = False,
+    export_entry: int | None = None,
+    submitting: bool = False,
+    publication: dict[str, Any] | None = None,
+) -> str:
     """Pure evidence join. Only require() sources current operational authority."""
     need(type(raw) is bytes and 0 < len(raw) <= _LIMIT, DENIED)
     head = a.parse(raw)
@@ -333,7 +392,7 @@ def charge(reader):
         reader.read_bytes += _LIMIT + 1
 
 
-def provisioned():
+def provisioned() -> None:
     """Metadata only until the role can charge the actual control read."""
     try:
         _identity()
@@ -341,7 +400,7 @@ def provisioned():
         raise RuntimeError(DENIED) from error
 
 
-def require(**bindings):
+def require(**bindings: Unpack[ReleaseBindings]) -> str:
     try:
         need(
             any(

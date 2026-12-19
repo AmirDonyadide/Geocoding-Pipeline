@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import stage12_ra_g1_allocation as allocation
 import stage12_ra_g1_nonwaiting_submit as wire
@@ -25,7 +27,7 @@ parse = allocation.parse
 read = allocation.read
 
 
-def need(value, reason):
+def need(value: object, reason: str) -> None:
     if not value:
         raise ValueError("BATCH_" + reason)
 
@@ -34,7 +36,7 @@ def uint(*values):
     need(all(type(v) is int and 0 <= v < 2**63 for v in values), "INTEGER")
 
 
-def same(actual, expected, reason):
+def same(actual: object, expected: object, reason: str) -> None:
     need(CAN(actual) == CAN(expected), reason)
 
 
@@ -60,7 +62,7 @@ def put(path, raw):
     need(read(path) == raw, "READBACK")
 
 
-def record(path, value):
+def record(path: Path, value: Any) -> str:
     put(path, CAN(value))
     return digest(value)
 
@@ -91,7 +93,7 @@ class Window:
     end: int
     overhead: int
 
-    def check(self, instant, reserve=0):
+    def check(self, instant: Sequence[int], reserve: int = 0) -> None:
         lo, hi = instant
         uint(self.start, self.end, self.overhead, lo, hi, reserve)
         need(self.start <= lo <= hi and hi + reserve * S + self.overhead < self.end, "EXPIRY")
@@ -180,7 +182,7 @@ class Batch:
         self.nonce = p["nonce"]
         return self
 
-    def active(self, when, reserve=0):
+    def active(self, when: Sequence[int], reserve: int = 0) -> None:
         same(private_id(self.ledger), self.review.ledger, "LEDGER")
         same(private_id(self.root), self.review.root, "ROOT")
         self.window.check(when, reserve)
@@ -275,15 +277,15 @@ class Batch:
         need(r["joined_at"][1] - slot["submission"][0] < 15 * S, "SUBMIT_TIME")
         return job, slot["b0"]
 
-    def admitted(self):
+    def admitted(self) -> dict[str, Any]:
         job, b0 = self.receipt()
         r = get(self.root / "receipt")
-        raw = get(self.root / "collector")
+        raw: dict[str, Any] = get(self.root / "collector")
         need(raw["job"] == job and raw["receipt"] == digest(r), "JOB")
         times = raw["times"]
         ordered(r["joined_at"], times["start"]["utc"])
         self.active(times["start"]["utc"], 11220)
-        native(self, times, b0)
+        native(self, times, b0, aggregate=True)
         return raw
 
     def capture(self, trigger, start, query):
@@ -390,8 +392,9 @@ class Batch:
         return verify_batch_closure(self)
 
 
-def native(batch, times, b0):
-    """Clip the original nested review deadlines with the absolute deadline."""
+def native(batch: Batch, times: dict[str, Any], b0: int, *, aggregate: bool = False) -> None:
+    """Check phase deadlines and optionally retain historical internal microlimits."""
+    need(type(aggregate) is bool, "NATIVE_PROFILE")
     keys = (
         "start",
         "review",
@@ -442,21 +445,23 @@ def native(batch, times, b0):
         ("final", "closed", 120),
     ]:
         need(n[last] - n[first] < (seconds - 5) * S - 10_000_000, "PHASE")
-    need(n["fetch"] < n["review"] + 420 * S and n["checked_from"] - n["fetch"] <= 60 * S, "FETCH")
+    if not aggregate:
+        need(n["fetch"] < n["review"] + 420 * S and n["checked_from"] - n["fetch"] <= 60 * S, "FETCH")
     outer = min(b0 + 8400 * S, batch.window.end - batch.window.overhead) - upper
     for key, check, limit in [
         ("factual", "checked_from", n["review"] + 480 * S),
-        ("exact", "exact_from", min(n["bind"] + 240 * S, n["factual_publish"] + 260 * S)),
+        ("exact", "exact_from", n["bind"] + 240 * S if aggregate else min(n["bind"] + 240 * S, n["factual_publish"] + 260 * S)),
     ]:
         end = min(limit, outer, n["start"] + 8160 * S, n["review"] + 720 * S)
         start = n[key + "_publish"]
         done = n[key + "_done"]
-        if key == "factual":
-            need(n["fetch"] < end - 60 * S, "FETCH")
-        need(
-            start - n[check] <= 120 * S
-            and done - start <= 45 * S
-            and start < ((end - 45 * S) // S) * S
-            and done < end - 5 * S,
-            "PUBLICATION",
-        )
+        need(done < end - 5 * S, "PUBLICATION")
+        if not aggregate:
+            if key == "factual":
+                need(n["fetch"] < end - 60 * S, "FETCH")
+            need(
+                start - n[check] <= 120 * S
+                and done - start <= 45 * S
+                and start < ((end - 45 * S) // S) * S,
+                "PUBLICATION",
+            )

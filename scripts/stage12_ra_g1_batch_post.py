@@ -2,9 +2,12 @@
 
 import os
 import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import stage12_ra_g1_direct_recovery as direct
+from stage12_ra_g1_terminal_parent import PRACTICAL
 from stage12_ra_g1_batch import (
     M,
     S,
@@ -20,6 +23,10 @@ from stage12_ra_g1_batch import (
     submitted,
     uint,
 )
+
+INSPECTION_PROFILE = "stage12_post_b_aggregate_inspection_v2"
+INSPECTION_SECONDS = PRACTICAL["seconds"]
+INSPECTION_READS = PRACTICAL["operations"] // 2
 
 
 def construct(batch, when):
@@ -431,16 +438,20 @@ def custody(batch, closed, after=False):
     return {name: sha(read(batch.ledger / name)) for name in sorted(keys)}
 
 
-def inspection_reads(usage, check):
+def inspection_reads(
+    usage: dict[str, int], check: Callable[[], None], *, aggregate: bool = False
+) -> AbstractContextManager[dict[str, int]]:
     """Continue the same read budget after archive publication and readback."""
     from contextlib import contextmanager
     from stage12_ra_g1_terminal_verify import metered_reads
 
+    need(type(aggregate) is bool, "READ_BUDGET")
+    maximum_reads = INSPECTION_READS if aggregate else 131072
     need(
         type(usage) is dict
         and set(usage) == {"read_calls", "read_bytes"}
         and all(type(value) is int and value >= 0 for value in usage.values())
-        and usage["read_calls"] <= 131072
+        and usage["read_calls"] <= maximum_reads
         and usage["read_bytes"] <= 4 * 2**30,
         "READ_BUDGET",
     )
@@ -449,13 +460,13 @@ def inspection_reads(usage, check):
     def remaining():
         def before_read(requested):
             need(
-                usage["read_calls"] + counts["read_calls"] <= 131072
+                usage["read_calls"] + counts["read_calls"] <= maximum_reads
                 and usage["read_bytes"] + counts["returned_bytes"] + requested <= 4 * 2**30,
                 "READ_BUDGET",
             )
 
         counts = dict(read_calls=0, returned_bytes=0)
-        with metered_reads(counts, check, lambda n: None, before_read):
+        with metered_reads(counts, check, lambda n: None, before_read, maximum_reads=maximum_reads):
             yield counts
 
     return remaining()
@@ -466,9 +477,9 @@ def independent(batch, plan, proof, start, finish):
     origin = time.monotonic_ns()
 
     def check():
-        need(time.monotonic_ns() - origin < 120 * S, "INSPECT")
+        need(time.monotonic_ns() - origin < INSPECTION_SECONDS * S, "INSPECT")
 
-    with inspection_reads(dict(read_calls=0, read_bytes=0), check) as counts:
+    with inspection_reads(dict(read_calls=0, read_bytes=0), check, aggregate=True) as counts:
         result = _inspect(batch, plan, proof, start, finish, counts, check)
         check()
         return result
@@ -478,7 +489,7 @@ def _inspect(batch, plan, proof, start, finish, counts, check):
     from stage12_ra_g1_batch_evidence import inspect
     from stage12_ra_g1_terminal_verify import bounded_reads
 
-    batch.active(start, 120)
+    batch.active(start, INSPECTION_SECONDS)
     closed = verify_transaction(batch, plan)
     same(digest(proof["export"]), batch.spent("export_job")["original"], "EXPORT_REPLAY")
     transfer = batch.spent("transfer")
@@ -490,14 +501,15 @@ def _inspect(batch, plan, proof, start, finish, counts, check):
     need(retained["finish"][1] - transfer["start"][0] < 900 * S, "TRANSFER")
     batch.spend("inspect", dict(proof=digest(proof), start=start))
     base = batch.root.parent
-    retained_authorization(batch, plan, closed, start, 120)
+    retained_authorization(batch, plan, closed, start, INSPECTION_SECONDS)
+    need(finish[1] < closed["header"]["entry"][0] + 1800 * S, "INSPECT_TRANSACTION")
     reopened = direct.reopen_recovery(
-        plan, proof, base / "local", base / "independent", offline=True, test_root=base
+        plan, proof, base / "local", base / "independent", offline=True, test_root=base, aggregate=True
     )
     need(reopened["complete_mirror_rehashed"] is True, "MIRROR")
     folder = base / "local/mirror/originals/allocation"
 
-    with bounded_reads(check, lambda n: None):
+    with bounded_reads(check, lambda n: None, maximum_reads=INSPECTION_READS):
         actual = inspect(folder)
         same(actual, batch.spent("workload"), "WORKLOAD")
         same(get(folder / "work/release"), actual, "RELEASE")
@@ -522,9 +534,10 @@ def _inspect(batch, plan, proof, start, finish, counts, check):
         )
         retained_authorization(batch, plan, closed, finish)
         check()
-        need(finish[1] - start[0] < 120 * S, "INSPECT")
+        need(finish[1] - start[0] < INSPECTION_SECONDS * S, "INSPECT")
         summary = dict(
             offline=VERSION,
+            inspection_profile=INSPECTION_PROFILE,
             evidence_scope="SYNTHETIC_DIAGNOSTIC_ONLY",
             unanchored_logs="INTEGRITY_FROM_FIRST_CAPTURE",
             content=actual,
@@ -538,18 +551,18 @@ def _inspect(batch, plan, proof, start, finish, counts, check):
             review_reads=counts["read_calls"],
             review_bytes=counts["returned_bytes"],
         )
-    publish_inspection(batch, summary, counts)
+    publish_inspection(batch, summary, counts, aggregate=True)
     return summary, manifest
 
 
-def publish_inspection(batch, summary, counts):
+def publish_inspection(batch, summary, counts, *, aggregate=False):
     """Allow every positive short read and EOF for the small final marker."""
     from stage12_ra_g1_batch import CAN
 
     pin = digest(summary)
     size = len(CAN(dict(package=batch.review.package, role="inspected", value=pin)))
     need(
-        counts["read_calls"] + size + 1 <= 131072
+        counts["read_calls"] + size + 1 <= (INSPECTION_READS if aggregate else 131072)
         and counts["returned_bytes"] + size + 4096 <= 4 * 2**30,
         "READ_BUDGET",
     )
@@ -568,7 +581,13 @@ def verify_outcome(batch, outcome, report, manifest, observed):
     batch.active(observed)
     same(batch.spent("inspected"), digest(summary), "INSPECTION")
     ordered(summary["finished"], observed)
-    need(observed[1] - batch.spent("inspect")["start"][0] < 120 * S, "INSPECTION_CLOCK")
+    aggregate = "inspection_profile" in summary
+    if aggregate:
+        same(summary["inspection_profile"], INSPECTION_PROFILE, "INSPECTION_PROFILE")
+    seconds = INSPECTION_SECONDS if aggregate else 120
+    need(observed[1] - batch.spent("inspect")["start"][0] < seconds * S, "INSPECTION_CLOCK")
+    if aggregate:
+        need(observed[1] < batch.spent("post_closed")["header"]["entry"][0] + 1800 * S, "INSPECT_TRANSACTION")
     same(summary["custody"], custody(batch, batch.spent("post_closed"), True), "CUSTODY_PREFIX")
     result = summary["content"]
     same(result, batch.spent("workload"), "RESULT")

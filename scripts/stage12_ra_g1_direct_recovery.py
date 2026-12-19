@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 ENTRY_MONO_NS = time.monotonic_ns()
 ENTRY_EPOCH_NS = time.time_ns()
-import argparse
+from typing import Any, Callable, Protocol
 from copy import deepcopy
 import hashlib
 import os
@@ -20,6 +20,7 @@ PLAN_VERSION = "stage12_direct_terminal_recovery_plan_v1"
 RESULT_VERSION = "stage12_direct_terminal_recovery_integrity_v1"
 REVIEW_VERSION = "stage12_direct_terminal_recovery_independent_review_v1"
 REOPEN_VERSION = "stage12_direct_terminal_recovery_reopen_v1"
+REOPEN_AGGREGATE_VERSION = "stage12_direct_terminal_recovery_reopen_aggregate_v2"
 EXPORT_VERSION = "stage12_direct_terminal_export_v1"
 WORKLOAD_VERSION = "stage12_direct_recovery_original_workload_v1"
 WORKLOAD_COVERAGE_VERSION = "stage12_direct_recovery_coverage_original_workload_v1"
@@ -45,12 +46,12 @@ CODES = frozenset(("DIRECT_PLAN", "DIRECT_SOURCE", "DIRECT_COHORT", "DIRECT_EXPO
                    "TERMINAL_ORIGINAL_INVALID","TERMINAL_PROOF_WRITE_OR_EXTERNAL_DENIED"))
 
 
-def need(value, code="DIRECT_PLAN"):
+def need(value: object, code: str = "DIRECT_PLAN") -> None:
     if not value:
         raise RuntimeError(code)
 
 
-def digest(raw):
+def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -144,6 +145,7 @@ def _selected_cohort(plan,value,*,offline,test_root):
 
 
 class _ReadBudget(tc.Budget):
+    end: int
     def __init__(self, selected, entered, maximum_calls):
         super().__init__(selected, entered)
         self.read_calls, self.maximum_calls = 0, maximum_calls
@@ -153,12 +155,26 @@ class _ReadBudget(tc.Budget):
         return super().read(fd, amount)
 
 
+class ReadUsage(Protocol):
+    @property
+    def read_calls(self) -> int: ...
+
+    @property
+    def read_bytes(self) -> int: ...
+
+
+class BudgetSelection(Protocol):
+    limits: dict[str, int]
+    end_epoch: int
+
+
 class Role:
     """The existing codec budget, shared by transfer, decode and local reopen."""
-    def __init__(self, selected, entered, epoch_end, *, review=False, native_export=False, initial_control=None):
-        self.budget = _ReadBudget(selected, entered, None if native_export else 131072 if review else 262144)
+    def __init__(self, selected: BudgetSelection, entered: int, epoch_end: int, *, review: bool = False, native_export: bool = False, initial_control: ReadUsage | None = None, aggregate: bool = False) -> None:
+        self.budget = _ReadBudget(selected, entered, None if native_export or aggregate else 131072 if review else 262144)
         if review:
-            self.budget.end = min(self.budget.end, entered + 120*10**9)
+            if not aggregate:
+                self.budget.end = min(self.budget.end, entered + 120*10**9)
             self.budget.l = dict(self.budget.l, read_bytes=min(self.budget.l["read_bytes"], 4*2**30))
         self.budget.epoch_end = min(self.budget.epoch_end, epoch_end)
         if initial_control is not None:
@@ -170,7 +186,7 @@ class Role:
     @property
     def read_calls(self): return self.budget.read_calls
     @property
-    def end(self): return self.budget.end
+    def end(self) -> int: return self.budget.end
     @property
     def epoch_end(self): return self.budget.epoch_end
     @property
@@ -179,7 +195,7 @@ class Role:
     def cleanup_uncertain(self, value): self.budget.cleanup_uncertain = value
     @property
     def read_bytes(self): return self.budget.counts["read_bytes"]
-    def check(self): self.budget.check()
+    def check(self) -> None: self.budget.check()
     def read(self, fd, amount):
         return self.budget.read(fd, amount)
     def claim(self, amount, creation=False):
@@ -557,8 +573,8 @@ def _opener_view(selected, archive, end):
         artifacts=[dict(bytes=archive["bytes"], sha256=archive["sha256"])])
 
 
-def recover_archive(plan, remote_output, local_output, *, export_terminal,
-                    offline=False, test_root=None, testing_batch_factory=None, entry=None, initial_control=None, controller=None):
+def recover_archive(plan: dict[str, Any], remote_output: Path, local_output: Path, *, export_terminal: dict[str, Any],
+                    offline: bool = False, test_root: Path | None = None, testing_batch_factory: Callable[[list[dict[str, Any]]], Any] | None = None, entry: tuple[int, int] | None = None, initial_control: ReadUsage | None = None, controller: dict[str, Any] | None = None) -> dict[str, Any]:
     entered, epoch = (time.monotonic_ns(),time.time_ns()) if entry is None else entry
     base_selected = validate_plan(plan, offline=offline, test_root=test_root)
     if not offline:
@@ -583,7 +599,8 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
     try:
         if not offline and plan["purpose"] == "POST_B":
             from stage12_ra_g1_bounded import bracket, reopen_export
-            need(controller is not None, "DIRECT_UNISSUED")
+            if controller is None:
+                raise RuntimeError("DIRECT_UNISSUED")
             from stage12_ra_g1_native import require_native_release, BOUNDED
             from stage12_ra_g1_enrollment import charge
             charge(role)
@@ -618,7 +635,7 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
              and exported["cleanup_uncertain"] is False, "DIRECT_EXPORT")
         need(exported["completed_mono_ns"] < exported["deadline_mono_ns"]
              and exported["completed_epoch_ns"] < exported["export_end_epoch_ns"], "DIRECT_DEADLINE")
-        if not offline and plan["purpose"]=="POST_B":
+        if not offline and plan["purpose"]=="POST_B" and controller is not None:
             from stage12_ra_g1_bounded import export_clocks
             need(exported["export_end_epoch_ns"] == command["export_end"]
                  and exported["submission_seal"] == controller["post_seal"],"DIRECT_DEADLINE")
@@ -681,7 +698,7 @@ def recover_archive(plan, remote_output, local_output, *, export_terminal,
         raw = tc.canonical(result);need(len(raw) <= 2**20, "DIRECT_PROOF")
         _write(output/"DIRECT_RECOVERY_RESULT.record",raw,role.budget)
         need(parent.read_original(output/"DIRECT_RECOVERY_RESULT.record",role,2**20) == raw, "DIRECT_PROOF")
-        if not offline and plan["purpose"] == "POST_B":
+        if not offline and plan["purpose"] == "POST_B" and controller is not None:
             _native_post(plan)
             seal_phase(role, controller["root"],"transfer",debit,raw)
         role.check()
@@ -798,13 +815,15 @@ def _integrity(proof, *, allow_test_only=False):
     return selected
 
 
-def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, test_root=None, controller=None):
+def reopen_recovery(plan: dict[str, Any], proof: dict[str, Any], local_output: Path, review_output: Path, *, offline: bool = False, test_root: Path | None = None, controller: dict[str, Any] | None = None, aggregate: bool = False) -> dict[str, Any]:
     """One actual independent archive AND complete local mirror reopening.
 
     New spill metadata is separate from immutable originals. The single owner
-    retains its original120s/4GiB/131072-read stops throughout both openers.
+    keeps the legacy limits unless the offline aggregate profile is selected.
+    That profile retains byte, operation, publication and expiry guards.
     """
     entered, epoch = time.monotonic_ns(),time.time_ns()
+    need(type(aggregate) is bool and (not aggregate or offline is True), "DIRECT_UNISSUED")
     if not offline:
         _post_metadata(plan)
     native = not offline and plan["purpose"] == "POST_B"
@@ -818,11 +837,11 @@ def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, 
     selected=_selected_cohort(plan,proof["selection"],offline=offline,test_root=test_root)
     need(proof["workload_verification"]["required_for_B_acceptance"]==plan["original_workload"]["required_for_B_acceptance"],"DIRECT_PROOF")
     need([{key:row[key] for key in ("label","path")} for row in proof["transport"]["complete"]["files"][-2:]]==plan["export_logs"],"DIRECT_COHORT")
-    role = Role(selected,entered,plan["window_end_epoch_ns"],review=True)
+    role = Role(selected,entered,plan["window_end_epoch_ns"],review=True,aggregate=aggregate)
     prepared=diagnostics.FirstFailureDescriptor();operation="VERIFY_SOFTWARE"
     output, retained = tc.absolute(str(review_output)),tc.absolute(str(local_output))
     try:
-        if native:
+        if native and controller is not None:
             from stage12_ra_g1_bounded import bracket
             from stage12_ra_g1_native import require_native_release, BOUNDED
             from stage12_ra_g1_enrollment import charge
@@ -871,24 +890,24 @@ def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, 
                 need(current.next() == tc.canonical(tc.content(tc.parse(raw))),"DIRECT_MIRROR")
             need(current.next() is None,"DIRECT_MIRROR")
         finally: tc.close_owned(role.budget,(current.fd,before.fd if before else None))
-        if native:
+        if native and controller is not None:
             from stage12_ra_g1_bounded import inspect_retained
             inspect_retained(role, retained, plan, proof, controller)
         role.check();need(not role.cleanup_uncertain,"DIRECT_PROOF")
-        result=dict(version=REOPEN_VERSION,status="COMPLETE",result_sha256=digest(tc.canonical(proof)),
+        result=dict(version=REOPEN_AGGREGATE_VERSION if aggregate else REOPEN_VERSION,status="COMPLETE",result_sha256=digest(tc.canonical(proof)),
             plan_sha256=proof["plan_sha256"],archive_sha256=archive["sha256"],summary=opened["summary"],
             complete_mirror_rehashed=True,entry_mono_ns=entered,entry_epoch_ns=epoch,
             completed_mono_ns=time.monotonic_ns(),completed_epoch_ns=time.time_ns(),deadline_mono_ns=role.end,
             window_end_epoch_ns=role.epoch_end,read_calls=role.read_calls,counters=dict(role.budget.counts),
             cleanup_uncertain=False,native_or_scientific_acceptance=False)
-        if native:
+        if native and controller is not None:
             # Even one-byte returns and the separate EOF must fit before publication.
             size = len(tc.canonical(result))
             need(size <= 65536 and role.read_calls+size+ledger_bytes()+2 <= 131072
                  and role.read_bytes+size+ledger_bytes()+1 <= 4*2**30, "DIRECT_REVIEW")
         _write(output/"DIRECT_REOPEN.record",tc.canonical(result),role.budget)
         need(parent.read_original(output/"DIRECT_REOPEN.record",role,65536)==tc.canonical(result),"DIRECT_PROOF")
-        if native:
+        if native and controller is not None:
             _native_post(plan)
             seal_phase(role,controller["root"],"inspection",debit,tc.canonical(result))
         role.check();return result
@@ -902,10 +921,10 @@ def reopen_recovery(plan, proof, local_output, review_output, *, offline=False, 
         raise
 
 
-def validate_recovery_proof(proof, *, review, expected_plan_sha256,
-                            expected_software_source_sha, expected_software_inventory_sha256,
-                            expected_review_sha256, expected_consumer_inventory_sha256=None,
-                            allow_test_only=False):
+def validate_recovery_proof(proof: dict[str, Any], *, review: dict[str, Any], expected_plan_sha256: str,
+                            expected_software_source_sha: str, expected_software_inventory_sha256: str,
+                            expected_review_sha256: str, expected_consumer_inventory_sha256: str | None = None,
+                            allow_test_only: bool = False) -> dict[str, Any]:
     _integrity(proof,allow_test_only=allow_test_only)
     need(proof.get("version") == RESULT_VERSION
          and proof.get("status") == "DIRECT_RECOVERY_INTEGRITY_COMPLETE_PENDING_REVIEW"
@@ -923,7 +942,17 @@ def validate_recovery_proof(proof, *, review, expected_plan_sha256,
          and review.get("actual_reopened") is True
          and review.get("result_sha256") == digest(tc.canonical(proof)), "DIRECT_REVIEW")
     reopened=review["reopen"]
-    need(reopened["version"] == REOPEN_VERSION and reopened["status"] == "COMPLETE"
+    aggregate = allow_test_only and proof["selection"]["scope"] == "TEST_ONLY_INVENTED" and reopened.get("version") == REOPEN_AGGREGATE_VERSION
+    seconds = proof["selection"]["limits"]["seconds"] if aggregate else 120
+    maximum_reads = proof["selection"]["limits"]["operations"] // 2 if aggregate else 131072
+    if aggregate:
+        caps = proof["selection"]["limits"]
+        counts = reopened.get("counters")
+        need(type(counts) is dict and set(counts) == set(proof["role_counters"])
+             and all(type(value) is int and 0 <= value <= caps[key] for key, value in counts.items())
+             and type(reopened.get("read_calls")) is int
+             and 0 <= 2 * reopened["read_calls"] <= counts["operations"], "DIRECT_REVIEW")
+    need(reopened["version"] == (REOPEN_AGGREGATE_VERSION if aggregate else REOPEN_VERSION) and reopened["status"] == "COMPLETE"
          and reopened["result_sha256"] == review["result_sha256"]
          and reopened["plan_sha256"] == proof["plan_sha256"]
          and reopened["archive_sha256"] == proof["archive_open"]["archive_sha256"]
@@ -931,15 +960,17 @@ def validate_recovery_proof(proof, *, review, expected_plan_sha256,
          and reopened["complete_mirror_rehashed"] is True and reopened["cleanup_uncertain"] is False
          and reopened["native_or_scientific_acceptance"] is False
          and reopened["entry_mono_ns"] <= reopened["completed_mono_ns"] < reopened["deadline_mono_ns"]
-         and reopened["deadline_mono_ns"]-reopened["entry_mono_ns"] <= 120*10**9
+         and reopened["deadline_mono_ns"]-reopened["entry_mono_ns"] <= seconds*10**9
          and reopened["entry_epoch_ns"] <= reopened["completed_epoch_ns"] < reopened["window_end_epoch_ns"]
-         and reopened["read_calls"] <= 131072 and reopened["counters"]["read_bytes"] <= 4*2**30,"DIRECT_REVIEW")
+         and reopened["read_calls"] <= maximum_reads and reopened["counters"]["read_bytes"] <= min(4*2**30, proof["selection"]["limits"]["read_bytes"]),"DIRECT_REVIEW")
     for key in ("plan_sha256","software_source_sha","software_inventory_sha256","recovery_consumer_inventory_sha256"):
         need(review.get(key) == proof[key], "DIRECT_REVIEW")
     return proof
 
 
 def main(argv=None):
+    import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=("export", "recover"))
     parser.add_argument("--plan",type=Path,required=True);parser.add_argument("--plan-sha256",required=True)

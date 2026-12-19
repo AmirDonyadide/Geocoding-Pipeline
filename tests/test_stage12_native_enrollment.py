@@ -2,7 +2,11 @@
 
 import json
 import os
+from pathlib import Path
+import stat
 import time
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -11,6 +15,194 @@ from test_stage12_bounded_native import b, n, can, digest, S, Control, delivery
 from test_stage12_ra_g1_native import post_inputs, JOB, UID, stream, source_rows, ROOT
 
 DOMAIN = "TEST_ONLY_NO_AUTHORITY"
+
+
+Channel = tuple[Path, int, dict[Path, dict[str, int]], set[Path]]
+
+
+@pytest.fixture
+def installed_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Channel:
+    """Invent publisher metadata only. Never provision an actual release."""
+    root = tmp_path.resolve() / "application"
+    root.mkdir()
+    current = root / "current.record"
+    current.write_bytes(b"fictional")
+    publisher = os.geteuid() + 100000
+    ancestors = set(current.parents)
+    original = Path.lstat
+    changed: dict[Path, dict[str, int]] = {}
+    writable: set[Path] = set()
+
+    def metadata(path: Path) -> SimpleNamespace:
+        value = original(path)
+        fields = {
+            k: getattr(value, k)
+            for k in (
+                "st_mode",
+                "st_uid",
+                "st_nlink",
+                "st_size",
+                "st_dev",
+                "st_ino",
+                "st_ctime_ns",
+                "st_mtime_ns",
+            )
+        }
+        if path in ancestors or path == current:
+            fields["st_uid"] = publisher if path == root or path == current else 0
+            if not stat.S_ISLNK(fields["st_mode"]):
+                fields["st_mode"] = (
+                    (stat.S_IFDIR | 0o755)
+                    if path in ancestors
+                    else (stat.S_IFREG | 0o444)
+                )
+            fields.update(changed.get(path, {}))
+        return SimpleNamespace(**fields)
+
+    monkeypatch.setattr(Path, "lstat", metadata)
+    monkeypatch.setattr(os, "access", lambda path, mode: path in writable)
+    monkeypatch.setattr(enrollment, "SITE_RELEASE_CHANNEL", (str(current), publisher))
+    monkeypatch.setattr(enrollment, "_snapshot", None)
+    return current, publisher, changed, writable
+
+
+def test_reviewed_installation_channel_and_cache(installed_channel: Channel) -> None:
+    current, _, _, _ = installed_channel
+    assert enrollment._installed() == b"fictional"
+    assert enrollment._installed() == b"fictional"
+    current.write_bytes(b"different")
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._installed()
+
+
+def test_channel_cannot_retarget_cached_read(
+    installed_channel: Channel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current, publisher, _, _ = installed_channel
+    assert enrollment._installed() == b"fictional"
+    identity = enrollment._identity()
+    monkeypatch.setattr(enrollment, "_identity", lambda: identity)
+    monkeypatch.setattr(
+        enrollment,
+        "SITE_RELEASE_CHANNEL",
+        (str(current.parent / "old.record"), publisher),
+    )
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._installed()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "publisher",
+        "caller",
+        "writable",
+        "mode",
+        "parent_owner",
+        "parent_writable",
+        "link",
+        "empty",
+        "large",
+        "hardlink",
+    ],
+)
+def test_channel_rejects_untrusted_storage(
+    installed_channel: Channel, change: str
+) -> None:
+    current, publisher, changed, writable = installed_channel
+    if change == "publisher":
+        changed[current] = dict(st_uid=publisher + 1)
+    elif change == "caller":
+        changed[current.parent] = dict(st_uid=os.geteuid())
+    elif change == "writable":
+        writable.add(current)
+    elif change == "mode":
+        changed[current] = dict(st_mode=stat.S_IFREG | 0o666)
+    elif change == "parent_owner":
+        changed[current.parent.parent] = dict(st_uid=publisher + 1)
+    elif change == "parent_writable":
+        writable.add(current.parent.parent)
+    elif change == "link":
+        changed[current] = dict(st_mode=stat.S_IFLNK | 0o777)
+    elif change == "hardlink":
+        changed[current] = dict(st_nlink=2)
+    else:
+        current.write_bytes(b"" if change == "empty" else b"x" * (enrollment.HEAD_READ))
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._installed()
+
+
+def test_delegated_ancestors_and_withdrawal(installed_channel: Channel) -> None:
+    current, publisher, changed, _ = installed_channel
+    changed[current.parent.parent] = dict(st_uid=publisher)
+    assert enrollment._installed() == b"fictional"
+    current.unlink()
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment.provisioned()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "group_write", "other_publisher"])
+def test_channel_rejects_ancestor_changes_after_first_read(
+    installed_channel: Channel, kind: str
+) -> None:
+    current, publisher, changed, _ = installed_channel
+    assert enrollment._installed() == b"fictional"
+    changed[current.parent] = {
+        "symlink": dict(st_mode=stat.S_IFLNK | 0o777),
+        "group_write": dict(st_mode=stat.S_IFDIR | 0o775),
+        "other_publisher": dict(st_uid=publisher + 1),
+    }[kind]
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._installed()
+
+
+def test_replacement_and_short_read_refused(
+    installed_channel: Channel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current, _, _, _ = installed_channel
+    original_read = os.read
+    monkeypatch.setattr(os, "read", lambda fd, size: original_read(fd, 1))
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._installed()
+    assert enrollment._snapshot is None
+    monkeypatch.setattr(os, "read", original_read)
+    assert enrollment._installed() == b"fictional"
+    replacement = current.with_name("replacement")
+    replacement.write_bytes(b"fictional")
+    replacement.replace(current)
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._installed()
+
+
+def test_default_and_no_environment_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(enrollment, "SITE_RELEASE_CHANNEL", None)
+    monkeypatch.setenv("SAFE_RELEASE_CHANNEL", str(tmp_path / "forged"))
+    assert enrollment._channel() == (enrollment._CURRENT, None)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ("relative", 1),
+        ("/root/../file", 1),
+        ("/root//file", 1),
+        ("//root/file", 1),
+        ("/root/\x00file", 1),
+        ("/", 1),
+        ("/valid", True),
+        ("/valid", -1),
+        ["/valid", 1],
+        ("/valid",),
+    ],
+)
+def test_reject_invalid_installation_setting(
+    monkeypatch: pytest.MonkeyPatch, value: object
+) -> None:
+    monkeypatch.setattr(enrollment, "SITE_RELEASE_CHANNEL", value)
+    with pytest.raises(RuntimeError, match="UNISSUED"):
+        enrollment._channel()
 
 
 @pytest.fixture
@@ -38,9 +230,10 @@ def case(tmp_path):
         direct_recovery_consumer_compatibility=dict(fictional=True),
         window=dict(grant_nonce="a" * 64, uncertainty_ns=20, overhead_ns=10),
     )
+    valid: list[int] = [*b.terms(s), 10]
     clock = dict(
         uncertainty_ns=20,
-        valid=[*b.terms(s), 10],
+        valid=valid,
         grant_nonce="a" * 64,
         gate_sha256=digest(gate),
         queue_policy_sha256=digest(n.QUEUE),
@@ -64,7 +257,7 @@ def case(tmp_path):
         compatibility=digest(gate["direct_recovery_consumer_compatibility"]),
     )
     plan["window_end_epoch_ns"] = plan["selection_template"]["valid_until_epoch_ns"] = (
-        clock["valid"][1]
+        valid[1]
     )
     plan["originals"][0]["identity_sha256"] = plan["original_workload"][
         "selection_sha256"
@@ -91,6 +284,42 @@ def case(tmp_path):
         plan=plan,
         actor=os.geteuid(),
     )
+
+
+@pytest.mark.parametrize(
+    "damage", [None, "expired", "forged", "withdrawn", "substitute"]
+)
+def test_installed_channel_keeps_authority_checks(
+    case: tuple[dict[str, Any], dict[str, Any]],
+    installed_channel: Channel,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str | None,
+) -> None:
+    head, inputs = case
+    current, _, _, _ = installed_channel
+    head["domain"] = enrollment.DOMAIN
+    head["dependent"] = None
+    selected = inputs["selection"]
+    bindings: enrollment.ReleaseBindings = dict(
+        worker=(selected["source_sha"], digest(selected), digest(inputs["gate"]))
+    )
+    monkeypatch.setattr(os, "geteuid", lambda: UID)
+    now = 2 * S
+    if damage == "expired":
+        now = head["parent"]["valid"][1]
+    elif damage == "forged":
+        head["parent"]["selection"] = "0" * 64
+    elif damage == "withdrawn":
+        head["state"] = "WITHDRAWN"
+    elif damage == "substitute":
+        head["parent"]["source"] = "0" * 40
+    current.write_bytes(can(head))
+    monkeypatch.setattr(time, "time_ns", lambda: now)
+    if damage is None:
+        assert enrollment.require(**bindings) == digest(head["parent"])
+    else:
+        with pytest.raises(RuntimeError, match="UNISSUED"):
+            enrollment.require(**bindings)
 
 
 def test_independent_release_join(case):
@@ -395,7 +624,7 @@ def test_budget_before_return_and_no_restart(case):
     assert (root / "POST.return").exists() and not (root / "POST.closed").exists()
 
 
-def test_enrollment_counts_inside_inspection():
+def test_enrollment_counts_inside_inspection() -> None:
     from test_stage12_native_post_costs import role
 
     r = role()

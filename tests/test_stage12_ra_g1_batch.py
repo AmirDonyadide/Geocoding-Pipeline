@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 import sys
 import subprocess
 import zlib
@@ -37,11 +38,11 @@ BOOT = "1" * 32
 NONCE = "4" * 32
 
 
-def point(n):
+def point(n: int) -> list[int]:
     return [T + n * S, T + n * S + 1000]
 
 
-def timetable():
+def timetable() -> dict[str, dict[str, Any]]:
     return {
         key: dict(boot=BOOT, ns=(value - 90) * S, uptime=(value - 90) * 100, utc=point(value))
         for key, value in dict(
@@ -1422,7 +1423,7 @@ def test_impossible_offset():
     for i, stamp in enumerate(list(t.values())[1:]):
         stamp["utc"] = [stamp["utc"][i % 2]] * 2
     with pytest.raises(ValueError, match="MAPPING"):
-        b.native(None, t, T)
+        b.native(object.__new__(b.Batch), t, T)
 
 
 if __name__ == "__main__":

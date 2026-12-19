@@ -5,6 +5,7 @@ replaces only authenticated SSH's endpoint representation, never a validator.
 """
 from __future__ import annotations
 from copy import deepcopy
+from typing import Any
 import importlib.util
 import json
 import os
@@ -33,7 +34,7 @@ def put(path,raw):
     finally: os.close(fd)
 
 
-def case(tmp_path):
+def case(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
     root=tmp_path/"case";root.mkdir(mode=0o700)
     for name in ("allocation","records","failed_pair","failed_bindings"):
         (root/name).mkdir(mode=0o700)
@@ -81,7 +82,7 @@ def case(tmp_path):
     return root,plan
 
 
-def exported(root,plan):
+def exported(root: Path, plan: dict[str, Any]) -> tuple[int, bytes, bytes]:
     raw=tc.canonical(plan);config=root/"plan.record";put(config,raw)
     argv=[str(ROOT/".venv/bin/python"),"-B",str(ROOT/"scripts/stage12_ra_g1_direct_recovery.py"),"export",
         "--plan",str(config),"--plan-sha256",direct.digest(raw),"--output",str(root/"export"),
@@ -108,7 +109,7 @@ def endpoints(root,mutation=None):
     return batch
 
 
-def recover(root,plan,monkeypatch,mutation=None):
+def recover(root: Path, plan: dict[str, Any], monkeypatch: pytest.MonkeyPatch, mutation: str | None = None) -> dict[str, Any]:
     monkeypatch.setenv("SAFE_STAGE12_INVENTED_TRANSPORT","1")
     return direct.recover_archive(plan,root/"export",root/"local",offline=True,test_root=root,
         export_terminal=dict(kind="TEST_ONLY_ACTUAL_LOCAL_CHILD",exit_code=0),

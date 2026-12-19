@@ -70,12 +70,12 @@ LIMITS = dict(
 REP_ADMIN_LIMITS = {**LIMITS, "review_seconds":480, "binder_seconds":240}
 
 
-def need(value, code="RA_G1_ALLOCATION_INVALID"):
+def need(value: object, code: str = "RA_G1_ALLOCATION_INVALID") -> None:
     if not value:
         raise RuntimeError(code)
 
 
-def canonical(value):
+def canonical(value: object) -> bytes:
     return (
         json.dumps(
             value,
@@ -88,7 +88,7 @@ def canonical(value):
     ).encode()
 
 
-def digest(value):
+def digest(value: object) -> str:
     return hashlib.sha256(canonical(value)).hexdigest()
 
 

@@ -18,6 +18,7 @@ import stat
 import struct
 import sys
 import time
+from typing import Any
 
 VERSION = "stage12_terminal_stream_v1"
 FIFO_VERSION = "stage12_terminal_stream_v2_inert_fifo"
@@ -139,7 +140,7 @@ def uint(value, positive=False):
     return value
 
 
-def canonical(value):
+def canonical(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":"),
                        ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 

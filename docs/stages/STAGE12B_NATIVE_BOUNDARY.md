@@ -24,12 +24,20 @@ the result to a public, protected or scientific approval.
    is verified only from capture onward. Earlier modification of that log
    may go undetected. Continue checking original workload, selection, input,
    receipt and closure against their independent bindings.
-4. The inspector meters reads across verification, archive and mirror,
-   content checks and the final ledger readback under one 131,072-call,
-   4 GiB, 120-second limit. The report snapshots usage before its own
-   ledger marker. Reserve that marker's readback including EOF before
-   writing. A failed or interrupted inspection cannot be retried under
-   the same debit. Incomplete sampling stays visible.
+4. **R05 · Offline timing and reads.** Both admission reviews must finish
+   within their ordered phase deadlines, including clock uncertainty and
+   the five-second closing margin. The local successor removes separate
+   fetch, reviewer and publication timers within those phases. It keeps
+   the application deadline, absolute expiry and 100 ms sampling rule.
+5. In `stage12_post_b_aggregate_inspection_v2`, stream the archive,
+   mirror and evidence under one 4 GiB read allowance. Count short reads
+   and EOF. Two operations per read limit the inspector to at most
+   50 million calls, with other role charges still enforced. Inspection
+   has at most 900 seconds within the 1,800-second transaction and the
+   authorized window. Reserve the final marker's readback and EOF before
+   writing. The report records usage just before the marker. Interruption
+   spends the debit. Incomplete sampling stays visible. The historical
+   and native review paths retain their existing limits.
 
 Run the local check with network disabled, repository dependencies installed,
 and a private temporary directory. No cluster login or service is needed.
@@ -40,6 +48,7 @@ PYTHONPATH=scripts:tests:src python -B -m pytest -q -p no:cacheprovider \
   tests/test_stage12_ra_g1_batch.py::test_chain \
   tests/test_stage12_ra_g1_batch.py::test_worker_uses_only_bound_bytes \
   tests/test_stage12_bounded_inspection.py \
+  tests/test_stage12_aggregate_inspection.py \
   tests/test_stage12_ra_g1_native.py::test_controller_keeps_private_receipt
 ```
 
@@ -60,14 +69,19 @@ No grant, deployment, clock mapping, service, submit or review is issued
 by this code. Adoption of the following narrow replacements to the B-only
 batch procedure and an independently controlled enrollment are both required.
 
-`stage12_ra_g1_enrollment.require` reads one canonical data-only current
-record per process (8 KiB maximum) at `/etc/safe-geocoding/stage12-b.current`
-(on macOS use the physical `/private/etc` path). This is an implementation
-choice, not an NHR rule. Require trusted, root-controlled ancestors and
-an independently managed application directory and file with the same
-owner. Neither may be writable by the controller or worker. Distribution,
-reviewer authentication, freshness and reliable withdrawal are deployment
-conditions. Refuse if unavailable. No alternate path or environment key.
+**R01 · Site release channel.** `stage12_ra_g1_enrollment.require` reads one
+canonical data-only current record per process (8 KiB maximum). The default
+is `/etc/safe-geocoding/stage12-b.current` (physical `/private/etc` on macOS).
+For a site-approved alternative, pin `SITE_RELEASE_CHANNEL` as a pair of
+canonical absolute path and independent publisher UID in the reviewed
+release. Rebuild and verify the source inventory and revision before use.
+No environment variable, command argument or caller can select the channel.
+
+The publisher must own the immediate directory and record. Ancestors above
+it must belong to root or, for a pinned alternative, the named publisher.
+Reject symbolic links, shared writable paths, extra file links, self-publication
+and controller or worker write access. Distribution, reviewer authentication,
+freshness and reliable withdrawal remain deployment conditions.
 Budget one call and 8,193 bytes per role. Pin inode and timestamps for
 the process, recheck at gates, individual attempts and transfers, and
 stop on withdrawal or replacement. Never read a private ledger on a node.

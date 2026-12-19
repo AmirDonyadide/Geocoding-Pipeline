@@ -24,13 +24,13 @@ MAX_READS = 1_000_000
 MAX_OPENS = 500_000
 
 
-def need(value):
+def need(value: object) -> None:
     if not value:
         raise RuntimeError("TERMINAL_ORIGINAL_INVALID")
 
 
 @contextmanager
-def bounded_reads(check, charge_read, *, check_read=None):
+def bounded_reads(check, charge_read, *, check_read=None, maximum_reads=MAX_READS):
     counts = dict(read_calls=0, returned_bytes=0, opens=0)
     active = [True]
 
@@ -63,18 +63,19 @@ def bounded_reads(check, charge_read, *, check_read=None):
 
     sys.addaudithook(audit)
     try:
-        with metered_reads(counts, check, charge_read, check_read):
+        with metered_reads(counts, check, charge_read, check_read, maximum_reads=maximum_reads):
             yield counts
     finally:
         active[0] = False
 
 
 @contextmanager
-def metered_reads(counts, check, charge_read, check_read):
+def metered_reads(counts, check, charge_read, check_read, *, maximum_reads=MAX_READS):
     """Count reads across a private process, including its own publication readback.
 
     This meter does not restrict writes. Keep bounded_reads around read-only proof work.
     """
+    need(type(maximum_reads) is int and 0 < maximum_reads <= 100_000_000)
     originals = {
         name: getattr(os, name)
         for name in ("read", "pread", "readv", "preadv")
@@ -85,7 +86,7 @@ def metered_reads(counts, check, charge_read, check_read):
         def called(*args):
             check()
             counts["read_calls"] += 1
-            need(counts["read_calls"] <= MAX_READS)
+            need(counts["read_calls"] <= maximum_reads)
             if name.endswith("v"):
                 need(
                     type(args[1]) in (list, tuple)
