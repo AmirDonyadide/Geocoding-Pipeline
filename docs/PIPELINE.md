@@ -1,9 +1,15 @@
-# SAFE pre-geocoding pipeline
+# SAFE geocoding pipeline
 
 ## Scope and status
 
+[Decision D094](DECISIONS.md#d094--geocode-the-supplied-address) applies throughout.
+Assume the supplied company and address exist and belong together. Resolve the
+geography of that address. No stage verifies the company's presence, tenancy or
+activity. Labels, tests and usable coordinates depend only on address and
+geographic evidence.
+
 This is the authoritative conceptual specification for the library-first
-preprocessing pipeline before self-hosted SAFE Pelias. It states accepted
+pipeline through retrieval, scoring and geographic decision. It states accepted
 boundaries and planned direction; it is not permission to implement or run a
 stage.
 
@@ -31,11 +37,10 @@ Their [remediation](stages/STAGE10_REVIEW_REMEDIATION.md),
 [forensic](stages/STAGE10_PUBLICATION_FORENSICS.md) and earlier timeout/performance
 evidence remain preserved. Historical F01's exception remains unresolved.
 Stage 11 [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), 2026-10-08,
-freezes job 1788751 after independent review 1790315 passed all 124 checks.
-Stage 12 has an [owner-frozen design](stages/STAGE12_DESIGN_FREEZE.md).
-[Engineering checkpoints](../reports/README.md#engineering-checkpoints) cover
-offline catalog work and synthetic scoring. Neither stage has scientific
-acceptance. Final-match rules remain proposed.
+freezes job 1788751 after independent review 1790315: 124 checks PASS, zero defects.
+Stage 12's design is [OWNER FROZEN](stages/STAGE12_DESIGN_FREEZE.md). The later
+12A catalogue and lineage are accepted. The [offline candidate](../HANDOVER.md)
+integrates synthetic retrieval, scoring and strict geographic decisions.
 Production Stages 0–1 are accepted for the
 1,411-file population; production Stage 2 onward has not started.
 
@@ -77,8 +82,8 @@ scientific bytes.
 11 query identity/QA -> 12 Pelias top-N -> 13 scoring -> 14 granularity/abstain
 ```
 
-The accepted DEVELOPMENT chain ends at the Stage 11 semantic request catalog.
-The arrows beyond it describe the intended handoff to retrieval and ranking.
+Stages 8–11 are accepted and frozen. Stage 12A acceptance covers the catalogue
+and source lineage only.
 Each stage requires its own approved design,
 authorized execution, DEVELOPMENT evidence, independent review and owner
 acceptance, then stops. The [current geocoding gate](#current-safe-pelias-boundary)
@@ -243,9 +248,8 @@ remains in force.
 ## Replacement Stages 8–14
 
 These stages separate source truth, parser/reference evidence, hypotheses,
-geocoder results and the final accepted match. See the
-[current checkpoint](DEVELOPMENT_PROGRESS.md#current-checkpoint) for the
-evidence available at each boundary.
+geocoder results and the final accepted geographic match. The output describes
+the address supplied for each source occurrence.
 
 ### Stage 8 — Lossless address-evidence projection
 
@@ -378,44 +382,45 @@ evidence available at each boundary.
   subset T>C and T>10. Exact protected C/T await the public-capability owner
   gate; final operational N remains UNSELECTED. N!=C requires complete direct-N
   retrieval. Useful evidence beyond C forces insufficient-depth review.
-- **Status:** Design frozen. Stage 12A catalog validation is open.
-  C and T remain conditional, N is unselected, and each live workload
-  requires separate authority. See the [revision index](DEVELOPMENT_PROGRESS.md#working-branches).
+- **Status:** Stage 12A accepted. Real calibration, final depth selection and
+  scientific retrieval remain open. Separate phase and workload authority is required.
 
 ### Stage 13 — Result evidence scoring and cross-query convergence
 
 - **Purpose:** Rank top-N features against trusted country, postcode,
   locality/admin, street, house number, representation agreement, independent
   references, parser evidence, contradictions, and query convergence.
-- **Primary tools:** DuckDB, bounded RapidFuzz, SAFE scoring policy,
-  Arrow/Parquet.
-- **Acceptance:** Predeclared evidence/contradiction policy, deterministic
-  ranking, DEVELOPMENT calibration/ablation, bias analysis, and review. No
-  numeric weights are frozen here.
-- **Status:** The [adopted scoring contract and walkthrough](stages/STAGE13_OFFLINE_IMPLEMENTATION.md),
-  [DEVELOPMENT input bridge](stages/STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md) and
-  [paired evaluator](stages/STAGE13_OFFLINE_EVALUATION.md) have synthetic coverage.
-  Weights remain provisional. Scientific evaluation on independently labeled
-  DEVELOPMENT results remains open.
+- **Offline implementation** uses the [adopted scorer](stages/STAGE13_SCORING_CONTRACT.md)
+  with typed evidence and ordered occurrence outputs.
+- **Acceptance:** Predeclared evidence and contradiction policy, deterministic
+  ranking, DEVELOPMENT calibration, ablation, bias analysis and review. Judge
+  whether each candidate resolves the supplied address. No organizational
+  assertions enter the evidence or relevance labels.
+- **Status:** Offline synthetic scoring is implemented. Scientific evaluation
+  and weight selection remain open. See the [scoring walkthrough](stages/STAGE13_OFFLINE_IMPLEMENTATION.md).
 
 ### Stage 14 — Final match, granularity, and abstention
 
-- **Purpose:** Accept only the strongest evidence-supported granularity or
-  return `UNRESOLVED`; a truthful postcode/locality result is preferable to a
-  false rooftop point.
-- **Output granularity:** `EXACT_ADDRESS`, `STREET_ADDRESS`, `STREET`,
-  `POSTCODE`, `LOCALITY`, `ADMIN`, or `UNRESOLVED` plus coordinates, winning
-  query/result, supporting/contradicting evidence, and fallback provenance.
-- **Acceptance:** Predeclared granularity thresholds, high-precision
-  DEVELOPMENT evidence, complete source-row lineage, and independent review.
-- **Status:** **PROPOSED — NOT STARTED**.
+- **Purpose:** Resolve each supplied address to the most specific defensible
+  geographic level. Retain the selected feature and provenance. Assess coordinate
+  quality separately. Leave ambiguous cases unresolved.
+- **Output:** `EXACT_ADDRESS` is a uniquely resolved, directly observed specific
+  address. `STREET_ADDRESS` identifies a supported numbered civic designation,
+  including eligible interpolation. The remaining levels are `STREET`,
+  `POSTCODE`, `LOCALITY`, `ADMIN` and `UNRESOLVED`. Only exact address matches
+  can qualify for fine-scale point use after independent geometry and uncertainty
+  checks. Changes in business metadata cannot promote or demote any result.
+- **Status:** [S14.2 adopted for offline work](stages/stage14/S14_2_ADOPTION_V1.md).
+  The [implementation](stages/STAGE14_OFFLINE_IMPLEMENTATION.md) runs on
+  synthetic evidence. Empirical validation and scientific acceptance remain
+  open. Optional per-file suggestions have no effect on strict decisions.
 
 ## Legacy unstarted Stages 8–19 — superseded proposal
 
 The following decomposition was never implemented. It is retained as
-historical planning context. The compact pipeline above supersedes these
-numbers. Preserve source rows, bound matching work, treat absence as unknown,
-deduplicate queries and require explicit review.
+historical planning context. Compact Stages 8–11 above have since been accepted.
+Preserve lossless inputs, bounded matching, neutral handling of missing evidence,
+query deduplication and explicit review at their current stage boundaries.
 
 ### Legacy Stage 8 — Internal component mapping
 

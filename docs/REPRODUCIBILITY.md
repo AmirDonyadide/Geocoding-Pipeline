@@ -1,5 +1,17 @@
 # Reproducibility
 
+## Offline candidate
+
+Use the [checkout quickstart](../README.md#offline-quickstart) and record
+`git rev-parse HEAD HEAD^{tree}`. Retain the issued digest independently.
+The reader binds the local Git files backend, Python sources, contracts,
+runtime, absolute output root and campaign window. A plain source archive,
+installed wheel or moved result cannot substitute for that checkout and run.
+Fresh windows have different digests. Compare occurrence keys, alternative
+ranks, decisions and counts across runs. Verify exact bytes within each run.
+The historical B2 replay additionally needs the original producer history
+and private synthetic inputs. These are outside the small handover.
+
 ## Reproducibility model
 
 An accepted result is identified by more than a filename. Its reproducibility
@@ -175,8 +187,8 @@ Stages 9–11 use stage-specific review records. Read the
 the preserved candidate report.
 
 The annotated tags `stage11-semantic-request-deduplication-v1` and
-`stage12-pelias-topn-retrieval-design-v1` identify the last accepted
-DEVELOPMENT stage and the later design freeze, respectively. Use
+`stage12-pelias-topn-retrieval-design-v1` identify the Stage 11
+acceptance and Stage 12 design freeze, respectively. Use
 `git rev-parse '<tag>^{}'` with the selected tag to obtain the commit.
 Temporary branch names in old reports describe the original review context.
 The tag and recorded commit remain usable after a merged branch is retired.

@@ -1092,6 +1092,13 @@ class ResourceMonitor:
                 first = self.failure is None
                 if first:
                     self.failure = "RA_G1_MONITOR_INCOMPLETE"
+                    # Publish a bounded local cause under the first-failure lock.
+                    # Never serialize a new enum or an arbitrary exception message.
+                    if type(error) is c.Stage12Error and error.args and type(error.args[0]) is str:
+                        if error.args[0] == "S12A_MONITOR_ORIGINAL_CHANGED":
+                            self._local_cause = "S12A_ORIGINAL_IDENTITY"
+                        elif error.args[0] == "S12B_TEMP_IDENTITY":
+                            self._local_cause = "S12B_TEMP_IDENTITY"
                     try:
                         claimed_ns = self.clock()
                         if type(claimed_ns) is not int or not 0 <= claimed_ns <= 2**64 - 1:
@@ -1321,7 +1328,7 @@ class ResourceMonitor:
                 # state/clock inspection; no evidence I/O or application write.
                 self.check()
             with self.lock:
-                row, failure = self.last, self.failure
+                row, failure = self.last, getattr(self, "_local_cause", self.failure)
             c.require(failure is None, failure or "RA_G1_MONITOR_INCOMPLETE")
             c.require(row is not None, "RA_G1_MONITOR_INCOMPLETE")
             c.require(not self.writer.poisoned and self.writer.acked >= row["seq"],
@@ -1347,7 +1354,7 @@ class ResourceMonitor:
         """
         try:
             with self.lock:
-                row, failure = self.last, self.failure
+                row, failure = self.last, getattr(self, "_local_cause", self.failure)
                 c.require(failure is None, failure or "RA_G1_MONITOR_INCOMPLETE")
                 c.require(row is not None, "RA_G1_MONITOR_INCOMPLETE")
                 c.require(
@@ -1369,7 +1376,7 @@ class ResourceMonitor:
             raise
 
     def finish(self: Any, *, opener_return_ns: Any) -> Any:
-        c.require(self.failure is None, "RA_G1_MONITOR_INCOMPLETE")
+        c.require(self.failure is None, getattr(self, "_local_cause", "RA_G1_MONITOR_INCOMPLETE"))
         self.stop_event.set()
         self.thread.join(max(0, min(GUARD_NS, self.deadline - self.clock())) / 1e9)
         c.require(not self.thread.is_alive(), "RA_G1_MONITOR_INCOMPLETE")
@@ -1601,6 +1608,14 @@ def deepcopy_record(record: Any) -> Any:
     return deepcopy(record)
 
 
+def worker_stream_identity(info, digest):
+    return dict(
+        device=info.st_dev, inode=info.st_ino, mode=info.st_mode, uid=info.st_uid,
+        gid=info.st_gid, nlink=info.st_nlink, bytes=info.st_size,
+        mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns, sha256=digest,
+    )
+
+
 def verify_tail(
     *,
     protocol: Any,
@@ -1616,6 +1631,7 @@ def verify_tail(
     test_only: Any = False,
     worker_validation: Any = None,
     charge_read: Any = lambda calls, size: None,
+    original_role: Any = None,
 ) -> Any:
     """Finite supervisor suffix, using genuine os.waitpid status.
 
@@ -1690,6 +1706,7 @@ def verify_tail(
             original_observation_reader(row["visible_identity_inventory_sha256"]),
             observation=row,
             allow_synthetic=test_only,
+            original_role=original_role,
         )
         if bootstrap is not None and row["seq"] == 1:
             a.validate_bootstrap_evidence(bootstrap, selected, binding_sha256=protocol.binding, root=Path(monitor_path).parent, first=row)
@@ -1741,6 +1758,7 @@ def verify_tail(
                 original_observation_reader(row["visible_identity_inventory_sha256"]),
                 observation=row,
                 allow_synthetic=test_only,
+                original_role=original_role,
             )
             second.add(row)
         c.require(
@@ -1749,18 +1767,7 @@ def verify_tail(
         )
     else:
         info = Path(monitor_path).stat(follow_symlinks=False)
-        actual_source = dict(
-            device=info.st_dev,
-            inode=info.st_ino,
-            mode=info.st_mode,
-            uid=info.st_uid,
-            gid=info.st_gid,
-            nlink=info.st_nlink,
-            bytes=info.st_size,
-            mtime_ns=info.st_mtime_ns,
-            ctime_ns=info.st_ctime_ns,
-            sha256=full_stream_digest.hexdigest(),
-        )
+        actual_source = worker_stream_identity(info, full_stream_digest.hexdigest())
         c.require(
             old.digest(actual_source)
             == worker_validation["monitor_source_identity_sha256"],
@@ -1831,7 +1838,9 @@ class LinuxObserver:
         clock_ns: Any = time.monotonic_ns,
         observer_stages: Any = None,
         observer_phase_id: Any = None,
+        original_role: Any = None,
     ) -> None:
+        self.original_role = original_role
         self.observer_stages, self.observer_phase_id = observer_stages, observer_phase_id
         c.require(
             type(pids) is tuple
@@ -1871,6 +1880,10 @@ class LinuxObserver:
         )
         self.native_root_identities: dict[Path, Any] = {}
         filesystem_device = self.root.stat(follow_symlinks=False).st_dev
+        if original_role is not None:
+            c.require(native_paths == original_role.paths and self.native_roots == original_role.roots
+                      and filesystem_device == original_role.identity[0],
+                      "RA_G1_NATIVE_FILESYSTEM_SCOPE")
         for native_root in self.native_roots:
             c.require(isinstance(native_root, Path), "RA_G1_NATIVE_DISCOVERY")
             self.native_root_identities[native_root] = a.private_root_identity(
@@ -2150,7 +2163,8 @@ class LinuxObserver:
                     with observed.stage("RETAIN_DIGEST"):
                         retained = self.retain(originals)
                         a.shape(retained, "D")
-                        c.require(retained == old.digest(originals), "RA_G1_ORIGINAL_CHANGED")
+                        if self.original_role is None:
+                            c.require(retained == old.digest(originals), "RA_G1_ORIGINAL_CHANGED")
             return dict(
                 readings=readings,
                 counters=counters,
@@ -2397,8 +2411,66 @@ ORIGINAL_FIELDS = frozenset(
 )
 
 
+ORIGINAL_ROLE_OBSERVATION = "stage12a_original_role_observation_ra_g1_v1"
+ORIGINAL_ROLE_FIELDS = dict(
+    schema_version="=" + ORIGINAL_ROLE_OBSERVATION, role_sha256="D",
+    observed_mono_ns="U", identity="U[]", original_occupied_bytes="U",
+    generated_occupied_bytes="U", total_occupied_bytes="U",
+)
+
+
+def registered_original_observation(generated, role, clock, check):
+    """Observe the registered leaf and retain disjoint occupancy on the same filesystem."""
+    role.observe_namespace(check)
+    identity = role.observe_identity()
+    occupied = identity[8] * 512
+    generated_bytes = sum(row.get("blocks_512_bytes", 0) * 512 for row in generated["native"])
+    return {
+        "schema_version": ORIGINAL_ROLE_OBSERVATION, "role_sha256": role.digest,
+        "observed_mono_ns": clock(), "identity": identity, "generated": generated,
+        "original_occupied_bytes": occupied, "generated_occupied_bytes": generated_bytes,
+        "total_occupied_bytes": occupied + generated_bytes,
+    }
+
+
+def validate_registered_observation(original, role, *, observation, allow_synthetic):
+    from .s12a_registered_original import visible_accounting
+
+    c.require(type(original) is dict and "generated" in original, "S12A_MONITOR_ROLE_REQUIRED")
+    a.shape({k: v for k, v in original.items() if k != "generated"}, ORIGINAL_ROLE_FIELDS)
+    counter = bounded.Canonical(MAX_ORIGINAL_BYTES, count_only=True)
+    counter.value(original)
+    counter.put(b"\n")
+    c.require(original["role_sha256"] == role.digest and original["identity"] == role.identity,
+              "S12A_MONITOR_ORIGINAL_CHANGED")
+    generated = original["generated"]
+    projected = None
+    if observation is not None:
+        c.require(
+            old.digest(original) == observation["visible_identity_inventory_sha256"]
+            and observation["enter_mono_ns"] <= original["observed_mono_ns"] <= observation["exit_mono_ns"],
+            "S12A_MONITOR_ORIGINAL_CHANGED",
+        )
+        projected = {**observation, "visible_identity_inventory_sha256": old.digest(generated)}
+    validate_original_observation(generated, observation=projected, allow_synthetic=allow_synthetic)
+    c.require(len(generated["native"]) == len(role.paths), "S12A_MONITOR_UNASSIGNED_NATIVE_ROLE")
+    linked = [(row["device"], row["inode"], row["blocks_512_bytes"] * 512)
+              for row in generated["native"] if row["status"] == "VISIBLE_LINKED"]
+    c.require(all(item[0] == role.identity[0] for item in linked), "RA_G1_NATIVE_FILESYSTEM_SCOPE")
+    accounted = visible_accounting(
+        (role.identity[0], role.identity[1], role.identity[8] * 512), linked,
+        generated_stop_bytes=8 * 2**30,
+    )
+    c.require(original["original_occupied_bytes"] == accounted["immutable_original_bytes"]
+              and original["generated_occupied_bytes"] == accounted["generated_visible_bytes"]
+              and original["total_occupied_bytes"] == accounted["total_visible_bytes"],
+              "S12A_MONITOR_OCCUPANCY")
+    return original
+
+
 def validate_original_observation(
-    original: Any, *, observation: Any = None, allow_synthetic: Any = False
+    original: Any, *, observation: Any = None, allow_synthetic: Any = False,
+    original_role: Any = None,
 ) -> Any:
     """Recompute codec values from fresh retained allowlisted originals.
 
@@ -2406,6 +2478,10 @@ def validate_original_observation(
     candidate larger than that is created. Arbitrary paths, stack/exception text,
     environment and free-form counter fields are excluded from this record.
     """
+    if original_role is not None:
+        return validate_registered_observation(
+            original, original_role, observation=observation, allow_synthetic=allow_synthetic,
+        )
     c.require(
         type(original) is dict
         and set(original) == ORIGINAL_FIELDS
@@ -2616,9 +2692,9 @@ def validate_original_observation(
 
 
 def export_original_observation(
-    original: Any, *, allow_synthetic: Any = False
+    original: Any, *, allow_synthetic: Any = False, original_role: Any = None,
 ) -> bytes:
-    validate_original_observation(original, allow_synthetic=allow_synthetic)
+    validate_original_observation(original, allow_synthetic=allow_synthetic, original_role=original_role)
     return bytes(bounded.canonical(original, MAX_ORIGINAL_BYTES))
 
 
@@ -2629,6 +2705,7 @@ def read_original_observation(
     check: Any = lambda: None,
     charge_read: Any = lambda calls, size: None,
     test_only: Any = False,
+    original_role: Any = None,
 ) -> Any:
     """Fresh separately charged 15360-byte original; codec export is unselected."""
     import json
@@ -2660,7 +2737,7 @@ def read_original_observation(
             return dict(items)
 
         original = json.loads(raw, object_pairs_hook=pairs)
-        validate_original_observation(original, allow_synthetic=test_only)
+        validate_original_observation(original, allow_synthetic=test_only, original_role=original_role)
         bounded.canonical_match(original, raw)
         after, current = os.fstat(fd), path.stat(follow_symlinks=False)
         attrs = (

@@ -33,11 +33,6 @@ def need(value):
 def bounded_reads(check, charge_read, *, check_read=None):
     counts = dict(read_calls=0, returned_bytes=0, opens=0)
     active = [True]
-    originals = {
-        name: getattr(os, name)
-        for name in ("read", "pread", "readv", "preadv")
-        if hasattr(os, name)
-    }
 
     def audit(event, args):
         if not active[0]:
@@ -65,6 +60,26 @@ def bounded_reads(check, charge_read, *, check_read=None):
             "os.utime",
         }:
             raise RuntimeError("TERMINAL_PROOF_WRITE_OR_EXTERNAL_DENIED")
+
+    sys.addaudithook(audit)
+    try:
+        with metered_reads(counts, check, charge_read, check_read):
+            yield counts
+    finally:
+        active[0] = False
+
+
+@contextmanager
+def metered_reads(counts, check, charge_read, check_read):
+    """Count reads across a private process, including its own publication readback.
+
+    This meter does not restrict writes. Keep bounded_reads around read-only proof work.
+    """
+    originals = {
+        name: getattr(os, name)
+        for name in ("read", "pread", "readv", "preadv")
+        if hasattr(os, name)
+    }
 
     def wrap(name, original):
         def called(*args):
@@ -104,13 +119,11 @@ def bounded_reads(check, charge_read, *, check_read=None):
 
         return called
 
-    sys.addaudithook(audit)
     for name, original in originals.items():
         setattr(os, name, wrap(name, original))
     try:
         yield counts
     finally:
-        active[0] = False
         for name, original in originals.items():
             setattr(os, name, original)
 
@@ -553,6 +566,11 @@ def verify_original_workload(selection, *, check, charge_read, check_read=None):
         # Full validation is read-only here: no source or authority record is
         # repaired, no native eligibility clock is restarted.
         controller.validate_selection(selection)
+        if selection.get("rep_admin_budget_adoption", {}).get("schema_version") == "stage12_b_disconnected_native_v2":
+            import stage12_ra_g1_bounded as v2
+            ack = _object(io, contract, Path(paths["records"]) / v2.ACK, 4096)
+            need(ack["job"] == context["slurm_job_id"])
+            v2.reopen_chain(selection, io.original_read, data, context, ack, state=state)
         diagnostic.validate_workloads(data)
         originals = tail["counter_originals"]
         need(type(originals) is dict and len(originals) <= 32)
@@ -1028,3 +1046,58 @@ def validate_qualification(bundle, *, expected_window, expected_original_source_
                      ("index","index_sha256"),("transport","transport_sha256"),("opener","opener_sha256")):
         need(review[key] == _q_digest(bundle[name]))
     return bundle
+
+
+def verify_batch_closure(batch):
+    """Distinct offline record. Never interpret it as a native terminal proof."""
+    from stage12_ra_g1_batch import get, same, digest
+    from stage12_ra_g1_batch_rules import replay
+    from stage12_ra_g1_batch_evidence import inspect
+
+    same(batch.spent("binder"), batch.review.package, "BINDER")
+    joins = batch.spent("joins")
+    same(joins, batch.joins(joins["role"]), "JOINS")
+    handoff = replay(batch)
+    same(get(batch.root / "handoff"), handoff, "HANDOFF")
+    for role in ("supervisor", "worker"):
+        same(batch.spent(role), handoff, "CHAIN")
+    # Keep every proof linked to the independent initial root and spend prefix.
+    from stage12_ra_g1_batch_rules import verify_counters
+    verify_counters(batch, get(batch.root / "prepared/input.json"))
+    result = get(batch.root / "work/release")
+    same(result, batch.spent("workload"), "WORKLOAD_ANCHOR")
+    same(get(batch.root / "closure"), batch.spent("closure"), "CLOSURE")
+    with bounded_reads(lambda: None, lambda n: None):
+        same(inspect(batch.root), result, "ORIGINALS")
+    closure = get(batch.root / "closure")
+    same(closure, dict(handoff=digest(handoff), workload=digest(result), worker_exit=0,
+         closed=get(batch.root / "collector")["times"]["closed"]["utc"]), "CLOSURE")
+    return closure
+
+
+def verify_batch_archive(selection, root, *, check, charge_read, check_read):
+    """Only for the TEST_ONLY_INVENTED exporter. No historical or live fallback."""
+    from stage12_ra_g1_batch import VERSION as selector, digest, get, same
+    from stage12_ra_g1_batch_evidence import inspect
+
+    ap = workload_contract(selection)
+    with bounded_reads(check, charge_read, check_read=check_read) as counts:
+        need(get(root / "package")["version"] == selector)
+        same(get(root / "selection"), selection, "SELECTION")
+        result = inspect(root)
+        same(get(root / "work/release"), result, "ORIGINALS")
+        complete = result["ap"] == "COMPLETE"
+        return dict(schema=COVERAGE_VERSION, scope=selection["scope"], complete=True,
+            source_sha=selection["source_sha"], allocation_selection_sha256=digest(selection),
+            status="FRESH_ORIGINAL_CONTENT_AND_TIMED_RECORDS_VERIFIED",
+            original_timed_acceptance_repaired=False,
+            current_environment_or_old_clock_equivalence_asserted=False,
+            workload_evidence_complete=True, ap_coverage_complete=complete,
+            administrative_monitor_coverage_complete=True,
+            qualification_outcome="WORKLOAD_AND_AP_COVERAGE_COMPLETE" if complete
+                else "WORKLOAD_COMPLETE_AP_COVERAGE_INCOMPLETE",
+            sampling_policy_sha256=ap.POLICY_SHA, sampling_policy_version=ap.POLICY_VERSION,
+            counts=dict(counts, evidence_scope=selector), summary_sha256=digest(result),
+            input_sha256=result["input"], data_phases=result["phases"],
+            resource_phases=[dict(scope=selector, rows=result["rows"])],
+            timing_prefix_sha256=result["monitor"])

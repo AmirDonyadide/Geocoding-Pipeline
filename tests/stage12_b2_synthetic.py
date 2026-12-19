@@ -1,10 +1,7 @@
 """Invented B2 fixtures. No fixture record is an institutional permission."""
 
 from __future__ import annotations
-import json
 from pathlib import Path
-from dataclasses import replace
-from datetime import datetime, timezone
 
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_operations as o
@@ -21,7 +18,7 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_storage as io
 from test_stage12_public_operations_v2 import (
     FakeClock,
     inputs as public_inputs,
-    offline,
+    offline as offline,
 )
 from stage12_synthetic import body, feature
 
@@ -49,7 +46,9 @@ class Authority:
 
 
 class SyntheticGate:
-    """Test-only boundary adapter; actual Gate permission logic has separate tests."""
+    """Test-only boundary adapter for invented records."""
+
+    selection_hash: str
 
     def __init__(self, records, clock):
         self.records, self.clock, self.authority = records, clock, Authority()
@@ -106,7 +105,8 @@ class World:
         self.counter = 0
         self.count = count
         self.catalog = (
-            self.build_catalog(count) if catalog_factory is None
+            self.build_catalog(count)
+            if catalog_factory is None
             else catalog_factory(root / "catalog.sqlite", self.gate)
         )
         self.count = self.catalog.binding["semantic_count"]

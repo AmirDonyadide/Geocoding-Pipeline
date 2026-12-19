@@ -1,6 +1,12 @@
 # Inspecting completed-stage results
 
-## Evidence layers
+For generated files start with [one synthetic record](../README.md#offline-quickstart)
+and the [per-file dictionary](runbooks/PER_FILE_DELIVERY.md#reading-the-package).
+Keep the filename and logical record number alongside `stable_source_row_id_v1`.
+Inspect alternatives in the restricted audit view only. Suggestions and raw
+coordinates cannot qualify a point.
+
+## Historical DEVELOPMENT evidence layers
 
 Stage contracts select from three complementary evidence layers.
 
@@ -15,22 +21,18 @@ Stage contracts select from three complementary evidence layers.
    structured summaries are under `reports/generated/`. Neither class contains
    row-level source values or stable identities.
 
-Every stage comparison is keyed by `stable_source_row_id_v1`. Never compare by
+Within the accepted DEVELOPMENT population compare by `stable_source_row_id_v1`. Never compare by
 row position alone unless the artifact contract explicitly proves the same
 ordered identity stream.
 
 ## What is in Git
 
-Start with the [reports index](../reports/README.md). Stages 0–8 have
-[paired JSON summaries](../reports/generated/README.md). For Stages 9–11
-follow the [stage-specific review links](../reports/development/README.md).
-The [Stage 11 owner decision](stages/STAGE11_OWNER_ACCEPTANCE.md) is the
-acceptance record for the preserved candidate report.
-
-Use the [pilot summary](../reports/README.md#offline-source-file-pilot)
-to distinguish cleaned rows from request links. The [offline scoring
-example](../reports/README.md#offline-scoring) uses synthetic candidates
-and can be inspected without access to the pilot files.
+Start with the [reports index](../reports/README.md). Stages 0–11 each have a `reports/development/stageXX.md` report. See also the [separate Stage 11 acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md).
+Stages 0–8 also have paired
+`reports/generated/stageXX.json` summaries with exact SHAs, jobs, counts and
+fingerprints. Stage 9 uses its acceptance report and
+[independent review evidence](../review/stage09_independent/REVIEW_EVIDENCE.json);
+there is no `reports/generated/stage09.json`.
 
 These records contain aggregate audit evidence, never protected rows. Their
 historical stop statements describe the recorded checkpoint; use

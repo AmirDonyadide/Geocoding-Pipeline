@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -49,7 +51,7 @@ class Snapshot:
     root: Path
     binding_sha256: str
     manifests: tuple[Row, ...]
-    requests: dict[bytes, bytes]
+    requests: Mapping[bytes, bytes]
 
 
 def read_chunk(root: Path, receipt: Row) -> tuple[list[Row], list[Row]]:
@@ -74,8 +76,39 @@ def chunks(snapshot: Snapshot) -> Iterator[tuple[str, Row, list[Row], list[Row]]
             yield manifest["source_file"], receipt, rows, links
 
 
-def _validated_requests(snapshot: Snapshot, countries: set[str]) -> dict[bytes, bytes]:
-    requests: dict[bytes, bytes] = {}
+class DiskRequests(Mapping[bytes, bytes]):
+    """Reconstruct the exact map from the cleaned rows in a private scratch DB."""
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+        db.execute(
+            "create table cores(q blob primary key, payload blob not null) without rowid"
+        )
+
+    def __getitem__(self, key: bytes) -> bytes:
+        row = self.db.execute("select payload from cores where q=?", (key,)).fetchone()
+        if row is None:
+            raise KeyError(key)
+        return bytes(row[0])
+
+    def __len__(self) -> int:
+        return int(self.db.execute("select count(*) from cores").fetchone()[0])
+
+    def __iter__(self) -> Iterator[bytes]:
+        for (q,) in self.db.execute("select q from cores order by q"):
+            yield q
+
+    def setdefault(self, key: bytes, payload: bytes) -> bytes:
+        self.db.execute("insert or ignore into cores values(?,?)", (key, payload))
+        return self[key]
+
+
+def _validated_requests(
+    snapshot: Snapshot, countries: set[str], scratch: sqlite3.Connection | None = None
+) -> Mapping[bytes, bytes]:
+    requests: dict[bytes, bytes] | DiskRequests = (
+        {} if scratch is None else DiskRequests(scratch)
+    )
     manifest_by_file = {item["source_file"]: item for item in snapshot.manifests}
     counts = dict.fromkeys(manifest_by_file, 0)
     for name, receipt, rows, links in chunks(snapshot):
@@ -83,6 +116,10 @@ def _validated_requests(snapshot: Snapshot, countries: set[str]) -> dict[bytes, 
         counts[name] += len(rows)
         if receipt["first_record"] != start or receipt["last_record"] != counts[name]:
             raise DeliveryError("RESPONSE_OFFLINE_CHUNK_COVERAGE_INVALID")
+        if scratch is not None and json_text(receipt["statuses"]) != json_text(
+            dict(Counter(row["processing_status"] for row in rows))
+        ):
+            raise DeliveryError("RESPONSE_OFFLINE_STATUS_INVENTORY")
         digest = bytes.fromhex(manifest_by_file[name]["source_file_sha256"])
         expected_links = []
         for number, row in enumerate(rows, start):
@@ -148,7 +185,13 @@ def _validated_requests(snapshot: Snapshot, countries: set[str]) -> dict[bytes, 
     return requests
 
 
-def open_snapshot(root: Path, expected_digest: str, scope: str) -> Snapshot:
+def open_snapshot(
+    root: Path,
+    expected_digest: str,
+    scope: str,
+    *,
+    scratch: sqlite3.Connection | None = None,
+) -> Snapshot:
     reject_holdout(root)
     root = root.resolve(strict=True)
     reject_holdout(root)
@@ -206,7 +249,7 @@ def open_snapshot(root: Path, expected_digest: str, scope: str) -> Snapshot:
         json_text([expected_digest, source_hashes, registry_sha]).encode()
     ).hexdigest()
     snapshot = Snapshot(root, snapshot_sha, tuple(manifests), {})
-    requests = _validated_requests(snapshot, set(binding["country_allowlist"]))
+    requests = _validated_requests(snapshot, set(binding["country_allowlist"]), scratch)
     with closing(
         sqlite3.connect(registry.as_uri() + "?mode=ro&immutable=1", uri=True)
     ) as db:
@@ -214,10 +257,19 @@ def open_snapshot(root: Path, expected_digest: str, scope: str) -> Snapshot:
             json_text(binding),
         ) or db.execute("SELECT count(*) FROM executions").fetchone() != (0,):
             raise DeliveryError("RESPONSE_OFFLINE_REGISTRY_BINDING_MISMATCH")
-        if (
-            dict(db.execute("SELECT semantic_id,core FROM semantic_requests"))
-            != requests
-        ):
+        if isinstance(requests, DiskRequests):
+            stored = db.execute(
+                "select semantic_id,core from semantic_requests order by semantic_id"
+            )
+            rebuilt = requests.db.execute("select q,payload from cores order by q")
+
+            match = all(left == right for left, right in zip_longest(stored, rebuilt))
+        else:
+            match = (
+                dict(db.execute("SELECT semantic_id,core FROM semantic_requests"))
+                == requests
+            )
+        if not match:
             raise DeliveryError("RESPONSE_OFFLINE_REGISTRY_CORE_MISMATCH")
         for source in manifests:
             recorded = [

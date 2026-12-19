@@ -63,25 +63,26 @@ Stage 9: offline reference evidence (accepted on DEVELOPMENT)
   scoped reference checks and witnesses; no address-validity decision
         |
         v
-Stage 10: query hypotheses (accepted on DEVELOPMENT)
-  occurrence-specific intents + family decisions + aggregate diagnostics
+Stage 10: address hypotheses and family decisions
         |
         v
-Stage 11: semantic request catalog (accepted on DEVELOPMENT)
-  one semantic core per unique request + every hypothesis link
+Stage 11: semantic request identities and complete source links
         |
         v
-Stage 12: retrieval and provenance (validation open)
-  catalog lineage -> authorized attempts -> ranked candidates + outcomes
+Stage 12: geocoder candidates, original ranks and response evidence
         |
         v
-Stage 13: evidence scoring (synthetic evaluation)
-  preserve service ranks -> score and compare candidates per source row
+Stage 13: address evidence, ordering and ties
         |
         v
-Stage 14: final match and precision (proposed)
-  select a supported granularity or abstain, retaining every source row
+Stage 14 (offline): geographic match, resolution, point quality or abstention
+  -> one decision linked to each source occurrence
 ```
+
+[Scope D094](DECISIONS.md#d094--geocode-the-supplied-address) treats the
+company-to-address association as an input. Record identifiers preserve lineage.
+Company attributes supply no geographic evidence. The [S14.2 output contract](stages/stage14/STAGE14_OUTPUT_CONTRACT.md)
+keeps the selected candidate traceable even if a point is unsuitable for analysis.
 
 ## Raw source record
 
@@ -287,29 +288,25 @@ Stage 8 source/representation occurrence -> Stage 10 query context
   -> the same hypothesis/context -> original occurrence/source row
 ```
 
-[Stage 10](../reports/development/stage10.md) publishes intent fingerprints.
-[Stage 11](stages/STAGE11_OWNER_ACCEPTANCE.md) computes `query_semantic_id`
-from the complete semantic core. On DEVELOPMENT, 142,677 hypothesis mappings
-resolve to 105,805 distinct requests. Equal intent can share execution while
-each source context keeps its own links and evidence.
+Stage 11 resolves every result-affecting parameter and globally deduplicates
+complete requests, preserving all context edges. Stage 12 additionally binds
+deployment/index/data identity. Stage 10 intent fingerprints are not final
+query_semantic_id values. Contexts sharing candidate text cannot contaminate or
+suppress each other. Equal intents across contexts retain separate hypotheses
+until the request layer shares their execution. Final left joins retain
+no-candidate and zero-hypothesis source rows. Q7 is globally deferred, with no
+pseudo-context hypotheses. Q5/Q6 may coexist. The uniform engineering bounds
+are five hypotheses/context and ten/source row; the tighter reachable role
+maximum is nine/row. The scientific operating budget is unselected. A
+[historical execution record](stages/STAGE10_IMPLEMENTATION.md#development-timeout-reconciliation--2026-09-19)
+reports DEVELOPMENT job `1772639` timed out with no committed candidate. Partial
+workspace files are not validated outputs or a Stage 11 handoff. Subsequent
+[Stage 10](../reports/development/stage10.md) and [Stage 11](stages/STAGE11_OWNER_ACCEPTANCE.md)
+acceptances supersede the timeout as current status.
 
-Stage 12 binds the retrieval limit, serving environment, execution and
-response provenance separately. Changing the result limit must preserve the
-semantic request ID. Keep no-query, pending, uncertain, failed and successful
-zero-result outcomes distinct. A left join back to source rows must also
-preserve rows with no candidates or hypotheses.
-
-Q7 is deferred. Q5 and Q6 may coexist. Engineering bounds are five hypotheses
-per context and ten per source row, with a tighter reachable maximum of nine
-per row. The Stage 10 operating budget remains unselected.
-
-The [original Stage 10 timeout](stages/STAGE10_IMPLEMENTATION.md#development-timeout-reconciliation--2026-09-19)
-belongs to job `1772639`. The accepted handoff uses the later
-[remediated job `1785683`](../reports/development/stage10.md).
-
-## Separate file-level pilot
-
-The [offline pilot](../reports/README.md#offline-source-file-pilot) starts
-from two complete Stage 1 files. It produces cleaned values and standard/native
-request links. It does not replace the benchmark catalog above or establish
-geographic matches.
+The [per-file route](runbooks/PER_FILE_DELIVERY.md) binds filename, logical
+record number and stable ID together. Two equal files may have overlapping
+stable IDs. Each row retains all representation links, including shared
+requests. Within one projection join candidates by execution and original
+rank. Keep score position separate. A missing query or empty result never
+removes its source occurrence.

@@ -40,6 +40,7 @@ Before an authorized submission:
 
 The job checks its SHA before protected input access and never pulls code.
 Dirty, diverged or audit worktrees must not be reset, cleaned or repurposed.
+A pending job is not grounds for a duplicate; follow the recorded stop rule.
 See the [launcher index](../cluster/goethe_nhr/README.md) and the relevant
 [stage record](stages/README.md), not a generic batch loop.
 
@@ -87,34 +88,44 @@ Unicode 16.0.0 / CLDR 47 build; system ICU and a Mac build cannot substitute
 for the verified Goethe runtime. See the
 [runtime record](stages/STAGE10_IMPLEMENTATION.md#exact-goethe-runtime-established--2026-09-15).
 
+### Offline runtime profile v1
+
+The [primary example](../README.md#offline-quickstart) runs from a local
+Git files-backend checkout, including the versioned contracts. This table
+specifies the existing tested environment separately from base package
+metadata. No fresh installation or Linux deployment has been qualified.
+
+| Component | Role and version |
+|---|---|
+| macOS ARM64, Bash, `/usr/bin/sandbox-exec` | Required for this wrapper. It denies network, removes inherited service settings and selects explicit paths with Python `-B -P -S`. Without that facility stop. The Linux template remains inactive. |
+| `V01_ENV` | Absolute project environment with `bin/python` (CPython 3.14.7 tested) and `lib/python3.14/site-packages`. Use the three base pins above and their existing native dependencies. Keep Python's SQLite, file locks and filesystem sync support. Package version remains 0.2.0. |
+| `V01_GEO_ENV` | Absolute environment with the same Python ABI and architecture, pyproj 3.7.2, native PROJ 9.8.1 and readable `share/proj/proj.db`. The wrapper sets `PROJ_DATA` and `PROJ_NETWORK=OFF`. The runtime binding needs pyproj even on scripted input. Base dependencies alone do not supply this profile. |
+| Optional parser | Only `--suggestions --local-parser` on small generated mixed or diverse inputs needs the [tested Mac binding and models](runbooks/PER_FILE_DELIVERY.md#partitioned-quickstart-and-experimental-suggestions). No native parser is needed for scripted suggestions. This does not qualify the Stage 7 Linux bundle. |
+| Optional development tools | The `dev` extra pins pytest 8.4.2, Ruff 0.15.14 and mypy 1.20.2. The separate geographic fixture walkthrough also uses pytest. |
+
+Export both directory variables before running the README commands. If one
+compatible environment contains everything, both can point to it. Do not
+use colons in either path or the checkout path. The project packages take
+precedence. Use a physical private directory outside the repository and keep
+more than 31 GiB free. The example uses temporary storage. Retain the entire
+run in its original location for continued verification. The wrapper checks
+paths and the application verifies its runtime binding. Neither grants real
+access.
+
 ## Local-safe validation
 
-This branch includes later work on the Stage 10 input reader. The frozen
-inventory check below reports `STAGE10_IMPLEMENTATION_INVENTORY_MISMATCH`.
-For a check against the accepted bytes, use a separate clean checkout of
-[the original baseline](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/7543b8bac4f2953aab311fb58f73dbcb62ba401b).
-The Stage 12 implementation validator also requires an additions-only diff
-from that baseline. It reports `S12_ACCEPTED_HISTORY_CHANGED` on this branch.
-Both checks already failed before the documentation merge. Preserve their
-results and the frozen inventories when reviewing later changes.
-The changed inventory entries are `s10_query_input.py` and
-`tests/test_stage10_context_pipeline.py`.
+The historical Stage 10 inventory differs for `s10_query_input.py` and
+`tests/test_stage10_context_pipeline.py`. The additions-only Stage 12 check
+also reports `S12_ACCEPTED_HISTORY_CHANGED` on later work. Use the
+[original baseline](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/7543b8bac4f2953aab311fb58f73dbcb62ba401b)
+when reproducing those historical checks. Preserve frozen inventories.
 
-After [local setup](../README.md#local-setup), run the checks below. If a newly
-added console command is missing from an existing environment, repeat
-`python3 -m pip install -e '.[dev]'` to refresh the entry points.
-
-```bash
-python3 scripts/validate_stage_reports.py
-python3 scripts/validate_stage10_implementation.py
-python3 scripts/validate_stage11_implementation.py
-python3 -m pytest -m "not requires_production_transfer_payload"
-```
-
-The marker excludes four tests that require the ignored historical production
-transfer payload. Report them as deselected, not passed. The remaining suite
-still includes exact-runtime and Stage 10 ICU checks. Follow their prerequisites;
-do not weaken guards or acquire protected artifacts for documentation testing.
+For the supported synthetic scope use the [README](../README.md#offline-quickstart)
+and the [inactive trial checks](../cluster/goethe_nhr/README.md#offline-candidate-trial).
+Run `python3 scripts/validate_stage_reports.py` in the checkout to validate
+the committed summaries and links. The broader suite includes tests needing
+the historical production transfer payload, exact Python or the ICU build.
+Do not obtain protected inputs or weaken guards to run those on a laptop.
 
 For static checks, use `python3 -m ruff check src tests scripts`,
 `python3 -m ruff format --check src tests scripts` and `python3 -m mypy src`.

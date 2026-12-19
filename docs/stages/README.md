@@ -18,9 +18,9 @@ status is summarized in [progress](../DEVELOPMENT_PROGRESS.md).
 | 9 | [Conservative offline geographic reference evidence](STAGE09_OFFLINE_REFERENCE_EVIDENCE.md) | `STAGE_9_ACCEPTED`; executable `3e10ac7c…`, job `1771191`, independent job `1772139`; [owner acceptance](../../reports/development/stage09.md#owner-acceptance-and-freeze--2026-09-14) | NOT STARTED |
 | 10 | [Bounded multi-hypothesis query generation](STAGE10_MULTI_HYPOTHESIS_QUERY_GENERATION.md) | **STAGE_10_ACCEPTED**; job `1785683`, independent rereview `1786959`, zero candidate defects; [owner acceptance](../../reports/development/stage10.md) | NOT STARTED |
 | 11 | [Complete semantic request deduplication design](STAGE11_SEMANTIC_REQUEST_DEDUPLICATION.md) | **STAGE_11_ACCEPTED — FROZEN**; job 1788751, review 1790315, zero defects; [owner acceptance](STAGE11_OWNER_ACCEPTANCE.md); [contract](STAGE11_DATA_CONTRACT.md), [evaluation plan](STAGE11_DEVELOPMENT_EVALUATION.md), [design ledger/decisions](STAGE11_DESIGN_REVIEW.md) | NOT STARTED |
-| 12 | [SAFE Pelias top-N retrieval](STAGE12_PELIAS_TOPN_RETRIEVAL.md) | [Design frozen](STAGE12_DESIGN_FREEZE.md). [Catalog validation open](../../reports/README.md#engineering-checkpoints). [Data](STAGE12_DATA_CONTRACT.md), [execution](STAGE12_EXECUTION_CONTRACT.md), [calibration](STAGE12_DEVELOPMENT_CALIBRATION.md) and [review](STAGE12_DESIGN_REVIEW.md). | NOT STARTED |
-| 13 | [Scoring contract](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_SCORING_CONTRACT.md) | [Synthetic scoring and evaluation](../../reports/README.md#offline-scoring). Scientific validation pending. | NOT STARTED |
-| 14 | [Final match and abstention](../PIPELINE.md#stage-14--final-match-granularity-and-abstention) | PROPOSED | NOT STARTED |
+| 12 | [SAFE Pelias top-N retrieval design](STAGE12_PELIAS_TOPN_RETRIEVAL.md) | [Design frozen](STAGE12_DESIGN_FREEZE.md). Catalogue and lineage accepted. Final retrieval open. | NOT STARTED |
+| 13 | Address evidence scoring | Offline scorer tested on synthetic inputs. Validation pending. | NOT STARTED |
+| 14 | [Geographic match and abstention](stage14/README.md) | [Address-only scope](../DECISIONS.md#d094--geocode-the-supplied-address) in force. [S14.2 offline implementation](STAGE14_OFFLINE_IMPLEMENTATION.md) tested synthetically. Validation open. | NOT STARTED |
 
 ## Reading frozen records
 
@@ -40,6 +40,6 @@ records its final accepted state without rewriting those historical reports.
 Stage 0–8 records also retain historical later-stage stop statements. Their
 accepted science and failed attempts remain unchanged. The
 [reports index](../../reports/README.md) links exact execution/review identities;
-[DECISIONS.md](../DECISIONS.md) preserves the decision sequence.
-The [pipeline specification](../PIPELINE.md) distinguishes the active
-numbering from the historical Stage 8–19 proposal.
+[DECISIONS.md](../DECISIONS.md) preserves the decision sequence. Current Stages
+12–14 and the superseded, unstarted Stage 8–19 plan are in
+[PIPELINE.md](../PIPELINE.md).

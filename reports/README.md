@@ -1,7 +1,7 @@
 # Reports
 
 Start with the [DEVELOPMENT stage index](development/README.md) for accepted
-scientific results. For later work, the [progress index](../docs/DEVELOPMENT_PROGRESS.md#current-checkpoint)
+scientific results. For later work, the [progress index](../docs/DEVELOPMENT_PROGRESS.md#working-branches)
 distinguishes engineering checks from owner acceptance.
 
 ## Accepted evidence
@@ -35,12 +35,11 @@ catalog. A successful relation check covers part of the acceptance criteria.
 | [1829328](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/fd60ff699fe4b9832bf4173605c316370dbc3f7d) | Relation checks passed | All 12 frozen counts matched. SQLite integrity, foreign keys and both directions of the membership, occurrence and stratum comparisons passed. |
 | [1829359](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/176bd46397931c1f8a0f1cd56297da787fea7d6a) | Timed out | The fourth of five accepted-input passes was incomplete. There was no final reconciliation receipt, sealed publication or independent reopening. |
 | 1830774 | Cancelled before start | No compute time or nodes were allocated. |
-| [1830962](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/f9252216fa2ade96842daf1d7491097647a89f6b) | Pending at submission, 15 December 2026, 21:52 UTC | One replacement with a 47-hour shared application deadline and a 48-hour scheduler limit. This records submission only. |
+| [1830962](https://github.com/AmirDonyadide/Geocoding-Pipeline/commit/f9252216fa2ade96842daf1d7491097647a89f6b) | Stage 12A accepted | All five input passes, reconciliation, sealed publication and independent reopening passed. The catalogue covers 35,000 DEVELOPMENT rows and 105,805 planned requests. |
 
-Job links identify the source revisions. Scheduler receipts and row-level
-artifacts remain in controlled storage. Verify final accounting, complete
-reconciliation, the seal and the independent reopening receipt before
-claiming success. This table is a dated snapshot.
+See the [acceptance identity](../HANDOVER.md#stage-checklist) for the scoped
+owner decision. Job links identify the source revisions. Scheduler receipts
+and row-level artifacts remain in controlled storage.
 
 ## Offline source-file pilot
 

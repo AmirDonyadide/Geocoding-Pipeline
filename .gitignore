@@ -37,6 +37,9 @@ id_ed25519*
 # Local agent tooling and vendored third-party skills
 .agents/
 skills-lock.json
+/.serena/
+/graphify-out/
+/.codex/
 
 # Raw, protected, and generated datasets
 # These explicit controlled paths document the security boundary; the broader
@@ -152,3 +155,4 @@ reports/generated/*
 
 !tests/fixtures/
 !tests/fixtures/synthetic_*.csv
+!tests/fixtures/stage14_synthetic_geography.jsonl.xz

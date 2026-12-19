@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import re
 import struct
@@ -154,11 +155,48 @@ def decode_json(raw: bytes) -> dict[str, Any]:
         raise Stage11Error("S11_ENCODING_INVALID") from None
 
 
-def sha256_file(path: Path) -> str:
+SHA256_READ_BLOCK = 8 * 1024 * 1024
+
+
+def sha256_file(
+    path: Path, *, expected_bytes: int | None = None, check=None, buffer=None, verify_fd=None,
+) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+    if expected_bytes is None:
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(SHA256_READ_BLOCK), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    # The registered-original caller precharges precisely these reads.
+    # An unbuffered descriptor keeps the overflow test to one byte.
+    require(type(expected_bytes) is int and expected_bytes >= 0, "S11_LENGTH_INVALID")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb", buffering=0) as stream:
+        if verify_fd is not None:
+            verify_fd(os.fstat(stream.fileno()))
+        remaining = expected_bytes
+        block_size = SHA256_READ_BLOCK if buffer is None else len(buffer)
+        require(block_size > 0, "S11_LENGTH_INVALID")
+        while remaining:
+            if check is not None:
+                check()
+            requested = min(block_size, remaining)
+            if buffer is None:
+                block = stream.read(requested)
+                amount = len(block)
+            else:
+                block = memoryview(buffer)[:requested]
+                amount = stream.readinto(block)
+            require(amount == requested, "S11_LENGTH_INVALID")
             digest.update(block)
+            remaining -= requested
+        if check is not None:
+            check()
+        require(stream.read(1) == b"", "S11_LENGTH_INVALID")
+        if verify_fd is not None:
+            verify_fd(os.fstat(stream.fileno()))
+        if check is not None:
+            check()
     return digest.hexdigest()
 
 

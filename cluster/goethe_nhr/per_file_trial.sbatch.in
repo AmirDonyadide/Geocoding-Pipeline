@@ -1,0 +1,62 @@
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=6G
+#SBATCH --time=00:30:00
+#SBATCH --no-requeue
+#SBATCH --export=NIL
+#SBATCH --output=@PRIVATE_LOG_DIR@/trial-%j.out
+#SBATCH --error=@PRIVATE_LOG_DIR@/trial-%j.err
+# Review template only. No account, site isolation or allocation is enrolled.
+set -euo pipefail
+umask 077
+ulimit -c 0
+echo 'INACTIVE_SYNTHETIC_TRIAL' >&2
+exit 78
+
+# Future separately reviewed rendering only. The site boundary must already
+# sanitize the environment and isolate the entire job, including preflight.
+export PATH=/usr/bin:/bin
+repo='@READ_ONLY_CHECKOUT@'
+revision='@PUSHED_SHA@'
+tree='@REVIEWED_TREE@'
+runtime='@READ_ONLY_ENV@'
+parent='@PRIVATE_OUTPUT_PARENT@'
+identity='@NEW_RUN_ID@'
+[[ $# == 0 && $revision =~ ^[0-9a-f]{40}$ && $tree =~ ^[0-9a-f]{40}$ ]]
+[[ $identity =~ ^[a-zA-Z0-9_-]{8,64}$ && $parent == /* && $runtime == /* && $repo == /* ]]
+[[ $SAFE_EXECUTION_SITE == goethe-nhr && $SLURM_JOB_ID =~ ^[0-9]+$ ]]
+[[ $SLURM_CPUS_PER_TASK == 2 && $SLURM_JOB_NUM_NODES == 1 && $SLURM_NTASKS == 1 ]]
+[[ $(uname -sm) == 'Linux x86_64' && -x "$runtime/bin/python" ]]
+[[ -f "$runtime/share/proj/proj.db" && -d "$runtime/lib/python3.14/site-packages" ]]
+[[ $(stat -c '%u:%a' "$parent") == "$(id -u):700" && ! -L "$parent" ]]
+job="$parent/$identity"
+mkdir -m 700 -- "$job"
+mkdir -m 700 -- "$job/home" "$job/tmp"
+cd "$repo"
+export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1
+head=$(git rev-parse HEAD)
+actual=$(git rev-parse 'HEAD^{tree}')
+dirty=$(git status --porcelain --untracked-files=all --ignored)
+[[ $head == "$revision" && $actual == "$tree" && -z $dirty ]]
+printf 'job=%s run=%s source=%s tree=%s\n' "$SLURM_JOB_ID" "$identity" "$head" "$actual"
+for mode in produce verify; do
+  seconds=780
+  if [[ $mode == verify ]]; then seconds=420; fi
+  # The site wrapper must enforce the approved mounts, closed descriptors,
+  # no network, no credentials and private storage. No direct Python fallback.
+  /usr/bin/env -i HOME="$job/home" TMPDIR="$job/tmp" PATH=/usr/bin:/bin \
+    SAFE_EXECUTION_SITE="$SAFE_EXECUTION_SITE" SLURM_JOB_ID="$SLURM_JOB_ID" \
+    PROJ_NETWORK=OFF PROJ_DATA="$runtime/share/proj" \
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 ARROW_NUM_THREADS=1 \
+    /usr/bin/timeout --kill-after=15s "$seconds" '@APPROVED_ISOLATOR@' \
+    "$runtime/bin/python" -I -S -B - "$mode" "$revision" "$job" "$runtime" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "cluster/goethe_nhr"))
+from per_file_trial import phase
+phase(sys.argv[1], sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
+PY
+done
+printf 'Both synthetic reopens returned. Terminal accounting and independent receipt checks pending.\n'

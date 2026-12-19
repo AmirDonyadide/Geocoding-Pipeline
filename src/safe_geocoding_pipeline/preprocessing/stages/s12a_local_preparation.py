@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -759,6 +760,80 @@ def input_graph(provenance):
     return result
 
 
+class ArtifactEnvelope:
+    """Bound metadata and file identities for one immutable 12A publication."""
+
+    MEMBERS = {"catalog.sqlite", "binding.json", "accepted_inputs.json", "_COMMITTED"}
+
+    def __init__(self, root, config, *, expected_catalog_sha256=None,
+                 expected_provenance=None, charge=lambda size: None):
+        self.root = Path(root)
+        self.charge = charge
+        self.before = self.identities()
+        self.originals = {
+            name: self.metadata_bytes(name, limit)
+            for name, limit in (
+                ("binding.json", b.MAX_METADATA), ("_COMMITTED", b.MAX_METADATA),
+                ("accepted_inputs.json", 16 * 2**20),
+            )
+        }
+        provenance = io.metadata(self.originals["accepted_inputs.json"])
+        if expected_provenance is not None:
+            b.require(self.originals["accepted_inputs.json"] == b.canonical(expected_provenance),
+                      "S12A_PROVENANCE")
+        if expected_provenance is None or config["input_binding"]["population_scope"] != b.SYNTHETIC:
+            validate_provenance(provenance, config)
+        b.require(
+            self.originals["binding.json"] == b.canonical(config["input_binding"]),
+            "S12A_ARTIFACT_BINDING",
+        )
+        self.seal = io.metadata(self.originals["_COMMITTED"])
+        self.catalog_sha256 = self.seal.get("catalog_sha256")
+        b.validate_type(self.catalog_sha256, "D")
+        if expected_catalog_sha256 is not None:
+            b.require(self.catalog_sha256 == expected_catalog_sha256, "S12A_ARTIFACT_SEAL")
+        b.require(
+            self.originals["_COMMITTED"] == b.canonical(artifact_seal(
+                config, self.catalog_sha256, b.sha(self.originals["accepted_inputs.json"]).hex()
+            )),
+            "S12A_ARTIFACT_SEAL",
+        )
+
+    def identities(self):
+        root = self.root
+        io.private_directory(root)
+        b.require({p.name for p in root.iterdir()} == self.MEMBERS, "S12A_ARTIFACT_MEMBERSHIP")
+        result = {}
+        for path in (root, *(root / name for name in sorted(self.MEMBERS))):
+            info = path.lstat()
+            b.require(
+                not path.is_symlink()
+                and info.st_uid == os.geteuid()
+                and (info.st_mode & 0o777) == (0o700 if path == root else 0o600)
+                and (path == root or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)),
+                "S12A_ARTIFACT_IDENTITY",
+            )
+            result[path.name] = (
+                info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_uid,
+                info.st_nlink, info.st_mtime_ns, info.st_ctime_ns,
+            )
+        return result
+
+    def metadata_bytes(self, name, limit):
+        size = self.before[name][2]
+        b.require(size <= limit, "S12A_ARTIFACT_METADATA_SIZE")
+        self.charge(size + 1)
+        return io.read(self.root / name, limit=size)
+
+    def verify_identity(self):
+        b.require(
+            self.before == self.identities()
+            and all(self.metadata_bytes(name, len(raw)) == raw
+                    for name, raw in self.originals.items()),
+            "S12A_ARTIFACT_CHANGED",
+        )
+
+
 def reopen_artifact(
     root,
     config,
@@ -770,58 +845,11 @@ def reopen_artifact(
 ):
     """Read-only complete artifact opener, including original seal and binding."""
     root = Path(root)
-    io.private_directory(root)
-    names = {"catalog.sqlite", "binding.json", "accepted_inputs.json", "_COMMITTED"}
-
-    def identities():
-        b.require({p.name for p in root.iterdir()} == names, "S12A_ARTIFACT_MEMBERSHIP")
-        result = {}
-        for path in (root, *(root / name for name in sorted(names))):
-            info = path.lstat()
-            b.require(
-                not path.is_symlink()
-                and (info.st_mode & 0o777) == (0o700 if path == root else 0o600)
-                and (path == root or info.st_nlink == 1),
-                "S12A_ARTIFACT_IDENTITY",
-            )
-            result[path.name] = (
-                info.st_dev,
-                info.st_ino,
-                info.st_size,
-                info.st_mode,
-                info.st_uid,
-                info.st_nlink,
-                info.st_mtime_ns,
-                info.st_ctime_ns,
-            )
-        return result
-
-    before = identities()
-    binding_raw = io.read(root / "binding.json", limit=b.MAX_METADATA)
-    seal_raw = io.read(root / "_COMMITTED", limit=b.MAX_METADATA)
-    provenance_raw = io.read(root / "accepted_inputs.json", limit=16 * 2**20)
-    provenance = io.metadata(provenance_raw)
-    validate_provenance(provenance, config)
-    b.require(
-        binding_raw == b.canonical(config["input_binding"]), "S12A_ARTIFACT_BINDING"
-    )
-    seal = io.metadata(seal_raw)
-    b.validate_type(seal.get("catalog_sha256"), "D")
-    if expected_catalog_sha256 is not None:
-        b.require(
-            seal["catalog_sha256"] == expected_catalog_sha256, "S12A_ARTIFACT_SEAL"
-        )
-    b.require(
-        seal_raw
-        == b.canonical(
-            artifact_seal(config, seal["catalog_sha256"], b.sha(provenance_raw).hex())
-        ),
-        "S12A_ARTIFACT_SEAL",
-    )
+    envelope = ArtifactEnvelope(root, config, expected_catalog_sha256=expected_catalog_sha256)
     opened = catalog.Catalog(
         root / "catalog.sqlite",
         config["input_binding"],
-        expected_file_sha256=seal["catalog_sha256"],
+        expected_file_sha256=envelope.catalog_sha256,
         read_only=True,
     )
     try:
@@ -839,15 +867,12 @@ def reopen_artifact(
         opened.verify()
     finally:
         opened.close()
+    envelope.verify_identity()
     b.require(
-        before == identities()
-        and io.read(root / "binding.json", limit=b.MAX_METADATA) == binding_raw
-        and io.read(root / "_COMMITTED", limit=b.MAX_METADATA) == seal_raw
-        and io.read(root / "accepted_inputs.json", limit=16 * 2**20) == provenance_raw
-        and catalog.s11.sha256_file(root / "catalog.sqlite") == seal["catalog_sha256"],
+        catalog.s11.sha256_file(root / "catalog.sqlite") == envelope.catalog_sha256,
         "S12A_ARTIFACT_CHANGED",
     )
-    return {"catalog_sha256": seal["catalog_sha256"], "counts": counts}
+    return {"catalog_sha256": envelope.catalog_sha256, "counts": counts}
 
 
 def run(config, *, repository, profiling=None):

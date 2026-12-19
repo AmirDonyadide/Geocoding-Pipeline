@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -289,6 +290,8 @@ def _projection(
     rows: list[Row],
     links: list[Row],
     fixture: dict[SourceKey, policy.Evidence],
+    *,
+    observe: Callable[[Row, list[Row], policy.ScoredRow], None] | None = None,
 ) -> dict[str, list[Row]]:
     output: dict[str, list[Row]] = {name: [] for name in SCHEMAS}
     by_row: dict[SourceKey, list[Row]] = defaultdict(list)
@@ -302,6 +305,8 @@ def _projection(
         row_evidence = fixture.pop(source_key, policy.Evidence())
         _verify_footprints(row, row_links, row_evidence.footprints, admitted)
         scored = policy.score_row(row, row_links, admitted.candidates, row_evidence)
+        if observe is not None:
+            observe(row, row_links, scored)
         by_execution: dict[bytes | None, list[bytes]] = defaultdict(list)
         output["score_row"].append(
             {

@@ -144,8 +144,9 @@ documentation test pass.
 
 Production Stages 0–1 are accepted; production Stage 2 onward has not started.
 DEVELOPMENT Stages 0–11 are accepted and frozen. Stage 12 has an
-[owner-frozen design](stages/STAGE12_DESIGN_FREEZE.md) with
-[implementation and historical revisions](DEVELOPMENT_PROGRESS.md#working-branches).
+[owner-frozen design](stages/STAGE12_DESIGN_FREEZE.md). Stage 12A catalogue and
+lineage are accepted. [Offline engineering](../HANDOVER.md) for the later steps
+does not authorize real retrieval, scientific evaluation or distribution.
 Calibration and audit depths remain conditional. No operational N is selected.
 
 Under owner-directed D092, the old Stage 19 query-deduplication/QA reference is

@@ -1,9 +1,7 @@
 # DEVELOPMENT progress
 
-[Current checkpoint](#current-checkpoint) · [Working branches](#working-branches) · [Stage reports](../reports/development/README.md) · [Recent checks](../reports/README.md#engineering-checkpoints)
-
-The table separates DEVELOPMENT acceptance from production execution.
-Job states describe the time of each receipt.
+See the [handover](../HANDOVER.md) for current scope. Execution checkpoints are dated records, not live
+scheduler observations. Contracts and evidence are linked below.
 
 | Stage | Name | Status | DEVELOPMENT evidence | Production status |
 |---:|---|---|---|---|
@@ -19,59 +17,35 @@ Job states describe the time of each receipt.
 | 9 | Conservative offline reference evidence | **`STAGE_9_ACCEPTED`** | Executable `3e10ac7c…`; job `1771191`; independent review `a9ae443c…` / job `1772139`; zero candidate defects; [acceptance](../reports/development/stage09.md#owner-acceptance-and-freeze--2026-09-14) | **NOT STARTED** |
 | 10 | Bounded multi-hypothesis query generation | **`STAGE_10_ACCEPTED`** | Job `1785683`; final independent rereview `1786959`, 281 checks PASS, zero defects; [owner acceptance and freeze](../reports/development/stage10.md) | **NOT STARTED** |
 | 11 | Global semantic request deduplication | **STAGE_11_ACCEPTED — FROZEN** | Job 1788751; review 1790315, 124 checks PASS, zero candidate defects; [owner acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md), D090 | **NOT STARTED** |
-| 12 | SAFE Pelias top-N retrieval | **DESIGN FROZEN · VALIDATION OPEN** | [Owner freeze](stages/STAGE12_DESIGN_FREEZE.md), D093. [Stage 12A evidence](../reports/README.md#engineering-checkpoints) covers the catalog and its lineage. | **NOT STARTED** |
-| 13 | Candidate scoring and ranking | **SYNTHETIC TESTS ONLY** | [Scoring and evaluation](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_OFFLINE_EVALUATION.md) require independent DEVELOPMENT labels for scientific validation. | **NOT STARTED** |
-| 14 | Match granularity and abstention | **PROPOSED** | [Decision boundary](PIPELINE.md#stage-14--final-match-granularity-and-abstention) | **NOT STARTED** |
+| 12 | SAFE Pelias top-N retrieval | **12A accepted** | Catalogue and lineage, job 1830962. Calibration, depth and final retrieval remain open. | **NOT STARTED** |
+| 13 | Address evidence scoring | **OFFLINE** | Synthetic scorer and evaluation. Real validation remains open. | **NOT STARTED** |
+| 14 | Geographic match and point quality | **OFFLINE** | [S14.2 implemented](stages/STAGE14_OFFLINE_IMPLEMENTATION.md) on synthetic evidence. Real validation remains open. | **NOT STARTED** |
 
 Benchmark V1 contains 35,000 DEVELOPMENT and 15,000 sealed HOLDOUT rows from
 the permanent 1,405-file population. The fixed 500-row qualitative subset has
 fingerprint
 `014f7c1373380b265f34e2ecb76614161b320e2bb972befb8f53994cc5a1dd52`.
 
-## Current checkpoint
+## Current scope — 2026-12-19
 
-**15 December 2026.** The accepted DEVELOPMENT catalog contains **105,805**
-semantic requests linked to **142,677** hypotheses. These are planned
-searches. The [Stage 11 acceptance](stages/STAGE11_OWNER_ACCEPTANCE.md)
-establishes identity and complete map-back, without making service calls.
-
-1. **Stage 12A — catalog and lineage.** The retained catalog passed the
-   relation checks. Reconciliation against the accepted inputs, sealed
-   publication and independent reopening still need a verified terminal
-   result. The [submission record](../reports/README.md#engineering-checkpoints)
-   identifies the existing job. Check that job before considering any retry.
-2. **Stage 12 — retrieval.** A passing catalog check would establish the
-   input population only. Protected dispatch requires the applicable service
-   evidence, transfer and logging permission, and exact workload approval.
-   Calibration depth C = 10 and audit depth T = 40 are conditional proposals.
-   The final result limit N remains unselected. See the [calibration design](stages/STAGE12_DEVELOPMENT_CALIBRATION.md).
-3. **Stage 13 — ranking.** Synthetic tests cover scoring, the DEVELOPMENT
-   input bridge and paired evaluation. Scientific validation still requires
-   the accepted Stage 12 projection at operational N, independent labels,
-   calibration, ablations and bias checks. Stage 14 owns the final match.
-
-The [two-file pilot](../reports/README.md#offline-source-file-pilot) used a
-separate production Stage 1 input. Its counts cannot be combined with
-Benchmark V1 or used to select N. No full production Stage 2 run or final
-HOLDOUT evaluation follows from that pilot.
+[D094](DECISIONS.md#d094--geocode-the-supplied-address) limits the pipeline to
+cleaning and geocoding supplied addresses. No company-presence verification
+is required. Stage 12A acceptance binds 35,000 DEVELOPMENT rows and 105,805
+planned requests. It does not certify any coordinate.
 
 ## Working branches
 
-Use `main` for continuing work. The names below identify historical lines of
-work integrated into `main`. Their original commits remain in its history.
-The December snapshots above describe evidence available at the time.
+Use `main` in the primary checkout. Prior branch names in the records below
+identify the context of each review. Reproduce completed work at its exact
+revision. A merged branch grants no execution or distribution permission.
 
-| Reference | Scope |
+| Milestone | Revision |
 |---|---|
-| `main` | DEVELOPMENT baseline, retrieval, file delivery and offline ranking examples. Use the [report index](../reports/README.md) to trace an accepted result. |
-| `design/stage12-pelias-retrieval` | Reviewed design commit `538f320` under [D093](DECISIONS.md). The [freeze record](stages/STAGE12_DESIGN_FREEZE.md) lists the exact document hashes. |
-| `impl/stage12-pelias-retrieval` | Retrieval implementation and offline catalog work. The [48-hour launcher](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/f9252216fa2ade96842daf1d7491097647a89f6b/cluster/goethe_nhr/stage12a_reconcile_retained.sbatch) is pinned to the separate `codex/stage12a-retained-48h` revision. |
-| `codex/handover-v0.1-20261216` | [December handover](../HANDOVER.md) and offline study at `bfed880`. |
-| `delivery/v0.1-source-files` | [File-level delivery](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/V0_1_SOURCE_FILE_DELIVERY.md), [response handling](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/V0_1_RESPONSE_ADAPTER.md) and [Stage 13 input bridge](https://github.com/AmirDonyadide/Geocoding-Pipeline/blob/af38550cac0a2f620d0f7247bc5cf339e5c8b243/docs/stages/STAGE13_DEVELOPMENT_INPUT_BOUNDARY.md). |
-
-Branch tips can move. Use the recorded commit or annotated tag for reproduction.
-The historical entries below preserve decisions and next steps at the time
-they were written. They grant no new execution authority.
+| Stage 12 design | `538f320`, frozen at tag `stage12-pelias-topn-retrieval-design-v1` |
+| [File-level pilot](V0_1_OFFLINE_PILOT.md) | `d01a65e` |
+| [Stage 12A job 1830962](../reports/README.md#engineering-checkpoints) | `f925221` |
+| [Stage 13 offline study](stages/STAGE13_SYNTHETIC_DECISION_STUDY.md) | `7c70131` |
+| [Internal offline review](../HANDOVER.md) | `b8a8d0de70795d6844bb27ff6c9ef4fd74a46e6c` |
 
 ## Historical Stage 12 design freeze — 2026-10-10
 

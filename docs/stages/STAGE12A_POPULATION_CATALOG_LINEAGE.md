@@ -232,3 +232,40 @@ The next dependency is usable authorized Goethe compute for the existing job,
 then genuine terminal evidence, bounded safe metadata collection and the same
 independent review of actual relations/full reopening. Scientific 12A remains
 incomplete. No 12B or other stage begins from this checkpoint.
+
+## Postflight for the reviewed 48-hour reconciliation
+
+Job `1830962` uses commit
+`f9252216fa2ade96842daf1d7491097647a89f6b`, a 48-hour scheduler
+limit and a 47-hour shared application deadline. The submission receipt is
+in the existing 48-hour control directory, with the original configuration,
+authorization and retained-catalog proof preserved alongside the previous attempts.
+
+On the next authorized status request or Slurm notification, run this once
+from the local postflight worktree.
+
+```sh
+cd /Users/amir/.codex/worktrees/stage12a-postflight/safe_geocoding_pipeline
+controls='/Users/amir/Documents/Codex/2026-10-25/referenced-chatgpt-conversation-this-is-an-3/outputs/stage12a-population-catalog-lineage-20261114T151032Z/no-rebuild-reconciliation-48h-20261215'
+capture="$controls/POSTFLIGHT_$(date -u +%Y%m%dT%H%M%SZ).record"
+PYTHONPATH=src /Users/amir/Documents/GitHub/safe_geocoding_pipeline/.venv/bin/python \
+  -m safe_geocoding_pipeline.preprocessing.stages.s12a_postflight \
+  --controls "$controls" --capture "$capture"
+```
+
+The command creates a new owner-private capture and checks the same Slurm job
+once. An active result returns accounting only. After terminal accounting, the
+bounded metadata reader checks the named phase receipts, completion seal,
+artifact inventory and metadata digests. It only stats the retained and
+published SQLite files. Catalog hashes and integrity checks are performed by
+the pinned in-allocation producer and independent opener, and verified through
+their receipts. No new allocation is needed to verify these receipts.
+
+Reproduce the verification against the saved original without contacting the
+scheduler by passing `--verify "$capture"` in place of
+`--capture "$capture"`. Completion evidence requires agreement between the
+accepted manifests and their fingerprints, all five passes, both terminal
+Slurm receipts, and the bound reconciliation, publication and reopening
+receipts. A missing phase or failed or inconsistent evidence cannot support
+acceptance. Record the observed failure boundary or obtain independent review
+of verified completion evidence for the Stage 12A owner decision.

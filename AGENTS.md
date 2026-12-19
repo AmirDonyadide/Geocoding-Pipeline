@@ -1,5 +1,92 @@
 # Mandatory repository instructions
 
+## Conversation and deliverable language
+
+- Follow Amir's explicit language preference on every turn. Reply in Persian
+  when he writes in Persian and in English when he writes in English. Use his
+  own conversational text. Pasted results, quotations, code and attachments
+  do not change the language. If those are all he sends, keep the last language.
+- Write execution prompts, reports, documentation, scientific deliverables,
+  weekly updates, colleague drafts, code comments and commit messages in English
+  unless Amir explicitly requests an exception. Explain them conversationally
+  in his chosen language. Keep identifiers and protocol fields intact.
+
+## Project coordination and release
+
+- Plan around the latest verified milestone. Resolve discrepancies using the
+  scope, authority and dates of decisions, stage records and execution receipts.
+  Verify the actual checkout, revision, job outcome and applicable grants before
+  relying on them. State what remains unknown when evidence is unavailable.
+- Within authorized scope, make routine technical decisions independently.
+  Group implementation, focused tests, independent review, repairs and
+  verification around a concrete deliverable with acceptance checks. Reuse
+  verified results. Reopen accepted work only for an evidenced defect, changed
+  dependency or approved amendment. Investigate repeated failures before retrying.
+- Keep input access, compute, transfer, logging, service dispatch and release
+  permissions separate. Never infer institutional authority from ownership or
+  renew expired grants. Do not incur additional costs, contact others or publish
+  without authority. Finish independent authorized work before reporting a
+  blocker, its impact and who can resolve it.
+- Estimate queue time separately from execution. Include validation, copying,
+  publication, reopening and headroom. Verify terminal accounting and outputs.
+  Distinguish observed costs from estimates. Report what ran, what passed, what
+  remains and the next decision. Give percentages only with a defined denominator.
+- Stage 12 covers retrieval, provenance, calibration, deeper-tail audit,
+  operational N, complete map-back, publication and reopening. Keep no-query,
+  zero-result, failed, uncertain and pending outcomes distinct. The v0.1 pilot
+  cannot establish DEVELOPMENT acceptance or select N.
+- Stage 13 covers deterministic evidence scoring, ranking and cross-query
+  agreement. Evaluate retrieval availability separately from ranking quality
+  against independent labels. Identify provisional weights. Stage 14 owns
+  final matches, granularity and abstention.
+- For the first colleague release, complete Stages 12 and 13 as far as
+  scientifically and operationally possible. Distinguish engineering, real
+  execution, independent verification, scientific acceptance and release.
+  Cleaned files and synthetic demos are intermediate results. Obtain Amir's
+  explicit decision before declaring a reduced release complete.
+
+## Planner handoffs
+
+- Include the full [Goethe-NHR batch instructions](docs/DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs)
+  in every planner handoff, including automated prompts. Preserve the existing
+  schema and carry forward any active job's sanitized receipt.
+- Default to MANUAL MODE unless explicitly changed. Recognize `MANUAL MODE ON`,
+  `AUTOPILOT MODE ON` and `MODE STATUS`. Only Amir switches modes and controls
+  the Python relay. Mode commands alone launch no work. Preserve decisions,
+  pending tasks, approvals and cycle history. Modes affect communication only.
+- In manual mode, answer questions naturally and accept pasted results. When a
+  handoff is needed, give a separate, complete, copyable English prompt preceded
+  by action, exact session title, verified ID if existing, model, reasoning effort
+  and working directory. Prefer the relevant existing session. Do not dispatch
+  the handoff automatically. Work directly when explicitly requested.
+- In autopilot, reconcile manual progress and uncertain delivery first. For a
+  planner handoff, follow the existing `EXECUTOR_RESULT` to `CODEX_TASK` schema
+  exactly. Return one machine-readable object only. Preserve cycle ID, source
+  turn and response hash. Use verified registry entries, exact working directories,
+  model and effort. Never resubmit completed work. Reserve `blocked` for genuine
+  barriers and `done` for actual completion. Executors return the requested result
+  without generating a recursive handoff.
+
+## Local tools for planners and executors
+
+Mandatory when applicable. Planners include this policy in every implementation
+handoff. Executors and automation follow [the workflow](docs/DEVELOPMENT_WORKFLOW.md#local-development-tools).
+
+- Activate or verify Serena on the actual worktree at coding session start.
+  Use it first for navigation, symbols, references, targeted reads, refactoring
+  and precise edits. Avoid unnecessary whole-file reads.
+- Use the local Graphify graph first for architecture, dependencies and change
+  impact. Run `python3 scripts/refresh_code_graph.py` for initial indexing,
+  after relevant code changes and before using stale results. Approved code
+  only. No LLM indexing or uploads.
+- Use RTK once for supported commands, Git, tests, builds and routine logs
+  via the Codex hook or explicitly if inactive. Use originals for debugging,
+  tests requiring exact output, scientific validation and independent audits.
+
+Keep protected material out of these tools. If a tool is unavailable or
+insufficient, use native tools and original sources and briefly note the gap.
+Preserve reasoning effort, tests, review, documentation and execution gates.
+
 ## Project workflow
 
 - Work one scientific stage at a time. Read `docs/PROJECT_OVERVIEW.md`,
@@ -9,17 +96,37 @@
   after every stage; evidence is not permission to continue.
 - Stages 0–11 are accepted and frozen on DEVELOPMENT; Stage 11 owner acceptance
   is in `docs/stages/STAGE11_OWNER_ACCEPTANCE.md`. Stage 12 DESIGN is owner
-  frozen; see `docs/stages/STAGE12_DESIGN_FREEZE.md`. Stage 12 implementation
-  and execution have not started; C, T and final N remain UNSELECTED.
-  Production Stage 2 is not started. New stage work and runs require explicit
-  authorization; documentation maintenance grants none.
+  frozen. See `docs/stages/STAGE12_DESIGN_FREEZE.md`. At that freeze, Stage 12
+  implementation and execution had not started, C, T and final N were unselected,
+  and production Stage 2 had not started. Verify later progress and selections
+  from scoped records. See [the handover](HANDOVER.md) for Stage 12A acceptance
+  and the offline candidate. New stage work and runs require explicit authorization.
+  Documentation maintenance grants none.
 - Preserve accepted/rejected scientific history. Do not rebase, squash, or
   rewrite the Stage 3 v1/v2 ancestry.
-- Maintain one active scientific stage workflow at a time. Submit a reviewed
-  long-running job once, wait, and reuse its immutable artifact; do not launch a
-  duplicate merely because it is pending.
+- Maintain one active scientific stage workflow at a time. For each reviewed and
+  authorized Goethe-NHR job, run `sbatch` once without `--wait`. Reconcile an
+  uncertain submission before considering a replacement.
+- Record the Slurm job ID, last verified state, exact Git SHA, expected output
+  location and next verification step. Keep protected details in the approved
+  environment. If only waiting remains for a `PENDING` or `RUNNING` job, leave
+  it in place, report the sanitized receipt and end the turn. Do not poll, keep
+  the chat open or schedule checks unless Amir explicitly requests monitoring.
+- When Amir returns or shares a Slurm notification, check the same job ID once.
+  For a finished job, verify final Slurm state, exit code and expected outputs
+  before reporting the outcome. Reuse verified immutable artifacts.
 
 ## Data and scientific invariants
+
+- Apply the [address-only scope](docs/DECISIONS.md#d094--geocode-the-supplied-address)
+  to all stages, tests, labels, output and handoffs. Accept the company, the
+  supplied address and their association as given. Never investigate or require
+  proof of company existence, occupancy, activity, office type or business dates.
+  Company metadata cannot affect matching, rank, granularity, review, coordinates
+  or usability for fixed address evidence. Preserve original values and lineage.
+- Evaluate the address match and geographic precision separately. Use the
+  [adopted offline Stage 14 design](docs/stages/stage14/README.md) in place of S14.1.
+  The scope correction does not authorize implementation or real execution.
 
 - The production population is `production_population_1411_v1`: 1,411 files
   and 141,048,582 rows. Production Stage 0 and Stage 1 are accepted.
