@@ -205,6 +205,7 @@ def measure(
     sampled: bool = False,
     page_entries: int | None = None,
     segment_window: bool = False,
+    slow_scan: bool = False,
 ) -> dict[str, Any]:
     """Run one bounded, isolated trial. No endpoint, key or input path is accepted."""
     if (
@@ -215,6 +216,8 @@ def measure(
         or not 4 <= count <= (120 if public else 1200)
         or features not in (0, 2, 5)
         or (public and (features or sampled))
+        or type(slow_scan) is not bool
+        or (slow_scan and (not sampled or count > 120))
         or (segment_window and (not sampled or count != 1200 or page_entries != 512))
         or (
             page_entries is not None
@@ -230,6 +233,14 @@ def measure(
     with pytest.MonkeyPatch.context() as patch:
         getattr(offline, "__wrapped__")(patch)
         patch.setattr(transport, "send", control.deny)
+        if slow_scan:
+            scan = journal.Journal.verify_storage
+
+            def delayed(writer: journal.Journal) -> int:
+                time.sleep(0.010)
+                return scan(writer)
+
+            patch.setattr(journal.Journal, "verify_storage", delayed)
         if public:
             totals = timers(patch)
             result = control.measure(rate, slots, delay_ms, count)
@@ -262,6 +273,7 @@ def measure(
             raise RuntimeError("Unattributed physical storage scan")
     return {
         **result,
+        "simulated_scan_delay_ms": 10 if slow_scan else 0,
         "timings": {
             key: {"calls": entry["calls"], "ms": round(entry["ns"] / 1e6, 3)}
             for key, entry in totals.items()
@@ -282,6 +294,26 @@ def _note_incomplete_measurement(error: retrieval.Stage12Error, segment: Path) -
         error.add_note(
             "Synthetic flags: " + ", ".join(f"{key}={report[key]}" for key in fields)
         )
+
+
+def write_windows(writes: list[int]) -> list[dict[str, int | float]]:
+    """Within-third cadence, excluding setup, shutdown and cross-block gaps."""
+    result: list[dict[str, int | float]] = []
+    for i in range(3):
+        part = writes[i * len(writes) // 3 : (i + 1) * len(writes) // 3]
+        if len(part) < 2:
+            continue
+        elapsed = part[-1] - part[0]
+        if elapsed <= 0:
+            raise RuntimeError("Non-increasing synthetic write clock")
+        result.append(
+            {
+                "writes": len(part),
+                "span_ms": round(elapsed / 1e6, 3),
+                "write_rps": round((len(part) - 1) * control.SECOND / elapsed, 3),
+            }
+        )
+    return result
 
 
 def segment_trial(
@@ -344,6 +376,15 @@ def segment_trial(
                 patch.setattr(world.gate, "clock", clock)
                 inputs = world.inputs(benchmark=(rate, slots))
             segment = base / "segment"
+            queue_peak = 0
+            execute = journal.Writer._execute
+
+            def observed(writer: journal.Writer, item: Any) -> None:
+                nonlocal queue_peak
+                queue_peak = max(queue_peak, writer.mailbox.qsize())
+                execute(writer, item)
+
+            patch.setattr(journal.Writer, "_execute", observed)
             totals = timers(patch)
             cpu = time.process_time_ns()
             start = time.monotonic_ns()
@@ -399,6 +440,10 @@ def segment_trial(
         "process_peak_mib": round(
             peak / (2**20 if sys.platform == "darwin" else 1024), 2
         ),
+        "write_windows": write_windows(writes),
+        "max_mailbox_at_writer_entry": queue_peak,
+        "slot_p99_ms": report["latencies"]["full_slot_data"]["p99_ms"],
+        "writer_p99_ms": report["latencies"]["writer_wait"]["p99_ms"],
         "slot_p95_ms": report["latencies"]["full_slot_data"]["p95_ms"],
         "writer_p95_ms": report["latencies"]["writer_wait"]["p95_ms"],
         "writer_max_ms": report["latencies"]["writer_wait"]["max_ms"],
@@ -409,6 +454,11 @@ def segment_trial(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--slow-scan",
+        action="store_true",
+        help="Add 10 ms per physical reconciliation in sampled trials of at most 120 requests",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--sampled",
@@ -443,6 +493,8 @@ def main() -> None:
         parser.error(
             "--segment-window requires --sampled --page-entries 512 --count 1200"
         )
+    if args.slow_scan and (not args.sampled or args.count > 120):
+        parser.error("--slow-scan requires --sampled and at most 120 requests")
     if args.page_entries is not None and not args.sampled:
         parser.error("--page-entries requires --sampled")
     if not (
@@ -464,6 +516,7 @@ def main() -> None:
                 sampled=args.sampled,
                 page_entries=args.page_entries,
                 segment_window=args.segment_window,
+                slow_scan=args.slow_scan,
             ),
             sort_keys=True,
         )

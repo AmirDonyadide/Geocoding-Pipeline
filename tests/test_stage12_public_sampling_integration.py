@@ -26,15 +26,35 @@ class RealClock:
     def now_ns(self) -> Any:
         return time.monotonic_ns() - self.zero
 
-    def utc(self) -> Any:
-        return (
-            datetime(2026, 1, 1, tzinfo=timezone.utc)
-            + timedelta(microseconds=self.now_ns() // 1000)
-        ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    def utc(self) -> str:
+        # Keep frequent deadline checks independent of the host's strftime timezone lookup.
+        instant = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(
+            microseconds=self.now_ns() // 1000
+        )
+        return instant.isoformat(timespec="microseconds").removesuffix("+00:00") + "Z"
 
     def wait_until(self, ns: int) -> None:
         while self.now_ns() < ns:
             time.sleep(min(0.001, (ns - self.now_ns()) / 1e9))
+
+
+@pytest.mark.parametrize(
+    ("elapsed_ns", "expected"),
+    [
+        (0, "2026-01-01T00:00:00.000000Z"),
+        (999, "2026-01-01T00:00:00.000000Z"),
+        (1_000, "2026-01-01T00:00:00.000001Z"),
+        (86_399_999_999_999, "2026-01-01T23:59:59.999999Z"),
+        (86_400_000_000_000, "2026-01-02T00:00:00.000000Z"),
+        (365 * 86_400_000_000_000, "2027-01-01T00:00:00.000000Z"),
+        (789 * 86_400_000_000_000, "2028-02-29T00:00:00.000000Z"),
+    ],
+)
+def test_real_clock_utc(monkeypatch: pytest.MonkeyPatch, elapsed_ns: int, expected: str) -> None:
+    clock = RealClock()
+    readings = iter([elapsed_ns])
+    monkeypatch.setattr(clock, "now_ns", lambda: next(readings))
+    assert clock.utc() == expected
 
 
 def run_phase(

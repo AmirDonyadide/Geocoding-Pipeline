@@ -125,6 +125,7 @@ def _expected_report_paths() -> set[Path]:
         REPORTS / "STAGE12_RATE_BENCHMARK.md",
         REPORTS / "STAGE12B_RATE_BENCHMARK.md",
         REPORTS / "STAGE12B_HISTORY_AND_STORAGE.md",
+        REPORTS / "OFFLINE_SPEED_REVIEW.md",
     }
     for stage in STAGES:
         paths.add(REPORTS / "development" / f"stage{stage:02d}.md")

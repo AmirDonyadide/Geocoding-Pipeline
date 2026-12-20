@@ -1,6 +1,6 @@
 # Production readiness checklist
 
-**20 December 2026 · Next task 2.1 · Stage 12B · Site readiness**
+**20 December 2026 · Stage 12B · Step 2.1 site checks pending · Offline production plan ready**
 
 The goal is the shortest verified time to deliver all **141,048,582 rows
 across 1,411 files**. Compare sustained valid responses per second and
@@ -82,6 +82,19 @@ authority.
   other work on main. Verify the exact pushed SHA, environment, site access,
   storage quota, clock, isolation and withdrawal controls. Register the
   accepted 12A catalogue read-only under the applicable permissions.
+  [Candidate source verified on 20 December 2026](STAGE12B_RELEASE_CANDIDATE.md)
+  at `1596686944fd7ac77106422346d9fae8aa8870f9` on GitHub. Both
+  launchers and the 634-file native inventory were checked locally.
+  The first export passed 335 of 375 tests. With the project environment
+  linked and a local test-only UTC formatting change, all 375 passed
+  along with seven clock checks. The pinned runtime was unchanged.
+  [Extended offline checks](STAGE12B_RELEASE_CANDIDATE.md#additional-offline-qualification-checks)
+  passed 404 tests with one historical fixture skipped. The GitHub
+  files and local export agree on the diagnostic and recovery
+  files and policy digests. Site access, runtime, capacity, clock,
+  isolation, withdrawal and controlled read-only registration remain
+  unverified. The announced maintenance window runs through 5 January
+  2027. Verify availability and current grants before any site action.
 - [ ] **2.2 Verify Goethe without service traffic.** Under separate grants,
   complete the [B and POST_B diagnostic](../stages/STAGE12B_NATIVE_BOUNDARY.md).
   Verify terminal accounting, outputs and independent reopening. Compare
@@ -106,14 +119,24 @@ authority.
   and preregister the [evaluation](DEVELOPMENT_FEASIBILITY.md),
   grouping, denominators, reviewer roles and uncertainty checks. Keep HOLDOUT
   sealed until separately authorized final evaluation.
+  [Offline grouping rehearsal](STAGE12_WORKLOAD_REHEARSAL.md#31-protect-the-evaluation-groups)
+  passed on invented data. Owner decisions, controlled linkage,
+  prior exposure review and real reservation remain open.
 - [ ] **3.2 Measure request sharing.** Use the frozen Stage 11 equivalence
   rules and retain every source link. Track source rows, eligible rows,
   hypotheses, unique requests and reuse across files separately. Estimate
   the production count again after its own Stage 11.
-- [ ] **3.3 Define the query comparison.** Specify how to measure the
+  [DEVELOPMENT aggregate reconciliation](STAGE12_WORKLOAD_REHEARSAL.md#32-account-for-shared-requests)
+  bounds additional per-file requests at 0–66 per fixed policy pass.
+  Exact cross-file counts still require an authorized catalogue read.
+- [x] **3.3 Define the query comparison.** Specify how to measure the
   additional correct candidates contributed by each query family against
   independent labels in step 4.3. Keep the accepted catalogue intact.
   Any pruning needs a separate scientific amendment and impact review.
+  [Comparison design completed locally on 20 December 2026](STAGE12_WORKLOAD_REHEARSAL.md#33-define-the-query-comparison).
+  The six omission comparisons and primary baseline are specified.
+  The rehearsal checks request accounting only. Approval and evaluation
+  against independent labels remain open.
 
 ## 4. Complete DEVELOPMENT one stage at a time
 
@@ -142,16 +165,28 @@ authority.
   global candidate sharing at 6, parallel 7–10, global request sharing at
   11 and partitioned 13–14. Verify equivalent outputs, original order and
   lineage. Keep one shared Stage 12 admission budget across all workers.
+  [Offline layout plan and rehearsal](STAGE12_RUNTIME_SCENARIOS.md#compare-layouts-on-goethe)
+  prepared on 20 December 2026. All 27 simulated completion orders
+  preserved eight invented rows, 20 family links and seven distinct
+  requests. No parallel runtime or site speedup has been measured.
 - [ ] **5.2 Choose the layout.** Compare verified rows/hour, CPU-hours,
   memory, skew, spill, file counts, quota, restart cost and queue delay.
   Budget for retained failures, validation, copies, publication, independent
   reopening and headroom. Record observed and estimated costs separately.
+  The [comparison criteria](STAGE12_RUNTIME_SCENARIOS.md#choose-a-layout-only-after-verification)
+  define the proposed matched rounds. Selection awaits site evidence.
 
 ## 6. Run representative pilots after approval
 
 The sizes below are proposals. Select immutable input scopes and acceptance
 criteria before each pilot. Each expansion needs its own authority. The
 earlier two-file cleaning pilot made zero geocoder calls.
+
+The [offline pilot plan](STAGE12_PILOT_PLAN.md) covers scope, timing,
+monitoring, recovery and expansion decisions for all three sizes. On
+20 December 2026 a synthetic restart and independent reopen reconciled
+600 invented rows and 283 distinct requests without repeat dispatch.
+No production cohort has been selected or run.
 
 - [ ] **6.1 About 100,000 rows.** Verify the complete path, row counts,
   scientific checks, storage and restart from a known checkpoint.
@@ -163,10 +198,20 @@ earlier two-file cleaning pilot made zero geocoder calls.
 
 ## 7. Decide on production and verify delivery
 
+The [production plan](PRODUCTION_EXECUTION_PLAN.md) records the approval
+checks, stage order, monitoring, recovery and delivery verification.
+On 20 December 2026 a rehearsal used 2,833 invented ranges across 1,411
+file summaries representing 141,048,582 rows. It caught an equal-total
+overlap, a substituted copy and a missing file. No real rows were
+processed. The following three decisions and actions remain open.
+
 - [ ] **7.1 Approve the production plan.** Use measured rates and the latest
   request count to forecast retrieval time. Add non-overlapping processing,
   retries, validation, copying, sealing, reopening and headroom. Show queue
   time separately. Record the owner's decision, exact grants and run limits.
+  [Ideal scenarios and a conditional budget calculator](STAGE12_RUNTIME_SCENARIOS.md)
+  are available. The actual request count, measured sustainable rate,
+  additional costs, queue time and production decision remain open.
 - [ ] **7.2 Execute in approved stages.** Resume from accepted production
   Stage 1. Reconcile all 1,411 files and 141,048,582 rows. Refresh the
   forecast at Stage 11 and confirm the exact retrieval workload before

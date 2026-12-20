@@ -77,6 +77,7 @@ def test_report_validator_ignores_ignored_ds_store_but_rejects_tracked_surface_d
         "STAGE12_RATE_BENCHMARK.md",
         "STAGE12B_RATE_BENCHMARK.md",
         "STAGE12B_HISTORY_AND_STORAGE.md",
+        "OFFLINE_SPEED_REVIEW.md",
     ):
         benchmark_errors: list[str] = []
         validate_surface(
