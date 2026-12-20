@@ -1,6 +1,36 @@
 # Engineering handover
 
-**20 December 2026 · Offline candidate on `main`**
+## Read this first · Offline work closed
+
+**Owner decision · 21 December 2026.** MacBook preparation is complete within
+the tested scope at `2d6e23eeb9b406a64e3cc0ed1711a76da757017b` on `main`.
+Reuse the [A01–A15 performance results](docs/runbooks/PIPELINE_SPEED_CHECKLIST_EN.md#a--before-goethe-returns),
+[M01–M06 rehearsals](docs/runbooks/MAC_OFFLINE_READINESS.md),
+[P01–P06 handoff](docs/runbooks/PRE_GOETHE_HANDOFF.md) and
+[F01–F05 integration checks](docs/runbooks/PRE_GOETHE_HANDOFF.md#f01f05-offline-integration).
+Keep Stage 12A accepted and HOLDOUT sealed.
+
+Do not create another offline package or repeat completed checks to fill the
+wait. Reopen only the affected work for a documented defect, a changed
+dependency or an approved amendment. Optional improvements do not block resumption.
+Track pending permissions and scientific decisions at their existing steps.
+
+**Next action · Stage 12B, B01.** Wait for Amir to confirm Goethe availability
+and explicitly request a start. Then resume at
+[readiness step 2.1](docs/runbooks/PRODUCTION_READINESS_CHECKLIST.md#2-qualify-the-service-and-site).
+[B01](docs/runbooks/PIPELINE_SPEED_CHECKLIST_EN.md#b--after-goethe-returns)
+is the same site check. Reconcile any existing job receipt first. Verify the
+exact pushed revision, current permissions, runtime, storage, clock, isolation
+and monitoring without Pelias traffic. Register the published 12A catalogue
+read-only under its separate grant. Record verified evidence once in the
+readiness checklist. If blocked, record the missing evidence and resume there.
+
+After B01 passes, the next separately authorized step is B02 (2.2), the
+synthetic B and POST_B diagnostics. Measure storage and history verification
+on Goethe before drawing throughput conclusions. No job, service request,
+production run or colleague release is authorized by this handover.
+
+## Inspect the offline candidate
 
 You can [run the example](README.md#offline-quickstart), inspect a ranking
 and trace each decision back to its source. Use the
@@ -11,19 +41,8 @@ To develop, [build the two environments and run the tests](docs/EXECUTION.md#bui
 The [scripts index](scripts/README.md) separates current entry points from
 historical Stage 12 diagnostics.
 
-The [Mac M01–M06 checklist](docs/runbooks/MAC_OFFLINE_READINESS.md) links the
-latest timing, recovery, scaling and evaluation checks. The published 12A
-catalogue stays accepted. The next live release needs its own source inventory.
-
-The [P01–P06 checklist](docs/runbooks/PRE_GOETHE_HANDOFF.md) brings together
-the evaluation worksheet, reference register, blinded review exercises, real
-execution gaps, source inventory and [delivery dictionary](docs/DELIVERY_DICTIONARY.md).
-No site or scientific release is issued by these checks.
-
-The [F01–F05 integration checks](docs/runbooks/PRE_GOETHE_HANDOFF.md#f01f05-offline-integration)
-cover capture recovery, trace completeness, per-file decision reconciliation,
-fixed-frame evaluation arithmetic and Stage 2 publication failures. Start
-with those results before repeating a rehearsal.
+Use the [delivery dictionary](docs/DELIVERY_DICTIONARY.md) to interpret
+the example files. Each live release needs its own verified source inventory.
 
 ## Stage checklist
 

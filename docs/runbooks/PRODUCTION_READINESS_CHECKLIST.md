@@ -1,6 +1,11 @@
 # Production readiness checklist
 
-**20 December 2026 · Stage 12B · Step 2.1 site checks pending · Offline production plan ready**
+**21 December 2026 · Stage 12B · Next action when authorized · Step 2.1 (B01)**
+
+The [owner's handover decision](../../HANDOVER.md#read-this-first--offline-work-closed)
+closes offline preparation. Use this checklist as the single execution record.
+Step 2.1 and [B01](PIPELINE_SPEED_CHECKLIST_EN.md#b--after-goethe-returns)
+refer to the same site verification. Wait for Amir's explicit start instruction.
 
 The goal is the shortest verified time to deliver all **141,048,582 rows
 across 1,411 files**. Compare sustained valid responses per second and
