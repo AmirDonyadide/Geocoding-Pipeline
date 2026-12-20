@@ -1,6 +1,6 @@
 # Production readiness checklist
 
-**20 December 2026 · Next task 1.2 · Stage 12B · Local synthetic work**
+**20 December 2026 · Next task 1.3 · Stage 12B · Local synthetic work**
 
 The goal is the shortest verified time to deliver all **141,048,582 rows
 across 1,411 files**. Compare sustained valid responses per second and
@@ -38,23 +38,28 @@ authority.
   from `4f07b57080947b0a0ce086adae318adf57ba25f5` plus the recorded local changes.
   At target 60/s the base profile delivered a median 4.36 durable responses/s
   over 120 requests and 3.55/s through sealed reopening.
-- [ ] **1.2 Locate the largest cost.** Start with 30 and 120 requests, then
+- [x] **1.2 Locate the largest cost.** Start with 30 and 120 requests, then
   test the planned 1,200-request segment in a suitably bounded harness.
   Repeat matched trials with two and four slots, realistic invented
   response sizes, empty results and varied delays. Record admission,
   lookup, writer wait, validation, sealing, copying and reopening times,
   throughput, CPU, peak memory, bytes and file counts. Report medians and
   ranges. The existing public CLI is limited to 120 requests per trial.
-  [In progress](../../reports/STAGE12B_RATE_BENCHMARK.md#large-segment-and-remaining-work).
-  Base storage scans and sampled history checks dominate different profiles.
-  The sampled 1,200-request trial ran out of admission time. Measure how
-  often each attempt's files trigger a new history page, then size a
-  separate synthetic trial without reducing the shutdown reserve.
+  [Completed locally on 20 December 2026](../../reports/STAGE12B_HISTORY_AND_STORAGE.md)
+  with code matching `bce20886872ea2752a39415c99a6fe8e42b89012`.
+  The sampled segment verified 1,200 of 1,200 responses in 17 min 34 s.
+  Capture delivered 3.737 durable observations/s and the whole run 1.139/s.
+  History snapshots and physical storage reconciliation took 333 s and
+  264 s respectively. These inclusive timings can overlap.
 - [ ] **1.3 Optimize and compare.** Test the most expensive operation first.
   Compare bounded batching, safe reuse of immutable metadata and overlap
   of independent work. Retain only measured improvements with identical
   scientific outputs, complete lineage, unchanged rate limits and durable
   receipts. Preserve fresh reads wherever the contract requires them.
+  [First changes tested](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#what-changed).
+  Grouping attempt files reduced history page fills. Next, measure which
+  physical inventories are followed by unsuccessful admissions. Recheck
+  the base profile separately before adopting any storage change.
 - [ ] **1.4 Verify recovery and review.** Test 429/503, timeouts, backoff,
   interruption, uncertain delivery, corruption, restart and full reopening.
   Reconcile attempts, prevent accidental duplicate dispatch and check for
