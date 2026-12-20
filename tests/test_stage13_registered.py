@@ -23,7 +23,9 @@ from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transp
 from safe_geocoding_pipeline.scoring_v01 import controlled_input, registered
 from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b2
 from safe_geocoding_pipeline.preprocessing.stages import s12_storage as storage
-from safe_geocoding_pipeline.preprocessing.stages.s12_retrieval_contract import Stage12Error
+from safe_geocoding_pipeline.preprocessing.stages.s12_retrieval_contract import (
+    Stage12Error,
+)
 from test_stage10_context_pipeline import (
     complete,
     invented_inputs,
@@ -219,15 +221,31 @@ def test_final_to_verified_scores_and_match(
             assert not (root / "forbidden").exists()
             out = tmp_path / "stage14"
             final = matches.publish(out, feed)
-            result = matches.reopen(out, feed, final)
+            roster = sorted(
+                (name, number, bytes.fromhex(stable))
+                for r in records
+                if r["kind"] == "source"
+                for name, number, stable in [r["occurrence_key"]]
+            )
+            checked = matches.reopen_delivery(
+                out, feed, final, stage13_sha256=pin, occurrences=iter(roster)
+            )
+            result = checked["manifest"]
             assert result["upstream"]["stage13_publication_sha256"] == pin
             assert result["counts"]["decision"] == 3
             packets = list(feed.rows())
             decisions = {
                 model.identity(d): d
-                for shard in out.glob("*-decision.parquet")
-                for d in pq.read_table(shard).to_pylist()
+                for item in checked["by_source"]
+                for part in item["parts"]
+                if part["relation"] == "decision"
+                for d in pq.read_table(out / part["path"]).to_pylist()
             }
+            assert list(decisions) == roster
+            assert sum(i["rows"] for i in checked["by_source"]) == 3
+            assert (
+                sum(i["statuses"].get("NO_QUERY", 0) for i in checked["by_source"]) == 1
+            )
             with pytest.raises(model.Invalid, match="REVIEW_ORIGINALS_REQUIRED"):
                 review_evaluation.prepare(
                     packets, decisions, protocol_sha256="b" * 64, seed=4

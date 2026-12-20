@@ -193,7 +193,68 @@ def reopen_phase(root: Path, expected_hash: str) -> Any:
     return result
 
 
-class CampaignReader:
+class CaptureReader:
+    """Reopen original capture history before campaign closure or publication.
+
+    This reader accepts completed or cleanly paused sealed segments through the
+    existing recovery validator. It never dispatches, repairs, or resumes work.
+    Caller-supplied authority and fresh accounted scratch remain mandatory.
+    """
+
+    def __init__(
+        self, segment: Path, *, start: dict[str, Any], profile: dict[str, Any],
+        plan: dict[str, Any], rules: pipeline.ResponseRules,
+        control_adapters: dict[int, Any],
+    ) -> None:
+        self.segment, self.start, self.profile, self.plan = segment, start, profile, plan
+        self.rules, self.control_adapters = rules, control_adapters
+
+    def works(self) -> Any:
+        return metadata.read_role(self.segment, "work.json", self.plan)
+
+    def locate(self: ReceiptView, work: int, ordinal: int) -> Path:
+        node: Path | None = self.segment
+        found = None
+        while node is not None:
+            unit = node / "attempts" / f"{work:020d}_{ordinal:02d}"
+            if unit.exists():
+                b.require(found is None, "B2_DUPLICATE_RECEIPT")
+                found = unit
+            node = journal.predecessor_root(node)
+        b.require(found is not None, "B2_RECEIPT_MISSING")
+        assert found is not None
+        return found
+
+    def receipt(self: ReceiptView, work: dict[str, Any], event: dict[str, Any]) -> Any:
+        unit = self.locate(work["work_id"], event["attempt"])
+        b.require(
+            b.sha(io.read(unit / "receipt.json")).hex()
+            == event["receipt_inventory_sha256"],
+            "B2_RECEIPT_HASH",
+        )
+        if work["kind"] == "DATA":
+            return audit.reopen(unit, **self.rules.kwargs())[0]
+        recipe = next(
+            x
+            for x in self.plan["control_recipes"]
+            if x["recipe_id"] == work["recipe_id"]
+        )
+        return audit.report_control(
+            unit, recipe, self.control_adapters[work["recipe_id"]]
+        )
+
+    def reopen(
+        self, *, scratch: Path, authority: evidence.RecordAuthority,
+        works: Callable[[], Iterable[dict[str, Any]]] | None = None,
+    ) -> Any:
+        return recovery.reopen(
+            self.segment, self.start, self.profile, self.plan,
+            works=self.works if works is None else works, verify_receipt=self.receipt,
+            scratch=scratch, authority=authority,
+        )
+
+
+class CampaignReader(CaptureReader):
     """Exact local terminal receipt joins; no user-supplied observation algorithm."""
 
     def __init__(
@@ -263,50 +324,10 @@ class CampaignReader:
             self.validate,
         )
 
-    def works(self) -> Any:
-        return metadata.read_role(self.segment, "work.json", self.plan)
-
-    def locate(self: ReceiptView, work: int, ordinal: int) -> Path:
-        node: Path | None = self.segment
-        found = None
-        while node is not None:
-            unit = node / "attempts" / f"{work:020d}_{ordinal:02d}"
-            if unit.exists():
-                b.require(found is None, "B2_DUPLICATE_RECEIPT")
-                found = unit
-            node = journal.predecessor_root(node)
-        b.require(found is not None, "B2_RECEIPT_MISSING")
-        assert found is not None
-        return found
-
-    def receipt(self: ReceiptView, work: dict[str, Any], event: dict[str, Any]) -> Any:
-        unit = self.locate(work["work_id"], event["attempt"])
-        b.require(
-            b.sha(io.read(unit / "receipt.json")).hex()
-            == event["receipt_inventory_sha256"],
-            "B2_RECEIPT_HASH",
-        )
-        if work["kind"] == "DATA":
-            return audit.reopen(unit, **self.rules.kwargs())[0]
-        recipe = next(
-            x
-            for x in self.plan["control_recipes"]
-            if x["recipe_id"] == work["recipe_id"]
-        )
-        return audit.report_control(
-            unit, recipe, self.control_adapters[work["recipe_id"]]
-        )
-
     def validate(self) -> Any:
         self.counter += 1
         self.catalog.verify()
-        result = recovery.reopen(
-            self.segment,
-            self.start,
-            self.profile,
-            self.plan,
-            works=self.works,
-            verify_receipt=self.receipt,
+        result = self.reopen(
             scratch=self.scratch / ("verify_" + str(self.counter) + ".sqlite"),
             authority=self.gate,
         )

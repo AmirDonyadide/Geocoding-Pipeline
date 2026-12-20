@@ -117,23 +117,75 @@ def test_stage13_binding_rejects_malformed_pin(pin: str) -> None:
         )
 
 
-def test_stage13_pin_is_part_of_published_provenance(tmp_path: Path) -> None:
-    def factory(pin: str) -> Iterator[model.Packet]:
-        for packet in packets():
-            row = replace(
-                packet.row,
-                binding={**packet.row.binding, "stage13_publication_sha256": pin},
-            )
-            yield boundary.bind(row, packet.raw, packet.anchors, packet.authority)
+def bound_packets(pin: str) -> Iterator[model.Packet]:
+    for packet in packets():
+        row = replace(
+            packet.row,
+            binding={**packet.row.binding, "stage13_publication_sha256": pin},
+        )
+        yield boundary.bind(row, packet.raw, packet.anchors, packet.authority)
 
-    feed = stream.fixture_feed(lambda: factory("a" * 64))
+
+def test_stage13_pin_is_part_of_published_provenance(tmp_path: Path) -> None:
+    feed = stream.fixture_feed(lambda: bound_packets("a" * 64))
     target = tmp_path / "registered"
     pin = publication.publish(target, feed)
     output = publication.reopen(target, feed, pin)
     assert output["upstream"]["stage13_publication_sha256"] == "a" * 64
-    changed = stream.fixture_feed(lambda: factory("b" * 64))
+    changed = stream.fixture_feed(lambda: bound_packets("b" * 64))
     with pytest.raises(ValueError):
         publication.reopen(target, changed, pin)
+
+
+def test_file_handoff_reconciles_every_occurrence_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    score_pin = "a" * 64
+    feed = stream.fixture_feed(lambda: bound_packets(score_pin))
+    target = tmp_path / "decisions"
+    pin = publication.publish(target, feed)
+    original = sorted(p.r for p in packets())
+    assert original[1][2] == original[2][2]  # Same bytes in two different files.
+
+    def reopen(
+        rows: Iterator[model.Occurrence], expected: str = score_pin
+    ) -> model.Row:
+        return publication.reopen_delivery(
+            target, feed, pin, stage13_sha256=expected, occurrences=rows
+        )
+
+    checked = reopen(iter(original))
+    files = checked["by_source"]
+    assert checked["manifest_sha256"] == pin
+    assert [f["source_file"] for f in files] == [r[0] for r in original]
+    assert files[0]["statuses"] == {"NO_QUERY": 1}
+    assert all(f["rows"] == 1 and f["point_usable"] == 0 for f in files)
+    assert [p for f in files for p in f["parts"]] == checked["manifest"]["files"]
+    first, middle, last = original
+    for altered in (
+        [middle, last],
+        [first, last],
+        [first, (middle[0], True, middle[2]), last],
+        [first, (middle[0], middle[1], bytes(32)), last],
+        [first, first, last],
+        [first, last, middle],
+        [*original, last],
+    ):
+        with pytest.raises(model.Invalid, match="DELIVERY_"):
+            reopen(iter(altered))
+
+    def interrupted() -> Iterator[model.Occurrence]:
+        yield from original
+        raise InterruptedError("roster did not close")
+
+    with pytest.raises(InterruptedError):
+        reopen(interrupted())
+    with pytest.raises(model.Invalid, match="DELIVERY_STAGE13"):
+        reopen(iter(original), "b" * 64)
+    assert reopen(iter(original)) == checked
+    (target / "_COMMITTED").unlink()
+    with pytest.raises(FileNotFoundError):
+        reopen(iter(original))
 
 
 def test_company_metadata_preserves_decision_and_coordinate_outcome(

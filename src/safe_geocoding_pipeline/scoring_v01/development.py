@@ -345,6 +345,70 @@ def _reference_attempts(lineage: LineageProjection, source: Row) -> tuple[Row, .
     )
 
 
+def _score_source(
+    reader: publication.ArtifactReader,
+    lineage: LineageProjection,
+    source: Row,
+    links: tuple[Row, ...],
+    binding: Row,
+) -> DevelopmentRow:
+    """Score one admitted source using the unchanged evidence policy.
+
+    This is the common transformation, not an admission API. Its caller owns
+    scope/permission checks, complete upstream joins, and terminal reopening.
+    Only one source's linked executions and candidates are retained at a time.
+    The binding is preserved verbatim; this function never relabels provenance.
+    """
+    executions, candidates = {}, {}
+    scoring_links = []
+    for link in links:
+        semantic = link["query_semantic_id"]
+        if semantic is None:
+            link.update(
+                request_execution_id=None,
+                processing_status=Status.NO_ELIGIBLE_QUERY,
+            )
+        else:
+            if semantic not in executions:
+                execution = cast(Row, reader.execution(semantic))
+                projection, _ = reader.read(semantic)
+                key = bytes.fromhex(execution["request_execution_id"])
+                if (
+                    execution["query_semantic_id"] != semantic.hex()
+                    or execution["retrieval_policy_id"]
+                    != binding["retrieval_policy_id"]
+                    or execution["candidate_count"] != len(projection.candidates)
+                    or len(projection.candidates) > binding["result_limit"]
+                ):
+                    raise DeliveryError("STAGE13_DEVELOPMENT_CANDIDATE_BINDING_INVALID")
+                executions[semantic] = execution
+                candidates[key] = projection.candidates
+            key = bytes.fromhex(executions[semantic]["request_execution_id"])
+            link.update(
+                request_execution_id=key,
+                processing_status=(
+                    Status.CANDIDATES_RETURNED
+                    if candidates[key]
+                    else Status.NO_RETURNED_RESULT
+                ),
+            )
+            scoring_links.append(link)
+    evidence = _component_evidence(
+        lineage,
+        source,
+        links,
+        [candidate for hits in candidates.values() for candidate in hits],
+    )
+    return DevelopmentRow(
+        source,
+        links,
+        executions,
+        _reference_attempts(lineage, source),
+        policy.score_row(source, scoring_links, candidates, evidence),
+        binding,
+    )
+
+
 def score_development_fixture(
     reader: publication.ArtifactReader,
     *,
@@ -420,57 +484,7 @@ def score_development_fixture(
                 db, stage10, reader.catalog, source, iter(entries), observed[1]
             )
             seen_decisions += len(links)
-            executions, candidates = {}, {}
-            scoring_links = []
-            for link in links:
-                semantic = link["query_semantic_id"]
-                if semantic is None:
-                    link.update(
-                        request_execution_id=None,
-                        processing_status=Status.NO_ELIGIBLE_QUERY,
-                    )
-                else:
-                    if semantic not in executions:
-                        execution = cast(Row, reader.execution(semantic))
-                        projection, _ = reader.read(semantic)
-                        key = bytes.fromhex(execution["request_execution_id"])
-                        if (
-                            execution["query_semantic_id"] != semantic.hex()
-                            or execution["retrieval_policy_id"]
-                            != binding["retrieval_policy_id"]
-                            or execution["candidate_count"]
-                            != len(projection.candidates)
-                            or len(projection.candidates) > binding["result_limit"]
-                        ):
-                            raise DeliveryError(
-                                "STAGE13_DEVELOPMENT_CANDIDATE_BINDING_INVALID"
-                            )
-                        executions[semantic] = execution
-                        candidates[key] = projection.candidates
-                    key = bytes.fromhex(executions[semantic]["request_execution_id"])
-                    link.update(
-                        request_execution_id=key,
-                        processing_status=(
-                            Status.CANDIDATES_RETURNED
-                            if candidates[key]
-                            else Status.NO_RETURNED_RESULT
-                        ),
-                    )
-                    scoring_links.append(link)
-            evidence = _component_evidence(
-                lineage,
-                source,
-                links,
-                [candidate for hits in candidates.values() for candidate in hits],
-            )
-            yield DevelopmentRow(
-                source,
-                links,
-                executions,
-                _reference_attempts(lineage, source),
-                policy.score_row(source, scoring_links, candidates, evidence),
-                binding,
-            )
+            yield _score_source(reader, lineage, source, links, binding)
         if seen_decisions != stage10.population["decisions"]:
             raise DeliveryError("STAGE13_DEVELOPMENT_FAMILY_TOTALITY")
         reader.validate()

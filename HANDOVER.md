@@ -20,6 +20,11 @@ the evaluation worksheet, reference register, blinded review exercises, real
 execution gaps, source inventory and [delivery dictionary](docs/DELIVERY_DICTIONARY.md).
 No site or scientific release is issued by these checks.
 
+The [F01–F05 integration checks](docs/runbooks/PRE_GOETHE_HANDOFF.md#f01f05-offline-integration)
+cover capture recovery, trace completeness, per-file decision reconciliation,
+fixed-frame evaluation arithmetic and Stage 2 publication failures. Start
+with those results before repeating a rehearsal.
+
 ## Stage checklist
 
 The table covers DEVELOPMENT. **Accepted** means the owner accepted that

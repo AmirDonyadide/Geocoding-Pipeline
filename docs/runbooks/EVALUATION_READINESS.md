@@ -30,6 +30,13 @@ protected rows, reviewer packets or private reference records into Git.
 
 ## Resolve the reserve choice once
 
+**Recommendation for review.** Use a single locked comparison if scoring and
+matching can both be fixed before inspecting validation outcomes. If Stage 13
+findings will inform Stage 14 tuning, reserve independent groups for Stage 14
+before either review. First check whether the linkage and exposure ledger leaves
+enough independent groups for that design. Otherwise keep affected analyses
+descriptive. Neither design has been adopted by this worksheet.
+
 The current joint proposal evaluates one fully locked pipeline on held-back
 groups. Any reuse of those results for tuning exposes those groups to that
 change. They cannot then support a claim of independent confirmation of the
@@ -88,9 +95,35 @@ all-successful count satisfying `p ** n <= alpha` is 299 for `p=0.99` and
 `alpha=0.05`. Splitting that error budget equally among ten claims increases
 the illustration to 528. This checks exact arithmetic in the existing
 zero-error illustration. It does not choose a real sample size or establish
-precision for clustered, weighted or stratified address review. The actual
-Stage 14 fixed-frame sampling calculation and the whole-group uncertainty
-procedure still need their own design-specific review.
+precision for clustered, weighted or stratified address review.
+
+### Fixed release frame
+
+The same command rehearses the separate finite-sample calculation in
+[Stage 14 section 4](../stages/stage14/STAGE14_VALIDATION_PLAN.md#4-inference-and-provisional-selection).
+For one prespecified endpoint, require fixed release counts and simple
+random draws without replacement within disjoint strata. Condition on the
+sampled releases. Count unresolved judgments as zero successes while keeping
+them distinct from confirmed errors. Allocate the proposed one-sided error
+budget across **all** prespecified comparisons, including other claims and
+subgroups. The example uses six comparisons and `alpha = 1/120` per cell.
+
+| Fictional stratum | Released | Sampled | Confirmed correct | Wrong | Unresolved | Lower correct count |
+|---|---:|---:|---:|---:|---:|---:|
+| Random draw | 100 | 50 | 49 | 0 | 1 | 91 |
+| Census | 12 | 12 | 11 | 1 | 0 | 11 |
+| Unsampled | 3 | 0 | 0 | 0 | 0 | 0 |
+
+For each cell take the smallest possible total correct for which the exact
+hypergeometric probability of observing at least the confirmed count exceeds
+the allocated error. Sum the lower counts and divide by all releases. Here the
+bound is **102/115**. An empty release frame has undefined precision. A census
+removes sampling uncertainty while retaining unresolved judgments.
+
+Use this calculation only for that sampling design and a known fixed frame.
+Cluster sampling, unknown denominators and transport to other populations
+need separate treatment. The bounded demonstration accepts no real inputs.
+No precision target, sample size, release decision or claim is inferred.
 
 The same example gives 1,000 rows as ten balanced groups, ten highly unequal
 groups and one inseparable group. Their effective weight contributor counts

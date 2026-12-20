@@ -165,6 +165,64 @@ def test_changed_original_relations(tmp_path: Path, damage: str) -> None:
         collect(lineage, rows, tmp_path / "out")
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "orphan-occurrence",
+        "orphan-candidate",
+        "orphan-component",
+        "extra-raw",
+        "missing-raw",
+        "unknown-role",
+        "null-key",
+    ],
+)
+def test_unvisited_trace_rows_are_rejected_before_yield(
+    tmp_path: Path, damage: str
+) -> None:
+    lineage, rows = world(tmp_path)
+    relation = (
+        "stage08_occurrence"
+        if damage in ("orphan-occurrence", "unknown-role", "null-key")
+        else "parser_component_evidence"
+        if damage == "orphan-component"
+        else "candidate_evidence"
+    )
+    path = tmp_path / (relation + ".parquet")
+    table = pq.read_table(path)
+    records = table.to_pylist()
+    if damage == "orphan-occurrence":
+        records.append({**records[0], "stable_source_row_id_v1": b"z" * 32})
+    elif damage == "orphan-candidate":
+        records.append(
+            {
+                **records[0],
+                "stage06_exact_candidate_id": b"z" * 32,
+                "stage07_libpostal_components": [],
+                "stage08_raw_component_count": 0,
+            }
+        )
+    elif damage == "orphan-component":
+        records.append({**records[0], "stage06_exact_candidate_id": b"z" * 32})
+    elif damage == "extra-raw":
+        records[0]["stage07_libpostal_components"].append(
+            {"label": "road", "value": "extra"}
+        )
+    elif damage == "missing-raw":
+        records[0]["stage07_libpostal_components"].pop()
+    elif damage == "unknown-role":
+        records.append({**records[0], "stage08_representation": "OTHER"})
+    else:
+        records[0]["stable_source_row_id_v1"] = None
+    pq.write_table(pa.Table.from_pylist(records, schema=table.schema), path)
+    before = path.read_bytes()
+    stream = trace_join.attach(lineage, iter(rows), tmp_path / "out")
+    with pytest.raises(DeliveryError, match="TOTALITY"):
+        next(stream)
+    assert path.read_bytes() == before
+    assert not list((tmp_path / "out").glob("trace.sqlite*"))
+
+
 def test_per_row_lookups_use_indexed_scratch_copies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -179,8 +237,6 @@ def test_per_row_lookups_use_indexed_scratch_copies(
         return original(db, sql, *args, **kwargs)
 
     def check_plans(self: Any, db: Any) -> None:
-        materialize(self, db)
-
         def check(sql: str) -> None:
             if sql.lstrip().lower().startswith("select"):
                 plans.extend(
@@ -188,6 +244,7 @@ def test_per_row_lookups_use_indexed_scratch_copies(
                 )
 
         self.db.set_trace_callback(check)
+        materialize(self, db)
 
     monkeypatch.setattr(trace_join, "sql_rows", recorded)
     monkeypatch.setattr(trace_join._Lookups, "materialize", check_plans)
@@ -270,7 +327,7 @@ def test_disk_index_exceeds_former_400k_key_limit(tmp_path: Path) -> None:
         )
         db.execute("create view original_lines as select * from source_candidate_map")
         db.execute(
-            "create view stage08_occurrence as select k stable_source_row_id_v1,'STANDARD' stage08_representation, 0 stage08_representation_ordinal from keys"
+            "create view stage08_occurrence as select k stable_source_row_id_v1, k stage06_exact_candidate_id,'STANDARD' stage08_representation, 0 stage08_representation_ordinal from keys"
         )
         db.execute(
             "create view candidate_evidence as select k stage06_exact_candidate_id, []::struct(label varchar,value varchar)[] stage07_libpostal_components,0 stage08_raw_component_count from keys"

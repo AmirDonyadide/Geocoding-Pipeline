@@ -78,6 +78,53 @@ no-query outcomes and original ranks remain authoritative. Preserve the immutabl
 input snapshot. Late corrections require independently reviewed new pins and
 a fresh publication.
 
+## Offline F02 integration checks
+
+The existing reader admits the scope, verifies originals and checks terminal
+completion. The private `development._score_source` evaluates one source at
+a time under the same evidence projection, binding and scoring policy.
+
+Before the first output, the disk-backed trace join checks both directions
+of the source and original-line relation and the candidate and occurrence
+relation. Occurrences need a source and the exact STANDARD/0 or NATIVE/1
+role. Parser components need a candidate and the corresponding raw component
+at the same ordinal. Every raw component must also have a projected counterpart.
+The existing per-source checks still verify complete identity, original text,
+reconstruction, counts, labels, values and ordinals.
+
+The [trace tests](../../tests/test_stage13_trace_join.py) exercise previously
+accepted orphan rows, invalid roles, missing descendants, null keys, shared
+candidates, original-byte preservation and a million synthetic lookup keys.
+The SQLite page cache remains 2 MiB. The added exact-ID index consumes scratch
+storage. The 64 MB DuckDB and 16 MiB registered-frame bounds are unchanged.
+Measure real fan-out, repeated upstream lookups, disk use and replay costs on site.
+
+### Per-file readback
+
+For a registered synthetic publication, call
+[`publication.reopen_delivery`](../../src/safe_geocoding_pipeline/matching_v01/publication.py)
+with the existing Stage 14 feed and two external publication pins. Supply the
+complete Stage 13 source roster ordered by source file and logical record
+number, including the stable ID in bytes and every no-query row. Generate
+that roster independently of the decisions. A DEVELOPMENT-shaped selection
+can have gaps between logical record numbers.
+
+The existing replay checks the seal, part bytes, schemas, upstream evidence
+and decisions. It consumes one expected occurrence per decision and requires
+the roster to finish. Only then does it return the reconstructed manifest
+and a private `by_source` index with ordered part references, counts by status
+and point-usable totals. Use those references instead of scanning directories.
+No row data is copied into the index. The index covers represented files.
+Full production delivery also requires reconciling empty files and complete
+ranges against the accepted file inventory.
+
+[Both final branches](../../tests/test_stage13_registered.py) use the
+registered score pin. The [delivery tests](../../tests/test_stage14_registered_evidence.py)
+exercise missing, altered and reordered keys, interrupted roster verification
+and equal content across filenames at the Stage 14 boundary. The registered
+Stage 13 trace still requires unique stable IDs. Any upstream collision stops
+that path for review. Never drop a copy.
+
 ## DEVELOPMENT remains closed
 
 `pre_admit_controlled_input` invokes the shared Goethe-NHR SLURM guard before
@@ -98,4 +145,4 @@ opened. Production filesystem behavior, record volumes, real permission records
 and real response compatibility remain untested.
 
 See the [Goethe-NHR batch instructions](../DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs)
-at revision `06f827d4692266ed570b7e4629bc2acc65dca144`. No cluster action is in scope.
+at revision `cb1e8aef6d1899c6fb8aaed0c269f5c562d4bb07`. No cluster action is in scope.

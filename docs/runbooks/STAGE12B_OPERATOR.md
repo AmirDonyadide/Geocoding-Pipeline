@@ -130,6 +130,31 @@ a receipt or treats its presence as proof of completion.
 - `UNCERTAIN` requires reconciliation. Never repeat a capture after an unknown
   delivery. Commands for that operation and its descendants are withheld.
 
+### Reopen captured originals before campaign completion
+
+The existing resource opener now shares `s12_b2_phase_io.CaptureReader` with
+`CampaignReader`. The capture reader can verify a sealed clean pause before
+a campaign closure exists. It rereads the original predecessor chain, attempt
+receipts, work ledger, sampling and operation report through the existing
+recovery validator. It creates only the caller's fresh accounted verification
+scratch. It neither sends requests nor grants continuation permission.
+
+For an already authorized runtime consumer, construct `CaptureReader` with the
+original segment, start, profile, plan, response rules and control adapters.
+Call `reopen(scratch=..., authority=current_gate, works=original_work_factory)`.
+The resource opener retains the runtime's original work factory and compares
+the reopened operation report hash with its expected result. The terminal
+`CampaignReader` uses the same receipt path but still requires full completion
+and campaign closure before publication. This API adds no phase or live route;
+all existing source, site, runtime and resource admission remains required.
+
+`PAUSED_CLEAN` is eligible only for separately authorized same-window recovery.
+An unsealed, unknown-delivery or failed capture cannot become a completed
+operation through readback. Preserve it for reconciliation. The local tests
+below exercise the original producer, clean pause and resume, publication and
+reopen, as well as unknown delivery and changed originals. They also retain
+both final N branch checks; synthetic success grants no real execution.
+
 ### Continue after the owner N decision
 
 First verify the original calibration receipts and immutable outputs in the
@@ -180,19 +205,22 @@ Preserve the exact configuration, grant, output and phase receipt together.
 
 ### Independent local check
 
-Run from the clean repository root in an environment with the test dependencies.
+Run from the clean repository root in the [Mac test environment](../EXECUTION.md#running-the-tests).
 These checks use invented inputs and exercise both final branches. The
 command does not open a real catalogue or validate a Goethe receipt.
 
 ```sh
+set -eu
 umask 077
 out=$(mktemp -d)
-PYTHONDONTWRITEBYTECODE=1 PROJ_NETWORK=OFF PYTHONPATH=src:scripts:tests \
-  .venv/bin/python -B -m pytest -q -p no:cacheprovider --basetemp "$out/check" \
-  tests/test_stage12b_registered_branches.py tests/test_stage12b_calibration_report.py \
-  tests/test_stage12b_native_plan.py tests/test_stage12b_operate.py \
-  tests/test_stage12b_operate_continuation.py \
-  tests/test_stage12_b2_phase_io.py
+export PROJ_NETWORK=OFF PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+for suite in stage12b_registered_branches stage12b_calibration_report \
+  stage12b_native_plan stage12b_operate stage12b_operate_continuation \
+  stage12b_capture_reopen stage12_b2_phase_io
+do
+  PYTHONPATH="src:scripts:tests:${PYTHONPATH:-}" .venv/bin/python -B -m pytest \
+    -q -p no:cacheprovider --basetemp "$out/$suite" "tests/test_${suite}.py"
+done
 ```
 
 A successful calibration comparison cannot choose N or turn a calibration

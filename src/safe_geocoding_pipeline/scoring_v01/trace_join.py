@@ -86,8 +86,9 @@ def _load(value: str) -> Row:
 class _Lookups:
     """Incremental disk B-trees; no population-sized ART build or hash join.
 
-    All SQL uses primary-key probes or ordered primary-key scans. Temporary
-    sorts and automatic indexes are unnecessary; the page cache is 2 MiB.
+    Joins use indexed key probes; source traversal uses an ordered primary-key
+    scan. Temporary sorts and automatic indexes are unnecessary; the page
+    cache is 2 MiB.
     The caller owns the private directory and removes it with other scratch.
     """
 
@@ -103,8 +104,10 @@ class _Lookups:
                 pragma automatic_index=off;
                 create table trace_source(k blob primary key, v text not null) without rowid;
                 create table trace_lines(k blob primary key, v text not null) without rowid;
-                create table trace_occurrence(k blob, role text, n integer, v text not null,
-                    primary key(k,role,n)) without rowid;
+                create table trace_occurrence(k blob, role text, n integer, exact blob not null,
+                    v text not null, primary key(k,role,n),
+                    check ((role='STANDARD' and n=0) or (role='NATIVE' and n=1))) without rowid;
+                create index trace_occurrence_exact on trace_occurrence(exact);
                 create table trace_candidate(k blob primary key, v text not null) without rowid;
                 create table trace_component(k blob, n integer, v text not null,
                     primary key(k,n)) without rowid;
@@ -140,6 +143,7 @@ class _Lookups:
                             row["stable_source_row_id_v1"],
                             row["stage08_representation"],
                             row["stage08_representation_ordinal"],
+                            row["stage06_exact_candidate_id"],
                         )
                     else:
                         key = (row["stage06_exact_candidate_id"],)
@@ -183,6 +187,46 @@ class _Lookups:
                 ).fetchone()
                 is None,
                 "SOURCE_TOTALITY",
+            )
+        # Reconcile descendants too: source-scoped traversal alone cannot see
+        # orphan parser/candidate rows or an unrecognized representation role.
+        # Each probe uses an existing primary key or the disk-backed exact-ID
+        # index; no population-sized Python set or temporary sort is needed.
+        for left, right, condition, reason in (
+            ("trace_occurrence", "trace_source", "l.k=r.k", "OCCURRENCE_TOTALITY"),
+            (
+                "trace_occurrence",
+                "trace_candidate",
+                "l.exact=r.k",
+                "CANDIDATE_TOTALITY",
+            ),
+            (
+                "trace_candidate",
+                "trace_occurrence",
+                "l.k=r.exact",
+                "CANDIDATE_TOTALITY",
+            ),
+            ("trace_component", "trace_candidate", "l.k=r.k", "COMPONENT_TOTALITY"),
+            (
+                "trace_component",
+                "trace_raw",
+                "l.k=r.k and l.n=r.n",
+                "COMPONENT_TOTALITY",
+            ),
+            (
+                "trace_raw",
+                "trace_component",
+                "l.k=r.k and l.n=r.n",
+                "COMPONENT_TOTALITY",
+            ),
+        ):
+            _need(
+                self.db.execute(
+                    f"select 1 from {left} l where not exists "
+                    f"(select 1 from {right} r where {condition}) limit 1"
+                ).fetchone()
+                is None,
+                reason,
             )
 
     def joined(self) -> Iterator[Row]:

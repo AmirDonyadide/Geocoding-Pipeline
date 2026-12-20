@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from typing import Callable, Iterable, Generator
     from . import s12_b2_runtime as runtime
     from . import s12_b2_evidence as evidence
-    from . import s12_b2_pipeline as pipeline
     from ..stage12_development_cli import Session as DevelopmentSession
 
 from . import s12_storage as io
@@ -1394,7 +1393,6 @@ def actual_phase_opener(phase: str, session: Any, result: dict[str, Any]) -> Any
     from . import s12_b2_phase_io as phase_io
     from . import s12_b2_calibration as calibration
     pass
-    from . import s12_b2_recovery as recovery
     from . import s12_b2_publication as publication
     from . import s12_b2_evidence as evidence
     from . import s12_b2_operations as operations
@@ -1523,30 +1521,12 @@ def actual_phase_opener(phase: str, session: Any, result: dict[str, Any]) -> Any
         elif phase in ("run-campaign", "run-direct-n"):
             profile, plan, start, science, admission, works = p.campaign_inputs()
 
-            class Receipts:
-                segment: Path
-                plan: dict[str, Any]
-                rules: pipeline.ResponseRules
-                control_adapters: dict[int, Any]
-                # The original receipt and predecessor-location algorithms are
-                # reused without constructing a complete-only campaign index.
-                locate = phase_io.CampaignReader.locate
-                receipt = phase_io.CampaignReader.receipt
-
-            reader = Receipts()
-            reader.segment = session.output
-            reader.plan = plan
-            reader.rules = p.response_rules
-            reader.control_adapters = p.control_adapters
-            opened = recovery.reopen(
-                session.output,
-                start,
-                profile,
-                plan,
-                works=works,
-                verify_receipt=reader.receipt,
-                scratch=opener_root / "segment.sqlite",
-                authority=p.gate,
+            reader = phase_io.CaptureReader(
+                session.output, start=start, profile=profile, plan=plan,
+                rules=p.response_rules, control_adapters=p.control_adapters,
+            )
+            opened = reader.reopen(
+                scratch=opener_root / "segment.sqlite", authority=p.gate, works=works,
             )
             b.require(
                 opened["snapshot"]["operations_report_sha256"] == b.digest(result),

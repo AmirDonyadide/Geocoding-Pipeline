@@ -9,7 +9,7 @@ import platform
 import stat
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,11 +25,13 @@ from .model import (
     SCORER,
     VERSION,
     Feed,
+    Occurrence,
     Result,
     Row,
     check,
     digest,
     encode,
+    identity,
     sha,
 )
 from .stream import Inventory, admitted
@@ -309,7 +311,52 @@ def part(path: Path, relation: str, batch: list[Result], writing: bool) -> Row:
     return dict(path=path.name, relation=relation, rows=count, sha256=checksum.hex())
 
 
-def manifest(root: Path, inv: Inventory, writing: bool) -> Row:
+class _Delivery:
+    """Reconcile the external roster during existing Parquet replay, one shard at a time."""
+
+    def __init__(self, expected: Iterable[Occurrence]):
+        self.expected = iter(expected)
+        self.files: list[Row] = []
+
+    def add(self, batch: list[Result], parts: list[Row]) -> None:
+        first = batch[0].decision
+        name = first["source_file"]
+        if not self.files or self.files[-1]["source_file"] != name:
+            self.files.append(
+                dict(
+                    source_file=name,
+                    source_file_sha256=first["source_file_sha256"].hex(),
+                    rows=0,
+                    statuses={},
+                    point_usable=0,
+                    parts=[],
+                )
+            )
+        item = self.files[-1]
+        item["parts"].extend(parts)
+        for result in batch:
+            d = result.decision
+            want = next(self.expected, None)
+            check(
+                type(want) is tuple
+                and len(want) == 3
+                and type(want[0]) is str
+                and type(want[1]) is int
+                and type(want[2]) is bytes
+                and want == identity(d)
+                and name == d["source_file"]
+                and item["source_file_sha256"] == d["source_file_sha256"].hex(),
+                "DELIVERY_OCCURRENCE",
+            )
+            item["rows"] += 1
+            item["point_usable"] += int(d["point_usable"])
+            status = d["decision_status"]
+            item["statuses"][status] = item["statuses"].get(status, 0) + 1
+
+
+def manifest(
+    root: Path, inv: Inventory, writing: bool, delivery: _Delivery | None = None
+) -> Row:
     receipt = inv.expected
     parts = []
     totals: Counter[str] = Counter()
@@ -322,6 +369,11 @@ def manifest(root: Path, inv: Inventory, writing: bool) -> Row:
             )
             totals[name] += record["rows"]
             parts.append(record)
+        if delivery is not None:
+            delivery.add(batch, parts[-len(SCHEMAS) :])
+    if delivery is not None:
+        for _ in delivery.expected:
+            check(False, "DELIVERY_EXTRA_OCCURRENCE")
     check(totals["decision"] == receipt.count, "TOTALITY")
     return dict(
         run_id=root.name,
@@ -380,6 +432,42 @@ def registration(raw: bytes) -> bytes:
 
 def reopen(root: Path, feed: Feed, expected_sha256: str) -> Row:
     """Verify from externally pinned expectations. Never trust paths in a manifest."""
+    return _reopen(root, feed, expected_sha256, None)
+
+
+def reopen_delivery(
+    root: Path,
+    feed: Feed,
+    expected_sha256: str,
+    *,
+    stage13_sha256: str,
+    occurrences: Iterable[Occurrence],
+) -> Row:
+    """Return a private index of verified parts, with no second copy of the rows.
+
+    Supply the independently pinned Stage 13 publication and its source roster
+    in file / logical record order. Selected rows can be sparse. The roster
+    must include no-query rows. No file is reported before terminal validation.
+    """
+    check(
+        feed.expected.domain == "SYNTHETIC"
+        and type(stage13_sha256) is str
+        and re.fullmatch("[0-9a-f]{64}", stage13_sha256)
+        and feed.expected.binding.get("stage13_publication_sha256") == stage13_sha256,
+        "DELIVERY_STAGE13",
+    )
+    delivery = _Delivery(occurrences)
+    verified = _reopen(root, feed, expected_sha256, delivery)
+    return dict(
+        manifest=verified,
+        manifest_sha256=expected_sha256,
+        by_source=delivery.files,
+    )
+
+
+def _reopen(
+    root: Path, feed: Feed, expected_sha256: str, delivery: _Delivery | None
+) -> Row:
     path_check(root)
     raw = storage.read(root / "manifest.json")
     check(sha(raw).hex() == expected_sha256, "EXPECTED_MANIFEST")
@@ -388,12 +476,19 @@ def reopen(root: Path, feed: Feed, expected_sha256: str) -> Row:
         and file_hash(root / "_COMMITTED") == sha(b""),
         "SEAL",
     )
-    return replay(root, feed, raw, sealed=True)
+    return replay(root, feed, raw, sealed=True, delivery=delivery)
 
 
-def replay(root: Path, feed: Feed, raw: bytes, *, sealed: bool) -> Row:
+def replay(
+    root: Path,
+    feed: Feed,
+    raw: bytes,
+    *,
+    sealed: bool,
+    delivery: _Delivery | None = None,
+) -> Row:
     with admitted(feed, root.parent) as inv:
-        expected = manifest(root, inv, False)
+        expected = manifest(root, inv, False, delivery)
         check(canonical(expected) == raw, "MANIFEST_REPLAY")
     names = {f["path"] for f in expected["files"]} | {
         "registration.json",

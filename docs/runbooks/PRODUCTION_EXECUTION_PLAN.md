@@ -143,6 +143,53 @@ See [recovery rules](STAGE12B_OPERATOR.md#recovery).
   needs Amir's explicit decision. Keep protected material under
   [controlled access](../PRIVACY_AND_SECURITY.md#reporting-boundary).
 
+## Stage 2 local preparation and remaining site gates
+
+The F04 review at `cb1e8aef6d1899c6fb8aaed0c269f5c562d4bb07` checked
+[launcher](../../cluster/goethe_nhr/stage02_harmonization.sbatch) arguments
+against the [guarded CLI](../../src/safe_geocoding_pipeline/preprocessing/stage02_cli.py).
+The local check left the launcher, guard and frozen transformation unchanged.
+No cluster action or production approval is in scope. Use the
+[batch procedure](../DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs) for later work.
+
+1. **Verify the input independently.** Reopen the production originals, adoption,
+   manifest and success record against the
+   [accepted Stage 1 pins](../stages/STAGE01_LOSSLESS_INGESTION.md#production-status).
+   Verify the ordered `stage02_input_binding_v1` with `input_kind=STAGE01`,
+   upstream contract and logical identity, population, schema fingerprint, exact
+   totals and each shard's relative path, byte count and hash. Pin it separately.
+   The CLI checks supplied bindings. It cannot certify that an arbitrary valid
+   binding belongs to the accepted production population.
+2. **Check fit before launch.** The current request is one task, two CPUs,
+   `--mem=16G` and four hours on `general1`. The 4,096-row batch default does
+   not bound decoded bytes. Measure peak memory and I/O for hashing, materializing,
+   comparing and reopening. Include inode and byte capacity for temporary and
+   retained attempts. Queue delay and full-scale runtime remain unknown.
+3. **Check identity and order.** Preserve all 22 input fields. Recompute the
+   four structural flags and counts using exact nonempty strings, including
+   whitespace. Verify stable IDs and contiguous logical ordinals per source.
+   Provider IDs may repeat. Duplicate file hashes across paths conflict with
+   this frozen upstream contract. Preserve both originals and stop for review.
+4. **Recover at bundle level.** Stage 2 verifies the temporary bundle before
+   rename. It has no partial-shard resume. The legacy terminal value
+   `STAGE_2_IMPLEMENTED_AWAITING_DEVELOPMENT_VALIDATION` is a serialization
+   token. Acceptance requires its own record.
+
+| Interruption | Recovery under current authority for the operation |
+|---|---|
+| During shard work or before rename | Preserve the temporary attempt, including any success marker. After diagnosis use a fresh output identity for a complete rebuild. |
+| After rename, before acknowledgement | Preserve and independently reopen the same published directory against its external pin. Avoid rematerialization. |
+| Missing binding, corruption or incomplete evidence | Hold downstream work, preserve the attempt and identify the first failed check before considering replacement. |
+
+The [Stage 2 rehearsal](../../tests/test_stage02_production_preparation.py)
+uses eight synthetic rows in two files across three Parquet shards. It verifies
+all input fields and derived counts, unchanged originals, fresh rebuild
+equivalence, rejection of a wrong pin, and CLI refusal without cluster markers.
+It injects exceptions after the first shard and on both sides of rename.
+Power loss, concurrent writers, PanFS durability and real resource fit remain
+site checks. Stage 3 launcher review follows production Stage 2 acceptance
+under [D018](../DECISIONS.md#d018--production-stage-3-requires-a-separate-launcher-review).
+
 ## Local rehearsal
 
 From the checkout root, run the fixed [synthetic rehearsal](../../scripts/production_delivery_rehearsal.py).
@@ -182,3 +229,11 @@ after production Stage 2 acceptance.
 The [independent reconciliation tests](../../tests/test_operational_reconciliation.py)
 exercise actual synthetic relations. Run each module in its own
 [process](../EXECUTION.md#running-the-tests). Real release remains on hold.
+
+For the actual Stage 2 publication/recovery rehearsal, run the dedicated fixture
+tests separately from the reused M06 launcher and summary checks:
+
+```bash
+PROJ_NETWORK=OFF PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_stage02_production_preparation.py
+PROJ_NETWORK=OFF PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_production_delivery_rehearsal.py
+```

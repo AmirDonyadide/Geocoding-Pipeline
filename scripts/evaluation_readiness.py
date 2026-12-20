@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from fractions import Fraction
 import json
+from math import comb
 from typing import Any
 
 
@@ -56,11 +57,86 @@ def _concentration(weights: tuple[int, ...]) -> dict[str, int | str]:
     }
 
 
+def _lower_count(total: int, n: int, hits: int, alpha: Fraction) -> int:
+    """Invert the exact upper hypergeometric tail for a validated fixed cell.
+
+    The tail increases with the unknown number of successes. Reject totals
+    with P(X >= hits) <= alpha. Compare integer counts of possible samples.
+    """
+    lo, hi = hits, total - n + hits
+    if not hits or lo == hi:
+        return lo
+    cutoff = comb(total, n) * alpha.numerator // alpha.denominator
+    while lo < hi:
+        good = (lo + hi) // 2
+        term = comb(good, hits) * comb(total - good, n - hits)
+        tail = term
+        # Generate adjacent terms exactly, stopping once rejection is impossible.
+        for x in range(hits, min(good, n)):
+            if tail > cutoff:
+                break
+            term = term * (good - x) * (n - x) // ((x + 1) * (total - good - n + x + 1))
+            tail += term
+        if tail <= cutoff:
+            lo = good + 1
+        else:
+            hi = good
+    return lo
+
+
+def _fixed_frame(
+    strata: tuple[tuple[int, int, int, int], ...], *, comparisons: int
+) -> dict[str, Any]:
+    """One fictional endpoint, disjoint cells, simple random draws without replacement.
+
+    Each tuple gives released, sampled, confirmed correct and unresolved counts.
+    The comparison count covers the entire prespecified family, including
+    other endpoints and subgroups. Unknown judgments receive zero successes.
+    """
+    if (
+        not strata
+        or type(comparisons) is not int
+        or comparisons < len(strata)
+        or any(
+            len(cell) != 4
+            or any(type(v) is not int or v < 0 for v in cell)
+            or not cell[2] + cell[3] <= cell[1] <= cell[0]
+            for cell in strata
+        )
+        or sum(c[0] for c in strata) > 35_000
+    ):
+        raise ValueError("INVALID_SYNTHETIC_FRAME")
+    alpha = Fraction(1, 20 * comparisons)
+    cells = [
+        dict(
+            released=total,
+            sampled=n,
+            confirmed=hits,
+            unresolved=unknown,
+            wrong=n - hits - unknown,
+            lower_count=_lower_count(total, n, hits, alpha),
+        )
+        for total, n, hits, unknown in strata
+    ]
+    denominator = sum(c["released"] for c in cells)
+    lower = sum(c["lower_count"] for c in cells)
+    return dict(
+        per_comparison_alpha=str(alpha),
+        cells=cells,
+        released=denominator,
+        lower_successes=lower,
+        precision_lower=str(Fraction(lower, denominator)) if denominator else None,
+    )
+
+
 def demonstration() -> dict[str, Any]:
     return {
         "scope": "SYNTHETIC_PLANNING_ONLY",
         "scientific_acceptance": "UNASSESSED",
         "real_sample_size": None,
+        "fixed_frame_without_replacement": _fixed_frame(
+            ((100, 50, 49, 1), (12, 12, 11, 0), (3, 0, 0, 0)), comparisons=6
+        ),
         "independent_bernoulli_zero_error_illustration": {
             "one_sided_error_budget": "1/20",
             "unadjusted_claims": [

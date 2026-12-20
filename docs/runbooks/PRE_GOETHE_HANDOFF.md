@@ -17,6 +17,41 @@ remains the single execution sequence.
 | P05 · [Release preparation](#p05--prepare-a-source-review) | Reproduce the proposed native inventory and reconcile permissions | Site qualification, enrollment, allocation and workload decisions |
 | P06 · [Colleague guide and dictionary](../DELIVERY_DICTIONARY.md) | Verify a sample publication and interpret each relation | Approve the real release population, recipients, fields and transfer |
 
+## F01–F05 offline integration
+
+These checks extend the existing P and M rehearsals on fictional inputs.
+They leave the accepted 12A catalogue, thresholds and execution permissions intact.
+
+| Check | Local evidence | First unresolved dependency |
+|---|---|---|
+| F01 · [Capture recovery](STAGE12B_OPERATOR.md#reopen-captured-originals-before-campaign-completion) | Reopen a sealed pause and its earlier receipts. Resume the eligible work once. Verify both final retrieval routes. | Qualify the native consumer, deployment and storage on site. The registered planning prefix cannot dispatch. |
+| F02 · [Trace and delivery](../stages/STAGE13_CONTROLLED_INPUT.md#offline-f02-integration-checks) | Reject orphan evidence and reconcile the ordered external roster to every decision on both final branches. | Authorized real adapters, original evidence and full-scale readback. |
+| F03 · [Fixed release frame](EVALUATION_READINESS.md#fixed-release-frame) | Reproduce exact lower counts, including unsampled strata and unresolved judgments. | Adopt a design before outcomes, then obtain independent labels and position controls. |
+| F04 · [Production Stage 2](PRODUCTION_EXECUTION_PLAN.md#stage-2-local-preparation-and-remaining-site-gates) | Compare all input fields and derived counts. Recover correctly on both sides of publication. | Verify actual Stage 1 bindings, capacity, timing, publication and independent reopening on Goethe. |
+| F05 · [Operator rehearsal](OPERATOR_REHEARSAL.md) and [inventory](#p05--prepare-a-source-review) | Check the candidate in a clean checkout and replay the per-file examples. | Review the exact release and apply the existing site, scientific and recipient decisions. |
+
+Use the [Mac test environment](../EXECUTION.md#running-the-tests) and a private
+temporary directory. Run each module in its own process. The two registered
+tests run the real software on synthetic inputs, including both final branches.
+
+```sh
+set -eu
+umask 077
+export PROJ_NETWORK=OFF PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+export PROJ_DATA="${V01_GEO_ENV:?}/share/proj"
+export PYTHONPATH="src:scripts:tests:${V01_ENV:?}/lib/python3.14/site-packages:$V01_GEO_ENV/lib/python3.14/site-packages"
+for suite in stage12b_capture_reopen stage12b_registered_branches stage13_trace_join \
+  stage13_registered stage14_handoff stage14_registered_evidence evaluation_readiness \
+  stage02_production_preparation production_delivery_rehearsal offline_scope_boundaries
+do
+  .venv/bin/python -B -m pytest -q -p no:cacheprovider "tests/test_${suite}.py"
+done
+```
+
+Local reference for this review at `cb1e8aef6d1899c6fb8aaed0c269f5c562d4bb07`
+is the [batch procedure](../DEVELOPMENT_WORKFLOW.md#goethe-nhr-batch-jobs).
+No cluster action is in scope.
+
 ## P04 · What the demonstrations leave open
 
 | Boundary | What the local evidence establishes | Before relying on real results |
