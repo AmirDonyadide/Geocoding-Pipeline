@@ -70,6 +70,39 @@ class Slot:
         return {"work_id": self.key[0], "attempt": self.key[1]}
 
 
+def sleep_until_ns(deadline: int, now_ns: Callable[[], int]) -> None:
+    """Sleep to an absolute deadline without spinning or borrowing future ticks.
+
+    A single sleep for 16–50 ms can overshoot by several milliseconds. Use
+    progressively shorter sleeps near the deadline and recheck after each.
+    """
+    while (left := deadline - now_ns()) > 0:
+        if 1_000_000 < left <= 50_000_000:
+            left //= 2
+        time.sleep(min(left, 50_000_000) / 1e9)
+
+
+@dataclass(slots=True)
+class RateTicker:
+    """One global deadline, advanced under the coordinator's safety lock.
+
+    Charge the actual start or the return from a write. After a stall there
+    is no accumulated credit. The caller owns policy, admission and locking.
+    """
+
+    due_ns: int
+    checked: Callable[[int], int]
+    last_ns: int = 0
+
+    def record(self, observed_ns: int, spacing_ns: int) -> None:
+        due = self.checked(observed_ns + spacing_ns)
+        self.due_ns = max(self.due_ns, due)
+        self.last_ns = observed_ns
+
+    def slow_down(self, spacing_ns: int) -> None:
+        self.due_ns = max(self.due_ns, self.checked(self.last_ns + spacing_ns))
+
+
 class Coordinator:
     def __init__(
         self,
@@ -132,8 +165,9 @@ class Coordinator:
         self.slots: dict[tuple[int, int], Slot] = {}
         self.begin_in_progress = False
         self.safety_barriers = 0
-        self.next_start_ns = self.next_emit_ns = clock.now_ns()
-        self.last_start_ns = self.last_emit_end_ns = 0
+        now = clock.now_ns()
+        self._starts = RateTicker(now, self.contract.checked)
+        self._writes = RateTicker(now, self.contract.checked)
         self.cooldown_until = 0
         self.cooldown_delay_ms = 0
         self.consecutive = 0
@@ -339,7 +373,7 @@ class Coordinator:
                 # journal opening. It is also the epoch used by deterministic replay.
                 self.opened_ns = self.last_sample_ns = self.journal.last_mono
                 if rebase is not None:
-                    self.next_start_ns = self.next_emit_ns = self.contract.checked(
+                    self._starts.due_ns = self._writes.due_ns = self.contract.checked(
                         self.opened_ns + self.spacing
                     )
                     self.cooldown_until = self.contract.checked(
@@ -376,6 +410,22 @@ class Coordinator:
             except BaseException:
                 pass  # Preserve the constructor failure; never release/seal.
             raise
+
+    @property
+    def next_start_ns(self) -> int:
+        return self._starts.due_ns
+
+    @property
+    def next_emit_ns(self) -> int:
+        return self._writes.due_ns
+
+    @property
+    def last_start_ns(self) -> int:
+        return self._starts.last_ns
+
+    @property
+    def last_emit_end_ns(self) -> int:
+        return self._writes.last_ns
 
     @property
     def selected(self) -> dict[str, Any]:
@@ -1238,8 +1288,7 @@ class Coordinator:
             )
             self._time_gate()
             slot.started_ns = mono_ns
-            self.last_start_ns = mono_ns
-            self.next_start_ns = self.contract.checked(mono_ns + self.spacing)
+            self._starts.record(mono_ns, self.spacing)
             self.begin_in_progress = False
             if not slot.pending.monitor:
                 self.a += 1
@@ -1347,11 +1396,7 @@ class Coordinator:
             finally:
                 returned = self.clock.now_ns()
                 with self.safety:
-                    self.last_emit_end_ns = returned
-                    self.next_emit_ns = max(
-                        self.next_emit_ns,
-                        self.contract.checked(returned + self.spacing),
-                    )
+                    self._writes.record(returned, self.spacing)
                 if entered is not None:
                     self.journal.event(
                         "EMISSION",
@@ -1737,12 +1782,9 @@ class Coordinator:
             old, spacing = self.state_id, self.spacing
             self.state_id = state_id
             ap_record = self._ap_record()
-            self.next_start_ns = max(
-                self.next_start_ns, self.last_start_ns + max(spacing, self.spacing)
-            )
-            self.next_emit_ns = max(
-                self.next_emit_ns, self.last_emit_end_ns + max(spacing, self.spacing)
-            )
+            gap = max(spacing, self.spacing)
+            self._starts.slow_down(gap)
+            self._writes.slow_down(gap)
             self.measurement_failed = True
         self.journal.event(
             "DOWNSHIFT",

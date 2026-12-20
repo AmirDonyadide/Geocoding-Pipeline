@@ -98,7 +98,9 @@ for the verified Goethe runtime. See the
 The [primary example](../README.md#offline-quickstart) runs from a local
 Git files-backend checkout, including the versioned contracts. This table
 specifies the existing tested environment separately from base package
-metadata. No fresh installation or Linux deployment has been qualified.
+metadata. The setup below covers local Mac examples and tests. Record
+the actual test results from each checkout separately. Linux deployment
+remains unqualified.
 
 | Component | Role and version |
 |---|---|
@@ -119,41 +121,57 @@ access.
 
 ### Building the environments on a Mac
 
-These commands reproduce the tested profile on Apple Silicon. Keep both
-environments outside the checkout and use paths without colons. The project
-environment uses Homebrew Python 3.14 and the exact pins of
-[pyproject.toml](../pyproject.toml). The geographic environment must come from
-conda-forge, because Stage 14 accepts only pyproj 3.7.2 built with PROJ 9.8.1
-and a pip wheel bundles a different PROJ build.
+These commands reproduce the tested profile on Apple Silicon from the
+checkout root. Use paths without colons. The project environment is the
+Git-ignored `.venv` in the checkout, because some Stage 12 tests start
+`.venv/bin/python` directly. It uses Homebrew Python 3.14, installs the
+project in editable mode with the exact pins of
+[pyproject.toml](../pyproject.toml) and gives the package its version
+metadata. Keep the geographic environment outside the checkout. It must come
+from conda-forge, because Stage 14 accepts only pyproj 3.7.2 built with
+PROJ 9.8.1 and a pip wheel bundles a different PROJ build.
 
 ```sh
-export V01_ENV="$HOME/envs/safe-geocoding-project"
+export V01_ENV="$PWD/.venv"
 export V01_GEO_ENV="$HOME/envs/safe-geocoding-geo"
 python3.14 -m venv "$V01_ENV"
-"$V01_ENV/bin/python" -m pip install duckdb==1.5.5 ftfy==6.3.1 pyarrow==25.0.0 \
-  pytest==8.4.2 ruff==0.15.14 mypy==1.20.2
+"$V01_ENV/bin/python" -m pip install -e ".[dev]"
 conda create -y -p "$V01_GEO_ENV" --override-channels -c conda-forge \
   python=3.14 pyproj=3.7.2 proj=9.8.1
 ```
 
-Do not install the project itself in editable mode: the wrapper and tests
-load `src/` from the checkout and some tests require installs without path
-hooks.
-
 ### Running the tests
 
-From the checkout root, with both variables exported:
+From the checkout root, with both variables exported, run each test file in
+its own process. Some frozen Stage 12 guards act on the whole process. One
+checks the peak resident memory, which never falls. Another installs a
+Python audit hook that cannot be removed. A single pytest process over the
+whole suite can therefore fail later tests that pass independently.
 
 ```sh
-umask 077
-PROJ_NETWORK=OFF PROJ_DATA="$V01_GEO_ENV/share/proj" \
-PYTHONPATH="src:scripts:tests:$V01_ENV/lib/python3.14/site-packages:$V01_GEO_ENV/lib/python3.14/site-packages" \
-"$V01_ENV/bin/python" -m pytest -q -rs
-"$V01_ENV/bin/python" -m ruff check .
-"$V01_ENV/bin/python" -m mypy
+(
+  umask 077
+  export PROJ_NETWORK=OFF PROJ_DATA="$V01_GEO_ENV/share/proj"
+  export PYTHONPATH="src:scripts:tests:$V01_ENV/lib/python3.14/site-packages:$V01_GEO_ENV/lib/python3.14/site-packages"
+  failed=0
+  for f in tests/test_*.py; do
+    "$V01_ENV/bin/python" -m pytest -q -rs -p no:cacheprovider "$f" || {
+      printf 'FAILED FILE %s\n' "$f"
+      failed=1
+    }
+  done
+  unset PYTHONPATH
+  "$V01_ENV/bin/python" -m ruff check src tests scripts || failed=1
+  "$V01_ENV/bin/python" -m mypy || failed=1
+  exit "$failed"
+)
 ```
 
-EXPECTED_SKIPS_PLACEHOLDER
+The block returns nonzero if any test file or static check fails. Review
+each skip reason separately. Historical source comparisons need their exact
+private original, and abrupt process termination needs an external driver
+to verify reopening. Count only checks actually performed. A missing
+fixture or a conditional skip gives no evidence that the case passed.
 
 ## Local-safe validation
 
@@ -177,8 +195,10 @@ The import roots in `pyproject.toml` let the standalone review packages keep
 their original module names. Git-ignored local evidence can contain copies
 of dependencies and is outside the source inventory.
 
-Run `python3 -m ruff check src tests scripts` and
-`python3 -m ruff format --check src tests scripts` separately. The
+Run `python3 -m ruff check src tests scripts` for the whole tree. Run
+`python3 -m ruff format --check` only on the files you change. About 340
+older files predate the formatter, and reformatting them would change the
+source hashes that frozen records bind. The
 [Stage 10 validation record](stages/STAGE10_IMPLEMENTATION.md#validation-evidence-and-execution-boundary)
 describes the checks at its original revision. Type annotations change
 source hashes. Use the recorded revisions to reproduce frozen inventories

@@ -362,6 +362,7 @@ class World:
         kind: str="FULL_C",
         repetition: int=0,
         subset: Any=None,
+        benchmark: tuple[int, int] | None=None,
     ) -> tuple[dict[str, Any], dict[str, Any], dict[Any, Any], dict[str, Any], dict[str, Any], list[Any]]:
         public_profile, _, _, _, _ = public_inputs(self.count)
         profile = {
@@ -393,6 +394,21 @@ class World:
             pending_request_bytes=65536,
             writer_guard_ms=10000,
         )
+        if benchmark is not None:
+            rate, slots = benchmark
+            if (type(self.gate) is not SyntheticGate or not 4 <= self.count <= 1200
+                    or type(rate) is not int or rate not in (20, 40, 60)
+                    or type(slots) is not int or slots not in (2, 4)):
+                raise ValueError("Invalid synthetic benchmark profile")
+            profile["states"][0].update(
+                rate={"num": rate, "den": 1}, connections=slots, admitted_operations=slots
+            )
+            # Bound all five attempts per row plus fixed and administrative space.
+            profile["resources"].update(
+                admission_memory_bytes=slots * o.RESERVATION,
+                job_memory_bytes=(slots + 1) * o.RESERVATION,
+                allocated_disk_bytes=max(512, 65 + 5 * self.count) * 2**20,
+            )
         rows: list[dict[str, Any]] = []
         for semantic in self.catalog.semantics():
             q = semantic["query_semantic_id"].hex()
@@ -419,8 +435,8 @@ class World:
             "administrative_operations": 40,
             "administrative_duration_ms": 10000,
             "active_duration_ms": 1000000,
-            "storage_bytes": 512 * 1024 * 1024,
-            "event_count": 20000,
+            "storage_bytes": profile["resources"]["allocated_disk_bytes"],
+            "event_count": 20000 if benchmark is None else max(20000, 50 * self.count + 1000),
         }
         plan = {
             "schema_version": o.PLAN,

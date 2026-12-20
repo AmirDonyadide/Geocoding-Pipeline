@@ -9,6 +9,7 @@ bound; WF-AP2 M2 supplies no native component-memory proof.
 
 from __future__ import annotations
 
+from bisect import insort
 from contextlib import contextmanager
 from collections.abc import Callable, Iterator, Iterable
 from typing import Any, Self
@@ -94,6 +95,25 @@ def _attempt_key(name: str) -> None | str:
     return name
 
 
+def _b2_page_key(parent: str, page_entries: int, *, chain: bool) -> str | None:
+    """Group adjacent B2 attempts only for the lifetime of a fresh read."""
+    base, _, attempt = parent.rpartition("/")
+    if base != "attempts" and not (chain and base.endswith("/attempts")):
+        return None
+    if len(attempt) != 23 or attempt[20] != "_" or attempt[21:] not in (
+        "01", "02", "03", "04", "05"
+    ):
+        return None
+    digits = attempt[:20]
+    if not digits.isascii() or not digits.isdigit() or not 0 < int(digits) < 2**64:
+        return None
+    # Eleven regular files in a typical sealed attempt. Leave headroom for
+    # metadata. Collisions and larger receipts still use the bounded page
+    # and its ordinary miss path. Never rely on this estimate for validity.
+    per_page = max(1, page_entries // 12)
+    return f"{base}/{(int(digits) - 1) // per_page}_{attempt[21:]}"
+
+
 def _identity(info: os.stat_result) -> tuple[int, ...]:
     return (
         info.st_dev,
@@ -135,9 +155,8 @@ def ordered(root: Path, limits: dict[str, int], *, check: Callable[[], None] = i
     validate_limits(limits)
     count = names = 0
 
-    def charge(path: Path, info: os.stat_result, directory: bool) -> tuple[str, os.stat_result, bool]:
+    def charge(name: str, info: os.stat_result, directory: bool) -> tuple[str, os.stat_result, bool]:
         nonlocal count, names
-        name = path.relative_to(root).as_posix() if path != root else ""
         length = len(name.encode("utf8"))
         count += 1
         names += length
@@ -154,13 +173,16 @@ def ordered(root: Path, limits: dict[str, int], *, check: Callable[[], None] = i
         )
         return name, info, directory
 
-    def visit(directory: Path) -> Iterator[tuple[str, os.stat_result, bool]]:
+    def visit(directory: Path, relative: str) -> Iterator[tuple[str, os.stat_result, bool]]:
         check()
         io.private_directory(directory)
-        yield charge(directory, directory.stat(follow_symlinks=False), True)
+        yield charge(relative, directory.stat(follow_symlinks=False), True)
+        # Directory entries are individual components. Carry their exact POSIX
+        # prefix through this walk instead of rebuilding it for every child.
+        prefix = relative + "/" if relative else ""
         if directory.name == "events" and strict:
             for path in event_paths(directory, limits, check=check):
-                yield charge(path, path.stat(follow_symlinks=False), False)
+                yield charge(prefix + path.name, path.stat(follow_symlinks=False), False)
             return
         after = None
         while True:
@@ -181,18 +203,17 @@ def ordered(root: Path, limits: dict[str, int], *, check: Callable[[], None] = i
                     if after is not None and name <= after:
                         continue
                     if len(page) < limits["page_entries"]:
-                        page.append(name)
-                        page.sort()
+                        insort(page, name)
                     elif name < page[-1]:
-                        page[-1] = name
-                        page.sort()
+                        page.pop()
+                        insort(page, name)
             if not page:
                 return
             for name in page:
                 path = directory / name
                 info = path.stat(follow_symlinks=False)
                 if stat.S_ISDIR(info.st_mode):
-                    yield from visit(path)
+                    yield from visit(path, prefix + name)
                 else:
                     c.require(
                         not strict
@@ -204,10 +225,10 @@ def ordered(root: Path, limits: dict[str, int], *, check: Callable[[], None] = i
                         ),
                         "S12_PRIVATE_FILE_INVALID",
                     )
-                    yield charge(path, info, False)
+                    yield charge(prefix + name, info, False)
             after = page[-1]
 
-    yield from visit(root)
+    yield from visit(root, "")
 
 
 def event_paths(root: Path, limits: dict[str, int], *, check: Callable[[], None] = io._checkpoint) -> Iterator[Path]:
@@ -365,6 +386,10 @@ class Fresh(old.Fresh):
         key = _attempt_key(attempt)
         if key is not None:
             name = key
+        elif filename and "attempts/" in parent:
+            name = _b2_page_key(
+                parent, self.limits["page_entries"], chain=isinstance(self, ChainFresh)
+            ) or name
         return (
             int.from_bytes(hashlib.sha256(name.encode("utf8")).digest()[:2], "big")
             % buckets
@@ -740,15 +765,17 @@ class ChainFresh(Fresh):
         count = names = 0
         for root in self.roots():
             c.require(root.is_relative_to(self.root), "S12_PUBLIC_SOURCE_CHANGED")
+            base = root.relative_to(self.root).as_posix()
+            prefix = "" if base == "." else base + "/"
             for name, info, directory in ordered(root, self.limits, check=self.check):
-                relative = (root / name).relative_to(self.root).as_posix()
+                relative = prefix + name if name else base
+                length = len(relative.encode("utf8"))
                 count += 1
-                names += len(relative.encode("utf8"))
+                names += length
                 c.require(
                     count <= self.limits["maximum_entries"]
                     and names <= self.limits["maximum_total_name_bytes"]
-                    and len(relative.encode("utf8"))
-                    <= self.limits["maximum_name_bytes"],
+                    and length <= self.limits["maximum_name_bytes"],
                     "S12_PUBLIC_HISTORY_LIMIT",
                 )
                 yield relative, info, directory

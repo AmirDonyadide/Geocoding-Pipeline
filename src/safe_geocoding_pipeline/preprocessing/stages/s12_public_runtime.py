@@ -31,6 +31,7 @@ from . import s12_public_journal as journal
 from . import s12_public_recovery as recovery
 from . import s12_public_reporting as reporting
 from . import s12_retrieval_contract as c
+from .s12_public_scheduler import sleep_until_ns
 from . import s12_storage as io
 from . import s12_transport as transport
 from . import s12_public_timing as timing
@@ -109,8 +110,7 @@ class Clock:
         return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
     def wait_until(self, ns: int) -> None:
-        while (left := ns - self.now_ns()) > 0:
-            time.sleep(min(left / 1e9, 0.05))
+        sleep_until_ns(ns, self.now_ns)
 
 
 class Envelope:

@@ -248,7 +248,12 @@ def composed(tmp_path: Path) -> tuple[Any, Any, Any, Any, list[Any], Any, Any]:
         "segment_path": str(output),
         "predecessor_path": None,
         "runtime_inventory_sha256": world.put(actual_inventory),
-        "pause_after_ms": 10000,
+        # The real-clock happy path includes preflight before its first dispatch.
+        # Keep the full shutdown reserve inside the existing synthetic phase.
+        "pause_after_ms": min(
+            plan["budgets"]["active_duration_ms"],
+            config["runtime"]["phase_duration_ms"] - plan["shutdown_reserve_ms"],
+        ),
         "control_adapters": {"1": control_hash},
     }
     config.update(
@@ -485,6 +490,21 @@ def composed(tmp_path: Path) -> tuple[Any, Any, Any, Any, list[Any], Any, Any]:
         )
     ).exists()
     return world, values, config, port, calls, ledger, binding
+
+
+def test_pause_counts_preflight_from_phase_start() -> None:
+    started = 123456789
+    elapsed = 10_000_000_000 - 1
+    port = cast(runtime.RuntimePort, SimpleNamespace(
+        phase="run-campaign",
+        started_ns=started,
+        check_deadline=lambda: None,
+        clock=SimpleNamespace(now_ns=lambda: started + elapsed),
+        settings={"campaign": {"pause_after_ms": 10000}},
+    ))
+    assert not runtime.RuntimePort.pause_requested(port)
+    elapsed += 1
+    assert runtime.RuntimePort.pause_requested(port)
 
 
 def test_actual_graph_bound_ap_cli_capture_close_and_original_reopen(tmp_path: Path) -> None:

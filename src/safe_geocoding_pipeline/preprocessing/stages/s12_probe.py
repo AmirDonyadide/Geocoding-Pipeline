@@ -7,6 +7,8 @@ identity. Scientific DEVELOPMENT policies C, T and N remain unselected.
 
 from __future__ import annotations
 
+from functools import cache
+import json
 from typing import Any
 
 from . import s11_semantic_contract as s11
@@ -24,7 +26,8 @@ PLACES = (
 )
 
 
-def fixtures() -> list[dict[str, Any]]:
+@cache
+def fixture_bytes() -> bytes:
     """Public city names plus manually invented strings; no source-data origin."""
     cases = []
     for mode in ("FULL_TEXT", "STRUCTURED"):
@@ -54,7 +57,13 @@ def fixtures() -> list[dict[str, Any]]:
                     "zero_intended_not_guaranteed": ordinal >= 8,
                 }
             )
-    return sorted(cases, key=lambda row: row["fixture_id"])
+    return c.canonical(sorted(cases, key=lambda row: row["fixture_id"]))
+
+
+def fixtures() -> list[dict[str, Any]]:
+    """Only the fixed public corpus is cached. Callers own every nested dict."""
+    rows: list[dict[str, Any]] = json.loads(fixture_bytes())
+    return rows
 
 
 def workload(

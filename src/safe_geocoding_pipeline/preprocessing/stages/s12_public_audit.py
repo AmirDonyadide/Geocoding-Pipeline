@@ -47,7 +47,7 @@ class AuditWriteError(c.Stage12Error):
 
 def initialize(root: Path) -> None:
     objects = assets.objects()
-    io.write(root / "public_fixtures.json", c.canonical(probe.fixtures()))
+    io.write(root / "public_fixtures.json", probe.fixture_bytes())
     io.write(
         root / "response_validation.json", c.canonical(objects[response.VALIDATION])
     )
@@ -143,7 +143,7 @@ def _context(root: Path, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
         == c.canonical(objects[response.VALIDATION])
         and io.read(root / "request_materialization.json")
         == c.canonical(objects[c.MATERIALIZATION])
-        and io.read(root / "public_fixtures.json") == c.canonical(probe.fixtures()),
+        and io.read(root / "public_fixtures.json") == probe.fixture_bytes(),
         "S12_CAPTURE_BINDING_INVALID",
     )
     c.require(

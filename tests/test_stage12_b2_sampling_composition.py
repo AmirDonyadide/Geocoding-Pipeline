@@ -66,13 +66,18 @@ def selected_model(world: World, plan: dict[str, Any]) -> Any:
     return value
 
 
-def ap_inputs(world: World) -> tuple[Any, Any, Any, Any, Any, Any]:
+def ap_inputs(
+    world: World, *, benchmark: tuple[int, int] | None = None, page_entries: int = 4,
+    segment_window: bool = False,
+) -> tuple[Any, Any, Any, Any, Any, Any]:
+    if segment_window and (benchmark is None or world.count != 1200 or page_entries != 512):
+        raise ValueError("The extended window is for the 1,200-request synthetic segment only")
     world.runtime = {
         "version": "SYNTHETIC_TEST_ONLY_AP_RUNTIME",
         "scope": b.SYNTHETIC,
         "wf_ap2_runtime_facts": assurance.runtime_facts(),
     }
-    profile, plan, start, science, admission, rows = world.inputs()
+    profile, plan, start, science, admission, rows = world.inputs(benchmark=benchmark)
     world.clock = RealClock()
     world.gate.clock = world.clock
     profile.update(
@@ -92,17 +97,26 @@ def ap_inputs(world: World) -> tuple[Any, Any, Any, Any, Any, Any]:
         resource_retention_model_sha256=H,
         resource_workload_sha256=H,
         history_limits={
-            "maximum_entries": 50000,
+            "maximum_entries": max(50000, plan["budgets"]["event_count"]),
             "maximum_name_bytes": 1024,
             "maximum_total_name_bytes": 32 * 2**20,
-            "page_entries": 4,
+            "page_entries": page_entries,
             "maximum_depth": 8,
             "maximum_file_bytes": 2**30,
         },
     )
-    plan["budgets"]["active_duration_ms"] = 100000
+    # Only the explicit full-length synthetic diagnostic gets a longer clock.
+    # Preserve the shutdown reserve, capture deadlines and sampling cadence.
+    duration = 1_200_000 if segment_window else 100_000
+    plan["budgets"]["active_duration_ms"] = duration
+    observations = (duration + 49) // 50 + 2
+    if segment_window:
+        plan["budgets"]["event_count"] += 2 * observations + 4
+        entries = plan["budgets"]["event_count"]
+        plan["history_limits"]["maximum_entries"] = (
+            (entries + page_entries - 1) // page_entries * page_entries
+        )
     plan["blocks"][0]["budget"] = plan["budgets"]
-    observations = 2002
     files = 4 * observations + 8
     plan["sampling_budget"] = {
         "maximum_segments": 1,

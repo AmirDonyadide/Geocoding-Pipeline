@@ -610,10 +610,10 @@ class Journal:
             self.writer.cooperative_checkpoint()
             self.writer.assert_owner()
 
-        def appended_sample(path: Path) -> bool:
-            if path.parent != events_root or not path.name.endswith(".json"):
+        def appended_sample(directory: Path, name: str) -> bool:
+            if directory != events_root or not name.endswith(".json"):
                 return False
-            token = path.name[:-5]
+            token = name[:-5]
             if len(token) != 20 or not token.isascii() or not token.isdigit():
                 return False
             ordinal = int(token)
@@ -626,7 +626,7 @@ class Journal:
             return True
 
         actual_old = tree_bytes(
-            self.writer.root, check=checkpoint, exclude_file=appended_sample
+            self.writer.root, check=checkpoint, _exclude_entry=appended_sample
         )
         # No more periodic servicing while validating this now-pinned tail.
         # A pending observation remains bounded in its existing single slot.
@@ -1422,7 +1422,8 @@ def tree_bytes(
     exclude: frozenset[str] = frozenset(),
     *,
     check: Callable[[], None] = lambda: None,
-    exclude_file: Callable[[Path], bool] = lambda path: False,
+    exclude_file: Callable[[Path], bool] | None = None,
+    _exclude_entry: Callable[[Path, str], bool] | None = None,
 ) -> int:
     """Actual logical file bytes, including failed writes, without reading bodies."""
     check()
@@ -1437,12 +1438,17 @@ def tree_bytes(
                 total = o.checked(
                     total
                     + tree_bytes(
-                        Path(entry.path), check=check, exclude_file=exclude_file
+                        Path(entry.path), check=check, exclude_file=exclude_file,
+                        _exclude_entry=_exclude_entry,
                     )
                 )
             else:
                 o.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
-                if not exclude_file(Path(entry.path)):
+                # The sampler needs only the already known directory and name.
+                # Preserve the physical stat, link and deadline checks on every entry.
+                if _exclude_entry is not None and _exclude_entry(root, entry.name):
+                    continue
+                if exclude_file is None or not exclude_file(Path(entry.path)):
                     total = o.checked(total + info.st_size)
     return total
 

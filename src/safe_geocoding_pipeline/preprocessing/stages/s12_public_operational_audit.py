@@ -182,8 +182,8 @@ class DataContext:
         ):
             o.require(begin[key] == c.sha(io.read(root / filename)).hex())
         objects = assets.objects()
+        o.require(io.read(root / "public_fixtures.json") == probe.fixture_bytes())
         for filename, value in (
-            ("public_fixtures.json", probe.fixtures()),
             (
                 "response_validation.json",
                 objects[response.VALIDATION]
@@ -282,8 +282,8 @@ def begin_data(
     if validation is None:
         audit.initialize(root)
     else:
+        io.write(root / "public_fixtures.json", probe.fixture_bytes())
         for filename, value in (
-            ("public_fixtures.json", probe.fixtures()),
             ("response_validation.json", validation.descriptor()),
             ("request_materialization.json", assets.objects()[c.MATERIALIZATION]),
         ):

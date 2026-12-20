@@ -1,0 +1,419 @@
+"""Time the offline Stage 12B segment and the public control on invented data."""
+
+# ruff: noqa: E402 -- run in isolation from the checkout
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import resource
+import shutil
+import sys
+import tempfile
+from threading import Lock
+import time
+from typing import Any
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(root / name) for name in ("src", "tests", "scripts")]
+
+import pytest
+
+import stage12_rate_benchmark as control
+from stage12_b2_synthetic import World, offline
+from stage12_synthetic import body, feature
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_b2_audit as audit,
+    s12_b2_catalog as catalog,
+    s12_b2_contract as contract,
+    s12_b2_recovery as recovery,
+    s12_b2_reporting as reporting,
+    s12_paged_history as history,
+    s12_public_fresh_reads as fresh,
+    s12_public_journal as journal,
+    s12_public_operational_audit as public_audit,
+    s12_public_operations as operations,
+    s12_public_scheduler as scheduler,
+    s12_response as response,
+    s12_retrieval_contract as retrieval,
+    s12_storage as storage,
+    s12_transport as transport,
+)
+
+
+def timers(patch: pytest.MonkeyPatch) -> dict[str, dict[str, int]]:
+    """Collect inclusive times only. Calls can overlap or contain other calls."""
+    totals: dict[str, dict[str, int]] = {}
+    lock = Lock()
+
+    def watch(owner: Any, method: str, label: str) -> None:
+        original = getattr(owner, method)
+        tally = totals[label] = {"calls": 0, "ns": 0}
+
+        def timed(*args: Any, **kwargs: Any) -> Any:
+            start = time.monotonic_ns()
+            value = original(*args, **kwargs)
+            elapsed = time.monotonic_ns() - start
+            if label != "admitted" or value is not None:
+                with lock:
+                    tally["calls"] += 1
+                    tally["ns"] += elapsed
+                    if label == "fresh_history":
+                        target = args[1] if len(args) > 1 else kwargs.get("target")
+                        if target and "attempts/" in target:
+                            category = (
+                                "attempt_pages_chain"
+                                if isinstance(args[0], history.ChainFresh)
+                                else "attempt_pages_segment"
+                            )
+                            pages = totals.setdefault(category, {"calls": 0, "ns": 0})
+                            pages["calls"] += 1
+                            pages["ns"] += elapsed
+            return value
+
+        patch.setattr(owner, method, timed)
+
+    watch(scheduler.Coordinator, "admit", "admitted")
+    watch(fresh, "work_manifest_digest", "public_manifest")
+    watch(public_audit, "begin_data", "public_begin")
+    watch(public_audit, "finish_data", "public_finish")
+    watch(catalog.Catalog, "core", "catalog_lookup")
+    watch(catalog.Catalog, "verify", "catalog_verify")
+    watch(audit, "begin", "b2_begin")
+    watch(audit, "finish", "b2_finish")
+    watch(audit, "reopen", "b2_receipt_reopen")
+    watch(response, "extract", "response_validation")
+    watch(reporting.Index, "__init__", "report_index")
+    watch(reporting, "measurement", "measurement")
+    # Time the outer operation once. tree_bytes recursively calls itself.
+    watch(journal.Journal, "_check_storage", "storage_check")
+    watch(journal.Journal, "verify_storage", "storage_reconcile")
+    watch(journal.Writer, "release", "writer_release")
+    watch(history.Fresh, "_snapshot", "fresh_history")
+    watch(recovery, "reopen", "sealed_reopen")
+    return totals
+
+
+def payload(features: int) -> bytes:
+    entries = []
+    for i in range(1, features + 1):
+        entry = feature()
+        entry["properties"].update(
+            gid=f"synthetic:address:{i:04d}",
+            source_id=f"{i:04d}",
+            label=f"Invented Café {i}, Example Passage, Test District, Sample City",
+            street="Example Passage",
+            postalcode="00123",
+            locality="Sample City",
+            region="Invented Region",
+            country="Example Country",
+        )
+        entries.append(entry)
+    return body(entries)
+
+
+def inventory(root: Path) -> dict[Path, tuple[int, bytes]]:
+    result = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise RuntimeError("Unexpected link in synthetic output")
+        if path.is_file():
+            with path.open("rb") as source:
+                result[path.relative_to(root)] = (
+                    path.stat().st_size,
+                    hashlib.file_digest(source, "sha256").digest(),
+                )
+    return result
+
+
+def copy_check(segment: Path) -> dict[str, Any]:
+    """Time one local copy separately, then check every file outside the timer."""
+    expected = inventory(segment)
+    start = time.monotonic_ns()
+    copied = shutil.copytree(segment, segment.parent / "copy")
+    elapsed = time.monotonic_ns() - start
+    if inventory(copied) != expected:
+        raise RuntimeError("Synthetic copy mismatch")
+    return {
+        "segment_files": len(expected),
+        "segment_bytes": sum(size for size, _ in expected.values()),
+        "local_copy_ms": round(elapsed / 1e6, 2),
+    }
+
+
+def check(report: dict[str, Any], count: int, features: int, segment: Path) -> None:
+    expected = {
+        "durable_valid_data": count,
+        "durable_valid_zero": 0 if features else count,
+        "retry_attempt_starts": 0,
+        "unknown_delivery": 0,
+        "unprocessed_data": 0,
+    }
+    if not (
+        report["disposition"] == "COMPLETED"
+        and report["population_scope"] == contract.SYNTHETIC
+        and report["continuous_service_state"] == "NOT_VERIFIED"
+        and report["report_complete"]
+        and report["receipts_complete"]
+        and report["resource_sampling_complete"]
+        and all(report["counts"][key]["value"] == n for key, n in expected.items())
+        and (segment / "_SEGMENT_SEALED").is_file()
+        and storage.metadata(storage.read(segment / "operations_report.json")) == report
+    ):
+        raise RuntimeError("Incomplete synthetic segment")
+
+
+def measure(
+    rate: int,
+    slots: int,
+    delay_ms: int,
+    count: int,
+    features: int = 0,
+    *,
+    public: bool = False,
+    sampled: bool = False,
+    page_entries: int | None = None,
+    segment_window: bool = False,
+) -> dict[str, Any]:
+    """Run one bounded, isolated trial. No endpoint, key or input path is accepted."""
+    if (
+        any(type(x) is not int for x in (rate, slots, delay_ms, count, features))
+        or rate not in (20, 40, 60)
+        or slots not in (2, 4)
+        or not 0 <= delay_ms <= 500
+        or not 4 <= count <= (120 if public else 1200)
+        or features not in (0, 2, 5)
+        or (public and (features or sampled))
+        or (segment_window and (not sampled or count != 1200 or page_entries != 512))
+        or (
+            page_entries is not None
+            and (
+                not sampled
+                or type(page_entries) is not int
+                or page_entries not in (4, 64, 512)
+            )
+        )
+    ):
+        raise ValueError("Invalid offline trial settings")
+
+    with pytest.MonkeyPatch.context() as patch:
+        getattr(offline, "__wrapped__")(patch)
+        patch.setattr(transport, "send", control.deny)
+        if public:
+            totals = timers(patch)
+            result = control.measure(rate, slots, delay_ms, count)
+        else:
+            result, totals = segment_trial(
+                patch,
+                rate,
+                slots,
+                delay_ms,
+                count,
+                features,
+                sampled,
+                page_entries,
+                segment_window,
+            )
+
+    if totals["admitted"]["calls"] != count or totals["public_manifest"]["calls"] != (
+        count if public else 0
+    ):
+        raise RuntimeError("Unexpected admission or manifest check count")
+    return {
+        **result,
+        "timings": {
+            key: {"calls": entry["calls"], "ms": round(entry["ns"] / 1e6, 3)}
+            for key, entry in totals.items()
+        },
+    }
+
+
+def segment_trial(
+    patch: pytest.MonkeyPatch,
+    rate: int,
+    slots: int,
+    delay_ms: int,
+    count: int,
+    features: int,
+    sampled: bool,
+    page_entries: int | None,
+    segment_window: bool,
+) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
+    raw = payload(features)
+    writes: list[int] = []
+
+    def dispatch(
+        work: Any, target: bytes, hooks: transport.TimingHooks
+    ) -> transport.Capture:
+        started = clock.now_ns()
+        hooks.started(started)
+        hooks.emit(lambda: writes.append(clock.now_ns()), lambda: None)
+        if delay_ms:
+            time.sleep(delay_ms / 1000)
+        result = transport.Capture(
+            "VALIDATION_REQUIRED",
+            "OK",
+            200,
+            "application/json",
+            "identity",
+            None,
+            raw,
+            len(raw),
+            (clock.now_ns() - started) // 1_000_000,
+        )
+        hooks.signal(200, result.outcome, result.reason, None)
+        hooks.completed(result)
+        return result
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve(strict=True)
+        setup = time.monotonic_ns()
+        if shutil.disk_usage(base).free < (2 * max(512, 65 + 5 * count) + 512) * 2**20:
+            raise RuntimeError("Insufficient temporary storage for trial and copy")
+        world = World(base, count=count)
+        try:
+            if sampled:
+                from test_stage12_b2_sampling_composition import ap_inputs
+
+                inputs = ap_inputs(
+                    world,
+                    benchmark=(rate, slots),
+                    page_entries=page_entries or 4,
+                    segment_window=segment_window,
+                )
+                clock = world.clock
+            else:
+                clock = control.Clock()
+                patch.setattr(world, "clock", clock)
+                patch.setattr(world.gate, "clock", clock)
+                inputs = world.inputs(benchmark=(rate, slots))
+            segment = base / "segment"
+            totals = timers(patch)
+            cpu = time.process_time_ns()
+            start = time.monotonic_ns()
+            try:
+                report, _ = world.run(inputs=inputs, dispatch=dispatch)
+            except retrieval.Stage12Error as error:
+                error.add_note(
+                    f"Offline synthetic writes {len(writes)}/{count}. No verified rate."
+                )
+                if str(error) == "B2_CAMPAIGN_INCOMPLETE":
+                    # Preserve the initiating failure even if its event chain is partial.
+                    try:
+                        reason = None
+                        for event in recovery.events(segment, inputs[2], inputs[1]):
+                            if event["kind"] == "STOP" and reason is None:
+                                reason = event["body"]["why"]
+                        if reason:
+                            error.add_note(f"First recorded stop reason {reason}.")
+                    except (ValueError, OSError, KeyError, TypeError):
+                        error.add_note("Could not verify the synthetic stop record.")
+                raise
+            check(report, count, features, segment)
+            if sampled and not report["sampling_segments"][-1]["complete"]:
+                raise RuntimeError("Incomplete sampling evidence")
+            elapsed = time.monotonic_ns() - start
+            cpu_ns = time.process_time_ns() - cpu
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            if len(writes) != count:
+                raise RuntimeError("Synthetic write count mismatch")
+            copy_metrics = copy_check(segment)
+        finally:
+            world.catalog.close()
+
+    return {
+        "scope": "OFFLINE_SYNTHETIC_12B_ONLY",
+        "profile": inputs[0]["schema_version"],
+        "page_entries": inputs[1].get("history_limits", {}).get("page_entries"),
+        "active_budget_ms": inputs[1]["budgets"]["active_duration_ms"],
+        "shutdown_reserve_ms": inputs[1]["shutdown_reserve_ms"],
+        "target_rps": rate,
+        "slots": slots,
+        "delay_ms": delay_ms,
+        "features": features,
+        "response_bytes": len(raw),
+        "requests": count,
+        **control.cadence(writes, operations.interval({"num": rate, "den": 1})),
+        "durable_rps": round(count * control.SECOND / report["duration_ns"], 3),
+        "wall_rps": round(count * control.SECOND / elapsed, 3),
+        "setup_ms": round((start - setup) / 1e6, 2),
+        "wall_ms": round(elapsed / 1e6, 2),
+        "cpu_ms": round(cpu_ns / 1e6, 2),
+        "process_peak_mib": round(
+            peak / (2**20 if sys.platform == "darwin" else 1024), 2
+        ),
+        "slot_p95_ms": report["latencies"]["full_slot_data"]["p95_ms"],
+        "writer_p95_ms": report["latencies"]["writer_wait"]["p95_ms"],
+        "writer_max_ms": report["latencies"]["writer_wait"]["max_ms"],
+        "sampling_complete": report["resource_sampling_complete"],
+        **copy_metrics,
+    }, totals
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--sampled",
+        action="store_true",
+        help="Use the synthetic AP sampling profile with its original budget",
+    )
+    modes.add_argument(
+        "--public-control",
+        action="store_true",
+        help="Offline control only, up to 120 empty responses",
+    )
+    parser.add_argument("--rate", type=int, choices=(20, 40, 60), default=60)
+    parser.add_argument("--slots", type=int, choices=(2, 4), default=4)
+    parser.add_argument("--delay-ms", type=int, default=50)
+    parser.add_argument("--count", type=int, default=30)
+    parser.add_argument("--features", type=int, choices=(0, 2, 5), default=0)
+    parser.add_argument(
+        "--page-entries",
+        type=int,
+        choices=(4, 64, 512),
+        help="History page size for the sampled fixture only (default 4)",
+    )
+    parser.add_argument(
+        "--segment-window",
+        action="store_true",
+        help="Use the 1,200-second synthetic budget for 1,200 sampled requests and 512-entry pages",
+    )
+    args = parser.parse_args()
+    if args.segment_window and not (
+        args.sampled and args.count == 1200 and args.page_entries == 512
+    ):
+        parser.error(
+            "--segment-window requires --sampled --page-entries 512 --count 1200"
+        )
+    if args.page_entries is not None and not args.sampled:
+        parser.error("--page-entries requires --sampled")
+    if not (
+        4 <= args.count <= (120 if args.public_control else 1200)
+        and 0 <= args.delay_ms <= 500
+    ) or (args.public_control and args.features):
+        parser.error(
+            "Use 4–1,200 requests and 0–500 ms delay. The control accepts up to 120 empty responses."
+        )
+    print(
+        json.dumps(
+            measure(
+                args.rate,
+                args.slots,
+                args.delay_ms,
+                args.count,
+                args.features,
+                public=args.public_control,
+                sampled=args.sampled,
+                page_entries=args.page_entries,
+                segment_window=args.segment_window,
+            ),
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -508,7 +508,7 @@ def validate_plan(plan: dict[str, Any], profile: dict[str, Any]) -> None:
     validate_profile(profile)
     validate(plan, PLAN)
     require(plan["operations_profile_sha256"] == digest(profile))
-    require(plan["fixture_inventory_sha256"] == digest(probe.fixtures()))
+    require(plan["fixture_inventory_sha256"] == c.sha(probe.fixture_bytes()).hex())
     a, r = profile["operator_allowance"], profile["resources"]
     require(
         a["valid_from"] <= plan["window_start"] < plan["window_end"] <= a["valid_until"]

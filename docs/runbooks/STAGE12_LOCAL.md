@@ -40,6 +40,101 @@ The synthetic decision is never an operational N. The source-built Stage 13
 fixture reader requires the pinned final projection and checks its bindings
 and original evidence before and after scoring.
 
+## Measure the Stage 12 rate limiter
+
+Use [the offline benchmark](../../scripts/stage12_rate_benchmark.py) to compare
+timer cadence with the throughput of the public coordinator, writer and audit.
+The two tests are separate from the calibration example. See the
+[measured rates and limitations](../../reports/STAGE12_RATE_BENCHMARK.md).
+
+```sh
+umask 077
+python -IB scripts/stage12_rate_benchmark.py --ticker-only --count 60
+python -IB scripts/stage12_rate_benchmark.py --rate 1 --count 6
+python -IB scripts/stage12_rate_benchmark.py --slots 2 --delay-ms 50 --count 30
+python -IB scripts/stage12_rate_benchmark.py --slots 4 --delay-ms 50 --count 30
+python -IB scripts/stage12_rate_benchmark.py --rate 60 --slots 4 --delay-ms 50 --count 120
+```
+
+By default the command runs 20, 40 and 60 in separate trials. Select one
+rate with `--rate`. Each trial accepts 4–120 ticks or synthetic requests.
+Campaigns accept 2 or 4 slots and a simulated delay of 0–500 ms.
+Each line of JSON describes a single trial. The command creates temporary
+synthetic evidence, checks the segment seal and report, and removes its
+private temporary directory. No input, URL, credentials or live mode are
+accepted. A failed trial stops the command. Do not treat earlier lines as
+evidence for the remaining rates.
+
+## Time a Stage 12B segment
+
+Run [the offline diagnostic](../../scripts/stage12b_rate_benchmark.py)
+from the repository root with the project Python environment. For the
+[measured baseline](../../reports/STAGE12B_RATE_BENCHMARK.md) compare
+one client at a time in fresh processes. Repeat the pair three times
+at 30, then three times at 120. Defaults are 60/s, four slots, 50 ms
+and an empty response. Rate is shared across all slots.
+
+```sh
+umask 077
+python -IB scripts/stage12b_rate_benchmark.py --count 30
+python -IB scripts/stage12b_rate_benchmark.py --public-control --count 30
+python -IB scripts/stage12b_rate_benchmark.py --rate 40 --slots 2 --count 30
+python -IB scripts/stage12b_rate_benchmark.py --features 5 --delay-ms 100 --count 30
+python -IB scripts/stage12b_rate_benchmark.py --sampled --count 8
+python -IB scripts/stage12b_rate_benchmark.py --sampled --page-entries 64 --count 8
+```
+
+The default is the base Stage 12B synthetic profile. The sampled fixture
+adds the AP sampling and fresh-history checks. Its default history page
+contains up to four entries. Use `--page-entries` only with `--sampled`.
+The public V2 control accepts 4–120 requests and empty responses. Both 12B
+modes accept 4–1,200 requests, 0, 2 or 5 features, two or four slots and
+a constant simulated delay of 0–500 ms. Each trial targets 20, 40 or 60/s.
+Start with a small segment. File verification grows faster than request
+count. For the [history and storage baseline](../../reports/STAGE12B_RATE_BENCHMARK.md#sampled-stage-12b)
+use the sampled profile and repeat trials with identical page size,
+slot count, payload and delay. The segment and chain page counters are
+subsets of the history snapshot timer.
+
+```sh
+umask 077
+python -IB scripts/stage12b_rate_benchmark.py --sampled --page-entries 512 --count 30
+python -IB scripts/stage12b_rate_benchmark.py --sampled --page-entries 512 --count 120
+```
+
+The standard sampled fixture has a 100 s clock and 80 s shutdown reserve.
+For the 1,200-request **synthetic diagnostic only**, use the fixed 1,200 s
+budget below. It retains the full reserve and derives observation, event
+and inventory bounds before constructing the plan. The option requires
+the sampled profile, exactly 1,200 requests and 512-entry pages. It has
+no effect on the service, live configuration or scheduler. Allow about
+12.4 GiB of free space for the conservative trial and copy check. Actual
+files can be much smaller.
+
+```sh
+umask 077
+python -IB scripts/stage12b_rate_benchmark.py --sampled --page-entries 512 \
+  --count 1200 --rate 60 --slots 4 --delay-ms 50 --segment-window
+```
+
+To validate both large fixture plans without dispatching simulated requests,
+run the following tests.
+
+```sh
+python -B -m pytest -q -p no:cacheprovider \
+  tests/test_stage12b_rate_benchmark.py::test_full_size_plan_validates_without_dispatch \
+  tests/test_stage12b_rate_benchmark.py::test_segment_window_is_exact_and_preserves_sampling_and_reserve
+```
+
+The program takes no input path, URL, service credential or live option.
+It blocks network, credential and subprocess access during the trial.
+Only aggregate JSON is printed on success. A failed trial produces no
+rate record. Synthetic files and the local copy stay in the private
+temporary directory and are removed on exit. This is separate from the
+persistent rehearsal and recovery commands below. Timers overlap. Compare
+`durable_rps` during capture and `wall_rps` through report readback.
+Copy and synthetic setup times are separate.
+
 ## Inspection and recovery
 
 * Progress lines identify the synthetic scope, cumulative elapsed milliseconds,
