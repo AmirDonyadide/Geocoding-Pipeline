@@ -121,6 +121,10 @@ def _expected_report_paths() -> set[Path]:
         REPORTS / "development" / "stage09.md",
         REPORTS / "development" / "stage10.md",
         REPORTS / "development" / "stage11.md",
+        # Named synthetic timing reports only. None is a stage acceptance record.
+        REPORTS / "STAGE12_RATE_BENCHMARK.md",
+        REPORTS / "STAGE12B_RATE_BENCHMARK.md",
+        REPORTS / "STAGE12B_HISTORY_AND_STORAGE.md",
     }
     for stage in STAGES:
         paths.add(REPORTS / "development" / f"stage{stage:02d}.md")

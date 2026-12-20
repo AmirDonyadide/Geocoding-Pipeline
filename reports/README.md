@@ -10,7 +10,7 @@ scope and open work, start with the [project handover](../HANDOVER.md).
 | Did an independent reviewer pass the candidate? | [Independent review index](../review/README.md) |
 | What can I run and inspect now? | [Synthetic quickstart](../README.md#offline-quickstart) |
 | What does the two-file pilot contain? | [Offline source-file pilot](#offline-source-file-pilot) |
-| Where did synthetic retrieval spend time? | [Pacing and public coordinator](STAGE12_RATE_BENCHMARK.md) · [Stage 12B baseline](STAGE12B_RATE_BENCHMARK.md) |
+| Where did synthetic retrieval spend time? | [Pacing and public coordinator](STAGE12_RATE_BENCHMARK.md) · [Stage 12B baseline](STAGE12B_RATE_BENCHMARK.md) · [1,200-request trial](STAGE12B_HISTORY_AND_STORAGE.md) |
 | How will ranking and matching be evaluated? | [Proposed joint protocol](../docs/stages/STAGE13_14_EVALUATION_PROTOCOL.md) · [Synthetic review forms](../docs/stages/stage14/OFFLINE_REVIEW.md) |
 
 ## Accepted evidence

@@ -73,6 +73,19 @@ def test_report_validator_ignores_ignored_ds_store_but_rejects_tracked_surface_d
         "unexpected tracked report files: ['reports/development/unexpected.md']"
     ]
 
+    for name in (
+        "STAGE12_RATE_BENCHMARK.md",
+        "STAGE12B_RATE_BENCHMARK.md",
+        "STAGE12B_HISTORY_AND_STORAGE.md",
+    ):
+        benchmark_errors: list[str] = []
+        validate_surface(
+            tracked - {repository / "reports" / name}, expected, benchmark_errors
+        )
+        assert benchmark_errors == [
+            f"missing expected tracked report files: ['reports/{name}']"
+        ]
+
     missing_errors: list[str] = []
     validate_surface(
         tracked - {repository / "reports" / "generated" / "stage00.json"},
