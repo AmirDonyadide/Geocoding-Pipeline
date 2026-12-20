@@ -10,6 +10,7 @@ The [handover](../../HANDOVER.md) records accepted work and remaining work.
 | Goal | Guide | Scope |
 |---|---|---|
 | Track readiness for the full production run | [Production checklist](PRODUCTION_READINESS_CHECKLIST.md) | Stage 12B throughput, qualification, evaluation, pilots and release |
+| Rehearse the operator workflow before server access | [Package 4](OPERATOR_REHEARSAL.md) | Three verified synthetic publications, safe refusal after uncertain delivery and inactive Stage 12B commands |
 | Inspect files, candidates, decisions or recovery | [Per-file delivery](PER_FILE_DELIVERY.md) | Current synthetic example, output dictionary and experimental suggestions |
 | Prepare a future real-data validation | [DEVELOPMENT feasibility](DEVELOPMENT_FEASIBILITY.md) | Input lineage, untouched groups, blinded review and denominators |
 | Compare fixed Stage 2 and 3 review artifacts | [Controlled comparison](DEVELOPMENT_REVIEW.md) | Authorized 500-row DEVELOPMENT review only |

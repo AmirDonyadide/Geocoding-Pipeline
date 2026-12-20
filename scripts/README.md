@@ -11,6 +11,7 @@ runs need the separate authorizations described in the
 | Script | Purpose | Guide |
 |---|---|---|
 | `per_file_offline.sh` | Sandboxed offline per-file example on invented data | [Quickstart](../README.md#offline-quickstart), [per-file delivery](../docs/runbooks/PER_FILE_DELIVERY.md) |
+| `operator_rehearsal.py` and `operational_reconciliation.py` | Run via `per_file_offline.sh rehearse-operator` to test recovery and reconcile published rows against original synthetic captures | [Operator rehearsal](../docs/runbooks/OPERATOR_REHEARSAL.md) |
 | `stage14_geography.py` | Network-free geographic capability experiments | [Geography study](../docs/runbooks/STAGE12_14_GEOGRAPHY.md) |
 | `stage12b_operate.py` | Prepares Stage 12B phase commands and recovery steps without reading inputs | [Stage 12B operator](../docs/runbooks/STAGE12B_OPERATOR.md) |
 | `stage12a_catalog_lineage.py` | Stage 12A catalogue and lineage entry point, launched by `cluster/goethe_nhr/stage12a_catalog_lineage*.sbatch` on Goethe only | [Catalogue record](../docs/stages/STAGE12A_POPULATION_CATALOG_LINEAGE.md) |
