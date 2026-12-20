@@ -2,6 +2,9 @@
 
 20 December 2026 · Local synthetic checks · Darwin arm64 · Python 3.14.7
 
+[Step 1.3 results](#full-segment-comparison) · 1,200 responses verified in
+14 min 27 s at `1596686`. The first trial below is the step 1.2 baseline.
+
 ## Verified 1,200-request trial
 
 **1,200 of 1,200 synthetic responses passed validation and reopening.**
@@ -120,8 +123,143 @@ failing case passed. The [pipeline tests](../tests/test_stage12_b2_pipeline.py)
 check that slow initialization can exhaust that deadline before dispatch
 and that an actual gap still prevents completion.
 
-The 1,200-request result above predates these changes.
-Live throughput and production runtime remain unknown.
+## Full segment comparison
+
+**Step 1.3 completed locally on 20 December 2026.** The pipeline at
+`1596686944fd7ac77106422346d9fae8aa8870f9` verified **1,200 of 1,200**
+invented responses in **14 min 27 s**. That is 186.53 s (17.7%) less
+elapsed time than the single step 1.2 trial. Capture reached 5.307
+durable observations/s. Through readback the rate was 1.383/s. Both
+remain below the 40–60/s target.
+
+Each column represents one run of the [same synthetic workload](../docs/runbooks/STAGE12_LOCAL.md#time-a-stage-12b-segment).
+All used a global target of 60/s, four slots, a 50 ms delay, empty
+42-byte responses, 512-entry pages and the same 1,200 s budget with
+80 s reserved for shutdown. Each completed resource sampling and
+reopened every receipt. There were no retries, unknown deliveries or
+unprocessed requests. Each local copy matched the original by file path,
+size and SHA-256. Setup and the separate copy and comparison are outside
+the readback time. Timers overlap.
+
+| Measure | Step 1.2 | Initial revision | `1596686` |
+|---|---:|---:|---:|
+| Physical scans | 2,228 | 1,254 | 1,368 |
+| Scans above 1,200 | 1,028 | 54 | 168 |
+| Physical scan time (s) | 263.78 | 113.78 | 137.53 |
+| Writer wait p95 (ms) | 220 | 23 | 149 |
+| Full slot p95 (ms) | 276 | 87 | 206 |
+| Segment / chain attempt page fills | 60 / 164 | 58 / 116 | 58 / 116 |
+| Fresh history time (s) | 333.01 | 239.87 | 279.93 |
+| Receipt reopenings | 8,400 | 8,400 | 8,400 |
+| Time to seal (s) | 756.68 | 518.00 | 613.42 |
+| Sealed reopening (s) | 297.31 | 230.65 | 254.05 |
+| Time through readback (s) | 1053.99 | 748.65 | 867.46 |
+| Simulated writes/s | 3.735 | 5.994 | 5.305 |
+| Durable observations/s | 3.737 | 5.996 | 5.307 |
+| Observations/s through readback | 1.139 | 1.603 | 1.383 |
+| CPU time (s) | 1043.42 | 707.90 | 813.48 |
+| Peak process RSS (MiB) | 144.2 | 143.9 | 142.3 |
+| Files copied | 40,385 | 35,563 | 36,599 |
+| Logical bytes | 52,915,119 | 47,141,926 | 48,382,017 |
+| Copy time (s) | 5.32 | 5.95 | 5.95 |
+
+The final run spent 121.01 s on exactly one fresh scan for each of the
+1,200 starts. All 168 other scans ended with a waiting completion and
+took 16.52 s. The number above one per start fell by 860 from the
+baseline of 1,028. The baseline did not classify those extra scans.
+The minimum write gap was 17,313,042 ns against the required 16,666,667 ns.
+No earlier inventory or timing estimate could authorize a start. Only
+the current bounded history page was reused within its verification pass.
+
+The final run reached its first 200 writes in 11.67 s including setup.
+The last 200 took 61.78 s. Physical checks still grow with the segment.
+Fresh history checks took 279.93 s. These costs remain material even
+after reducing redundant scans. The report counts durable empty
+responses as observations. They provide no address matches.
+
+### What varied between the runs
+
+The initial revision ran from `9b0299b` plus local edits to the scheduler,
+history reader and benchmark. It used the same revised history reader
+as `1596686`. The combined revision added a wakeup at the predicted
+completion, Arrow initialization before capture and a check that all
+scan subtotals reconcile. The full repeat used that combined revision.
+The full repeat overlapped other local regression work. The three
+versions ran once each, under different loads. Faster capture also
+produces fewer periodic sample files. These measurements describe the
+individual runs. They cannot isolate the effect of the code changes or
+predict production throughput.
+
+The initial scheduler and diagnostic had SHA-256 digests
+`2e9446047cb75397d1f95c2a4a0419b1af30ceacd4b6000a9a1ca875c1f6a9d6`
+and `41a175e7cc82682781de2ceea3b6b3a141275aecabda6d7d702a0acdb27797e3`.
+Both revised readers had digest
+`c6599b1342471f6d60c1f63aa451a33d4264931859b2eae1b9e4ac3cb014dd91`.
+The original trial is documented [above](#verified-1200-request-trial).
+
+### Controls and validation
+
+On the combined revision the 120-request **base profile** took 46.39 s
+at target 60/s, four slots and 50 ms delay. Its 4,897 budget checks
+took 36.07 s. It reached 3.075 durable observations/s and 2.587/s
+through readback. A separate baseline run at the same settings took
+32.06 s, while the earlier [step 1.2 run](#scaling-to-120-requests)
+took 47.33 s. There is no demonstrated base-profile speedup. This
+profile checks the physical tree inside each budget check.
+
+At target **40/s**, a 30-request sampled control used two slots, a
+50 ms delay, 512-entry pages and five features per response. It recorded
+30 starts, 30 physical scans, 19.930 durable observations/s and 4.434/s
+through readback. The minimum write gap was 25,709,875 ns against the
+required 25,000,000 ns. This smaller run has a different workload.
+
+The first combined run passed **475 tests**. Pytest skipped one hard-exit
+child that requires the separate controller described below.
+The test set comprised the [15 files used for step 1.2](#validation-and-scope)
+plus the following eight files in `tests/`.
+
+- `test_stage12_b2_storage_admission.py`
+- `test_stage12_b2_deadlines.py`
+- `test_stage12_b2_controls.py`
+- `test_stage12_b2_lineage.py`
+- `test_stage12_b2_ra_g1.py`
+- `test_stage12_public_timing.py`
+- `test_stage12_public_sampling_integration.py`
+- `test_stage_reports.py`
+
+Ruff and mypy passed on the nine Python files changed in `1596686`.
+Independent review checked the reported full-run measurements against
+the diagnostic output. The benchmark itself performed the sealed
+reopening and copy check. Its temporary files were no longer available
+for a second independent read.
+
+### Recovery and independent review
+
+**Step 1.4 completed locally on 20 December 2026** for the storage
+and scheduler changes in `1596686`. The [scheduler tests](../tests/test_stage12_public_scheduler.py)
+and independent probes checked 429 and 503 responses, cooldowns,
+backoff and retry ceilings. Both probes blocked an early retry, then
+admitted attempt 2 with exactly two charges. Delayed or reordered
+connections preserved the shared spacing at 20, 40 and 60/s.
+
+The [recovery tests](../tests/test_stage12_public_recovery_v1.py)
+and [B2 pipeline tests](../tests/test_stage12_b2_pipeline.py) checked
+clean continuation and retry delays. Additional cases covered timeouts,
+interrupted publication and uncertain delivery. Reopening preserved
+the original attempts. A fresh storage check caught an unexpected
+file before a deferred start. Testing led to two timing fixes. A
+one-millisecond deferral could cause a 50 ms wait, and a cold Arrow
+conversion could block sampling.
+
+The external AP13 controller ran the hard-exit child at 14 selected
+interruption points. Each exited with the expected code 86 and left
+no writer release. An independent reviewer checked every retained
+prefix. All 14 refused both completed reopening and clean continuation.
+The files were unchanged by inspection. Some selections exercise the
+same boundary, so this is not exhaustive crash coverage.
+
+The checks used invented data. No live traffic, protected records,
+HOLDOUT or Goethe jobs were involved.
 
 ## Full synthetic window
 

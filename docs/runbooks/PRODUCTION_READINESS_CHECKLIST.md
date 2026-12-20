@@ -1,6 +1,6 @@
 # Production readiness checklist
 
-**20 December 2026 · Next task 1.3 · Stage 12B · Local synthetic work**
+**20 December 2026 · Next task 2.1 · Stage 12B · Site readiness**
 
 The goal is the shortest verified time to deliver all **141,048,582 rows
 across 1,411 files**. Compare sustained valid responses per second and
@@ -51,7 +51,7 @@ authority.
   Capture delivered 3.737 durable observations/s and the whole run 1.139/s.
   History snapshots and physical storage reconciliation took 333 s and
   264 s respectively. These inclusive timings can overlap.
-- [ ] **1.3 Optimize and compare.** Test the most expensive operation first.
+- [x] **1.3 Optimize and compare.** Test the most expensive operation first.
   Compare bounded batching, safe reuse of immutable metadata and overlap
   of independent work. Retain only measured improvements with identical
   scientific outputs, complete lineage, unchanged rate limits and durable
@@ -59,12 +59,22 @@ authority.
   [First changes tested](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#what-changed).
   The [admission comparison](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#admission-and-history-follow-up)
   at `1596686` reduced median extra scans from 22 to 13 at 120 requests.
-  Wall times overlapped. Recheck sustained performance with a matched
-  1,200-request segment before projecting savings at scale.
-- [ ] **1.4 Verify recovery and review.** Test 429/503, timeouts, backoff,
+  Wall times overlapped at that size.
+  [Completed locally on 20 December 2026](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#full-segment-comparison)
+  with code at `1596686944fd7ac77106422346d9fae8aa8870f9`. All 1,200
+  sampled responses passed reopening. Extra physical scans fell from
+  1,028 to 168. Elapsed time through readback fell from 17 min 34 s to
+  14 min 27 s. Capture reached 5.307 durable observations/s and the
+  full run 1.383/s. The base profile showed no reliable speedup.
+  Sustained 40–60/s and live throughput remain unproven.
+- [x] **1.4 Verify recovery and review.** Test 429/503, timeouts, backoff,
   interruption, uncertain delivery, corruption, restart and full reopening.
   Reconcile attempts, prevent accidental duplicate dispatch and check for
   bursts after delays. Record independent review and resolved findings.
+  [Completed locally on 20 December 2026](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#recovery-and-independent-review)
+  at `1596686`. Independent checks confirmed retry accounting, spacing,
+  both timing repairs and rejection of all 14 interrupted runs.
+  Site and service qualification remain open.
 
 ## 2. Qualify the service and site
 

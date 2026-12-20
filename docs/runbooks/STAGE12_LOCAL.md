@@ -136,7 +136,7 @@ python -IB scripts/stage12b_rate_benchmark.py --sampled --page-entries 512 \
   --count 1200 --rate 60 --slots 4 --delay-ms 50 --segment-window
 ```
 
-The [verified full trial](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#verified-1200-request-trial)
+The [baseline and revised full trials](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#full-segment-comparison)
 used this fixed window. The same command can still stop at the phase
 deadline on a slower or busy host. To validate both large fixture plans
 without dispatching simulated requests,
