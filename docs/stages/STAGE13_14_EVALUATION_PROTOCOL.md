@@ -23,6 +23,12 @@ The [Stage 13 proposal](STAGE13_DEVELOPMENT_PREREGISTRATION.md) and
 [Stage 14 validation plan](stage14/STAGE14_VALIDATION_PLAN.md) give the full
 estimands and analysis requirements. Hold any unresolved decision open.
 
+Use the [evaluation readiness worksheet](../runbooks/EVALUATION_READINESS.md)
+to assemble one concrete review record. It reconciles the joint and separate
+reserve alternatives, proposed numerical choices, endpoint denominators and
+the required disposition of failed or unresolved checks. Its fixed synthetic
+calculator tests planning arithmetic without choosing real sample sizes.
+
 ## Population and prior exposure
 
 One occurrence is the source file, logical record number and stable ID.
@@ -168,10 +174,10 @@ offline geographic dependencies, run the focused examples from the root.
 
 ```sh
 umask 077
-PROJ_NETWORK=OFF python -m pytest -q -p no:cacheprovider \
-  tests/test_stage13_review_protocol.py tests/test_stage13_controlled_input.py \
-  tests/test_stage13_separate_reserves.py \
-  tests/test_stage14_review_evaluation.py
+for file in tests/test_evaluation_readiness.py tests/test_stage13_review_protocol.py tests/test_stage13_controlled_input.py tests/test_stage13_separate_reserves.py tests/test_stage14_review_evaluation.py
+do
+  PROJ_NETWORK=OFF python -m pytest -q -p no:cacheprovider "$file" || exit 1
+done
 ```
 
 [Registered replay](STAGE13_REGISTERED_SCORES.md#running-the-tests) covers

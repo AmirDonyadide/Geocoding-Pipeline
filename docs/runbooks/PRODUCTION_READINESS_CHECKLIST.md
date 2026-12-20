@@ -78,6 +78,10 @@ authority.
 
 ## 2. Qualify the service and site
 
+For the latest local preparation, use the [release inventory and permissions
+checklist](PRE_GOETHE_HANDOFF.md#p05--prepare-a-source-review). The earlier
+release record below applies to its stated revision only.
+
 - [ ] **2.1 Prepare the release candidate.** Isolate reviewed changes from
   other work on main. Verify the exact pushed SHA, environment, site access,
   storage quota, clock, isolation and withdrawal controls. Register the

@@ -70,6 +70,9 @@ one synthetic record. Keep the receipt and run together at their original paths.
 to first place. The strict decision still abstains. See
 [why the point was withheld](docs/INSPECTING_RESULTS.md#one-synthetic-record).
 
+See the [colleague dictionary](docs/DELIVERY_DICTIONARY.md) for joins,
+missing results, score interpretation and point restrictions.
+
 ## Recovery
 
 Use the [recovery procedure](docs/runbooks/PER_FILE_DELIVERY.md#recovery-and-limits)

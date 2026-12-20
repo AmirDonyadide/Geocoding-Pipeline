@@ -15,6 +15,11 @@ The [Mac M01–M06 checklist](docs/runbooks/MAC_OFFLINE_READINESS.md) links the
 latest timing, recovery, scaling and evaluation checks. The published 12A
 catalogue stays accepted. The next live release needs its own source inventory.
 
+The [P01–P06 checklist](docs/runbooks/PRE_GOETHE_HANDOFF.md) brings together
+the evaluation worksheet, reference register, blinded review exercises, real
+execution gaps, source inventory and [delivery dictionary](docs/DELIVERY_DICTIONARY.md).
+No site or scientific release is issued by these checks.
+
 ## Stage checklist
 
 The table covers DEVELOPMENT. **Accepted** means the owner accepted that

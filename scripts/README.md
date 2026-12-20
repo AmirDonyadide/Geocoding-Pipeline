@@ -22,6 +22,13 @@ runs need the separate authorizations described in the
 | `validate_stage_reports.py` | Checks the frozen sanitized Stage 0–8 reports | [Reports](../reports/README.md) |
 | `validate_stage10_implementation.py`, `validate_stage11_implementation.py`, `validate_stage12_implementation.py` | Read-only contract, schema and privacy checks for each stage | Stage records in [docs/stages](../docs/stages/README.md) |
 
+## Offline preparation
+
+- [Evaluation arithmetic](../docs/runbooks/EVALUATION_READINESS.md) uses `evaluation_readiness.py` on fixed fictional inputs.
+- [Reference dependence](../docs/runbooks/GEOGRAPHIC_EVIDENCE.md) uses `geographic_evidence.py` to check invented source ancestry.
+- [Reviewer practice](../docs/runbooks/REVIEWER_GUIDE.md) uses `reviewer_rehearsal.py` to exercise anonymous forms and adjudication.
+- [Source review](../docs/runbooks/PRE_GOETHE_HANDOFF.md#p05--prepare-a-source-review) uses `stage12b_release_inventory.py` to reproduce the native inventory without deploying it.
+
 ## Supporting tools
 
 - **Archival Stage 12–14 replay**: `stage12_14_offline.py` replays the

@@ -9,6 +9,8 @@ The [handover](../../HANDOVER.md) records accepted work and remaining work.
 
 | Goal | Guide | Scope |
 |---|---|---|
+| Prepare for the next authorized site phase | [P01–P06](PRE_GOETHE_HANDOFF.md) | Evaluation, references, reviewer materials, execution differences and source review |
+| Interpret the example as a colleague | [Delivery dictionary](../DELIVERY_DICTIONARY.md) | Per-file keys, units, statuses, joins and coordinate restrictions |
 | Check what the Mac verified before Goethe returns | [M01–M06](MAC_OFFLINE_READINESS.md) | Through-copy timings, calibration continuation, scoring and recovery checks |
 | Compare pipeline speed before and after Goethe returns | [Performance checklist](PIPELINE_SPEED_CHECKLIST_EN.md) | [Local measurements](../../reports/OFFLINE_SPEED_REVIEW.md), [quality limits and operator worksheet](SPEED_CAPACITY_REVIEW.md) |
 | Track readiness for the full production run | [Production checklist](PRODUCTION_READINESS_CHECKLIST.md) | Stage 12B throughput, qualification, evaluation, pilots and release |
