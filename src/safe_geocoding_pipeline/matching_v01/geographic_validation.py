@@ -7,6 +7,8 @@ from fractions import Fraction
 from ..scoring_v01 import development_evaluation as paired, evaluation as ev, grouped
 from ..preprocessing.stages import s12_b2_contract as b2
 from .model import Packet, Row, Occurrence, check, digest, identity
+from ..scoring_v01.primary import primary as primary_request
+from .boundary import FIXTURE
 from .spatial import metres, physical, coords
 
 # A separate invented adjudication sheet for the two specified records in
@@ -162,11 +164,13 @@ def evaluate(
                     )
                 )
             count["labeled_with_relevant_hit"] += available
-        if row.stage12_executions:
+        # Free-form decision fixtures have no authoritative Q1/Q2 lineage.
+        q = None if row.binding["projection_kind"] == FIXTURE else primary_request(row.links)
+        if q is not None:
             primary.append(
                 {
                     **ev._source_record(p.r),
-                    "query_semantic_id": min(row.stage12_executions).hex(),
+                    "query_semantic_id": q.hex(),
                 }
             )
     groups = grouped.connect_groups(
@@ -199,7 +203,7 @@ def evaluate(
         request_labels=within["label_counts"],
         ranking=grouped.summarize(units[0], groups, plan, depths=[1, 3]),
         population=len(packets),
-        eligible=len(primary),
+        eligible=sum(bool(p.row.stage12_executions) for p in packets),
         groups=len(set(groups.membership.values())),
         strata={k: dict(v) for k, v in strata.items()},
         identity_and_point=dict(count),

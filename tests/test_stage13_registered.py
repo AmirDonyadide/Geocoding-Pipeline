@@ -15,6 +15,7 @@ import pytest
 
 from safe_geocoding_pipeline.delivery_v01.inputs import DeliveryError
 from safe_geocoding_pipeline.matching_v01 import final_input, publication as matches
+from safe_geocoding_pipeline.matching_v01 import model, review_evaluation
 from safe_geocoding_pipeline.preprocessing.stages import (
     s06_exact_deduplication as exact,
 )
@@ -163,6 +164,44 @@ def test_final_to_verified_scores_and_match(
             result = matches.reopen(out, feed, final)
             assert result["upstream"]["stage13_publication_sha256"] == pin
             assert result["counts"]["decision"] == 3
+            packets = list(feed.rows())
+            decisions = {
+                model.identity(d): d
+                for shard in out.glob("*-decision.parquet")
+                for d in pq.read_table(shard).to_pylist()
+            }
+            with pytest.raises(model.Invalid, match="REVIEW_ORIGINALS_REQUIRED"):
+                review_evaluation.prepare(
+                    packets, decisions, protocol_sha256="b" * 64, seed=4
+                )
+            forms, private = review_evaluation.prepare(
+                packets,
+                decisions,
+                protocol_sha256="b" * 64,
+                seed=4,
+                registered_sources=(scores, tmp_path / "review-replay"),
+            )
+            originals = {
+                tuple(r["occurrence_key"]): r["original"]
+                for r in records
+                if r["kind"] == "source"
+            }
+            assert len(forms["identity_cases"]) == 3
+            for case in forms["identity_cases"]:
+                f, n, stable = private["cases"][case["case_id"]]["occurrence"]
+                original = originals[f, n, stable.hex()]
+                assert case["supplied_address"] == {
+                    "country": original["country_iso_code"],
+                    "postcode": original["postcode"],
+                    "locality": original["city"],
+                    "admin": original["region_in_country"],
+                    "standard_lines": [
+                        original[f"street_address_line_{i}"] for i in range(1, 5)
+                    ],
+                    "native_lines": [
+                        original[f"street_address_line_{i}_native"] for i in range(1, 5)
+                    ],
+                }
             # The terminal originals remain authoritative on a later reopen.
             with pytest.raises(DeliveryError, match="MANIFEST_PIN"):
                 registered.reopen(root, p, "f" * 64, tmp_path / "wrong-pin")

@@ -17,6 +17,7 @@ geographic evidence affect the result. Preserve company fields for lineage.
 | Check which upstream evidence exists or is missing | [Input map](UPSTREAM_COMPATIBILITY.md) |
 | Trace expected decisions for invented inputs | [49 acceptance cases and six paired transformations](STAGE14_ACCEPTANCE_CASES.md) |
 | Plan independent address and coordinate evaluation | [Validation plan](STAGE14_VALIDATION_PLAN.md) |
+| Rehearse blinded review and check the proposed evaluation | [Review forms](OFFLINE_REVIEW.md) · [Joint protocol](../STAGE13_14_EVALUATION_PROTOCOL.md) |
 | Trace the scope correction and design hashes | [Owner scope decision](OWNER_DECISION.md) |
 | Confirm adoption for bounded offline work | [S14.2 adoption](S14_2_ADOPTION_V1.md) |
 | Inspect the independent design review | [Scope review](INDEPENDENT_DESIGN_REVIEW.md) |

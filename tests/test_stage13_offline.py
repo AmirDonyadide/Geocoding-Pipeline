@@ -21,7 +21,12 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 from safe_geocoding_pipeline.preprocessing.stages.s01_identity import (
     stable_source_row_id_v1,
 )
-from safe_geocoding_pipeline.scoring_v01 import development, evaluation as ev, policy
+from safe_geocoding_pipeline.scoring_v01 import (
+    development,
+    evaluation as ev,
+    experiments,
+    policy,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 try:
@@ -338,6 +343,18 @@ def test_incomplete_execution_policy_and_cross_profile() -> None:
     ):
         with pytest.raises(ValueError, match="PROFILE"):
             hand.check_binding(checkpoint, {**binding, field: value}, counts)
+
+
+def test_study_rechecks_the_primary_before_reading_labels(tmp_path: Path) -> None:
+    row = content(*fixture())
+    row.binding.update(
+        {name: "a" * 64 for name in experiments.BINDINGS.values()},
+        result_limit=3,
+    )
+    raw = hand.encode({"primary_queries": []})
+    io.write(tmp_path / "plan.json", raw)
+    with pytest.raises(ValueError, match="PRIMARY_LINEAGE_MISMATCH"):
+        study.evaluate([row], tmp_path, {}, {"plan": hashlib.sha256(raw).hexdigest()})
 
 
 def test_primary_plan_and_footprint_are_order_independent() -> None:

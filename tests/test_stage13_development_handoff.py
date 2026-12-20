@@ -42,6 +42,7 @@ from safe_geocoding_pipeline.scoring_v01 import (
     grouped,
 )
 from safe_geocoding_pipeline.scoring_v01 import development_evaluation as paired
+from safe_geocoding_pipeline.scoring_v01.primary import primary as primary_request
 
 
 def _stage10(tmp_path: Path, workspace: Any) -> Any:
@@ -119,33 +120,28 @@ def _documents(reader: Any, expected_n: Any, tmp_path: Path) -> tuple[Any, ...]:
         "stage11_manifest_sha256": reader.catalog.binding["manifest_sha256"],
         "n_decision_sha256": expected_n,
     }
-    source_requests: dict[tuple[Any, ...], set[bytes]] = {}
+    links: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     for link in reader.catalog.family_mapback():
-        semantic = link["query_semantic_id"]
-        if semantic is not None:
-            key = tuple(_source_key(link).values())
-            source_requests.setdefault(key, set()).add(semantic)
+        key = tuple(_source_key(link).values())
+        links.setdefault(key, []).append(link)
+    primary = []
+    for _, edges in sorted(links.items()):
+        selected = primary_request(edges)
+        if selected is not None:
+            primary.append({**_source_key(edges[0]), "query_semantic_id": selected.hex()})
+    plan = _write(
+        tmp_path,
+        "synthetic-plan.json",
+        {**binding, "version": paired.PLAN_VERSION, "top_k": [3], "primary_queries": primary},
+    )
     candidates = {}
     for q in reader.ids():
         projection, _receipt = reader.read(q)
         candidates[q] = projection.candidates
-    cases, primary = [], []
-    for key, requests in sorted(source_requests.items()):
-        source = _source_key(
-            dict(
-                zip(
-                    (
-                        "source_file",
-                        "source_logical_record_number",
-                        "stable_source_row_id_v1",
-                    ),
-                    key,
-                    strict=True,
-                )
-            )
-        )
-        # The fixture's declared primary is the first semantic ID, selected without scores.
-        primary.append({**source, "query_semantic_id": min(requests).hex()})
+    cases = []
+    for _, edges in sorted(links.items()):
+        source = _source_key(edges[0])
+        requests = {link["query_semantic_id"] for link in edges if link["query_semantic_id"] is not None}
         for q in sorted(requests):
             for hit in candidates[q]:
                 cases.append(
@@ -236,16 +232,7 @@ def _documents(reader: Any, expected_n: Any, tmp_path: Path) -> tuple[Any, ...]:
     )
     return (
         *_write(tmp_path, "synthetic-labels.json", labels),
-        *_write(
-            tmp_path,
-            "synthetic-plan.json",
-            {
-                **binding,
-                "version": paired.PLAN_VERSION,
-                "top_k": [3],
-                "primary_queries": primary,
-            },
-        ),
+        *plan,
     )
 
 

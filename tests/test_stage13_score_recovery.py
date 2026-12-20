@@ -151,16 +151,29 @@ def test_no_mutation_inside_originals_across_publications(tmp_path: Path) -> Non
     assert not list(original.iterdir())
 
 
-def stub_projection(tmp_path: Path, pinned: tuple[Path, ...], binding: dict[str, Any]) -> registered.FinalProjection:
+def stub_projection(
+    tmp_path: Path, pinned: tuple[Path, ...], binding: dict[str, Any]
+) -> registered.FinalProjection:
     """Only the attributes FinalProjection.originals reads."""
     elsewhere = tmp_path / "elsewhere"
     return registered.FinalProjection(
-        reader=cast(Any, SimpleNamespace(root=elsewhere / "b2", catalog=SimpleNamespace(path=elsewhere / "catalog"))),
-        lineage=cast(Any, SimpleNamespace(accepted=SimpleNamespace(
-            stage08=SimpleNamespace(root=elsewhere / "stage08"),
-            paths={"stage06_row_map": pinned},
-            binding=binding,
-        ))),
+        reader=cast(
+            Any,
+            SimpleNamespace(
+                root=elsewhere / "b2",
+                catalog=SimpleNamespace(path=elsewhere / "catalog"),
+            ),
+        ),
+        lineage=cast(
+            Any,
+            SimpleNamespace(
+                accepted=SimpleNamespace(
+                    stage08=SimpleNamespace(root=elsewhere / "stage08"),
+                    paths={"stage06_row_map": pinned},
+                    binding=binding,
+                )
+            ),
+        ),
         stage10=cast(Any, SimpleNamespace(hypotheses=(), decisions=())),
         stage10_root=elsewhere / "stage10",
         stage11_root=elsewhere / "stage11",

@@ -67,7 +67,9 @@ class FinalInput:
         )
 
 
-def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path) -> Receipt:
+def _receipt(
+    factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
+) -> Receipt:
     """Drain independently verified scoring through a disk-backed occurrence join.
 
     When counts carry the Stage 13 handoff totals, the source rows and scores
@@ -79,7 +81,9 @@ def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
 
     handoff_keys = ("occurrence_sources_sha256", "occurrence_scores_sha256")
     handoff = any(k in counts for k in handoff_keys)
-    check(not handoff or all(k in counts for k in handoff_keys), "STAGE13_HANDOFF_TOTALS")
+    check(
+        not handoff or all(k in counts for k in handoff_keys), "STAGE13_HANDOFF_TOTALS"
+    )
 
     storage.private_directory(scratch)
     with TemporaryDirectory(prefix="stage14-inventory-", dir=scratch) as temporary:
@@ -116,31 +120,50 @@ def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
                     if handoff:
                         key, source13, score13 = occurrence_digests(packet.row)
                         check(key == packet.r, "STAGE13_HANDOFF_KEY")
-                    db.execute("insert into occurrences values(?,?,?,?,?,?,?,?)", (
-                        name, f"{ordinal:020d}", stable, *stream.fingerprint(packet),
-                        source13, score13,
-                    ))
+                    db.execute(
+                        "insert into occurrences values(?,?,?,?,?,?,?,?)",
+                        (
+                            name,
+                            f"{ordinal:020d}",
+                            stable,
+                            *stream.fingerprint(packet),
+                            source13,
+                            score13,
+                        ),
+                    )
                     for link in packet.row.links:
                         if link["query_semantic_id"] is not None:
-                            db.execute("insert or ignore into requests values(?)", (link["query_semantic_id"],))
+                            db.execute(
+                                "insert or ignore into requests values(?)",
+                                (link["query_semantic_id"],),
+                            )
                     for candidate in packet.row.score.candidates:
-                        db.execute("insert or ignore into candidates values(?,?)", candidate.key)
+                        db.execute(
+                            "insert or ignore into candidates values(?,?)",
+                            candidate.key,
+                        )
                     sources += 1
                     associations += len(packet.row.score.candidates)
             check(binding is not None and sources > 0, "INCOMPLETE_POPULATION")
             assert binding is not None
             check(
-                sources == counts["sources"] and associations == counts["associations"]
-                and db.execute("select count(*) from requests").fetchone()[0] == counts["requests"]
-                and db.execute("select count(*) from candidates").fetchone()[0] == counts["candidates"],
+                sources == counts["sources"]
+                and associations == counts["associations"]
+                and db.execute("select count(*) from requests").fetchone()[0]
+                == counts["requests"]
+                and db.execute("select count(*) from candidates").fetchone()[0]
+                == counts["candidates"],
                 "INCOMPLETE_POPULATION",
             )
-            totals = [stream.aggregate(
-                ((name, int(n), sid), value)
-                for name, n, sid, value in db.execute(
-                    f"select name,n,sid,{field} from occurrences order by name,n"
+            totals = [
+                stream.aggregate(
+                    ((name, int(n), sid), value)
+                    for name, n, sid, value in db.execute(
+                        f"select name,n,sid,{field} from occurrences order by name,n"
+                    )
                 )
-            ) for field in ("source", "score", "packet")]
+                for field in ("source", "score", "packet")
+            ]
             if handoff:
                 received = handoff_totals(
                     ((name, int(n), sid), source13, score13)
@@ -148,7 +171,10 @@ def _receipt(factory: Callable[[], Iterator[Packet]], counts: Row, scratch: Path
                         "select name,n,sid,source13,score13 from occurrences order by name,n"
                     )
                 )
-                check(all(received[k] == counts[k] for k in received), "STAGE13_HANDOFF_MISMATCH")
+                check(
+                    all(received[k] == counts[k] for k in received),
+                    "STAGE13_HANDOFF_MISMATCH",
+                )
             return Receipt("SYNTHETIC", binding, sources, *totals)
 
 
@@ -169,10 +195,16 @@ def registered_feed(scores: VerifiedScores, scratch: Path) -> Feed:
     check(scores.manifest["population_scope"] == b2.SYNTHETIC, "SYNTHETIC_ONLY")
     scores.projection.admit()
     originals = (scores.root.resolve(), *scores.projection.originals())
-    check(scratch.resolve() == scratch and all(not scratch.is_relative_to(root)
-          for root in originals), "INPUT_OVERLAP")
     check(
-        all(k in scores.manifest for k in ("occurrence_sources_sha256", "occurrence_scores_sha256")),
+        scratch.resolve() == scratch
+        and all(not scratch.is_relative_to(root) for root in originals),
+        "INPUT_OVERLAP",
+    )
+    check(
+        all(
+            k in scores.manifest
+            for k in ("occurrence_sources_sha256", "occurrence_scores_sha256")
+        ),
         "STAGE13_HANDOFF_TOTALS",
     )
     storage.reserve(scratch)
@@ -186,15 +218,23 @@ def registered_feed(scores: VerifiedScores, scratch: Path) -> Feed:
                 cleanup.callback(getattr(rows, "close", lambda: None))
                 projection = scores.projection
                 attached = boundary.attach_b2(
-                    projection.reader, rows, projection.lineage,
+                    projection.reader,
+                    rows,
+                    projection.lineage,
                     projection.expected_n_decision_sha256,
                 )
                 cleanup.callback(getattr(attached, "close", lambda: None))
                 for _, packet in attached:
-                    row = replace(packet.row, binding={
-                        **packet.row.binding, "stage13_publication_sha256": pin,
-                    })
-                    yield boundary.bind(row, packet.raw, packet.anchors, packet.authority)
+                    row = replace(
+                        packet.row,
+                        binding={
+                            **packet.row.binding,
+                            "stage13_publication_sha256": pin,
+                        },
+                    )
+                    yield boundary.bind(
+                        row, packet.raw, packet.anchors, packet.authority
+                    )
         check(scores.sha256 == pin, "STAGE13_PUBLICATION_CHANGED")
 
     expected = _receipt(packets, scores.manifest, scratch)

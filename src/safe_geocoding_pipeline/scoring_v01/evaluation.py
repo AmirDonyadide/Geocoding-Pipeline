@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, MutableMapping, MutableSet, Sequence
+from collections.abc import (
+    Callable,
+    Iterable,
+    Mapping,
+    MutableMapping,
+    MutableSet,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -567,8 +574,12 @@ def _compare_rankings(
         primary[source] = semantic
 
     return _accumulate_rankings(
-        (row for _, row in sorted(source_rankings.items())), truth, primary,
-        depths, binding, unit_metrics=unit_metrics,
+        (row for _, row in sorted(source_rankings.items())),
+        truth,
+        primary,
+        depths,
+        binding,
+        unit_metrics=unit_metrics,
     )
 
 
@@ -580,7 +591,8 @@ def _accumulate_rankings(
     binding: Row,
     *,
     unit_metrics: tuple[list[UnitMetrics], list[UnitMetrics]] | None = None,
-    executions: MutableMapping[bytes, tuple[Request, tuple[tuple[int, bytes], ...]]] | None = None,
+    executions: MutableMapping[bytes, tuple[Request, tuple[tuple[int, bytes], ...]]]
+    | None = None,
     semantics: MutableSet[bytes] | None = None,
     request_writer: Callable[[Row], None] | None = None,
     source_writer: Callable[[Row], None] | None = None,

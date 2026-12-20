@@ -8,7 +8,8 @@ or threshold. The [scoring contract](STAGE13_SCORING_CONTRACT.md),
 [S14.2](stage14/S14_2_ADOPTION_V1.md) and
 [D094](../DECISIONS.md#d094--geocode-the-supplied-address) apply unchanged.
 DEVELOPMENT input stays behind the Goethe-NHR guard and an unissued release,
-so nothing here permits real execution.
+so nothing here permits real execution. See the [pre-admission checks](STAGE13_CONTROLLED_INPUT.md)
+and [proposed evaluation protocol](STAGE13_14_EVALUATION_PROTOCOL.md).
 
 ## What it does
 
@@ -29,6 +30,12 @@ unique. Two files with identical content would share stable IDs, so the
 trace join refuses them (`DUPLICATE_SOURCE`) before producing any output.
 Such files go through the separate per-file delivery path, which keeps every
 copy. See the [Stage 13 occurrence handoff](STAGE13_OCCURRENCE_HANDOFF_V1.md).
+
+For blinded review, `VerifiedScores.review_addresses` replays the complete
+publication before returning a synthetic address map. Each entry is keyed by
+occurrence and the source and score digests. The [Stage 14 review](stage14/OFFLINE_REVIEW.md)
+checks that these entries match every packet and the publication pin. The
+address map remains separate from the scoring and matching algorithms.
 
 ## Safety properties
 
@@ -59,16 +66,21 @@ copy. See the [Stage 13 occurrence handoff](STAGE13_OCCURRENCE_HANDOFF_V1.md).
 
 Stage 14 needs pyproj. On the development Mac, combine the project and
 geographic environments as described in the
-[Stage 14 walkthrough](STAGE14_OFFLINE_IMPLEMENTATION.md#operator-walkthrough):
+[Stage 14 walkthrough](STAGE14_OFFLINE_IMPLEMENTATION.md#operator-walkthrough).
+Keep the checkout, including its Git revision and Python sources, unchanged
+until the independent reopen finishes. Stage 14 checks the implementation
+digest again at that point.
 
 ```sh
+umask 077
 geo="${V01_GEO_ENV:?}"; project="${V01_ENV:?}"
 export PROJ_NETWORK=OFF PROJ_DATA="$geo/share/proj"
 export PYTHONPATH="src:scripts:tests:$project/lib/python3.14/site-packages:$geo/lib/python3.14/site-packages"
 "$project/bin/python" -m pytest -q tests/test_stage13_source_trace.py \
   tests/test_stage13_trace_join.py tests/test_stage13_stream_evaluation.py \
   tests/test_stage13_score_recovery.py tests/test_stage13_sqlite_scratch.py \
-  tests/test_stage14_registered_evidence.py
+  tests/test_stage14_registered_evidence.py tests/test_stage13_controlled_input.py \
+  tests/test_stage13_review_protocol.py tests/test_stage14_review_evaluation.py
 "$project/bin/python" -m pytest -q tests/test_stage13_registered.py \
   tests/test_stage13_development_handoff.py   # end to end, about 15 minutes
 ```
@@ -88,11 +100,12 @@ export PYTHONPATH="src:scripts:tests:$project/lib/python3.14/site-packages:$geo/
   same feed, because only Stage 14 builds the packet. The source and score
   totals are the independent part of the check.
 - The Stage 14 spool in `matching_v01/stream.py` and the per-file delivery
-  store keep their designed file spill for bounded memory. SQLite writes those
-  temporary files under `TMPDIR`, which the quickstart and wrapper set to a
-  private directory; set it the same way for any other run. Every statement
-  they run reads in key order (tested), so only small statement journals can
-  spill.
+  store keep their designed file spill for bounded memory. No statement needs
+  a temporary sort (tested), but subquery lists and statement journals can
+  still spill, and their size grows with the population. SQLite writes them
+  under `TMPDIR`: the quickstart sets it to a private directory, while the
+  wrapper passes the caller's value through. Set `TMPDIR` to a private
+  controlled directory for every run.
 - The trace join leaves its sorted copies of the Stage 8 relations in the
   private scratch database after success. Delete the scratch with the run's
   other controlled working files. Under the 64 MB DuckDB limit, building the

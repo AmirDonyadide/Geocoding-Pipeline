@@ -9,6 +9,7 @@ from random import Random
 
 from ..delivery_v01.inputs import DeliveryError, Row
 from ..preprocessing.stages import s12_b2_contract as b2
+from ..preprocessing.stages.s01_identity import stable_source_row_id_v1
 from .evaluation import SourceKey, UnitMetrics, _digest, _source_record
 
 VERSION = "STAGE13_SYNTHETIC_CONNECTED_GROUPS_V1"
@@ -22,6 +23,7 @@ class Groups:
     membership_sha256: str
     membership: dict[SourceKey, str]
     information_complete: bool
+    file_content_bound: bool = False
 
     def record(self) -> Row:
         sizes = Counter(self.membership.values())
@@ -30,7 +32,8 @@ class Groups:
             "population_scope": b2.SYNTHETIC,
             "population_sha256": self.population_sha256,
             "membership_sha256": self.membership_sha256,
-            "edge_types": list(EDGE_TYPES),
+            "edge_types": list(EDGE_TYPES)
+            + (["FILE_CONTENT"] if self.file_content_bound else []),
             "information_complete": self.information_complete,
             "group_count": len(sizes),
             "largest_group_rows": max(sizes.values(), default=0),
@@ -48,6 +51,7 @@ def connect_groups(
     *,
     scope: str,
     population_sha256: str,
+    file_digests: Mapping[str, bytes] | None = None,
 ) -> Groups:
     """None marks incomplete declared entity membership for a source occurrence."""
     if scope != b2.SYNTHETIC:
@@ -55,10 +59,13 @@ def connect_groups(
     _digest(population_sha256)
     if set(requests) != set(entities) or not requests:
         raise DeliveryError("STAGE13_GROUPS_MEMBERSHIP_TOTALITY")
-    if len({source[2] for source in requests}) != len(requests) or len(
-        {source[:2] for source in requests}
-    ) != len(requests):
+    if len({source[:2] for source in requests}) != len(requests):
         raise DeliveryError("STAGE13_GROUPS_DUPLICATE_SOURCE")
+    if file_digests is None:
+        if len({source[2] for source in requests}) != len(requests):
+            raise DeliveryError("STAGE13_GROUPS_DUPLICATE_SOURCE")
+    elif set(file_digests) != {source[0] for source in requests}:
+        raise DeliveryError("STAGE13_GROUPS_FILE_INVENTORY")
 
     parent = {source: source for source in requests}
     first: dict[tuple[str, str | bytes], SourceKey] = {}
@@ -74,6 +81,18 @@ def connect_groups(
             raise DeliveryError("STAGE13_GROUPS_INVALID_SOURCE")
         _digest(source[2].hex())
         edges: list[tuple[str, str | bytes]] = [(EDGE_TYPES[0], source[0])]
+        if file_digests is not None:
+            file_sha = file_digests[source[0]]
+            if (
+                type(file_sha) is not bytes
+                or len(file_sha) != 32
+                or source[1] >= 2**64
+                or stable_source_row_id_v1(file_sha, source[1]) != source[2]
+            ):
+                raise DeliveryError("STAGE13_GROUPS_FILE_IDENTITY")
+            # A separate namespace keeps repeated file bytes together even
+            # when the rows have no eligible request or declared entity.
+            edges.append(("FILE_CONTENT", file_sha))
         for semantic in set(requests[source]):
             _digest(semantic.hex())
             edges.append((EDGE_TYPES[1], semantic))
@@ -96,6 +115,11 @@ def connect_groups(
     graph = [
         {
             **_source_record(source),
+            **(
+                {"file_sha256": file_digests[source[0]].hex()}
+                if file_digests is not None
+                else {}
+            ),
             "queries": sorted(q.hex() for q in set(requests[source])),
             "entities": sorted(set(entities[source] or ()))
             if entities[source] is not None
@@ -115,6 +139,7 @@ def connect_groups(
         ),
         membership,
         complete,
+        file_digests is not None,
     )
 
 

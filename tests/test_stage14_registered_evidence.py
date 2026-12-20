@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from safe_geocoding_pipeline.matching_v01 import boundary, final_input, model, publication, stream
+from safe_geocoding_pipeline.matching_v01 import (
+    boundary,
+    final_input,
+    model,
+    publication,
+    stream,
+)
 from safe_geocoding_pipeline.matching_v01.fixtures import Feature, Request, make
 
 
@@ -22,7 +28,14 @@ def packets() -> Iterator[model.Packet]:
 def counts(rows: list[model.Packet]) -> dict[str, int]:
     return {
         "sources": len(rows),
-        "requests": len({x["query_semantic_id"] for p in rows for x in p.row.links if x["query_semantic_id"] is not None}),
+        "requests": len(
+            {
+                x["query_semantic_id"]
+                for p in rows
+                for x in p.row.links
+                if x["query_semantic_id"] is not None
+            }
+        ),
         "candidates": len({c.key for p in rows for c in p.row.score.candidates}),
         "associations": sum(len(p.row.score.candidates) for p in rows),
     }
@@ -30,7 +43,10 @@ def counts(rows: list[model.Packet]) -> dict[str, int]:
 
 def test_sorted_receipt_equals_independent_reference(tmp_path: Path) -> None:
     rows = list(packets())
-    assert rows[0].row.source["source_file_sha256"] == rows[1].row.source["source_file_sha256"]
+    assert (
+        rows[0].row.source["source_file_sha256"]
+        == rows[1].row.source["source_file_sha256"]
+    )
     assert rows[0].r != rows[1].r
     expected = stream.fixture_feed(lambda: reversed(rows)).expected
     actual = final_input._receipt(lambda: iter(rows), counts(rows), tmp_path)
@@ -67,13 +83,20 @@ def test_incomplete_stream_and_duplicate_occurrence(tmp_path: Path) -> None:
     assert not list(tmp_path.iterdir())
 
 
-def test_many_occurrences_and_shared_requests_publish_and_reopen(tmp_path: Path) -> None:
+def test_many_occurrences_and_shared_requests_publish_and_reopen(
+    tmp_path: Path,
+) -> None:
     def factory() -> Iterator[model.Packet]:
         for index in range(129):
             yield make((Request(1, (Feature(),)),), name=f"file-{index:04d}.csv")
 
     metadata = counts(list(factory()))
-    assert metadata == {"sources": 129, "requests": 1, "candidates": 1, "associations": 129}
+    assert metadata == {
+        "sources": 129,
+        "requests": 1,
+        "candidates": 1,
+        "associations": 129,
+    }
     receipt = final_input._receipt(factory, metadata, tmp_path)
     feed = model.Feed(receipt, factory)
     target = tmp_path / "decisions"
@@ -89,13 +112,18 @@ def test_many_occurrences_and_shared_requests_publish_and_reopen(tmp_path: Path)
 def test_stage13_binding_rejects_malformed_pin(pin: str) -> None:
     original = next(packets())
     with pytest.raises(ValueError):
-        boundary.check_binding({**original.row.binding, "stage13_publication_sha256": pin})
+        boundary.check_binding(
+            {**original.row.binding, "stage13_publication_sha256": pin}
+        )
 
 
 def test_stage13_pin_is_part_of_published_provenance(tmp_path: Path) -> None:
     def factory(pin: str) -> Iterator[model.Packet]:
         for packet in packets():
-            row = replace(packet.row, binding={**packet.row.binding, "stage13_publication_sha256": pin})
+            row = replace(
+                packet.row,
+                binding={**packet.row.binding, "stage13_publication_sha256": pin},
+            )
             yield boundary.bind(row, packet.raw, packet.anchors, packet.authority)
 
     feed = stream.fixture_feed(lambda: factory("a" * 64))
@@ -108,19 +136,36 @@ def test_stage13_pin_is_part_of_published_provenance(tmp_path: Path) -> None:
         publication.reopen(target, changed, pin)
 
 
-def test_company_metadata_preserves_decision_and_coordinate_outcome(tmp_path: Path) -> None:
+def test_company_metadata_preserves_decision_and_coordinate_outcome(
+    tmp_path: Path,
+) -> None:
     def result(metadata: dict[str, Any]) -> dict[str, Any]:
         packet = make((Request(1, (Feature(),)),), metadata=metadata)
         feed = stream.fixture_feed(lambda: [packet])
         with stream.admitted(feed, tmp_path) as inv:
             (output,) = [r.decision for _, r in inv.results()]
-        return {key: output[key] for key in ("decision_status", "granularity", "longitude", "latitude", "point_usable", "reasons")}
+        return {
+            key: output[key]
+            for key in (
+                "decision_status",
+                "granularity",
+                "longitude",
+                "latitude",
+                "point_usable",
+                "reasons",
+            )
+        }
 
-    assert result({}) == result({"company": "Invented", "occupancy": "unknown", "activity": "closed"})
+    assert result({}) == result(
+        {"company": "Invented", "occupancy": "unknown", "activity": "closed"}
+    )
 
 
 def stage13_totals(rows: list[model.Packet]) -> dict[str, str]:
-    from safe_geocoding_pipeline.scoring_v01.registered import handoff_totals, occurrence_digests
+    from safe_geocoding_pipeline.scoring_v01.registered import (
+        handoff_totals,
+        occurrence_digests,
+    )
 
     return handoff_totals(sorted(occurrence_digests(p.row) for p in rows))
 
@@ -128,14 +173,19 @@ def stage13_totals(rows: list[model.Packet]) -> dict[str, str]:
 def test_received_sources_and_scores_must_match_stage13_totals(tmp_path: Path) -> None:
     rows = list(packets())
     published = {**counts(rows), **stage13_totals(rows)}
-    assert final_input._receipt(lambda: iter(rows), published, tmp_path) == final_input._receipt(
-        lambda: iter(rows), counts(rows), tmp_path
-    )
+    assert final_input._receipt(
+        lambda: iter(rows), published, tmp_path
+    ) == final_input._receipt(lambda: iter(rows), counts(rows), tmp_path)
     first = rows[0].row
     changed_source = replace(first, source={**first.source, "postcode": "99999"})
-    changed_score = replace(first, score=replace(first.score, agreements={"changed": 1}))
+    changed_score = replace(
+        first, score=replace(first.score, agreements={"changed": 1})
+    )
     for other in (changed_source, changed_score):
-        stage13 = {**counts(rows), **stage13_totals([replace(rows[0], row=other), *rows[1:]])}
+        stage13 = {
+            **counts(rows),
+            **stage13_totals([replace(rows[0], row=other), *rows[1:]]),
+        }
         with pytest.raises(ValueError, match="STAGE13_HANDOFF_MISMATCH"):
             final_input._receipt(lambda: iter(rows), stage13, tmp_path)
     missing = {**counts(rows), **stage13_totals(rows[1:])}
@@ -149,5 +199,7 @@ def test_partial_stage13_totals_are_refused(tmp_path: Path) -> None:
     totals = stage13_totals(rows)
     for key in totals:
         with pytest.raises(ValueError, match="STAGE13_HANDOFF_TOTALS"):
-            final_input._receipt(lambda: iter(rows), {**counts(rows), key: totals[key]}, tmp_path)
+            final_input._receipt(
+                lambda: iter(rows), {**counts(rows), key: totals[key]}, tmp_path
+            )
     assert not list(tmp_path.iterdir())

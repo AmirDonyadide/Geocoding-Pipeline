@@ -1,7 +1,8 @@
 # Stage 13 DEVELOPMENT evaluation proposal
 
-Stage 12A is the active scientific workflow. This proposal is for a later,
-separately authorized DEVELOPMENT evaluation. The adopted Stage 13 contract
+[Stage 12A is accepted](../../HANDOVER.md#stage-checklist) for catalogue and
+lineage. This proposal and the [joint evaluation protocol](STAGE13_14_EVALUATION_PROTOCOL.md)
+await review before separately authorized DEVELOPMENT evaluation. The adopted Stage 13 contract
 requires independent adjudication, comparison with original Pelias order,
 and grouped validation. The label protocol, primary-query preference, analysis
 cohorts, and uncertainty procedure below are proposed decisions. The adopted

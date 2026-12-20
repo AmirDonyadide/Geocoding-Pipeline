@@ -83,8 +83,8 @@ class GeographicIndex:
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
         # Temporary data spills to files so memory stays bounded. SQLite
-        # places them under TMPDIR, which the wrappers set to a private
-        # directory. Every statement reads in key order (tested).
+        # places them under TMPDIR, which the caller must set to a private
+        # directory. No statement needs a temporary sort (tested).
         db.executescript("""
         pragma cache_size=-4096;
         pragma temp_store=file;
@@ -441,6 +441,7 @@ def admitted(feed: Feed, scratch: Path) -> Iterator[Inventory]:
     with TemporaryDirectory(dir=scratch) as root:
         path = Path(root) / "inventory.sqlite"
         from ..preprocessing.stages import s12_storage as storage
+
         storage.write(path, b"")
         with closing(sqlite3.connect(path)) as db:
             yield Inventory(db, feed)

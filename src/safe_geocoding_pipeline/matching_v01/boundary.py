@@ -156,7 +156,10 @@ def check_binding(binding: Row) -> None:
     if "stage13_publication_sha256" in binding:
         value = binding["stage13_publication_sha256"]
         check(isinstance(value, str) and len(value) == 64, "STAGE13_PUBLICATION")
-        check(len(bytes.fromhex(value)) == 32 and value == value.lower(), "STAGE13_PUBLICATION")
+        check(
+            len(bytes.fromhex(value)) == 32 and value == value.lower(),
+            "STAGE13_PUBLICATION",
+        )
     kind = binding["projection_kind"]
     check(kind in (FIXTURE, b2.SYNTHETIC + "_" + pub.FINAL), "FINAL_REQUIRED")
     for field in (

@@ -25,11 +25,15 @@ from ..preprocessing.stages import s12_b2_contract as b2
 from ..preprocessing.stages import s12_b2_publication as publication
 from ..preprocessing.stages import s12_storage as storage
 from ..preprocessing.stages.s01_identity import stable_source_row_id_v1
+from ..preprocessing.stages.s02_harmonization import (
+    NATIVE_ADDRESS_COLUMNS,
+    STANDARD_ADDRESS_COLUMNS,
+)
 from ..preprocessing.stages.s10_query_input import AcceptedInputs
 from ..preprocessing.stages.s11_semantic_input import Inputs
 from ..preprocessing.stages.s12_b2_evidence import Records
 from ..preprocessing.stages.s12_b2_lineage import LineageProjection
-from . import development, policy, source_trace
+from . import controlled_input, development, policy, source_trace
 
 VERSION = "stage13_registered_occurrences_v2"
 MAX_FRAME = 16 * 1024 * 1024
@@ -125,6 +129,22 @@ class FinalProjection:
             and manifest["failures"] == manifest["unprocessed"] == 0,
             "FINAL_PINS",
         )
+        controlled_input.validate_final_metadata(
+            controlled_input.FinalMetadataPins(
+                b2.SYNTHETIC,
+                self.expected_manifest_sha256,
+                self.expected_n_decision_sha256,
+                self.expected_profile_sha256,
+                self.expected_limit,
+            ),
+            manifest=manifest,
+            observed_manifest_sha256=reader.expected_hash.hex(),
+            catalog_binding=reader.catalog.binding,
+            lineage_scope=self.lineage.population_scope,
+            lineage_binding=self.lineage.binding,
+            lineage_binding_sha256=self.lineage.binding_sha256,
+            observed_limit=reader.observation.size,
+        )
         _check(
             hashlib.sha256(
                 (
@@ -179,6 +199,16 @@ class VerifiedScores:
         _check(b2.digest(self.manifest) == self.sha256, "MANIFEST_PIN")
         _paths(self.root, scratch, self.projection)
         yield from _replay(self, scratch, sealed=True)
+
+    def review_addresses(self, scratch: Path) -> dict[tuple[Key, bytes, bytes], Row]:
+        """Release only address fields after a complete, verified synthetic replay."""
+        self.projection.admit()
+        _check(b2.digest(self.manifest) == self.sha256, "MANIFEST_PIN")
+        _paths(self.root, scratch, self.projection)
+        addresses: dict[tuple[Key, bytes, bytes], Row] = {}
+        for _ in _replay(self, scratch, sealed=True, addresses=addresses):
+            pass
+        return addresses
 
 
 def _paths(root: Path, scratch: Path, projection: FinalProjection) -> None:
@@ -461,6 +491,7 @@ def _process(
     manifest: Row,
     *,
     writing: bool,
+    addresses: dict[tuple[Key, bytes, bytes], Row] | None = None,
 ) -> Iterator[development.DevelopmentRow]:
     storage.reserve(scratch)
     inventory = _Inventory(scratch / "index.sqlite")
@@ -481,6 +512,16 @@ def _process(
                         _check(stream.read(len(frame)) == frame, "REPLAY_MISMATCH")
                     size += len(frame)
                     digest.update(frame)
+                if addresses is not None:
+                    original = dossier["original_lines"]
+                    addresses[occurrence_digests(row)] = dict(
+                        country=row.source["country_iso_code"],
+                        postcode=row.source["postcode"],
+                        locality=row.source["city"],
+                        admin=row.source["region_in_country"],
+                        standard_lines=[original[k] for k in STANDARD_ADDRESS_COLUMNS],
+                        native_lines=[original[k] for k in NATIVE_ADDRESS_COLUMNS],
+                    )
                 yield row
         manifest.update(
             inventory.summary(projection),
@@ -510,12 +551,23 @@ def _metadata(root: Path, expected: str, *, sealed: bool) -> Row:
 
 
 def _replay(
-    scores: VerifiedScores, scratch: Path, *, sealed: bool
+    scores: VerifiedScores,
+    scratch: Path,
+    *,
+    sealed: bool,
+    addresses: dict[tuple[Key, bytes, bytes], Row] | None = None,
 ) -> Iterator[development.DevelopmentRow]:
     before = _metadata(scores.root, scores.sha256, sealed=sealed)
     rebuilt: Row = {}
     with _data(scores.root, False) as stream:
-        yield from _process(scores.projection, scratch, stream, rebuilt, writing=False)
+        yield from _process(
+            scores.projection,
+            scratch,
+            stream,
+            rebuilt,
+            writing=False,
+            addresses=addresses,
+        )
     _check(
         before
         == rebuilt

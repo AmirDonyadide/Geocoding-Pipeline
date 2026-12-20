@@ -84,7 +84,7 @@ all logical payloads and remaining bindings, and requires rejection if
 substituted for the registered vector. It never rewrites those four hashes.
 
 For the two prior B2 populations use the separately verified replay packets
-from the Stage 12–14 integration with `--case direct --rows "$prior/trial/direct/verified.rows"`
+from the [Stage 12–14 integration](../stages/STAGE14_OFFLINE_IMPLEMENTATION.md#prompt-23-integration) with `--case direct --rows "$prior/trial/direct/verified.rows"`
 or `--case reuse --rows "$prior/trial/reuse/verified.rows"`. Set `prior` to
 the original integration evidence directory. These were checked against
 the source, score and complete input digests of the two manifest children of
@@ -166,7 +166,11 @@ has a single candidate. Eight other associations remain unjudged. No
 ranking gain can be inferred. Report eligible and returned rows over all
 R, accepted and unjudged accepted rows separately, key agreement only among
 labeled acceptances, and uncertainty coverage only among points with a
-test location. Highest defensible tier and method remain unjudged.
+test location. Highest defensible tier and method remain unjudged in this
+historical sheet. The separate [blinded review](../stages/stage14/OFFLINE_REVIEW.md)
+exercises those judgments with independent synthetic answers. The current
+B2 baseline uses [Q1 then Q2](../stages/STAGE13_14_EVALUATION_PROTOCOL.md).
+The small standalone controls have no canonical primary family.
 Country strata expose the selection effect. The original cases have no
 new labels. Group by files, shared requests, repeated content and addresses,
 common positions, controls and linked truth. The B2 cases each form one

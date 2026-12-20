@@ -293,8 +293,11 @@ class Feed:
     def protect(self, path: Path) -> None:
         if self.originals:
             root = path.resolve()
-            check(root == path and all(not root.is_relative_to(p)
-                  for p in self.originals), "INPUT_OVERLAP")
+            check(
+                root == path
+                and all(not root.is_relative_to(p) for p in self.originals),
+                "INPUT_OVERLAP",
+            )
 
 
 @dataclass

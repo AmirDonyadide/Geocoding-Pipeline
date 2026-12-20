@@ -48,8 +48,9 @@ civic or positional truth. No private archive was searched.
    policies, tolerances and denominators before analysis. Unknown edges,
    later leakage or an inseparable group preclude confirmatory splitting.
    Use descriptive results only when independent groups are insufficient.
-   `scoring_v01.grouped` is a synthetic reference with a narrower identity
-   domain. Never pass real rows under its synthetic flag.
+   [The joint protocol](../stages/STAGE13_14_EVALUATION_PROTOCOL.md) uses
+   `scoring_v01.reserve` to rehearse file-digest grouping and exposure checks.
+   Never pass real rows under its synthetic flag.
 4. Fix a census on the authorized frame or predeclare the plan's weighted
    sampling design. Hold every R and its complete K pool fixed for strict,
    restricted inspection and suggestion-assisted review. Explicitly
@@ -58,6 +59,7 @@ civic or positional truth. No private archive was searched.
    is no assertion. Keep operators separate from truth adjudication.
    Bind the blinded presentation, two independent reviews and independent
    third adjudication following `blinded_labels.prepare/review/resolve`.
+   For Stage 14 use the separate [identity and position forms](../stages/stage14/OFFLINE_REVIEW.md).
    These synthetic-only templates require an approved real adapter.
    Keep all judgments. Hide ordering, scores, method outcomes and reviewer
    identities from adjudicators. Validate address keys, highest supported

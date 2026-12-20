@@ -15,6 +15,7 @@ from ..preprocessing.stages.s11_semantic_input import Inputs
 from ..preprocessing.stages.s12_b2_evidence import Records
 from ..preprocessing.stages.s12_b2_lineage import LineageProjection
 from . import development, evaluation, policy, stream_evaluation
+from .primary import verify_plan
 
 VERSION = "STAGE13_SYNTHETIC_B2_PAIRED_EVALUATION_V1"
 LABELS_VERSION = "STAGE13_SYNTHETIC_B2_RELEVANCE_V1"
@@ -29,26 +30,45 @@ def _fixture_document(path: Path, expected_sha: str) -> Row:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         before = os.fstat(fd)
-        if (not stat.S_ISREG(before.st_mode)
-                or stat.S_IMODE(before.st_mode) != 0o600
-                or before.st_size > MAX_FIXTURE_DOCUMENT_BYTES):
-            raise DeliveryError('STAGE13_EVAL_FIXTURE_DOCUMENT_LIMIT')
-        with os.fdopen(fd, 'rb', closefd=False) as handle:
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size > MAX_FIXTURE_DOCUMENT_BYTES
+        ):
+            raise DeliveryError("STAGE13_EVAL_FIXTURE_DOCUMENT_LIMIT")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
             raw = handle.read(MAX_FIXTURE_DOCUMENT_BYTES + 1)
         after = os.fstat(fd)
-        if (len(raw) != before.st_size or len(raw) > MAX_FIXTURE_DOCUMENT_BYTES
-                or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
-            raise DeliveryError('STAGE13_EVAL_FIXTURE_DOCUMENT_CHANGED')
+        if (
+            len(raw) != before.st_size
+            or len(raw) > MAX_FIXTURE_DOCUMENT_BYTES
+            or (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            )
+            != (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            )
+        ):
+            raise DeliveryError("STAGE13_EVAL_FIXTURE_DOCUMENT_CHANGED")
     finally:
         os.close(fd)
     if b2.sha(raw).hex() != expected_sha:
-        raise DeliveryError('STAGE13_EVAL_INPUT_HASH_MISMATCH')
+        raise DeliveryError("STAGE13_EVAL_INPUT_HASH_MISMATCH")
     result: Row = json.loads(raw)
     return result
 
 
-def _scratch_separation(scratch: Path, evaluation_scratch: Path, originals: tuple[Path, ...]) -> None:
+def _scratch_separation(
+    scratch: Path, evaluation_scratch: Path, originals: tuple[Path, ...]
+) -> None:
     """Refuse writes under or above pinned input roots before creating scratch."""
     targets = (scratch.resolve(), evaluation_scratch.resolve())
     for path in (scratch, evaluation_scratch):
@@ -58,8 +78,7 @@ def _scratch_separation(scratch: Path, evaluation_scratch: Path, originals: tupl
     for target in targets:
         pairs.extend((target, original.resolve()) for original in originals)
     if any(a == b or a in b.parents or b in a.parents for a, b in pairs):
-        raise DeliveryError('STAGE13_EVAL_SCRATCH_OVERLAP')
-
+        raise DeliveryError("STAGE13_EVAL_SCRATCH_OVERLAP")
 
 
 def _ranking(row: development.DevelopmentRow) -> evaluation.SourceRanking:
@@ -100,9 +119,16 @@ def _ranking(row: development.DevelopmentRow) -> evaluation.SourceRanking:
 
 
 def _evaluation_inputs(
-    reader: publication.ArtifactReader, lineage: LineageProjection, stage10: Inputs,
-    labels_path: Path, labels_sha256: str, plan_path: Path, plan_sha256: str,
-    expected_n_decision_sha256: str, *, bounded: bool = False,
+    reader: publication.ArtifactReader,
+    lineage: LineageProjection,
+    stage10: Inputs,
+    labels_path: Path,
+    labels_sha256: str,
+    plan_path: Path,
+    plan_sha256: str,
+    expected_n_decision_sha256: str,
+    *,
+    bounded: bool = False,
 ) -> tuple[Row, Row, Row, list[int]]:
     if (
         reader.manifest["population_scope"] != b2.SYNTHETIC
@@ -132,6 +158,7 @@ def _evaluation_inputs(
             raise DeliveryError("STAGE13_EVAL_LABEL_OR_PLAN_BINDING_INVALID")
 
     depths = evaluation._top_depths(plan, reader.observation.size)
+    verify_plan(plan["primary_queries"], reader.catalog.family_mapback())
     return expected, labels, plan, depths
 
 
@@ -156,8 +183,14 @@ def compare_development_fixture(
     consumes the entire verified scorer stream before returning any result.
     """
     expected, labels, plan, depths = _evaluation_inputs(
-        reader, lineage, stage10, labels_path, labels_sha256, plan_path,
-        plan_sha256, expected_n_decision_sha256,
+        reader,
+        lineage,
+        stage10,
+        labels_path,
+        labels_sha256,
+        plan_path,
+        plan_sha256,
+        expected_n_decision_sha256,
     )
     scored = list(
         development.score_development_fixture(
@@ -225,41 +258,69 @@ def compare_development_fixture_streaming(
     accumulator accepts larger overall populations without monolithic JSON. This adapter does not authorize real data admission.
     """
     expected, labels, plan, depths = _evaluation_inputs(
-        reader, lineage, stage10, labels_path, labels_sha256, plan_path,
-        plan_sha256, expected_n_decision_sha256, bounded=True,
+        reader,
+        lineage,
+        stage10,
+        labels_path,
+        labels_sha256,
+        plan_path,
+        plan_sha256,
+        expected_n_decision_sha256,
+        bounded=True,
     )
 
     from .registered import FinalProjection
 
     projection = FinalProjection(
-        reader, lineage, stage10, stage10_root, stage11_root, records,
-        expected_n_decision_sha256, reader.expected_hash.hex(),
-        reader.manifest['publication_bindings']['profile_sha256'], reader.observation.size,
+        reader,
+        lineage,
+        stage10,
+        stage10_root,
+        stage11_root,
+        records,
+        expected_n_decision_sha256,
+        reader.expected_hash.hex(),
+        reader.manifest["publication_bindings"]["profile_sha256"],
+        reader.observation.size,
     )
     _scratch_separation(
-        scratch, evaluation_scratch, (*projection.originals(), labels_path, plan_path),
+        scratch,
+        evaluation_scratch,
+        (*projection.originals(), labels_path, plan_path),
     )
 
     def rankings() -> Iterator[evaluation.SourceRanking]:
         for row in development.score_development_fixture(
-            reader, lineage=lineage, stage10=stage10, stage10_root=stage10_root,
-            stage11_root=stage11_root, records=records,
-            expected_n_decision_sha256=expected_n_decision_sha256, scratch=scratch,
+            reader,
+            lineage=lineage,
+            stage10=stage10,
+            stage10_root=stage10_root,
+            stage11_root=stage11_root,
+            records=records,
+            expected_n_decision_sha256=expected_n_decision_sha256,
+            scratch=scratch,
         ):
             ranked = _ranking(row)
             scored_writer(row)
             yield ranked
 
     return stream_evaluation.compare_stream(
-        rankings(), labels['labels'], plan['primary_queries'], depths,
+        rankings(),
+        labels["labels"],
+        plan["primary_queries"],
+        depths,
         {
-            **expected, 'version': VERSION, 'population_scope': b2.SYNTHETIC,
-            'fixture_result_limit': reader.observation.size,
-            'scoring_contract_sha256': policy.CONTRACT_SHA256,
-            'labels_sha256': labels_sha256, 'plan_sha256': plan_sha256,
+            **expected,
+            "version": VERSION,
+            "population_scope": b2.SYNTHETIC,
+            "fixture_result_limit": reader.observation.size,
+            "scoring_contract_sha256": policy.CONTRACT_SHA256,
+            "labels_sha256": labels_sha256,
+            "plan_sha256": plan_sha256,
         },
-        scratch=evaluation_scratch, request_writer=request_writer,
+        scratch=evaluation_scratch,
+        request_writer=request_writer,
         source_writer=source_writer,
-        expected_sources=reader.catalog.binding['source_count'],
+        expected_sources=reader.catalog.binding["source_count"],
         population_scope=b2.SYNTHETIC,
     )

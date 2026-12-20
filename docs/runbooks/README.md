@@ -9,10 +9,12 @@ The [handover](../../HANDOVER.md) records accepted work and remaining work.
 
 | Goal | Guide | Scope |
 |---|---|---|
+| Track readiness for the full production run | [Production checklist](PRODUCTION_READINESS_CHECKLIST.md) | Stage 12B throughput, qualification, evaluation, pilots and release |
 | Inspect files, candidates, decisions or recovery | [Per-file delivery](PER_FILE_DELIVERY.md) | Current synthetic example, output dictionary and experimental suggestions |
 | Prepare a future real-data validation | [DEVELOPMENT feasibility](DEVELOPMENT_FEASIBILITY.md) | Input lineage, untouched groups, blinded review and denominators |
 | Compare fixed Stage 2 and 3 review artifacts | [Controlled comparison](DEVELOPMENT_REVIEW.md) | Authorized 500-row DEVELOPMENT review only |
-| Review the proposed evaluation sequence | [Feasibility protocol](DEVELOPMENT_FEASIBILITY.md) | Future approval and evidence requirements |
+| Review both evaluation stages before looking at outcomes | [Joint protocol](../stages/STAGE13_14_EVALUATION_PROTOCOL.md) | Proposed primary query, prior exposure, group reserve, independent judgments and measures |
+| Rehearse address and position review | [Blinded Stage 14 forms](../stages/stage14/OFFLINE_REVIEW.md) | Synthetic originals, two reviewers, adjudication and precision bounds |
 | Explore geographic precision and abstention | [Geographic walkthrough](STAGE12_14_GEOGRAPHY.md) | Invented geographic controls and small fixed examples |
 | Reproduce the original DEVELOPMENT-shaped integration | [Stage 12–14 replay](STAGE12_14_OFFLINE.md) | Requires the original private synthetic publications and pinned producer |
 | Exercise calibration reuse and direct retrieval | [Stage 12 local run](STAGE12_LOCAL.md) | Synthetic C=5, T=12 and fixture N only |

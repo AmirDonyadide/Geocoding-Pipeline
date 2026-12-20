@@ -72,7 +72,9 @@ def world(tmp_path: Path) -> tuple[Any, list[development.DevelopmentRow]]:
     def register(db: Any) -> None:
         for name, path in paths.items():
             if name != "original_lines":
-                db.execute(f"create view {name} as select * from " + parquet_sql([path]))
+                db.execute(
+                    f"create view {name} as select * from " + parquet_sql([path])
+                )
 
     accepted = SimpleNamespace(
         binding={"SYNTHETIC_ONLY": True},
@@ -179,7 +181,11 @@ def test_per_row_lookups_use_indexed_scratch_copies(
     # Everything after the single ordered source join is a per-row lookup.
     per_row = queries[1:]
     assert per_row and all("trace_" in q for q in per_row)
-    for view in ("stage08_occurrence", "candidate_evidence", "parser_component_evidence"):
+    for view in (
+        "stage08_occurrence",
+        "candidate_evidence",
+        "parser_component_evidence",
+    ):
         assert not any(view in q for q in per_row)
 
 
@@ -193,7 +199,9 @@ def test_duplicate_content_files_are_refused_before_output(tmp_path: Path) -> No
         records = pq.read_table(path).to_pylist()
         copy = {**records[2], "source_file": "identical-copy.csv"}
         pq.write_table(pa.Table.from_pylist([*records, copy]), path)
-    rows.append(replace(rows[2], source={**rows[2].source, "source_file": "identical-copy.csv"}))
+    rows.append(
+        replace(rows[2], source={**rows[2].source, "source_file": "identical-copy.csv"})
+    )
     stream = trace_join.attach(lineage, iter(rows), tmp_path / "out")
     with pytest.raises(DeliveryError, match="DUPLICATE_SOURCE"):
         next(stream)

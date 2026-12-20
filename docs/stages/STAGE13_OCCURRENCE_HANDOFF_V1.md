@@ -4,7 +4,13 @@
 
 ## Local use
 
-Use the project interpreter and checkout. Set `E` to the original private
+This archival walkthrough requires the original producer checkout and
+its matching interpreter and evidence. Its runtime fingerprint covers
+the Python sources. Do not substitute current code for those historical
+pins. To generate and replay both branches on the current checkout, use
+the [registered score tests](STAGE13_REGISTERED_SCORES.md#running-the-tests).
+
+Set `E` to the original private
 Prompt 19 evidence root and `PY` to the absolute project Python. Both examples
 are pinned to their original paths. All output and scratch go outside the
 originals. The parent must be private. No endpoints, credential access, new

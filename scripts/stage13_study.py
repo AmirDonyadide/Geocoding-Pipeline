@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,8 @@ from safe_geocoding_pipeline.scoring_v01 import (
     grouped,
     policy,
 )
+from safe_geocoding_pipeline.scoring_v01.primary import primary as primary
+from safe_geocoding_pipeline.scoring_v01.primary import verify_plan
 from stage13_handoff import Row, encode, require
 
 # Fictional independent geography card keyed by the fixture generator's file and
@@ -95,22 +96,6 @@ def _resolve(cases: list[Row], binding: Row) -> tuple[Row, Row]:
         targets=TARGETS,
         gazetteer=GAZETTEER,
     )
-
-
-def primary(links: Sequence[Row], native_first: bool = False) -> bytes | None:
-    families = [("STANDARD", "Q1"), ("NATIVE", "Q2")]
-    for role, family in families[::-1] if native_first else families:
-        ids = {
-            link["query_semantic_id"]
-            for link in links
-            if link["representation"] == role
-            and link["family"] == family
-            and link["query_semantic_id"] is not None
-        }
-        require(len(ids) <= 1, "PRIMARY")
-        if ids:
-            return bytes(next(iter(ids)))
-    return None
 
 
 def _pairs() -> ev.Results:
@@ -300,8 +285,17 @@ def evaluate(
 ) -> Row:
     binding = {k: rows[0].binding[v] for k, v in experiments.BINDINGS.items()}
     limit = rows[0].binding["result_limit"]
-    labels = ev._read_json(root / "labels.json", pins["labels"])
     plan = ev._read_json(root / "plan.json", pins["plan"])
+    # The paired comparison and fixed-pool diagnostics must use one baseline.
+    verify_plan(
+        plan["primary_queries"],
+        (
+            {**link, **ev._source_record(ev._source(row.source))}
+            for row in rows
+            for link in row.links
+        ),
+    )
+    labels = ev._read_json(root / "labels.json", pins["labels"])
     rankings = {}
     entities = {}
     for row in rows:
