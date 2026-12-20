@@ -159,8 +159,26 @@ file. In the example window, 810 attempts spent plus 200 never started and
 to 1,024 leaves a deficit of one. A missing retry or uncertain delivery
 withholds the margin.
 
-The [tests](../../tests/test_production_delivery_rehearsal.py) exercise
-accounting only. The [small independent reconciliation tests](../../tests/test_operational_reconciliation.py)
-also exercise actual synthetic relations. Run each module in its own
-[process](../EXECUTION.md#running-the-tests). Neither exercise establishes
-site performance, real coverage, scientific acceptance or release authority.
+The restart drill commits the first 705 summaries in a private temporary SQLite
+database, writes file 706 and closes without committing that file. It checks
+the entire committed prefix against the independent fixture plan before adding
+the remaining 706 files. A separate read-only connection checks integrity,
+order, exact payloads and the full summary digest. The database is disposable.
+The result covers transaction rollback and replay of invented summaries.
+It cannot establish storage durability after a power outage or actual row
+coverage. Use the [operator rehearsal](OPERATOR_REHEARSAL.md) for interruption
+and replay of the small synthetic publications themselves.
+
+The [delivery tests](../../tests/test_production_delivery_rehearsal.py) check
+the restart before and after the two copies and the empty file. They also
+syntax-check the [Stage 2 launcher](../../cluster/goethe_nhr/stage02_harmonization.sbatch)
+and verify its literal argument wiring against the actual Python parser.
+No shell commands from the launcher run. Before any authorized site run,
+review the exact detached revision, Stage 1 root, original input binding and
+digest, fresh output directory, resource request and independent readback.
+Keep the [Stage 3 review](../DECISIONS.md#d018--production-stage-3-requires-a-separate-launcher-review)
+after production Stage 2 acceptance.
+
+The [independent reconciliation tests](../../tests/test_operational_reconciliation.py)
+exercise actual synthetic relations. Run each module in its own
+[process](../EXECUTION.md#running-the-tests). Real release remains on hold.

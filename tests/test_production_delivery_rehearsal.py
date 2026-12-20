@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from contextlib import closing
 import json
 from pathlib import Path
+import shlex
+import sqlite3
 import subprocess
 import sys
 from typing import Any
@@ -12,6 +15,71 @@ from typing import Any
 import pytest
 
 import production_delivery_rehearsal as demo
+
+
+def test_recover_before_and_after_equal_copies_empty_and_last_file() -> None:
+    pins = set()
+    for boundary in (0, 1, 2, 3, 4, 705, 1410):
+        run = demo.restart_drill(stop_after=boundary)
+        assert run["verified_prefix_files"] == boundary
+        assert run["resumed_files"] == 1411 - boundary
+        assert run["reopened_files"] == 1411
+        pins.add(run["summary_sha256"])
+    assert len(pins) == 1
+
+
+def test_resume_rejects_missing_extra_and_swapped_receipts() -> None:
+    files = demo.receipts()
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute(
+            "create table files(ordinal integer primary key,payload blob not null)"
+        )
+        db.execute("insert into files values(1,?)", (demo._encoded(files[0]),))
+        with pytest.raises(ValueError, match="TRUNCATED"):
+            demo._check_prefix(db, files, 2)
+        with pytest.raises(ValueError, match="MISMATCH"):
+            demo._check_prefix(db, files, 0)
+        # A copy with identical file contents still has a different identity.
+        db.execute("insert into files values(2,?)", (demo._encoded(files[0]),))
+        with pytest.raises(ValueError, match="MISMATCH"):
+            demo._check_prefix(db, files, 2)
+
+
+def test_stage02_launcher_matches_actual_parser_without_running_shell() -> None:
+    from safe_geocoding_pipeline.preprocessing.stage02_cli import build_parser
+
+    script = Path("cluster/goethe_nhr/stage02_harmonization.sbatch")
+    subprocess.run(["/bin/bash", "-n", str(script)], check=True, env={})
+    text = script.read_text()
+    invocation = "python -m safe_geocoding_pipeline.preprocessing.stage02_cli "
+    assert text.count(invocation) == 1
+    before, _, after = text.partition(invocation)
+    for required in (
+        "set -euo pipefail",
+        "umask 077",
+        "SLURM_JOB_ID:?",
+        "STAGE02_GIT_COMMIT:?",
+        "STAGE02_INTEGRATION_ROOT:?",
+        "STAGE02_INPUT_ROOT:?",
+        "STAGE02_INPUT_BINDING:?",
+        "STAGE02_INPUT_BINDING_SHA256:?",
+        "STAGE02_OUTPUT_DIRECTORY:?",
+        "SAFE_EXECUTION_SITE=goethe-nhr",
+        "STAGE02_GIT_COMMIT_MISMATCH",
+        "STAGE02_WORKTREE_NOT_CLEAN",
+        "STAGE02_WORKTREE_NOT_DETACHED",
+    ):
+        assert required in before
+    # Parse the literal variable names without sourcing a launcher or populating
+    # the cluster guard. Changes to required flags or swapped wiring must fail.
+    command = after.replace("\\\n", "").splitlines()[0]
+    parsed = build_parser().parse_args(shlex.split(command))
+    assert parsed.input_root == Path("${INPUT_ROOT}")
+    assert parsed.input_binding == Path("${INPUT_BINDING}")
+    assert parsed.expected_input_binding_sha256 == "${STAGE02_INPUT_BINDING_SHA256}"
+    assert parsed.output_directory == Path("${OUTPUT_DIRECTORY}")
+    assert parsed.adopting_git_commit == "${STAGE02_GIT_COMMIT}"
+    assert parsed.batch_rows == 4096
 
 
 def test_repartitioning_preserves_both_copies_and_empty_file() -> None:

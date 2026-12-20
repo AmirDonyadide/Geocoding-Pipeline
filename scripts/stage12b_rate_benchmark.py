@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
 import resource
 import shutil
@@ -43,7 +45,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 )
 
 
-def timers(patch: pytest.MonkeyPatch) -> dict[str, dict[str, int]]:
+def timers(patch: pytest.MonkeyPatch, *, starts: int = 0) -> dict[str, dict[str, int]]:
     """Collect inclusive times only. Calls can overlap or contain other calls."""
     totals: dict[str, dict[str, int]] = {
         label: {"calls": 0, "ns": 0}
@@ -81,10 +83,22 @@ def timers(patch: pytest.MonkeyPatch) -> dict[str, dict[str, int]]:
                         raise RuntimeError(
                             "Expected one fresh physical scan for this start"
                         )
-                    for key in ("calls", "ns"):
-                        totals[category][key] += (
-                            totals["storage_reconcile"][key] - before[key]
+                    # Compare the same thirds as write_windows, including when
+                    # the workload is not a multiple of three. No per-row log.
+                    block = None
+                    if starts and value is not None:
+                        ordinal = tally["calls"]
+                        third = int(ordinal >= starts // 3) + int(
+                            ordinal >= 2 * starts // 3
                         )
+                        block = totals.setdefault(
+                            f"admission_scan_third_{third + 1}", {"calls": 0, "ns": 0}
+                        )
+                    for key in ("calls", "ns"):
+                        delta = totals["storage_reconcile"][key] - before[key]
+                        totals[category][key] += delta
+                        if block is not None:
+                            block[key] += delta
             if label != "admitted" or value is not None:
                 with lock:
                     tally["calls"] += 1
@@ -143,32 +157,60 @@ def payload(features: int) -> bytes:
     return body(entries)
 
 
-def inventory(root: Path) -> dict[Path, tuple[int, bytes]]:
-    result = {}
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            raise RuntimeError("Unexpected link in synthetic output")
-        if path.is_file():
-            with path.open("rb") as source:
-                result[path.relative_to(root)] = (
-                    path.stat().st_size,
-                    hashlib.file_digest(source, "sha256").digest(),
+def inventory(root: Path) -> tuple[int, int, bytes]:
+    """Hash framed membership and every file without retaining two whole trees."""
+    if root.is_symlink() or not root.is_dir():
+        raise RuntimeError("Invalid synthetic inventory root")
+
+    def entries(directory: Path) -> Iterator[tuple[Path, bool]]:
+        with os.scandir(directory) as scan:
+            ordered = sorted(scan, key=lambda e: e.name)
+        for item in ordered:
+            path = Path(item.path)
+            if item.is_dir(follow_symlinks=False):
+                yield path, True
+                yield from entries(path)
+            elif item.is_file(follow_symlinks=False):
+                yield path, False
+            else:
+                raise RuntimeError(
+                    "Unexpected link or special file in synthetic output"
                 )
-    return result
+
+    digest = hashlib.sha256()
+    files = total = 0
+    for path, is_dir in entries(root):
+        relative = os.fsencode(path.relative_to(root))
+        digest.update(b"D" if is_dir else b"F")
+        digest.update(len(relative).to_bytes(8, "big"))
+        digest.update(relative)
+        if not is_dir:
+            with path.open("rb") as source:
+                size = os.fstat(source.fileno()).st_size
+                digest.update(size.to_bytes(8, "big"))
+                digest.update(hashlib.file_digest(source, "sha256").digest())
+            files += 1
+            total += size
+    return files, total, digest.digest()
 
 
 def copy_check(segment: Path) -> dict[str, Any]:
-    """Time one local copy separately, then check every file outside the timer."""
+    """Keep the original copy metric and time both inventories separately."""
+    begin = time.monotonic_ns()
     expected = inventory(segment)
     start = time.monotonic_ns()
     copied = shutil.copytree(segment, segment.parent / "copy")
-    elapsed = time.monotonic_ns() - start
+    end = time.monotonic_ns()
     if inventory(copied) != expected:
         raise RuntimeError("Synthetic copy mismatch")
+    verified = time.monotonic_ns()
     return {
-        "segment_files": len(expected),
-        "segment_bytes": sum(size for size, _ in expected.values()),
-        "local_copy_ms": round(elapsed / 1e6, 2),
+        "segment_files": expected[0],
+        "segment_bytes": expected[1],
+        "source_inventory_ms": round((start - begin) / 1e6, 2),
+        "local_copy_ms": round((end - start) / 1e6, 2),
+        "destination_inventory_ms": round((verified - end) / 1e6, 2),
+        "verified_copy_ms": round((verified - begin) / 1e6, 2),
     }
 
 
@@ -385,7 +427,7 @@ def segment_trial(
                 execute(writer, item)
 
             patch.setattr(journal.Writer, "_execute", observed)
-            totals = timers(patch)
+            totals = timers(patch, starts=count if sampled else 0)
             cpu = time.process_time_ns()
             start = time.monotonic_ns()
             try:
@@ -416,6 +458,8 @@ def segment_trial(
             if len(writes) != count:
                 raise RuntimeError("Synthetic write count mismatch")
             copy_metrics = copy_check(segment)
+            through_copy = time.monotonic_ns() - start
+            copy_peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         finally:
             world.catalog.close()
 
@@ -448,6 +492,11 @@ def segment_trial(
         "writer_p95_ms": report["latencies"]["writer_wait"]["p95_ms"],
         "writer_max_ms": report["latencies"]["writer_wait"]["max_ms"],
         "sampling_complete": report["resource_sampling_complete"],
+        "through_verified_copy_ms": round(through_copy / 1e6, 2),
+        "through_verified_copy_rps": round(count * control.SECOND / through_copy, 3),
+        "peak_through_copy_mib": round(
+            copy_peak / (2**20 if sys.platform == "darwin" else 1024), 2
+        ),
         **copy_metrics,
     }, totals
 

@@ -170,23 +170,37 @@ def test_per_row_lookups_use_indexed_scratch_copies(
 ) -> None:
     lineage, rows = world(tmp_path)
     queries: list[str] = []
+    plans: list[str] = []
     original = sql_rows
+    materialize = trace_join._Lookups.materialize
 
-    def recorded(db: Any, sql: str, *args: Any) -> Any:
+    def recorded(db: Any, sql: str, *args: Any, **kwargs: Any) -> Any:
         queries.append(sql)
-        return original(db, sql, *args)
+        return original(db, sql, *args, **kwargs)
+
+    def check_plans(self: Any, db: Any) -> None:
+        materialize(self, db)
+
+        def check(sql: str) -> None:
+            if sql.lstrip().lower().startswith("select"):
+                plans.extend(
+                    str(row[-1]) for row in self.db.execute("explain query plan " + sql)
+                )
+
+        self.db.set_trace_callback(check)
 
     monkeypatch.setattr(trace_join, "sql_rows", recorded)
+    monkeypatch.setattr(trace_join._Lookups, "materialize", check_plans)
     assert len(collect(lineage, rows, tmp_path / "out")) == 3
-    # Everything after the single ordered source join is a per-row lookup.
-    per_row = queries[1:]
-    assert per_row and all("trace_" in q for q in per_row)
-    for view in (
-        "stage08_occurrence",
-        "candidate_evidence",
-        "parser_component_evidence",
-    ):
-        assert not any(view in q for q in per_row)
+    # Each admitted relation is read once; all later probes use disk B-trees.
+    assert len(queries) == 5
+    assert plans and any("PRIMARY KEY" in plan for plan in plans)
+    assert not any(
+        term in plan
+        for plan in plans
+        for term in ("TEMP B-TREE", "AUTOMATIC", "MATERIALIZE")
+    )
+    assert not (tmp_path / "out" / "trace.sqlite").exists()
 
 
 def test_duplicate_content_files_are_refused_before_output(tmp_path: Path) -> None:
@@ -205,3 +219,87 @@ def test_duplicate_content_files_are_refused_before_output(tmp_path: Path) -> No
     stream = trace_join.attach(lineage, iter(rows), tmp_path / "out")
     with pytest.raises(DeliveryError, match="DUPLICATE_SOURCE"):
         next(stream)
+
+
+@pytest.mark.parametrize("mode", ["complete", "consumer-close", "tamper"])
+def test_private_index_cleanup_on_every_exit(tmp_path: Path, mode: str) -> None:
+    lineage, rows = world(tmp_path)
+    scratch = tmp_path / "out"
+    if mode == "tamper":
+        path = tmp_path / "original_lines.parquet"
+        originals = pq.read_table(path).to_pylist()
+        originals[0]["source_file"] = "different.csv"
+        pq.write_table(pa.Table.from_pylist(originals), path)
+        with pytest.raises(DeliveryError, match="SOURCE_CHANGED"):
+            collect(lineage, rows, scratch)
+    elif mode == "consumer-close":
+        stream = trace_join.attach(lineage, iter(rows), scratch)
+        next(stream)
+        index = scratch / "trace.sqlite"
+        assert index.stat().st_mode & 0o777 == 0o600
+        cast(Any, stream).close()
+    else:
+        collect(lineage, rows, scratch)
+    assert not list(scratch.glob("trace.sqlite*"))
+
+
+def test_data_only_scratch_roundtrip_preserves_types() -> None:
+    row = {
+        "bytes": "ordinary text",
+        "null": None,
+        "binary": b"\x00\xff",
+        "nested": [{"bytes": ["dict", "list", "α Straße 道"]}],
+        "number": 7,
+        "flag": False,
+    }
+    assert trace_join._load(trace_join._dump(row)) == row
+
+
+@pytest.mark.slow
+def test_disk_index_exceeds_former_400k_key_limit(tmp_path: Path) -> None:
+    from contextlib import closing
+    from safe_geocoding_pipeline.preprocessing.stages import s11_semantic_io as io
+
+    tmp_path.chmod(0o700)
+    with closing(io.connect(tmp_path, memory="64MB", threads=1)) as db:
+        db.execute(
+            "create view keys as select unhex(sha256(i::varchar)) k, i n from range(1000001) r(i)"
+        )
+        db.execute(
+            "create view source_candidate_map as select k stable_source_row_id_v1, 'synthetic.csv' source_file, n source_logical_record_number from keys"
+        )
+        db.execute("create view original_lines as select * from source_candidate_map")
+        db.execute(
+            "create view stage08_occurrence as select k stable_source_row_id_v1,'STANDARD' stage08_representation, 0 stage08_representation_ordinal from keys"
+        )
+        db.execute(
+            "create view candidate_evidence as select k stage06_exact_candidate_id, []::struct(label varchar,value varchar)[] stage07_libpostal_components,0 stage08_raw_component_count from keys"
+        )
+        db.execute(
+            "create view parser_component_evidence as select k stage06_exact_candidate_id,0 stage08_component_ordinal from keys where false"
+        )
+        with closing(trace_join._Lookups(tmp_path / "trace.sqlite")) as store:
+            store.materialize(db)
+            count = 0
+            for pair in store.joined():
+                assert pair["source"] == pair["lines"]
+                if count in (0, 500000, 1000000):
+                    stable = pair["source"]["stable_source_row_id_v1"]
+                    assert len(store.occurrences(stable, "STANDARD")) == 1
+                    assert store.candidate(stable)[0]["original_component_count"] == 0
+                count += 1
+            assert count == 1000001
+    assert not list(tmp_path.glob("trace.sqlite*"))
+
+
+def test_frozen_pre_m04_reference_dossiers(tmp_path: Path) -> None:
+    import hashlib
+
+    lineage, rows = world(tmp_path)
+    dossiers = [dossier for _, dossier in collect(lineage, rows, tmp_path / "out")]
+    # Captured from trace_join.py at 06f827d4692266ed570b7e4629bc2acc65dca144.
+    assert hashlib.sha256(
+        trace_join._dump({"rows": dossiers}).encode()
+    ).hexdigest() == (
+        "23b4e4463ae3c58e5aee80fbe200410e8e105be51441a2a2755c4e60d34529b4"
+    )

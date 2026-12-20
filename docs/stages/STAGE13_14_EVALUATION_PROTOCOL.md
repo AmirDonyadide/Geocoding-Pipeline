@@ -59,6 +59,44 @@ The per-file path preserves byte-identical copies as separate occurrences.
 The registered B2 path retains its stricter unique stable-ID admission.
 Resolve any incompatibility upstream before scoring. Never discard a copy.
 
+## Optional rehearsal of a separate Stage 14 reserve
+
+`scoring_v01.reserve.separate_reserves` is an additional synthetic-only
+preparation option. It does not replace the joint proposal above or approve a
+real split. A truly separate Stage 14 reserve would have to be allocated before
+Stage 13 tuning or label access, alongside disjoint `STAGE13_VALIDATION` and
+`TUNING` components. A previously used validation set cannot become an untouched
+Stage 14 reserve by changing its name. Adoption, counts, seed, balance and
+precision requirements remain owner decisions.
+
+The rehearsal reuses the existing connected-component allocator, including
+original-file membership, byte-identical file copies, shared requests and
+namespaced duplicate/address, position and truth links. It retains no-query
+occurrences and copies. Every component containing `EXPOSED` or `UNKNOWN`
+exposure is `EXCLUDED` from all three new roles. Unknown linkage stops the
+allocation. At least one eligible component must remain for tuning. Caller
+counts select the two held-back roles. Allocation never reads labels, scores or outcomes.
+
+The record binds the population, protocol, original allocation frame, exact
+linkage evidence, exposure ledger, seed and role assignments. It reports rows
+and independent component counts for each role and the largest component.
+For reopening, regenerate from the original identities, file digests, edges
+and exposure inventory, then call `verify_reserve` with the saved record,
+regenerated record and original independently held `expected_sha256`. Changes
+to even an edge that leaves connectivity unchanged invalidate that pin.
+Updating a hash after leakage cannot restore independence. Review the scope
+and preserve the previous record. No actual DEVELOPMENT reserve is prepared.
+
+The following decisions remain open before preregistration.
+
+| Readiness item | Evidence to freeze before judgments |
+|---|---|
+| Population and separation | Bind authorized final Stage 12 inputs, lineage, N, profile and exposure history. Freeze the allocation design and independent pins. Recompute disjointness and effective group counts. |
+| Independent double judgments | Use two qualified reviewers per endpoint. Hide scores, ranks, final decisions, split and other votes. Preserve each reviewer's uncertainty for identity, tier, abstention and position. |
+| Adjudication | For disagreements use a separate third reviewer blinded to the model. Retain all original judgments, dated reasons and evidence. Adjudication cannot supply a missing initial vote. |
+| Geographic evidence and position | Document access, jurisdiction, coverage, vintage and independence of source material. For position, freeze the address-linked control target, epoch, CRS, datum, observation method and uncertainty. Withhold positional claims without suitable independent controls. |
+| Locked analysis and authority | Specify precision, coverage, uncertainty, sample and group requirements along with missingness, subgroup handling, review access and disclosure. This rehearsal authorizes no real review or release. |
+
 ## Blinding and measures
 
 1. **Stage 13.** Retain the [blinded relevance workflow](STAGE13_SYNTHETIC_DECISION_STUDY.md).
@@ -132,6 +170,7 @@ offline geographic dependencies, run the focused examples from the root.
 umask 077
 PROJ_NETWORK=OFF python -m pytest -q -p no:cacheprovider \
   tests/test_stage13_review_protocol.py tests/test_stage13_controlled_input.py \
+  tests/test_stage13_separate_reserves.py \
   tests/test_stage14_review_evaluation.py
 ```
 

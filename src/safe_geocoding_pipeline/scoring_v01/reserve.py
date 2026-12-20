@@ -104,6 +104,89 @@ def reserve(
     return {**record, "reserve_sha256": b2.digest(record)}
 
 
+def separate_reserves(
+    requests: Mapping[SourceKey, Sequence[bytes]],
+    *,
+    file_digests: Mapping[str, bytes],
+    links: Mapping[SourceKey, Sequence[str] | None],
+    exposure: Mapping[SourceKey, str],
+    scope: str,
+    population_sha256: str,
+    protocol_sha256: str,
+    expected_rows: int,
+    seed: int,
+    stage13_groups: int,
+    stage14_groups: int,
+) -> Row:
+    """Prepare disjoint, label-free synthetic reserves before any stage tuning.
+
+    This is an additive rehearsal, not a migration of previously used validation
+    rows. Caller-supplied group counts and seed require separate protocol review.
+    """
+    if any(type(n) is not int or n <= 0 for n in (stage13_groups, stage14_groups)):
+        raise DeliveryError("RESERVE_SEPARATE_GROUP_COUNTS")
+    frame = reserve(
+        requests,
+        file_digests=file_digests,
+        links=links,
+        exposure=exposure,
+        scope=scope,
+        population_sha256=population_sha256,
+        protocol_sha256=protocol_sha256,
+        expected_rows=expected_rows,
+        seed=seed,
+        validation_groups=stage13_groups + stage14_groups,
+    )
+    excluded = set(frame["excluded_from_validation"])
+    eligible = sorted(set(frame["assignment"]) - excluded)
+    if stage13_groups + stage14_groups >= len(eligible):
+        raise DeliveryError("RESERVE_NO_UNEXPOSED_TUNING_GROUP")
+    # Reuse the existing allocator's exact seeded component order. The first
+    # holdback is Stage 13; the next is Stage 14, never another occurrence of it.
+    Random(seed).shuffle(eligible)
+    first = set(eligible[:stage13_groups])
+    second = set(eligible[stage13_groups : stage13_groups + stage14_groups])
+    assignments = {
+        group: (
+            "EXCLUDED"
+            if group in excluded
+            else "STAGE13_VALIDATION"
+            if group in first
+            else "STAGE14_RESERVE"
+            if group in second
+            else "TUNING"
+        )
+        for group in sorted(frame["assignment"])
+    }
+    ledger = [
+        {**row, "partition": assignments[row["group"]]} for row in frame["ledger"]
+    ]
+    partitions = ("TUNING", "STAGE13_VALIDATION", "STAGE14_RESERVE", "EXCLUDED")
+    sizes = Counter(row["group"] for row in ledger)
+    group_counts = Counter(assignments.values())
+    row_counts = Counter(row["partition"] for row in ledger)
+    record = dict(
+        version="SEPARATE_SYNTHETIC_RESERVES_V1",
+        scope=scope,
+        population_sha256=population_sha256,
+        protocol_sha256=protocol_sha256,
+        linkage_sha256=frame["linkage_sha256"],
+        allocation_frame_sha256=frame["reserve_sha256"],
+        seed=seed,
+        stage13_groups=stage13_groups,
+        stage14_groups=stage14_groups,
+        excluded_from_validation=sorted(excluded),
+        total_groups=len(sizes),
+        total_rows=expected_rows,
+        largest_group_rows=max(sizes.values()),
+        group_counts={partition: group_counts[partition] for partition in partitions},
+        row_counts={partition: row_counts[partition] for partition in partitions},
+        assignment=assignments,
+        ledger=ledger,
+    )
+    return {**record, "reserve_sha256": b2.digest(record)}
+
+
 def verify_reserve(saved: Row, rebuilt: Row, *, expected_sha256: str) -> None:
     """Compare against an independently rebuilt reserve and the original external pin."""
     _digest(expected_sha256)

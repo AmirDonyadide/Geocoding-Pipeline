@@ -209,11 +209,13 @@ def ordered(root: Path, limits: dict[str, int], *, check: Callable[[], None] = i
                         insort(page, name)
             if not page:
                 return
+            # Fetch every entry afresh after selection. Avoid building Path
+            # objects for regular files, which only need their relative name.
+            parent = os.path.join(os.fspath(directory), "")
             for name in page:
-                path = directory / name
-                info = path.stat(follow_symlinks=False)
+                info = os.stat(parent + name, follow_symlinks=False)
                 if stat.S_ISDIR(info.st_mode):
-                    yield from visit(path, prefix + name)
+                    yield from visit(directory / name, prefix + name)
                 else:
                     c.require(
                         not strict

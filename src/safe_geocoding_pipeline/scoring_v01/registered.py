@@ -71,6 +71,43 @@ class FinalProjection:
     expected_manifest_sha256: str
     expected_profile_sha256: str
     expected_limit: int
+    handoff_pins: controlled_input.FinalHandoffPins | None = None
+
+    @classmethod
+    def from_handoff(
+        cls,
+        *,
+        pins: controlled_input.FinalHandoffPins,
+        reader: publication.ArtifactReader,
+        lineage: LineageProjection,
+        stage10: Inputs,
+        stage10_root: Path,
+        stage11_root: Path,
+        records: Records,
+    ) -> FinalProjection:
+        """Bind supplied external pins without opening any additional input.
+
+        DEVELOPMENT remains closed even with complete pins and a passing site
+        guard. Synthetic callers still use the full scientific B2 reopener.
+        """
+        if pins.final.population_scope == b2.DEVELOPMENT:
+            controlled_input.pre_admit_controlled_input(pins.final)
+        pins.validate()
+        projection = cls(
+            reader,
+            lineage,
+            stage10,
+            stage10_root,
+            stage11_root,
+            records,
+            pins.final.n_decision_sha256,
+            pins.final.manifest_sha256,
+            pins.final.profile_sha256,
+            pins.final.result_limit,
+            pins,
+        )
+        projection.admit()
+        return projection
 
     def originals(self) -> tuple[Path, ...]:
         """Every immutable input root, plus individually pinned relations.
@@ -129,14 +166,21 @@ class FinalProjection:
             and manifest["failures"] == manifest["unprocessed"] == 0,
             "FINAL_PINS",
         )
+        final_pins = controlled_input.FinalMetadataPins(
+            b2.SYNTHETIC,
+            self.expected_manifest_sha256,
+            self.expected_n_decision_sha256,
+            self.expected_profile_sha256,
+            self.expected_limit,
+        )
+        if self.handoff_pins is not None:
+            self.handoff_pins.verify(
+                final_pins,
+                catalog_sha256=reader.catalog.file_sha256,
+                lineage_binding_sha256=self.lineage.binding_sha256,
+            )
         controlled_input.validate_final_metadata(
-            controlled_input.FinalMetadataPins(
-                b2.SYNTHETIC,
-                self.expected_manifest_sha256,
-                self.expected_n_decision_sha256,
-                self.expected_profile_sha256,
-                self.expected_limit,
-            ),
+            final_pins,
             manifest=manifest,
             observed_manifest_sha256=reader.expected_hash.hex(),
             catalog_binding=reader.catalog.binding,

@@ -17,7 +17,7 @@ and [proposed evaluation protocol](STAGE13_14_EVALUATION_PROTOCOL.md).
 |---|---|
 | `scoring_v01/registered.py` | `FinalProjection` admits only a sealed SYNTHETIC final reader whose manifest, N decision, profile and result limit match external pins. `publish` writes `scores.jsonl` and `manifest.json`, regenerates every byte from the original reader, then seals with `_COMMITTED`. `reopen` and `VerifiedScores.rows` repeat that full regeneration on every traversal. The manifest (`stage13_registered_occurrences_v2`) also records sorted totals of each occurrence's source row and score digests. |
 | `scoring_v01/source_trace.py` | Checks the Stage 6 original lines of each source row and gives each admitted Stage 8 parser component its literal half-open span in Unicode code points, or no span when it cannot be located exactly. |
-| `scoring_v01/trace_join.py` | Attaches those originals to every scored occurrence, including empty representations and rows without a query. Each parser component is compared with the raw Stage 7 array. The occurrence, candidate and component relations are copied once into the private scratch database, sorted and indexed, so per-row lookups stay cheap. |
+| `scoring_v01/trace_join.py` | Attaches those originals to every scored occurrence, including empty representations and rows without a query. Each parser component is compared with the raw Stage 7 array. The source, original-line, occurrence, candidate and component relations are streamed once into a private SQLite B-tree store. Raw parser components are indexed individually. Ordered primary-key scans and exact-key probes avoid population-sized index builds and hash joins. |
 | `scoring_v01/stream_evaluation.py` | `compare_stream` runs the existing evaluator arithmetic with SQLite joins instead of in-memory maps and sends unit rows to the caller in the original order. |
 | `matching_v01/final_input.py` | `registered_feed` drains a reopened Stage 13 publication through a disk-backed inventory, checks source, request, candidate and association totals, recomputes the source and score totals from the packets it received and binds the Stage 13 publication digest into every Stage 14 packet and manifest. |
 
@@ -56,8 +56,8 @@ address map remains separate from the scoring and matching algorithms.
   totals Stage 13 published (`STAGE13_HANDOFF_MISMATCH`). Both sides use the
   same digest function, so the totals catch changes made inside the Stage 14
   boundary. Links, executions and reference attempts are outside them.
-- The three SQLite stores of this package (the Stage 13 inventory, the Stage
-  14 receipt and the streaming evaluator) keep temporary data in memory and
+- The four SQLite stores of this package (the Stage 13 inventory and trace
+  join, the Stage 14 receipt and the streaming evaluator) keep temporary data in memory and
   read the setting back, failing if SQLite ignores it. A test records every
   statement they run and refuses any plan that needs a temporary sort, an
   automatic index or a materialized subquery, which keeps memory bounded.
@@ -93,9 +93,10 @@ export PYTHONPATH="src:scripts:tests:$project/lib/python3.14/site-packages:$geo/
   parsing (invented data). An evaluation with more labels per document needs
   a streamed label format, decided with the
   [preregistration](STAGE13_DEVELOPMENT_PREREGISTRATION.md).
-- The trace join is linear: about 1.2 ms per row on invented data, against
-  1.7, 8.1 and 19.4 s for 1,000, 4,000 and 8,000 rows before the indexed
-  copies. Real throughput on the accepted relations is unmeasured.
+- Trace-join throughput on accepted relations remains unmeasured. The current
+  disk B-tree implementation trades initial serialization and disk space for
+  bounded population handling. Earlier per-row timings describe the superseded
+  DuckDB index implementation and are not current performance estimates.
 - Stage 14's whole-packet fingerprint still comes from a first pass over the
   same feed, because only Stage 14 builds the packet. The source and score
   totals are the independent part of the check.
@@ -106,13 +107,47 @@ export PYTHONPATH="src:scripts:tests:$project/lib/python3.14/site-packages:$geo/
   under `TMPDIR`: the quickstart sets it to a private directory, while the
   wrapper passes the caller's value through. Set `TMPDIR` to a private
   controlled directory for every run.
-- The trace join leaves its sorted copies of the Stage 8 relations in the
-  private scratch database after success. Delete the scratch with the run's
-  other controlled working files. Under the 64 MB DuckDB limit, building the
-  index needs more memory beyond roughly 400,000 distinct keys, far above
-  the 51,779 DEVELOPMENT candidates.
+- The trace join now builds disk B-trees incrementally with a 2 MiB SQLite
+  cache and mmap disabled, while retaining the 64 MB DuckDB input limit. It
+  performs no SQLite temporary sort, materialization or automatic-index build
+  (query plans tested). Full source payloads retain file, logical record,
+  stable ID and provider ID. Repeated provider IDs and shared candidates stay
+  distinct. Duplicate stable IDs still fail before output, as required by the
+  accepted input identity contract. No duplicate-file authority is inferred.
+  The private `trace.sqlite` file is removed after successful exhaustion,
+  exceptions or explicit iterator close. A process crash can leave controlled
+  scratch for the operator to remove. A subsequent replay uses a fresh directory.
+  Input decoding still needs space for a bounded Arrow batch and the widest
+  individual row or candidate parser array. Process RSS can exceed the
+  DuckDB limit. Upstream view construction and production-scale disk requirements
+  have not been established by the synthetic checks.
 - `FinalProjection.admit` locates the scoring contract relative to a source
   checkout and does not work from an installed package.
 - Real use needs the separately authorized Stage 12 retrieval, the accepted
   final projection, independent labels and the
   [preregistered evaluation](STAGE13_DEVELOPMENT_PREREGISTRATION.md).
+
+## M04 local scalability verification
+
+The engineering-only M04 change preserves all version strings, scientific
+weights and frozen identities. At base `06f827d4692266ed570b7e4629bc2acc65dca144`,
+full dossiers from the old and new implementations agreed exactly for the
+three-row reference and a non-ASCII address/file variant with null provider IDs,
+including shared candidates, raw components and an empty representation.
+Existing changed-original, parser tamper, missing/extra/reordered source,
+component-drain, duplicate-stable-ID and replay tests remain in force.
+
+On this Mac, a generated 420,001-key source/original/occurrence/candidate
+inventory built in 16.75 s and scanned all source pairs in a further 1.03 s.
+SQLite occupied 446,308,352 bytes. Peak process RSS was 106,168,320 bytes.
+The configured DuckDB limit remained 64 MB (reported as 61.0 MiB). Real Stage 13
+throughput and production space requirements still need measurement.
+The old minimal fixture succeeded at 420,001 and 600,001 keys on the installed
+DuckDB but failed with `OutOfMemoryException` at 1,000,001 keys under that same
+limit. The historical approximate 400,000-key limit depends on payload and
+runtime. The checked-in slow test covers 1,000,001 distinct keys, ordered
+source reconciliation, exact-key lookups and scratch cleanup.
+
+The million-key slow regression passed in 43.13 s on this Mac. This exercises
+the lookup store and ordered source join. Full dossiers were tested separately
+on small fixtures.

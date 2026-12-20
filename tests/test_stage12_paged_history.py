@@ -57,6 +57,20 @@ def test_all_actual_name_families_have_exact_path_order_in_small_pages(tmp_path:
     assert stage.state == "VERIFIED" and old._backing == 0
 
 
+def test_same_page_entries_checked_again_after_selection(tmp_path: Path) -> None:
+    root = tmp_path / "attempts"
+    io.reserve(root)
+    io.write(root / "a", b"first")
+    io.write(root / "b", b"second")
+    walk = h.ordered(root, limits())
+    assert next(walk)[0] == ""
+    assert next(walk)[0] == "a"
+    (root / "b").unlink()
+    (root / "b").symlink_to(root / "a")
+    with pytest.raises(c.Stage12Error, match="S12_PRIVATE_FILE_INVALID"):
+        next(walk)
+
+
 @pytest.mark.parametrize(
     "mutation",
     [

@@ -53,6 +53,40 @@ class FinalMetadataPins:
         _check(type(self.result_limit) is int and 0 < self.result_limit < 2**64, "N")
 
 
+@dataclass(frozen=True)
+class FinalHandoffPins:
+    """Independent retrieval, physical catalogue and accepted-lineage identities.
+
+    This is metadata, never input authority. Keep these pins outside the
+    publication being verified; every traversal compares them again.
+    """
+
+    final: FinalMetadataPins
+    catalog_sha256: str
+    lineage_binding_sha256: str
+
+    def validate(self) -> None:
+        self.final.validate()
+        _digest(self.catalog_sha256)
+        _digest(self.lineage_binding_sha256)
+
+    def verify(
+        self,
+        final: FinalMetadataPins,
+        *,
+        catalog_sha256: str | None,
+        lineage_binding_sha256: str,
+    ) -> None:
+        self.validate()
+        final.validate()
+        _check(self.final == final, "HANDOFF_FINAL_PINS")
+        _check(self.catalog_sha256 == catalog_sha256, "HANDOFF_CATALOG_PIN")
+        _check(
+            self.lineage_binding_sha256 == lineage_binding_sha256,
+            "HANDOFF_LINEAGE_PIN",
+        )
+
+
 def validate_final_metadata(
     pins: FinalMetadataPins,
     *,
@@ -102,7 +136,8 @@ def validate_final_metadata(
         _check(type(manifest.get(key)) is int and manifest[key] >= 0, "COUNTS")
     for key in ("source_count", "semantic_count", "map_count"):
         _check(
-            type(catalog_binding.get(key)) is int and catalog_binding[key] >= 0, "COUNTS"
+            type(catalog_binding.get(key)) is int and catalog_binding[key] >= 0,
+            "COUNTS",
         )
     _check(
         manifest["planned"]

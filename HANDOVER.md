@@ -11,6 +11,10 @@ To develop, [build the two environments and run the tests](docs/EXECUTION.md#bui
 The [scripts index](scripts/README.md) separates current entry points from
 historical Stage 12 diagnostics.
 
+The [Mac M01–M06 checklist](docs/runbooks/MAC_OFFLINE_READINESS.md) links the
+latest timing, recovery, scaling and evaluation checks. The published 12A
+catalogue stays accepted. The next live release needs its own source inventory.
+
 ## Stage checklist
 
 The table covers DEVELOPMENT. **Accepted** means the owner accepted that

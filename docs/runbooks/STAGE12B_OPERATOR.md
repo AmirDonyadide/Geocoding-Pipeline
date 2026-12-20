@@ -42,10 +42,10 @@ The layout assumes up to 1,200 requests per segment and excludes contingencies.
 | `--branch DIRECT_N` | 608 | Reopen final publication after fetching every request at the selected N |
 
 Counts describe command metadata. They do not predict job counts, elapsed
-time or service attempts. Generate a separate branch template after the
-owner's N decision. Carry forward verified calibration identities, states and
-receipts. Never submit the completed prefix again. Supply the decision digest
-and compatible limits before checking a final branch.
+time or service attempts. After the owner's N decision, use the continuation
+command below to retain the completed calibration prefix. Never submit that
+prefix again. Supply the decision digest and compatible limits before
+checking a final branch.
 
 Reconcile all campaigns and segments against the actual sealed selection.
 Bind `calibration_inventory_sha256` to its inventory. The checker verifies
@@ -130,6 +130,42 @@ a receipt or treats its presence as proof of completion.
 - `UNCERTAIN` requires reconciliation. Never repeat a capture after an unknown
   delivery. Commands for that operation and its descendants are withheld.
 
+### Continue after the owner N decision
+
+First verify the original calibration receipts and immutable outputs in the
+authorized environment, including tail and paired campaigns and the evaluation.
+Record those identities in the existing operator plan. The following local
+command reads only the selected JSON file. Receipt authentication and original
+evidence checks remain separate.
+
+```sh
+PYTHONPATH=src:scripts .venv/bin/python -B scripts/stage12b_operate.py continue \
+  --plan "$work/completed-calibration.json" \
+  --plan-sha256 "$reviewed_calibration_plan_sha256" \
+  --evaluation-receipt-sha256 "$reviewed_evaluation_receipt_sha256" \
+  --n "$owner_selected_N" --n-decision-sha256 "$owner_n_decision_sha256" \
+  > "$work/selected-final-plan.json"
+PYTHONPATH=src:scripts .venv/bin/python -B scripts/stage12b_operate.py check \
+  --plan "$work/selected-final-plan.json" > "$work/selected-final-commands.json"
+```
+
+The caller supplies the reviewed exact file digest, evaluation receipt identity
+and owner decision identity. Every calibration operation must be recorded
+`COMPLETE`, with its receipt and input metadata filled. The evaluation receipt
+argument must match the preserved evaluation step. These checks establish
+metadata consistency. Authenticity, scientific adequacy and release authority
+require separate verification.
+The inventory still needs independent reconciliation with the sealed selection.
+
+Continuation preserves the existing prefix, source revision, paths, budgets,
+receipts, C/T and inventory. It appends the existing `REUSE_C` or `DIRECT_N`
+layout according to the supplied N. All new steps start `PENDING` with unset
+configuration/runtime hashes, phase authorization and budgets. Fill and review
+those fresh bindings before preparing commands. An incomplete, failed or
+uncertain prefix, a changed plan digest, a mismatched evaluation receipt or a
+collision with existing output paths is refused. Repeating continuation on
+an already selected branch is refused. Use its existing plan for later recovery.
+
 For independent review use the following evidence at each restart point.
 Preserve the exact configuration, grant, output and phase receipt together.
 
@@ -155,6 +191,7 @@ PYTHONDONTWRITEBYTECODE=1 PROJ_NETWORK=OFF PYTHONPATH=src:scripts:tests \
   .venv/bin/python -B -m pytest -q -p no:cacheprovider --basetemp "$out/check" \
   tests/test_stage12b_registered_branches.py tests/test_stage12b_calibration_report.py \
   tests/test_stage12b_native_plan.py tests/test_stage12b_operate.py \
+  tests/test_stage12b_operate_continuation.py \
   tests/test_stage12_b2_phase_io.py
 ```
 

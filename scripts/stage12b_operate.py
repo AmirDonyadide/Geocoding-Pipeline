@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -535,7 +537,51 @@ def prepare(plan: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def read_plan(path: Path) -> dict[str, Any]:
+def continue_plan(
+    plan: dict[str, Any],
+    n: int,
+    decision_sha256: str,
+    evaluation_receipt_sha256: str,
+) -> dict[str, Any]:
+    """Append an inactive final arm; retain caller-declared calibration history."""
+    report = prepare(plan)
+    require(plan["branch"] == "UNSELECTED", "CONTINUATION_BRANCH")
+    require(
+        all(
+            step["state"] == "COMPLETE"
+            and step["missing"] == ["preserve_existing_attempt"]
+            for step in report["steps"]
+        ),
+        "CONTINUATION_INCOMPLETE",
+    )
+    require(identity(plan["calibration_inventory_sha256"]), "INVENTORY_HASH")
+    require(
+        identity(evaluation_receipt_sha256)
+        and plan["steps"][-1]["receipt_sha256"] == evaluation_receipt_sha256,
+        "EVALUATION_RECEIPT",
+    )
+    require(identity(decision_sha256), "N_DECISION")
+    require(type(n) is int and n in (1, 3, 5, plan["depths"]["C"]), "N_CALIBRATION_GRID")
+    branch = "REUSE_C" if n == plan["depths"]["C"] else "DIRECT_N"
+    next_plan = deepcopy(plan)
+    next_plan.update(branch=branch, n_decision_sha256=decision_sha256)
+    next_plan["depths"]["N"] = n
+    fresh = template(plan["run_root"], plan["python"], plan["source_sha"], branch)
+    evaluation = next(
+        i
+        for i, step in enumerate(fresh["steps"])
+        if step["phase"] == "evaluate-calibration"
+    )
+    suffix = fresh["steps"][evaluation + 1 :]
+    suffix[0]["depends"] = [plan["steps"][-1]["id"]]
+    next_plan["steps"].extend(suffix)
+    # Detect collisions with customized prefix identities and paths. New inputs,
+    # grants and resource bounds stay unset even if earlier phases used them.
+    prepare(next_plan)
+    return next_plan
+
+
+def read_plan(path: Path, expected_sha256: str | None = None) -> dict[str, Any]:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         before = os.fstat(fd)
@@ -570,6 +616,12 @@ def read_plan(path: Path) -> dict[str, Any]:
             out[key] = value
         return out
 
+    if expected_sha256 is not None:
+        require(
+            identity(expected_sha256)
+            and hashlib.sha256(raw).hexdigest() == expected_sha256,
+            "PLAN_SHA256",
+        )
     value = json.loads(raw, object_pairs_hook=pairs)
     require(isinstance(value, dict), "PLAN_OBJECT")
     return dict(value)
@@ -585,13 +637,25 @@ def main(argv: list[str] | None = None) -> int:
     example.add_argument("--branch", choices=BRANCHES, default="UNSELECTED")
     check = sub.add_parser("check")
     check.add_argument("--plan", type=Path, required=True)
+    continuation = sub.add_parser("continue")
+    continuation.add_argument("--plan", type=Path, required=True)
+    continuation.add_argument("--plan-sha256", required=True)
+    continuation.add_argument("--n", type=int, required=True)
+    continuation.add_argument("--n-decision-sha256", required=True)
+    continuation.add_argument("--evaluation-receipt-sha256", required=True)
     args = parser.parse_args(argv)
     try:
-        value = (
-            template(args.run_root, args.python, args.source_sha, args.branch)
-            if args.command == "template"
-            else prepare(read_plan(args.plan))
-        )
+        if args.command == "template":
+            value = template(args.run_root, args.python, args.source_sha, args.branch)
+        elif args.command == "continue":
+            value = continue_plan(
+                read_plan(args.plan, args.plan_sha256),
+                args.n,
+                args.n_decision_sha256,
+                args.evaluation_receipt_sha256,
+            )
+        else:
+            value = prepare(read_plan(args.plan))
     except (ValueError, OSError, TypeError, KeyError, RecursionError):
         print(json.dumps({"status": "INVALID_OPERATOR_METADATA"}), file=sys.stderr)
         return 2

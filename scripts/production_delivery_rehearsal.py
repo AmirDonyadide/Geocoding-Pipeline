@@ -7,8 +7,13 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable
+from contextlib import closing
 from dataclasses import dataclass, replace
+import hashlib
 import json
+from pathlib import Path
+import sqlite3
+import tempfile
 
 from stage12_runtime_scenarios import PRODUCTION_ROWS
 
@@ -82,6 +87,88 @@ def coverage(delivery: Iterable[Receipt]) -> str:
     return "EXTRA_FILE" if any(True for _ in files) else "COVERAGE_ONLY"
 
 
+def _encoded(file: Receipt) -> bytes:
+    return json.dumps(
+        [
+            file.ordinal,
+            file.content_tag,
+            [[p.first, p.last, p.decisions] for p in file.parts],
+        ],
+        separators=(",", ":"),
+    ).encode("ascii")
+
+
+def _check_prefix(
+    db: sqlite3.Connection, files: tuple[Receipt, ...], committed: int
+) -> str:
+    """Rebuild from the independent synthetic plan, including the empty file."""
+    digest = hashlib.sha256(b"SYNTHETIC_DELIVERY_V1\n")
+    count = 0
+    for ordinal, payload in db.execute(
+        "select ordinal,payload from files order by ordinal"
+    ):
+        if (
+            count >= committed
+            or ordinal != count + 1
+            or payload != _encoded(files[count])
+        ):
+            raise ValueError("DELIVERY_CHECKPOINT_MISMATCH")
+        digest.update(payload + b"\n")
+        count += 1
+    if count != committed:
+        raise ValueError("DELIVERY_CHECKPOINT_TRUNCATED")
+    return digest.hexdigest()
+
+
+def restart_drill(*, stop_after: int = FILES // 2) -> dict[str, int | str]:
+    """Drop an uncommitted file, recover the eligible suffix and reopen read-only."""
+    if type(stop_after) is not int or not 0 <= stop_after < FILES:
+        raise ValueError("INVALID_SYNTHETIC_STOP")
+    files = receipts()
+    if coverage(files) != "COVERAGE_ONLY":
+        raise ValueError("INVALID_SYNTHETIC_PLAN")
+    insert = "insert into files values (?,?)"
+    with tempfile.TemporaryDirectory(prefix="synthetic-delivery-") as work:
+        path = Path(work).resolve() / "summary.sqlite"
+        path.touch(mode=0o600, exist_ok=False)
+        uri = path.as_uri()
+        with closing(sqlite3.connect(uri + "?mode=rw", uri=True)) as db:
+            db.execute(
+                "create table files(ordinal integer primary key,payload blob not null)"
+            )
+            db.executemany(
+                insert, ((f.ordinal, _encoded(f)) for f in files[:stop_after])
+            )
+            db.commit()
+            prefix = _check_prefix(db, files, stop_after)
+            # Explicit transaction. Close before COMMIT to model interruption.
+            db.execute("begin")
+            next_file = files[stop_after]
+            db.execute(insert, (next_file.ordinal, _encoded(next_file)))
+
+        with closing(sqlite3.connect(uri + "?mode=rw", uri=True)) as db:
+            db.execute("begin immediate")
+            if _check_prefix(db, files, stop_after) != prefix:
+                raise ValueError("DELIVERY_PREFIX_CHANGED")
+            db.executemany(
+                insert, ((f.ordinal, _encoded(f)) for f in files[stop_after:])
+            )
+            digest = _check_prefix(db, files, FILES)
+            db.commit()
+
+        with closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as db:
+            if db.execute("pragma integrity_check").fetchall() != [("ok",)]:
+                raise ValueError("DELIVERY_INTEGRITY")
+            if _check_prefix(db, files, FILES) != digest:
+                raise ValueError("DELIVERY_REOPEN")
+    return {
+        "verified_prefix_files": stop_after,
+        "resumed_files": FILES - stop_after,
+        "reopened_files": FILES,
+        "summary_sha256": digest,
+    }
+
+
 @dataclass(frozen=True)
 class Checkpoint:
     """One drained synthetic window. Pending requests have never been sent."""
@@ -147,6 +234,7 @@ def rehearsal() -> dict[str, object]:
         "invented_files": len(files),
         "invented_parts": sum(len(f.parts) for f in files),
         "represented_rows": sum(p.decisions for f in files for p in f.parts),
+        "recovery": restart_drill(),
         "coverage": {
             "intact": coverage(files),
             "copy_substitution": coverage((files[0], files[0], *files[2:])),

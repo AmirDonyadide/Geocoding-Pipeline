@@ -20,7 +20,10 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s06_exact_deduplication as exact,
 )
 from safe_geocoding_pipeline.preprocessing.stages import s12_transport as transport
-from safe_geocoding_pipeline.scoring_v01 import registered
+from safe_geocoding_pipeline.scoring_v01 import controlled_input, registered
+from safe_geocoding_pipeline.preprocessing.stages import s12_b2_contract as b2
+from safe_geocoding_pipeline.preprocessing.stages import s12_storage as storage
+from safe_geocoding_pipeline.preprocessing.stages.s12_retrieval_contract import Stage12Error
 from test_stage10_context_pipeline import (
     complete,
     invented_inputs,
@@ -92,20 +95,38 @@ def test_final_to_verified_scores_and_match(
         calls = []
 
         def check(reader: Any, expected_n: str, calibration: Any) -> None:
-            p = registered.FinalProjection(
+            pins = controlled_input.FinalHandoffPins(
+                controlled_input.FinalMetadataPins(
+                    b2.SYNTHETIC,
+                    reader.expected_hash.hex(),
+                    expected_n,
+                    reader.manifest["publication_bindings"]["profile_sha256"],
+                    depth,
+                ),
+                world.catalog.file_sha256,
+                lineage.binding_sha256,
+            )
+            p = registered.FinalProjection.from_handoff(
+                pins=pins,
                 reader=reader,
                 lineage=lineage,
                 stage10=stage10,
                 stage10_root=tmp_path / "stage10-relations",
                 stage11_root=stage11.path,
                 records=world.records,
-                expected_n_decision_sha256=expected_n,
-                expected_manifest_sha256=reader.expected_hash.hex(),
-                expected_profile_sha256=reader.manifest["publication_bindings"][
-                    "profile_sha256"
-                ],
-                expected_limit=depth,
             )
+            for wrong_pins in (
+                replace(pins, catalog_sha256="f" * 64),
+                replace(pins, lineage_binding_sha256="f" * 64),
+            ):
+                with pytest.raises(DeliveryError, match="HANDOFF_"):
+                    registered.publish(
+                        tmp_path / "pin-blocked",
+                        replace(p, handoff_pins=wrong_pins),
+                        tmp_path / "pin-blocked-work",
+                    )
+                assert not (tmp_path / "pin-blocked").exists()
+                assert not (tmp_path / "pin-blocked-work").exists()
             for wrong in (
                 replace(p, reader=calibration),
                 replace(p, expected_limit=depth + 1),
@@ -141,6 +162,33 @@ def test_final_to_verified_scores_and_match(
             root = tmp_path / "stage13"
             pin = registered.publish(root, p, tmp_path / "publish")
             scores = registered.reopen(root, p, pin, tmp_path / "independent-reopen")
+            # Faults on the actual B2-backed writer and independent replay keep
+            # failed runs immutable. Recovery is a fresh deterministic run.
+            for boundary in ("manifest.json", "_COMMITTED"):
+                failed = tmp_path / ("failed-" + boundary)
+                write = storage.write
+
+                def interrupted(path: Path, raw: bytes) -> None:
+                    if path == failed / boundary:
+                        raise InterruptedError("synthetic publication interruption")
+                    write(path, raw)
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(storage, "write", interrupted)
+                    with pytest.raises(InterruptedError):
+                        registered.publish(failed, p, tmp_path / ("work-" + boundary))
+                assert not (failed / "_COMMITTED").exists()
+                saved = (failed / "scores.jsonl").read_bytes()
+                with pytest.raises(Stage12Error, match="S12_PRIVATE_FILE_INVALID"):
+                    registered.reopen(failed, p, pin, tmp_path / ("read-" + boundary))
+                with pytest.raises(FileExistsError):
+                    registered.publish(failed, p, tmp_path / ("retry-" + boundary))
+                assert (failed / "scores.jsonl").read_bytes() == saved
+            rebuilt = tmp_path / "rebuilt"
+            assert registered.publish(rebuilt, p, tmp_path / "rebuild-work") == pin
+            assert (rebuilt / "scores.jsonl").read_bytes() == (
+                root / "scores.jsonl"
+            ).read_bytes()
             assert scores.manifest["sources"] == 3 and scores.manifest["requests"] == 8
             assert (
                 scores.manifest["associations"] == 14
@@ -153,6 +201,16 @@ def test_final_to_verified_scores_and_match(
             assert sum(r["kind"] == "component" for r in records) == 12
             assert sum(r.get("status") == "NO_ELIGIBLE_QUERY" for r in records) == 1
             assert sum(r["kind"] == "candidate" for r in records) == 14
+            for wrong_pins in (
+                replace(pins, catalog_sha256="f" * 64),
+                replace(pins, lineage_binding_sha256="f" * 64),
+            ):
+                changed = replace(
+                    scores, projection=replace(p, handoff_pins=wrong_pins)
+                )
+                with pytest.raises(DeliveryError, match="HANDOFF_"):
+                    final_input.registered_feed(changed, tmp_path / "changed-input14")
+                assert not (tmp_path / "changed-input14").exists()
             feed = final_input.registered_feed(scores, tmp_path / "input14")
             with pytest.raises(ValueError, match="INPUT_OVERLAP"):
                 final_input.registered_feed(scores, root / "forbidden")

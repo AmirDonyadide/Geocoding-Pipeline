@@ -48,6 +48,20 @@ def test_measured_paths(public: bool, rate: int, slots: int, features: int) -> N
     if not public:
         assert result["scope"] == "OFFLINE_SYNTHETIC_12B_ONLY"
         assert result["segment_bytes"] > result["segment_files"] > 0
+        assert result["through_verified_copy_ms"] >= result["wall_ms"]
+        assert 0 < result["through_verified_copy_rps"] <= result["wall_rps"]
+        assert result["peak_through_copy_mib"] >= result["process_peak_mib"]
+        assert result["verified_copy_ms"] == pytest.approx(
+            sum(
+                result[metric]
+                for metric in (
+                    "source_inventory_ms",
+                    "local_copy_ms",
+                    "destination_inventory_ms",
+                )
+            ),
+            abs=0.021,
+        )
         assert result["sampling_complete"]
         assert result["response_bytes"] == len(benchmark.payload(features))
         assert result["writer_max_ms"] >= result["writer_p95_ms"] >= 0
@@ -171,6 +185,11 @@ def test_sampling_profile_keeps_physical_reconciliation() -> None:
     assert result["sampling_complete"]
     timed = result["timings"]
     assert timed["scan_admitted"]["calls"] == 4
+    thirds = [timed[f"admission_scan_third_{i}"] for i in range(1, 4)]
+    assert [entry["calls"] for entry in thirds] == [1, 1, 2]
+    assert sum(entry["ms"] for entry in thirds) == pytest.approx(
+        timed["scan_admitted"]["ms"], abs=0.0021
+    )
     assert timed["storage_reconcile"]["calls"] == sum(
         timed[key]["calls"]
         for key in ("scan_admitted", "scan_ticket_waiting", "scan_other_return")
@@ -256,6 +275,25 @@ def test_failed_copy_is_not_a_result(
     monkeypatch.setattr(shutil, "copytree", corrupt)
     with pytest.raises(RuntimeError, match="copy mismatch"):
         benchmark.copy_check(segment)
+
+
+def test_inventory_checks_membership_and_content(tmp_path: Path) -> None:
+    directory = tmp_path / "empty"
+    directory.mkdir()
+    file = tmp_path / "a\nb"
+    file.write_bytes(b"xyz")
+    reference = benchmark.inventory(tmp_path)
+    assert reference[:2] == (1, 3)
+    directory.rmdir()
+    assert benchmark.inventory(tmp_path) != reference
+    directory.mkdir()
+    file.rename(tmp_path / "other")
+    assert benchmark.inventory(tmp_path) != reference
+    (tmp_path / "other").rename(file)
+    assert benchmark.inventory(tmp_path) == reference
+    (tmp_path / "link").symlink_to(file)
+    with pytest.raises(RuntimeError, match="link"):
+        benchmark.inventory(tmp_path)
 
 
 def test_profile_requires_synthetic_gate(

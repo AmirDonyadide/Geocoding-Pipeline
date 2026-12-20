@@ -121,8 +121,8 @@ def test_accepted_catalogue_cannot_be_substituted(field: str) -> None:
     args["catalog_binding"][field] = (
         original + 1 if isinstance(original, int) else "f" * 64
     )
-    args["manifest"]["publication_bindings"]["stage12_input_binding_sha256"] = b2.digest(
-        args["catalog_binding"]
+    args["manifest"]["publication_bindings"]["stage12_input_binding_sha256"] = (
+        b2.digest(args["catalog_binding"])
     )
     with pytest.raises(DeliveryError):
         controlled.validate_final_metadata(pins, **args)
@@ -198,3 +198,45 @@ def test_guard_success_never_issues_release(monkeypatch: pytest.MonkeyPatch) -> 
         controlled.pre_admit_controlled_input(
             replace(pins, population_scope=b2.SYNTHETIC)
         )
+
+
+@pytest.mark.parametrize("scope", [b2.SYNTHETIC, b2.DEVELOPMENT])
+def test_handoff_requires_independent_catalogue_and_lineage(scope: str) -> None:
+    final, _ = metadata(scope)
+    pins = controlled.FinalHandoffPins(final, "d" * 64, "e" * 64)
+    observed = dict(catalog_sha256="d" * 64, lineage_binding_sha256="e" * 64)
+    pins.verify(final, **observed)
+    pins.verify(final, **observed)
+    for field in observed:
+        with pytest.raises(DeliveryError, match="HANDOFF_"):
+            pins.verify(final, **{**observed, field: "f" * 64})
+    with pytest.raises(DeliveryError, match="HANDOFF_FINAL_PINS"):
+        pins.verify(replace(final, result_limit=4), **observed)
+    with pytest.raises(DeliveryError, match="DIGEST"):
+        replace(pins, catalog_sha256="").verify(final, **observed)
+
+
+def test_handoff_development_never_inspects_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pathlib import Path
+    from typing import cast
+
+    from safe_geocoding_pipeline.scoring_v01 import registered
+
+    final, _ = metadata(b2.DEVELOPMENT)
+    pins = controlled.FinalHandoffPins(final, "d" * 64, "e" * 64)
+    calls: list[str] = []
+    monkeypatch.setattr(controlled, "require_goethe_nhr_slurm", calls.append)
+    # No reader, lineage, catalogue or filesystem access is possible here.
+    with pytest.raises(DeliveryError, match="RELEASE_UNISSUED"):
+        registered.FinalProjection.from_handoff(
+            pins=pins,
+            reader=cast(Any, None),
+            lineage=cast(Any, None),
+            stage10=cast(Any, None),
+            stage10_root=Path("unused"),
+            stage11_root=Path("unused"),
+            records=cast(Any, None),
+        )
+    assert calls == ["stage13_controlled_input"]
