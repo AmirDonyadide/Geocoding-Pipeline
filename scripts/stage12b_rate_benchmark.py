@@ -45,7 +45,10 @@ from safe_geocoding_pipeline.preprocessing.stages import (
 
 def timers(patch: pytest.MonkeyPatch) -> dict[str, dict[str, int]]:
     """Collect inclusive times only. Calls can overlap or contain other calls."""
-    totals: dict[str, dict[str, int]] = {}
+    totals: dict[str, dict[str, int]] = {
+        label: {"calls": 0, "ns": 0}
+        for label in ("scan_admitted", "scan_ticket_waiting", "scan_other_return")
+    }
     lock = Lock()
 
     def watch(owner: Any, method: str, label: str) -> None:
@@ -53,9 +56,35 @@ def timers(patch: pytest.MonkeyPatch) -> dict[str, dict[str, int]]:
         tally = totals[label] = {"calls": 0, "ns": 0}
 
         def timed(*args: Any, **kwargs: Any) -> Any:
+            # One coordinator calls admit synchronously. Its scan runs on the
+            # writer thread, so use counter deltas across the call, not TLS.
+            if label == "admitted":
+                with lock:
+                    before = totals["storage_reconcile"].copy()
             start = time.monotonic_ns()
             value = original(*args, **kwargs)
             elapsed = time.monotonic_ns() - start
+            if label == "admitted":
+                category = "scan_admitted"
+                if value is None:
+                    with args[0].safety:
+                        waiting = any(
+                            s.ticket is not None for s in args[0].slots.values()
+                        )
+                    category = "scan_ticket_waiting" if waiting else "scan_other_return"
+                with lock:
+                    if (
+                        value is not None
+                        and args[0].journal.accounted_bytes is not None
+                        and totals["storage_reconcile"]["calls"] - before["calls"] != 1
+                    ):
+                        raise RuntimeError(
+                            "Expected one fresh physical scan for this start"
+                        )
+                    for key in ("calls", "ns"):
+                        totals[category][key] += (
+                            totals["storage_reconcile"][key] - before[key]
+                        )
             if label != "admitted" or value is not None:
                 with lock:
                     tally["calls"] += 1
@@ -221,6 +250,16 @@ def measure(
         count if public else 0
     ):
         raise RuntimeError("Unexpected admission or manifest check count")
+    if sampled:
+        if totals["scan_admitted"]["calls"] != count:
+            raise RuntimeError("Unexpected physical scan count for sampled starts")
+        categories = ("scan_admitted", "scan_ticket_waiting", "scan_other_return")
+        if any(
+            totals["storage_reconcile"][metric]
+            != sum(totals[name][metric] for name in categories)
+            for metric in ("calls", "ns")
+        ):
+            raise RuntimeError("Unattributed physical storage scan")
     return {
         **result,
         "timings": {
@@ -228,6 +267,21 @@ def measure(
             for key, entry in totals.items()
         },
     }
+
+
+def _note_incomplete_measurement(error: retrieval.Stage12Error, segment: Path) -> None:
+    """Preserve completion flags before temporary synthetic files disappear."""
+    try:
+        report = storage.metadata(storage.read(segment / "measurement_report.json"))
+        fields = ("resource_sampling_complete", "receipts_complete", "report_complete")
+        if not all(type(report.get(key)) is bool for key in fields):
+            raise ValueError("Invalid completion flags")
+    except (ValueError, OSError):
+        error.add_note("Synthetic completion flags unavailable.")
+    else:
+        error.add_note(
+            "Synthetic flags: " + ", ".join(f"{key}={report[key]}" for key in fields)
+        )
 
 
 def segment_trial(
@@ -300,6 +354,7 @@ def segment_trial(
                     f"Offline synthetic writes {len(writes)}/{count}. No verified rate."
                 )
                 if str(error) == "B2_CAMPAIGN_INCOMPLETE":
+                    _note_incomplete_measurement(error, segment)
                     # Preserve the initiating failure even if its event chain is partial.
                     try:
                         reason = None

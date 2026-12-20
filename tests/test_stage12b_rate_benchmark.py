@@ -15,6 +15,7 @@ from safe_geocoding_pipeline.preprocessing.stages import (
     s12_b2_audit as audit,
     s12_b2_recovery as recovery,
     s12_retrieval_contract as retrieval,
+    s12_storage as storage,
     s12_transport as transport,
 )
 from stage12_b2_synthetic import World, offline  # noqa: F401
@@ -168,7 +169,12 @@ def test_sampling_profile_keeps_physical_reconciliation() -> None:
     assert result["timings"]["attempt_pages_segment"]["calls"] > 0
     assert result["profile"] == ap.PROFILE
     assert result["sampling_complete"]
-    assert result["timings"]["storage_reconcile"]["calls"] >= 4
+    timed = result["timings"]
+    assert timed["scan_admitted"]["calls"] == 4
+    assert timed["storage_reconcile"]["calls"] == sum(
+        timed[key]["calls"]
+        for key in ("scan_admitted", "scan_ticket_waiting", "scan_other_return")
+    )
     assert result["timings"]["sealed_reopen"]["calls"] == 1
 
 
@@ -208,7 +214,31 @@ def test_stop_preserves_failure_without_claiming_a_rate(
     assert caught.value is failure
     notes = getattr(failure, "__notes__")
     assert "0/4" in notes[0] and "No verified rate" in notes[0]
-    assert ("Could not verify" if broken else "TIME") in notes[1]
+    assert notes[1] == "Synthetic completion flags unavailable."
+    assert ("Could not verify" if broken else "TIME") in notes[2]
+
+
+def test_incomplete_measurement_reports_only_boolean_flags(tmp_path: Path) -> None:
+    error = retrieval.Stage12Error("B2_CAMPAIGN_INCOMPLETE")
+    path = tmp_path / "measurement_report.json"
+    storage.write(
+        path,
+        retrieval.canonical(
+            dict(
+                resource_sampling_complete=False,
+                receipts_complete=True,
+                report_complete=False,
+                other="unexpected fields must stay out of the diagnostic",
+            )
+        ),
+    )
+    benchmark._note_incomplete_measurement(error, tmp_path)
+    assert getattr(error, "__notes__") == [
+        "Synthetic flags: resource_sampling_complete=False, receipts_complete=True, report_complete=False"
+    ]
+    path.write_bytes(b"damaged")
+    benchmark._note_incomplete_measurement(error, tmp_path)
+    assert getattr(error, "__notes__")[-1] == "Synthetic completion flags unavailable."
 
 
 def test_failed_copy_is_not_a_result(

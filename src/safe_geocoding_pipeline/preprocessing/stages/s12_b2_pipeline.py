@@ -423,6 +423,14 @@ def run_segment(
         validated_result: int = (remaining)
         return validated_result
 
+    # Arrow may lazily import optional dependencies on first conversion.
+    # Pay that cost on the phase clock before opening a sampled segment,
+    # never on the sole writer while it owes a periodic observation.
+    if plan["budgets"]["data_observations"]:
+        cumulative_check()
+        audit.candidate_table(())
+        cumulative_check()
+
     owned_timing = False
     timing_meter = {"bytes": 0, "creations": 0}
     timing_log: list[Any] = [None]
@@ -882,7 +890,7 @@ def run_segment(
                     ctl.wake.wait(
                         max(
                             0,
-                            ctl.next_wakeup_ns(ctl.next_start_ns, *control_deadlines)
+                            ctl.admission_wakeup_ns(ctl.next_start_ns, *control_deadlines)
                             - clock.now_ns(),
                         )
                         / 1e9

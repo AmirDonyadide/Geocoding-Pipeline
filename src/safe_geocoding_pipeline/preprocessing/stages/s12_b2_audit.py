@@ -20,6 +20,10 @@ from . import s12_storage as io
 from . import s12_assets as assets
 
 
+def candidate_table(rows: tuple[dict[str, Any], ...]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=b.schema("request_candidate"))
+
+
 def extract(raw: bytes, begin: dict[str, Any], record: dict[str, Any], work: dict[str, Any], *, layers: frozenset[str], sources: Any, expected_echo: Callable[[dict[str, Any]], Any]) -> Any:
     return response.extract(
         raw,
@@ -186,11 +190,7 @@ def finish(root: Path, record: dict[str, Any], raw: bytes | None, *, key: bytes,
         "B2_CAPTURE_INCOMPLETE",
     )
     if projection is not None:
-        encoded = limits.candidate_bytes(
-            pa.Table.from_pylist(
-                projection.candidates, schema=b.schema("request_candidate")
-            )
-        )
+        encoded = limits.candidate_bytes(candidate_table(projection.candidates))
         io.write(root / "candidates.parquet", encoded)
     receipt = {
         "schema_version": "stage12_data_receipt_b2_v1",

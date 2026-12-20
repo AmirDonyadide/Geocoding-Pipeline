@@ -95,7 +95,7 @@ def _attempt_key(name: str) -> None | str:
     return name
 
 
-def _b2_page_key(parent: str, page_entries: int, *, chain: bool) -> str | None:
+def _b2_page_key(parent: str, page_entries: int, *, chain: bool) -> tuple[int, str] | None:
     """Group adjacent B2 attempts only for the lifetime of a fresh read."""
     base, _, attempt = parent.rpartition("/")
     if base != "attempts" and not (chain and base.endswith("/attempts")):
@@ -111,7 +111,7 @@ def _b2_page_key(parent: str, page_entries: int, *, chain: bool) -> str | None:
     # metadata. Collisions and larger receipts still use the bounded page
     # and its ordinary miss path. Never rely on this estimate for validity.
     per_page = max(1, page_entries // 12)
-    return f"{base}/{(int(digits) - 1) // per_page}_{attempt[21:]}"
+    return (int(digits) - 1) // per_page, attempt[21:]
 
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:
@@ -387,9 +387,18 @@ class Fresh(old.Fresh):
         if key is not None:
             name = key
         elif filename and "attempts/" in parent:
-            name = _b2_page_key(
+            group = _b2_page_key(
                 parent, self.limits["page_entries"], chain=isinstance(self, ChainFresh)
-            ) or name
+            )
+            if group is not None:
+                index, ordinal = group
+                if ordinal == "01":
+                    # Event buckets fill from zero. Place consecutive first
+                    # attempts at the opposite end to reduce page contention.
+                    # Wraparound and predecessor collisions use the same
+                    # bounded miss path with the complete original pathname.
+                    return buckets - 1 - index % buckets
+                name = f"{parent.rpartition('/')[0]}/{index}_{ordinal}"
         return (
             int.from_bytes(hashlib.sha256(name.encode("utf8")).digest()[:2], "big")
             % buckets

@@ -3,7 +3,49 @@ from pathlib import Path
 from typing import Any
 import pytest
 from stage12_b2_synthetic import World, offline as offline
-from safe_geocoding_pipeline.preprocessing.stages import s12_retrieval_contract as c
+from safe_geocoding_pipeline.preprocessing.stages import (
+    s12_b2_audit as audit,
+    s12_retrieval_contract as c,
+)
+
+
+@pytest.mark.parametrize("expire", [False, True])
+def test_candidate_conversion_starts_before_sampling_and_consumes_phase_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expire: bool
+) -> None:
+    world = World(tmp_path)
+    inputs = world.inputs()
+    first = True
+    convert = audit.candidate_table
+
+    def observe(rows: tuple[dict[str, Any], ...]) -> Any:
+        nonlocal first
+        if first:
+            first = False
+            assert rows == () and not (tmp_path / "segment").exists()
+            # Simulate a cold optional dependency import longer than the
+            # 100 ms acquisition interval, or the whole remaining phase.
+            delay_ms = inputs[1]["budgets"]["active_duration_ms"] if expire else 150
+            world.clock.advance(delay_ms * 1_000_000)
+        return convert(rows)
+
+    def dispatch(*args: Any) -> Any:
+        assert not first and not expire
+        return world.dispatch(*args)
+
+    monkeypatch.setattr(audit, "candidate_table", observe)
+    try:
+        if expire:
+            with pytest.raises(c.Stage12Error, match="B2_PHASE_DEADLINE"):
+                world.run(inputs=inputs, dispatch=dispatch)
+            assert not (tmp_path / "segment").exists()
+        else:
+            report, _ = world.run(inputs=inputs, dispatch=dispatch)
+            assert report["resource_sampling_complete"]
+            assert report["counts"]["durable_valid_data"]["value"] == 2
+        assert not first
+    finally:
+        world.catalog.close()
 
 
 def test_synthetic_coordinator_capture_report_reopen(tmp_path: Path) -> None:

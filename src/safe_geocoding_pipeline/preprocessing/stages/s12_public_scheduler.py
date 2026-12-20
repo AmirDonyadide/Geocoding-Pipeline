@@ -165,6 +165,9 @@ class Coordinator:
         self.slots: dict[tuple[int, int], Slot] = {}
         self.begin_in_progress = False
         self.safety_barriers = 0
+        # A local scheduling hint only. Never reuse a previous byte count.
+        self._scan_ns = 0
+        self._admission_retry_ns: int | None = None
         now = clock.now_ns()
         self._starts = RateTicker(now, self.contract.checked)
         self._writes = RateTicker(now, self.contract.checked)
@@ -1111,8 +1114,36 @@ class Coordinator:
             or (self.state == "DRAINING" and purpose == "IDENTITY_CLOSURE")
         )
 
+    def admission_wakeup_ns(self, *deadlines: int) -> int:
+        """Bound the coordinator's wait without changing sampler or transport timers."""
+        wake = self.next_wakeup_ns(*deadlines)
+        retry = self._admission_retry_ns
+        if retry is None or self.stop_reason:
+            return wake
+        # The hint is local to this admission. An expired hint means retry now.
+        return min(wake, retry)
+
+    def _predicted_completion_ns(self, now: int) -> int | None:
+        """Earliest likely DATA completion within the previous scan duration."""
+        if not self._scan_ns or not self.recent or self.recent[-1][1]:
+            return None
+        # Elapsed milliseconds start at the transport start and round down.
+        # An overdue prediction expires even if the worker has not returned.
+        duration = (self.recent[-1][2] + 1) * 1_000_000
+        return min(
+            (
+                slot.started_ns + duration
+                for slot in self.slots.values()
+                if slot.started_ns is not None
+                and slot.pending.work["kind"] == "DATA"
+                and now < slot.started_ns + duration <= now + self._scan_ns
+            ),
+            default=None,
+        )
+
     def admit(self, begin: Callable[[Pending], str]) -> Slot | None:
         """One begin-to-start transaction; no permit is reserved in the future."""
+        self._admission_retry_ns = None
         if (
             self.journal.normal_event_headroom() <= self.journal.closure_events
             and not self.stop_reason
@@ -1161,6 +1192,13 @@ class Coordinator:
                         >= self.capacity - 1
                     ):
                         return None
+                sampled_b2 = (
+                    self.contract.PROFILE == "stage12_development_operations_b2_ap_v1"
+                )
+                if sampled_b2 and pending.work["kind"] == "DATA":
+                    self._admission_retry_ns = self._predicted_completion_ns(now)
+                    if self._admission_retry_ns is not None:
+                        return None
                 selected = self.selected
             # Evidence and filesystem interfaces may wait: never hold the
             # independent safety latch while calling either one.
@@ -1195,7 +1233,16 @@ class Coordinator:
                 barrier(next_write_bytes=self.resources["per_attempt_disk_bound_bytes"], next_creations=1)
             available = self.free_bytes()
             if self.journal.accounted_bytes is not None:
+                if sampled_b2:
+                    # A completion during readiness or admission checks already
+                    # rules out a start. Release safety before writer I/O.
+                    with self.safety:
+                        if any(s.ticket is not None for s in self.slots.values()):
+                            return None
+                    scan_start = self.clock.now_ns()
                 self.writer.call(self.journal.verify_storage)
+                if sampled_b2:
+                    self._scan_ns = max(0, self.clock.now_ns() - scan_start)
             self.journal.check_storage(
                 self.resources["per_attempt_disk_bound_bytes"]
                 + self.resources["fixed_campaign_disk_bound_bytes"]

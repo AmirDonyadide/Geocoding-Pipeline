@@ -204,6 +204,56 @@ def test_retry_and_predecessor_bytes_stay_separate(tmp_path: Path, size: int) ->
     assert active.state == "VERIFIED"
 
 
+@pytest.mark.parametrize("chain,buckets", [(False, 10), (True, 7)])
+def test_first_attempt_groups_do_not_evict_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain: bool, buckets: int
+) -> None:
+    # Under the old hash, nonadjacent groups share a bucket at these sizes.
+    root = tmp_path / "segment"
+    io.reserve(root)
+    io.reserve(root / "attempts")
+    paths = []
+    for work in range(1, 21):
+        attempt = root / "attempts" / f"{work:020d}_01"
+        io.reserve(attempt)
+        for part in range(11):
+            path = attempt / f"part{part:02d}"
+            io.write(path, f"{work}/{part}".encode())
+            paths.append(path)
+
+    def hashed(self: history.Fresh, name: str) -> int:
+        parent = name.rpartition("/")[0]
+        if "attempts/" in parent:
+            base, _, attempt = parent.rpartition("/")
+            name = f"{base}/{(int(attempt[:20]) - 1) // 5}_01"
+        return int(_baseline_bucket(self, name))
+
+    observed = []
+    fills = []
+    for previous in (True, False):
+        with monkeypatch.context() as patch:
+            if previous:
+                patch.setattr(history.Fresh, "_bucket", hashed)
+            current = reader(root, chain, 64)
+            current.limits["maximum_entries"] = buckets * 64
+            snapshot = current._snapshot
+            misses = 0
+
+            def count(target: str | None = None) -> Any:
+                nonlocal misses
+                misses += int(target is not None)
+                return snapshot(target)
+
+            patch.setattr(current, "_snapshot", count)
+            with current:
+                observed.append([io.read(path) for path in paths])
+                assert len(current.page) <= 64
+            assert current.state == "VERIFIED"
+            fills.append(misses)
+    assert observed[0] == observed[1] == [path.read_bytes() for path in paths]
+    assert fills[0] > fills[1] == 4
+
+
 def test_storage_scan_counts_every_regular_file_and_rejects_aliases(
     tmp_path: Path,
 ) -> None:
