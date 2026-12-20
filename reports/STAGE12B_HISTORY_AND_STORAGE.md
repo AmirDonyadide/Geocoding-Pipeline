@@ -67,13 +67,61 @@ Inclusive timings can be nested or overlap. Within the history total,
 fills took 120.77 s. The large gap between the first and last 200 writes
 shows why short trials overstate sustained throughput.
 
-**Next test for step 1.3.** Count which admission attempts pay for a
-physical inventory and then return without starting work. Test an early
-readiness check before scheduling that scan. Preserve every physical
-check required for an actual start, the final locked safety checks,
-sampling, rollback and all fresh verification stages. Compare protected
-invariants and whole-run timings on the same fixtures. No lower
-verification threshold or new live rate is proposed.
+## Admission and history follow-up
+
+The comparison uses pipeline modules from `9b0299b` and
+`1596686944fd7ac77106422346d9fae8aa8870f9` with the same revised
+[diagnostic](../scripts/stage12b_rate_benchmark.py) on both sides.
+Each row summarizes three fresh processes per version, with the old
+version first in pairs 1 and 3. Settings were 512 entries per page,
+four slots, a 60/s global target, 50 ms simulated delay and empty
+responses. Times run through sealed reopening. Values are medians
+with the observed range in parentheses.
+
+| Requests | Version | Extra physical scans | Time through reopening (s) | Durable responses/s |
+| ---: | --- | ---: | ---: | ---: |
+| 30 | Previous | 3 (2–5) | 5.147 (5.067–5.307) | 27.934 (26.200–28.398) |
+| 30 | Revised | 3 (2–4) | 5.168 (5.101–5.193) | 27.651 (27.624–28.704) |
+| 120 | Previous | 22 (22–33) | 23.858 (23.780–23.988) | 22.716 (22.598–23.288) |
+| 120 | Revised | 13 (11–17) | 23.840 (23.521–24.842) | 23.329 (22.877–23.645) |
+
+At 120 requests the median fell by nine extra scans. The overlapping
+time ranges leave the end-to-end speedup uncertain. Every sampled start
+still required exactly one fresh inventory. For all scans without a
+start, a response awaited finalization when the call returned. Other
+safety checks may also have prevented a start.
+
+Two additional pairs used 30 requests each. A sampled run with two
+slots, two candidates and 64-entry pages took 6.217 s before and
+6.284 s after. The base profile with four slots and empty responses
+took 2.937 s before and 3.139 s after. Each control ran once.
+
+The coordinator checks for a waiting completion before sending a
+physical scan to the writer. For sampled DATA, it can also defer a
+scan when a completion is predicted within the last scan duration.
+The wait ends at that prediction or an earlier deadline. An overdue
+prediction expires. Neither a prediction nor an earlier scan authorizes
+a later start. The [race tests](../tests/test_stage12_b2_storage_admission.py)
+cover an overdue response, a response during the scan and changed files.
+
+The history reader places consecutive first attempts in reverse bucket
+order. In a forced collision test, both readers needed four page fills
+for 220 files, fewer than the former mapping. The 512-entry timing
+trials had identical page counts in the two versions.
+Each 120-request trial used six segment fills and twelve chain fills. An independent comparison across revisions reproduced
+the same work, response bytes, receipts, candidate rows, ranks and
+schemas on four invented requests with eight candidates.
+
+A separate cold-start check found a genuine sampling gap on a Mac
+with pandas available. Arrow loaded pandas during the first candidate
+write. Initialization now converts an empty table under the phase
+deadline before opening the segment. Three fresh runs of the previously
+failing case passed. The [pipeline tests](../tests/test_stage12_b2_pipeline.py)
+check that slow initialization can exhaust that deadline before dispatch
+and that an actual gap still prevents completion.
+
+The 1,200-request result above predates these changes.
+Live throughput and production runtime remain unknown.
 
 ## Full synthetic window
 

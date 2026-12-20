@@ -96,6 +96,25 @@ use the sampled profile and repeat trials with identical page size,
 slot count, payload and delay. The segment and chain page counters are
 subsets of the history snapshot timer.
 
+For sampled trials, compare `storage_reconcile` with these three subtotals.
+The harness checks that every sampled start has exactly one fresh scan
+and that both elapsed time and counts reconcile before rounding.
+
+- `scan_admitted` counts scans followed by a start.
+- `scan_ticket_waiting` counts scans followed by a return without a start
+  when a completion ticket was visible on return. This describes the
+  observed state. Another safety check may also have prevented a start.
+- `scan_other_return` counts the remaining scans without a start.
+
+In the base profile, physical walks occur inside `storage_check`.
+A zero `storage_reconcile` count there does not imply zero filesystem work.
+Keep other benchmarks and test suites idle during the long trial.
+
+B2 initializes Arrow conversion inside the phase deadline, before
+the segment opens. If a trial fails its completion checks, inspect the
+Boolean sampling, receipt and report flags when available. Never use
+an incomplete trial to calculate a verified rate.
+
 ```sh
 umask 077
 python -IB scripts/stage12b_rate_benchmark.py --sampled --page-entries 512 --count 30

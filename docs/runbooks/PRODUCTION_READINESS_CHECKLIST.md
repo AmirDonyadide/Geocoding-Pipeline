@@ -57,9 +57,10 @@ authority.
   scientific outputs, complete lineage, unchanged rate limits and durable
   receipts. Preserve fresh reads wherever the contract requires them.
   [First changes tested](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#what-changed).
-  Grouping attempt files reduced history page fills. Next, measure which
-  physical inventories are followed by unsuccessful admissions. Recheck
-  the base profile separately before adopting any storage change.
+  The [admission comparison](../../reports/STAGE12B_HISTORY_AND_STORAGE.md#admission-and-history-follow-up)
+  at `1596686` reduced median extra scans from 22 to 13 at 120 requests.
+  Wall times overlapped. Recheck sustained performance with a matched
+  1,200-request segment before projecting savings at scale.
 - [ ] **1.4 Verify recovery and review.** Test 429/503, timeouts, backoff,
   interruption, uncertain delivery, corruption, restart and full reopening.
   Reconcile attempts, prevent accidental duplicate dispatch and check for
