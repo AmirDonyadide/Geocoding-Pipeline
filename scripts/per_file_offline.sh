@@ -19,10 +19,16 @@ if [[ $PWD == *:* || ! -x "$project/bin/python" || ! -r "$geo/share/proj/proj.db
   echo 'Check the checkout path, project interpreter and geographic proj.db.' >&2
   exit 78
 fi
+entry=(-m safe_geocoding_pipeline.delivery_v01.files "$@")
+extra=""
+if [[ $# == 1 && $1 == rehearse-operator ]]; then
+  entry=(-m operator_rehearsal)
+  extra=":$PWD/scripts:$PWD"
+fi
 exec /usr/bin/sandbox-exec \
   -p '(version 1) (allow default) (deny network*) (deny file-read* (subpath "/panfs") (subpath "/scratch") (subpath "/work/footprint"))' \
   /usr/bin/env -i HOME="$HOME" PATH="$project/bin:/usr/bin:/bin" TMPDIR="$TMPDIR" \
   PROJ_NETWORK=OFF PROJ_DATA="$geo/share/proj" \
   OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
-  PYTHONPATH="$PWD/src:$project/lib/python3.14/site-packages:$geo/lib/python3.14/site-packages" \
-  "$project/bin/python" -B -P -S -m safe_geocoding_pipeline.delivery_v01.files "$@"
+  PYTHONPATH="$PWD/src:$project/lib/python3.14/site-packages:$geo/lib/python3.14/site-packages$extra" \
+  "$project/bin/python" -B -P -S "${entry[@]}"
