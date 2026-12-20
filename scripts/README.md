@@ -1,0 +1,43 @@
+# Scripts
+
+Run every script from the checkout root with the environments in the
+[execution guide](../docs/EXECUTION.md#offline-runtime-profile-v1). No script
+grants access to protected data, a geocoding service or the cluster. Real
+runs need the separate authorizations described in the
+[handover](../HANDOVER.md#shortest-route-to-real-work).
+
+## Start here
+
+| Script | Purpose | Guide |
+|---|---|---|
+| `per_file_offline.sh` | Sandboxed offline per-file example on invented data | [Quickstart](../README.md#offline-quickstart), [per-file delivery](../docs/runbooks/PER_FILE_DELIVERY.md) |
+| `stage12_14_offline.py` | Stage 12–14 retrieval replay on synthetic fixtures | [Offline replay](../docs/runbooks/STAGE12_14_OFFLINE.md) |
+| `stage14_geography.py` | Network-free geographic capability experiments | [Geography study](../docs/runbooks/STAGE12_14_GEOGRAPHY.md) |
+| `stage12b_operate.py` | Prepares Stage 12B phase commands and recovery steps without reading inputs | [Stage 12B operator](../docs/runbooks/STAGE12B_OPERATOR.md) |
+| `stage12a_catalog_lineage.py` | Stage 12A catalogue and lineage entry point, launched by `cluster/goethe_nhr/stage12a_catalog_lineage*.sbatch` on Goethe only | [Catalogue record](../docs/stages/STAGE12A_POPULATION_CATALOG_LINEAGE.md) |
+| `stage12_offline.py` | Stage 12 synthetic developer command | [Local Stage 12](../docs/runbooks/STAGE12_LOCAL.md) |
+| `stage13_offline.py` | Runs or replays the two pinned synthetic Stage 13 projections | [Occurrence handoff](../docs/stages/STAGE13_OCCURRENCE_HANDOFF_V1.md) |
+| `validate_stage_reports.py` | Checks the frozen sanitized Stage 0–8 reports | [Reports](../reports/README.md) |
+| `validate_stage10_implementation.py`, `validate_stage11_implementation.py`, `validate_stage12_implementation.py` | Read-only contract, schema and privacy checks for each stage | Stage records in [docs/stages](../docs/stages/README.md) |
+
+## Supporting tools
+
+- **Stage 13–14 fixture helpers** used by the tests and the runbooks:
+  `stage13_anchors.py`, `stage13_handoff.py`, `stage13_study.py` and
+  `stage14_occurrences.py`. All work on invented data only.
+- **Stage 10 runtime**: `stage10_build_runtime.py` builds the pinned public
+  ICU runtime; `stage10_local_storage_probe.py` probes job-local storage on
+  Goethe. See the [Stage 10 implementation record](../docs/stages/STAGE10_IMPLEMENTATION.md).
+- **Benchmark transfer**: `transfer_benchmark_sources_to_goethe_nhr.sh` moved
+  the Benchmark V1 sources to Goethe. It is kept as a record of that transfer.
+
+## Historical Stage 12 diagnostics
+
+The remaining `stage12_*` scripts and `stage12_ra_g1_task_assets/` reproduce
+recorded Stage 12 diagnostics: client overhead, scale, public-path and
+diverse replays, resource characterization, the RA-G1 and WF-AP2
+representative studies and the disconnected B / POST_B packages. They stay
+in the repository so that the evidence cited in the
+[Stage 12 records](../docs/stages/REFERENCE_INDEX.md) can be replayed at its
+recorded revision. They are inactive: none dispatches a real job or opens a
+service. Start from the guides above rather than from these scripts.

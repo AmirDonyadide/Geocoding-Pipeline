@@ -75,18 +75,24 @@ export PYTHONPATH="src:scripts:tests:$project/lib/python3.14/site-packages:$geo/
 
 ## Known limits
 
-- Accumulation in `compare_stream` is bounded. The fixture wrapper still loads
-  the complete labels and plan JSON, so whole-workflow memory is unqualified.
+- Accumulation in `compare_stream` is bounded. The fixture wrapper reads each
+  labels and plan document whole, within its 8 MiB ceiling. A maximum-size
+  labels document holds about 21,000 labels and peaks at about 23 MiB while
+  parsing (invented data). An evaluation with more labels per document needs
+  a streamed label format, decided with the
+  [preregistration](STAGE13_DEVELOPMENT_PREREGISTRATION.md).
 - The trace join is linear: about 1.2 ms per row on invented data, against
   1.7, 8.1 and 19.4 s for 1,000, 4,000 and 8,000 rows before the indexed
   copies. Real throughput on the accepted relations is unmeasured.
 - Stage 14's whole-packet fingerprint still comes from a first pass over the
   same feed, because only Stage 14 builds the packet. The source and score
   totals are the independent part of the check.
-- The older Stage 14 stores in `matching_v01/stream.py` and the per-file
-  delivery store still let SQLite spill temporary files to the system
-  temporary directory. Their grouped statements need a plan review before
-  moving to memory.
+- The Stage 14 spool in `matching_v01/stream.py` and the per-file delivery
+  store keep their designed file spill for bounded memory. SQLite writes those
+  temporary files under `TMPDIR`, which the quickstart and wrapper set to a
+  private directory; set it the same way for any other run. Every statement
+  they run reads in key order (tested), so only small statement journals can
+  spill.
 - The trace join leaves its sorted copies of the Stage 8 relations in the
   private scratch database after success. Delete the scratch with the run's
   other controlled working files. Under the 64 MB DuckDB limit, building the

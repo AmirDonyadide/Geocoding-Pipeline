@@ -39,7 +39,7 @@ demonstrations only. Choose a durable private parent for retained evidence.
 
 ## Partitioned quickstart and experimental suggestions
 
-Prompt 26 authorizes the following experiment on generated files only. The
+The owner's adoption authorizes the following experiment on generated files only. The
 original proposal at the end remains inactive for real use. The adoption
 binds commit `e0d19e7cebba6ab8bb5e9ab8bf278574055f23f5`, runbook SHA-256
 `453c791c6adf1f6ad03b187dbbaa35a8673d1350bc31c6ea5c5273640862c9ec`

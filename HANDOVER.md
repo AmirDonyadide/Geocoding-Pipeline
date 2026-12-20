@@ -1,11 +1,15 @@
 # Engineering handover
 
-**19 December 2026 · Offline candidate on `main`**
+**20 December 2026 · Offline candidate on `main`**
 
 You can [run the example](README.md#offline-quickstart), inspect a ranking
 and trace each decision back to its source. Use the
 [results guide](docs/INSPECTING_RESULTS.md) to interpret what you see.
 There is no scientifically accepted set of geocoded research points yet.
+
+To develop, [build the two environments and run the tests](docs/EXECUTION.md#building-the-environments-on-a-mac).
+The [scripts index](scripts/README.md) separates current entry points from
+historical Stage 12 diagnostics.
 
 ## Stage checklist
 

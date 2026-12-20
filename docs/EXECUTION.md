@@ -117,6 +117,44 @@ run in its original location for continued verification. The wrapper checks
 paths and the application verifies its runtime binding. Neither grants real
 access.
 
+### Building the environments on a Mac
+
+These commands reproduce the tested profile on Apple Silicon. Keep both
+environments outside the checkout and use paths without colons. The project
+environment uses Homebrew Python 3.14 and the exact pins of
+[pyproject.toml](../pyproject.toml). The geographic environment must come from
+conda-forge, because Stage 14 accepts only pyproj 3.7.2 built with PROJ 9.8.1
+and a pip wheel bundles a different PROJ build.
+
+```sh
+export V01_ENV="$HOME/envs/safe-geocoding-project"
+export V01_GEO_ENV="$HOME/envs/safe-geocoding-geo"
+python3.14 -m venv "$V01_ENV"
+"$V01_ENV/bin/python" -m pip install duckdb==1.5.5 ftfy==6.3.1 pyarrow==25.0.0 \
+  pytest==8.4.2 ruff==0.15.14 mypy==1.20.2
+conda create -y -p "$V01_GEO_ENV" --override-channels -c conda-forge \
+  python=3.14 pyproj=3.7.2 proj=9.8.1
+```
+
+Do not install the project itself in editable mode: the wrapper and tests
+load `src/` from the checkout and some tests require installs without path
+hooks.
+
+### Running the tests
+
+From the checkout root, with both variables exported:
+
+```sh
+umask 077
+PROJ_NETWORK=OFF PROJ_DATA="$V01_GEO_ENV/share/proj" \
+PYTHONPATH="src:scripts:tests:$V01_ENV/lib/python3.14/site-packages:$V01_GEO_ENV/lib/python3.14/site-packages" \
+"$V01_ENV/bin/python" -m pytest -q -rs
+"$V01_ENV/bin/python" -m ruff check .
+"$V01_ENV/bin/python" -m mypy
+```
+
+EXPECTED_SKIPS_PLACEHOLDER
+
 ## Local-safe validation
 
 The historical Stage 10 inventory differs for `s10_query_input.py` and

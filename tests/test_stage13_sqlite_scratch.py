@@ -1,13 +1,15 @@
-"""Package SQLite stores keep temporary data in memory and never sort off a key.
+"""SQLite stores read in key order; temporary storage is where each design wants it.
 
-Every statement the stores actually run is recorded. Each connection must set
-in-memory temporary storage, and no query plan may need a temporary b-tree,
-so nothing spills outside the controlled scratch and memory stays bounded.
+Every statement the stores actually run is recorded, and no query plan may
+need a temporary b-tree, automatic index or materialization. The registered
+package stores keep temporary data in memory. The Stage 14 spool and the
+per-file delivery store keep their designed file spill under TMPDIR.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from itertools import count
 from pathlib import Path
 import re
 import sqlite3
@@ -31,10 +33,12 @@ Trace = list[tuple[int, str]]
 @pytest.fixture
 def traced(monkeypatch: pytest.MonkeyPatch) -> Iterator[Trace]:
     log: Trace = []
+    opened = count()
 
     def connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
         connection: sqlite3.Connection = REAL_CONNECT(*args, **kwargs)
-        key = id(connection)
+        # A counter, not id(): closed connections can share an id.
+        key = next(opened)
         connection.set_trace_callback(lambda sql: log.append((key, sql)))
         return connection
 
@@ -42,7 +46,7 @@ def traced(monkeypatch: pytest.MonkeyPatch) -> Iterator[Trace]:
     yield log
 
 
-def assert_memory_and_keyed(log: Trace) -> int:
+def assert_memory_and_keyed(log: Trace, temp_store: str = "memory") -> int:
     statements: dict[int, list[str]] = {}
     for key, sql in log:
         statements.setdefault(key, []).append(" ".join(sql.split()).rstrip(";"))
@@ -51,11 +55,22 @@ def assert_memory_and_keyed(log: Trace) -> int:
     for executed in statements.values():
         lowered = [s.lower() for s in executed]
         pragmas = [s.replace(" ", "") for s in lowered if s.startswith("pragma temp_store") and "=" in s]
-        assert pragmas and all(p == "pragmatemp_store=memory" for p in pragmas)
+        # File spill is also SQLite's default, so those stores may leave it unset.
+        assert pragmas or temp_store == "file"
+        assert all(p == "pragmatemp_store=" + temp_store for p in pragmas)
         schema = REAL_CONNECT(":memory:")
+        # Own definitions first; a store reopened by a later connection takes
+        # the missing ones from the connection that created it.
+        own = [sql for sql, low in zip(executed, lowered, strict=True) if low.startswith("create ")]
+        others = [x for k in statements for x in statements[k] if x.lower().startswith("create ")]
+        for sql in own + [x for x in others if x not in own]:
+            try:
+                schema.execute(sql)
+            except sqlite3.OperationalError:
+                pass  # defined already
         for sql, low in zip(executed, lowered, strict=True):
             if low.startswith("create "):
-                schema.execute(sql)
+                continue
             elif re.match(r"(select|insert|delete|update|replace) ", low):
                 plan = schema.execute("explain query plan " + sql).fetchall()
                 # Each of these grows in-memory temporary storage without bound.
@@ -103,3 +118,15 @@ def test_stage14_receipt(tmp_path: Path, traced: Trace) -> None:
 def test_stream_evaluation(tmp_path: Path, traced: Trace) -> None:
     evaluate(tmp_path, *example())
     assert assert_memory_and_keyed(traced) >= 6
+
+
+def test_stage14_spool_and_delivery_read_in_key_order(tmp_path: Path, traced: Trace) -> None:
+    from safe_geocoding_pipeline.delivery_v01 import files
+    from safe_geocoding_pipeline.matching_v01 import publication, stream
+
+    tmp_path.chmod(0o700)
+    rows = list(packets())
+    feed = stream.fixture_feed(lambda: iter(rows))
+    publication.reopen(tmp_path / "s14", feed, publication.publish(tmp_path / "s14", feed))
+    files.execute(tmp_path / "delivery", 8)
+    assert assert_memory_and_keyed(traced, temp_store="file") >= 20

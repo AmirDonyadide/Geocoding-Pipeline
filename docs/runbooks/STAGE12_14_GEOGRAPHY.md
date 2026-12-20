@@ -83,8 +83,8 @@ hashes. The test checks the fresh original through its own reader, compares
 all logical payloads and remaining bindings, and requires rejection if
 substituted for the registered vector. It never rewrites those four hashes.
 
-For the two prior B2 populations use the separately verified Prompt 23
-replay packets with `--case direct --rows "$prior/trial/direct/verified.rows"`
+For the two prior B2 populations use the separately verified replay packets
+from the Stage 12–14 integration with `--case direct --rows "$prior/trial/direct/verified.rows"`
 or `--case reuse --rows "$prior/trial/reuse/verified.rows"`. Set `prior` to
 the original integration evidence directory. These were checked against
 the source, score and complete input digests of the two manifest children of

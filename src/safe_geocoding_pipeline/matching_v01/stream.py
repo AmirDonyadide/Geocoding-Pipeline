@@ -82,6 +82,9 @@ class GeographicIndex:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
+        # Temporary data spills to files so memory stays bounded. SQLite
+        # places them under TMPDIR, which the wrappers set to a private
+        # directory. Every statement reads in key order (tested).
         db.executescript("""
         pragma cache_size=-4096;
         pragma temp_store=file;
@@ -95,6 +98,8 @@ class GeographicIndex:
         create table disputed(target text primary key);
         create index target_index on members(target,point);
         create index observations on members(point,exec,rank);
+        create table observed(point blob, exec blob, rank integer, lo text, hi text, n integer,
+           primary key(point,exec,rank)) without rowid;
         """)
 
     def finish(self) -> None:
@@ -103,11 +108,14 @@ class GeographicIndex:
             group by gid,field having min(value)<>max(value)""")
         # A map-back to a rejected row isn't a second observation. Keep
         # incompatible positive targets even within a repeated execution.
-        db.execute("""insert into groups with observations as (
-          select point,exec,rank,min(nullif(target,'')) lo,max(target) hi,count(*) n
-          from members group by point,exec,rank)
+        # Staged through a keyed table so both groupings read in key order
+        # instead of sorting the population in temporary storage.
+        db.execute("""insert into observed
+          select point,exec,rank,min(nullif(target,'')),max(target),count(*)
+          from members group by point,exec,rank""")
+        db.execute("""insert into groups
           select point, coalesce(min(lo)<>max(hi),0) or
-             (count(*)>1 and min(hi)=''),sum(n) from observations group by point""")
+             (count(*)>1 and min(hi)=''),sum(n) from observed group by point""")
         self.check_positions()
         self.membership = aggregate(
             db.execute("select * from members order by point,occurrence,exec,rank")

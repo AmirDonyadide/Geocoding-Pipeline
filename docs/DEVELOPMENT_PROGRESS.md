@@ -56,6 +56,8 @@ revision. A merged branch grants no execution or distribution permission.
 | [Stage 13 offline study](stages/STAGE13_SYNTHETIC_DECISION_STUDY.md) | `7c70131` |
 | [Reviewed offline candidate](../HANDOVER.md) | `b8a8d0de70795d6844bb27ff6c9ef4fd74a46e6c` |
 | Integration of the reviewed candidate into `main` | `becdc3ae601e7e6db7b3ea8c4a0bc5aa304c6d38` |
+| [Stage 13 registered scores and Stage 14 feed](stages/STAGE13_REGISTERED_SCORES.md) | `3a3dd128d1ca5b2b64858946c693eaf5b3088cc2` |
+| Scaled trace join and Stage 13 → 14 handoff totals | `b5b642915cb8f3e8b3e919efc1a00ceadb1e9b88` |
 
 ## Earlier checkpoints
 

@@ -21,7 +21,7 @@ from typing import Any
 
 WINDOW_END = "2026-11-13T19:13:21.620987Z"
 BASE = Path(__file__).resolve().parents[2]
-ROOT = Path("/Users/amir/Documents/GitHub/safe_geocoding_pipeline")
+ROOT = BASE  # the checkout containing this script
 REFERENCES = Path(__file__).with_name("GENUINE_INPUT_REFERENCES.record")
 
 def need(value: object, code: str="CURRENT_PREPARATION_BINDING") -> None:

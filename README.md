@@ -31,7 +31,7 @@ suggestions use scripted components and never release coordinates.
 ## Local setup
 
 Use a clean Git checkout on an Apple Silicon Mac with the
-[tested Python 3.14 environments](docs/EXECUTION.md#offline-runtime-profile-v1),
+[tested Python 3.14 environments](docs/EXECUTION.md#building-the-environments-on-a-mac),
 `/usr/bin/sandbox-exec` and more than 31 GiB free on the output volume.
 A source ZIP or the base package alone is insufficient. In Bash, export
 `V01_ENV` as the absolute project environment directory and `V01_GEO_ENV` as
